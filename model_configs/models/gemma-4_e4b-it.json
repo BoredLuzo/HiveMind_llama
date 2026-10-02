@@ -17,6 +17,6 @@
   "moe_cpu_experts": 0,
   "mtp": false,
   "gpu_layers": null,
-  "mmproj_filename": "mmproj-BF16.gguf",
+  "mmproj_filename": null,
   "vram_gb_override": 3.0
 }
