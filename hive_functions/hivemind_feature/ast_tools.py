@@ -404,7 +404,7 @@ def _compact_file_outline(root: Path, fp: Path, max_per_file: int = 10) -> str |
         if ": " in s:
             head, tail = s.split(": ", 1)
             m_par = re.search(r"(\([^)]*\))", tail)
-            if m_par and not head.startswith("variable "):
+            if m_par and not head.lstrip().startswith("variable "):
                 par = re.sub(r"\s+", " ", m_par.group(1)).strip()
                 if len(par) > 48:
                     par = par[:45].rstrip(", ") + "…)"
@@ -447,10 +447,11 @@ def get_directory_signatures_report(
             "All files in this directory have been listed."
         )
     page_max_files = max(10, min(200, int(max_items or 120)))
-    budget = max(2000, int(char_cap or 16000))
+    budget = max(800, int(char_cap or 16000))
     footer_reserve = 260
+    body_cap = max(240, budget - footer_reserve - 80)
     blocks: list[str] = []
-    used_chars = 80
+    used_chars = 0
     idx = off
     while idx < total and len(blocks) < page_max_files:
         fp = all_files[idx]
@@ -458,8 +459,10 @@ def get_directory_signatures_report(
         idx += 1
         if entry is None:
             continue
-        add_len = len(entry) + 2
-        if blocks and (used_chars + add_len > budget - footer_reserve):
+        if len(entry) > body_cap:
+            entry = entry[: max(120, body_cap - 24)].rstrip() + "\n  …"
+        add_len = len(entry) + (1 if blocks else 0)
+        if blocks and (used_chars + add_len > body_cap):
             idx -= 1
             break
         blocks.append(entry)
@@ -478,12 +481,12 @@ def get_directory_signatures_report(
     return f"{header}\n{body}{footer}"
 
 
-def get_signatures_report(filepath: str | Path, max_items: int = 400) -> str:
+def get_signatures_report(filepath: str | Path, max_items: int = 400, *, char_cap: int = 0) -> str:
     p = Path(filepath)
     if not p.exists():
         return f"[get_signatures error: file not found: {p}]"
     if p.is_dir():
-        return get_directory_signatures_report(p, max_items=max_items)
+        return get_directory_signatures_report(p, max_items=max_items, char_cap=char_cap or 16000)
     if not p.is_file():
         return f"[get_signatures error: not a file: {p}]"
 
@@ -494,23 +497,49 @@ def get_signatures_report(filepath: str | Path, max_items: int = 400) -> str:
 
     ext = p.suffix.lower()
     if ext == ".py":
-        return _python_signatures(p, text, max_items=max(20, int(max_items)))
-    if ext in _JS_TS_EXTS:
-        return _js_ts_signatures(p, text, max_items=max(20, int(max_items)))
+        raw_rep = _python_signatures(p, text, max_items=max(20, int(max_items)))
+    elif ext in _JS_TS_EXTS:
+        raw_rep = _js_ts_signatures(p, text, max_items=max(20, int(max_items)))
+    else:
+        lines = text.splitlines()
+        out = [f"[signatures] {p}", f"language=generic({ext or 'unknown'})"]
+        count = 0
+        generic_re = re.compile(r"^\s*(class|def|async\s+def|function)\b")
+        for idx, line in enumerate(lines, 1):
+            if generic_re.search(line):
+                out.append(f"L{idx}: {line.strip()[:220]}")
+                count += 1
+                if count >= max(20, int(max_items)):
+                    break
+        if count == 0:
+            out.append("(no signatures found for this extension)")
+        raw_rep = "\n".join(out)
 
-    lines = text.splitlines()
-    out = [f"[signatures] {p}", f"language=generic({ext or 'unknown'})"]
-    count = 0
-    generic_re = re.compile(r"^\s*(class|def|async\s+def|function)\b")
-    for idx, line in enumerate(lines, 1):
-        if generic_re.search(line):
-            out.append(f"L{idx}: {line.strip()[:220]}")
-            count += 1
-            if count >= max(20, int(max_items)):
-                break
-    if count == 0:
-        out.append("(no signatures found for this extension)")
-    return "\n".join(out)
+    budget = int(char_cap or 0)
+    if budget <= 0 or len(raw_rep) <= budget:
+        return raw_rep
+    rep_lines = raw_rep.splitlines()
+    total_syms = max(0, len(rep_lines) - 2)
+    footer_probe = (
+        f"\n[signatures truncated at {total_syms}/{total_syms} items ({budget} char budget) — "
+        "use read_file(start_line=..., end_line=...) or search_code for remaining symbols]"
+    )
+    body_budget = max(200, budget - len(footer_probe) - 16)
+    kept: list[str] = []
+    used = 0
+    for ln in rep_lines:
+        add_n = len(ln) + (1 if kept else 0)
+        if len(kept) >= 2 and (used + add_n > body_budget):
+            break
+        kept.append(ln[: max(80, body_budget)] if not kept else ln)
+        used += len(kept[-1]) + (1 if len(kept) > 1 else 0)
+    shown_syms = max(0, len(kept) - 2)
+    footer = (
+        f"\n[signatures truncated at {shown_syms}/{total_syms} items ({budget} char budget) — "
+        "use read_file(start_line=..., end_line=...) or search_code for remaining symbols]"
+    )
+    res = "\n".join(kept) + footer
+    return res[:budget] if len(res) > budget else res
 
 
 def _find_python_target(tree: ast.Module, target_type: str, target_name: str) -> tuple[ast.AST | None, str, str]:

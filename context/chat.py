@@ -160,7 +160,7 @@ def _extract_task_complete_from_html(html_str: str) -> str:
         body = _UNTRUSTED_BLOCK_RE.sub("", body)
         body = re.sub(r"\r\n", "\n", body)
         body = re.sub(r"\n{3,}", "\n\n", body).strip()
-        if body:
+        if body and not body.startswith("[task_complete: CHECKPOINT"):
             return body[:4000]
     return ""
 

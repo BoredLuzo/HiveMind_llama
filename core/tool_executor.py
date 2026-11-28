@@ -189,6 +189,8 @@ class ToolExecResult:
 # and force ~7 calls for one 30k-char file. One mapping, no scattered ifs.
 _TOOL_CAP_FIELD = {
     "read_file": "read_char_cap",
+    "get_signatures": "read_char_cap",
+    "find_files": "read_char_cap",
 }
 _TOOL_CAP_FIELD_DEFAULT = "tool_result_cap"
 
@@ -852,6 +854,7 @@ async def _execute_tool_round_impl(
         _raw_s = _raw_args if isinstance(_raw_args, str) else json.dumps(_raw_args or {}, ensure_ascii=False)
         _dargs = _parse_tool_args(_raw_args)
         _dresult = ""
+        _round_batch_read_info = None
         _args_parse_failed = (
             isinstance(_raw_args, str)
             and _raw_args.strip() not in ("", "{}", "null")
@@ -869,6 +872,14 @@ async def _execute_tool_round_impl(
                 "name": _dname,
             })
             continue
+
+        if (_dname == "read_file"
+                and isinstance(_dargs, dict)
+                and not str(_dargs.get("path") or "").strip()
+                and isinstance(_dargs.get("paths"), list)):
+            _first_bp = next((str(x).strip() for x in (_dargs.get("paths") or []) if str(x or "").strip()), "")
+            if _first_bp:
+                _dargs = {**_dargs, "path": _first_bp}
 
         _focus_path = _track_focus_path(_dargs, _dname, trs.tool_ctx_lru, trs.recent_focus_paths, _MAX_FOCUS_PATHS)
 
@@ -959,10 +970,24 @@ async def _execute_tool_round_impl(
                     "smoke test via run_python, or finish with task_complete.",
                     tool="run_bash", mode=tool_mode)
             else:
+                if _dname == "read_file":
+                    try:
+                        from tools.handlers.file_ops import reset_last_batch_read_info as _reset_bri
+                        _reset_bri()
+                    except ImportError:
+                        pass
                 _dresult = await _execute_one_tool(
                     _dname, _dargs, _dargs_with_model, _i, _pre_results,
                     trs.duo_seen_web_queries, workspace_lock, tool_mode, duo_ws,
                     include_git=include_git)
+                if _dname == "read_file":
+                    try:
+                        from tools.handlers.file_ops import consume_last_batch_read_info as _consume_bri
+                        _round_batch_read_info = _consume_bri()
+                    except ImportError:
+                        _round_batch_read_info = None
+                else:
+                    _round_batch_read_info = None
                 if (_dname == "run_bash" and _norm_bash_cmd
                         and _tool_error_has_code(_dresult, "RUN_BASH_TIMEOUT", "run_bash")):
                     trs.tool_error_retries[f"RUN_BASH_TIMEOUT_CMD:{_norm_bash_cmd}"] = int(
@@ -1106,15 +1131,17 @@ async def _execute_tool_round_impl(
             _dresult, _hint_matched = _inject_tool_error_hints(
                 _dname, _dargs, _dresult, _dtc_call, dtool_msgs, trs.attempts_per_file, trs.tool_error_retries,
                 workspace_lock=workspace_lock)
+            _is_tc_checkpoint = (
+                _dname == "task_complete" and "[task_complete: CHECKPOINT" in str(_dresult)
+            )
             if _hint_matched:
                 pass
+            elif _is_tc_checkpoint:
+                trs.tc_consecutive[0] = 0
+                dtool_msgs.append({"role": "tool", "content": _dresult,
+                                    "tool_call_id": _dtc_call.get("id", _dname), "name": _dname})
+                _logger.info("[TASK-COMPLETE-CHECKPOINT] more_work_remaining=True — keeping run open")
             elif _dname == "task_complete":
-                if "[task_complete: CHECKPOINT" in str(_dresult):
-                    trs.tc_consecutive[0] = 0
-                    dtool_msgs.append({"role": "tool", "content": _dresult,
-                                        "tool_call_id": _dtc_call.get("id", _dname), "name": _dname})
-                    _logger.info("[TASK-COMPLETE-CHECKPOINT] more_work_remaining=True — keeping run open")
-                    continue
                 # TC-DE-NAG (2026-09-10): a task_complete re-call WITHOUT any
                 # other tool in between means the model ignored the previous
                 # feedback — accept instead of nagging again (each blocked call
@@ -1398,39 +1425,77 @@ async def _execute_tool_round_impl(
         # raised AttributeError and never fired. The runner now passes the
         # run-persistent dicts; test_execute_tool_round pins both paths.
         try:
+            def _norm_seen_key(raw_p: str) -> str:
+                if not raw_p:
+                    return ""
+                p_obj = Path(raw_p)
+                if _ws_root is not None and p_obj.is_absolute():
+                    try:
+                        p_obj = p_obj.resolve().relative_to(_ws_root)
+                    except (OSError, ValueError):
+                        pass
+                return os.path.normcase(os.path.normpath(str(p_obj)))
+
             if _dname == "read_file":
-                _prev_seen_n = len(trs.reads_seen)
-                _cand_rpaths = [str((_dargs or {}).get("path", "") or "")]
-                if isinstance((_dargs or {}).get("paths"), list):
-                    _cand_rpaths.extend(str(x or "") for x in (_dargs.get("paths") or []))
-                for _rbp in _cand_rpaths:
-                    if not _rbp:
-                        continue
-                    _rbn = os.path.normcase(os.path.normpath(_rbp))
-                    # PERF-TELEMETRY: a read of an already-read path is a
-                    # re-read (driven by truncation or compaction).
-                    if _rbn in trs.reads_seen:
-                        _perf["reread_count"] += 1
-                    trs.reads_seen[_rbn] = True
-                _new_seen_n = len(trs.reads_seen)
-                # EXPLORE-PROGRESS LEASE: every 10 newly read distinct files in
-                # large-repo exploration refreshes a bounded +240s deadline lease
-                # (up to 60x = 600+ files). Stuck loops re-reading the same files
-                # never grow trs.reads_seen and still hit the wall-clock timeout.
-                if (
-                    trs.duo_deadline_at > 0
-                    and _new_seen_n > _prev_seen_n
-                    and (_new_seen_n // 10) > (_prev_seen_n // 10)
-                    and (_new_seen_n // 10) <= 60
-                ):
-                    _read_lease_at = time.monotonic() + 240.0
-                    if _read_lease_at > trs.duo_deadline_at:
-                        trs.duo_deadline_at = _read_lease_at
-                        result.deadline_extended_to = _read_lease_at
-                        _logger.info(
-                            "[EXPLORE-LEASE] %d distinct files read — deadline extended to +240s",
-                            _new_seen_n,
-                        )
+                _res_s = str(_dresult or "")
+                if not _tool_call_failed(_dresult, _dname) and not _res_s.startswith("[SKIP:"):
+                    _prev_seen_n = len(trs.reads_seen)
+                    if _round_batch_read_info is not None:
+                        _cand_rpaths = [
+                            str(_req_p or _abs_p or "").strip()
+                            for _req_p, _abs_p, _ in _round_batch_read_info
+                            if str(_req_p or _abs_p or "").strip()
+                        ]
+                    else:
+                        _is_batch_out = isinstance((_dargs or {}).get("paths"), list) and "=== [" in _res_s
+                        if _is_batch_out:
+                            _req_allow = {
+                                os.path.normcase(os.path.normpath(str(x).strip()))
+                                for x in ([(_dargs or {}).get("path")] + list((_dargs or {}).get("paths") or []))
+                                if str(x or "").strip()
+                            }
+                            _cand_rpaths = []
+                            for _bm_hdr in re.finditer(
+                                r"(?:\A|\n\n)===\s*\[([^\r\n]+?)\s+(?:total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\]\s*===",
+                                _res_s,
+                            ):
+                                _hp = _bm_hdr.group(1).strip()
+                                _hnorm = _norm_seen_key(_hp)
+                                if _hp and (not _req_allow or _hnorm in _req_allow or any(_hnorm.endswith(os.sep + ra) for ra in _req_allow)):
+                                    _cand_rpaths.append(_hp)
+                        else:
+                            _cand_rpaths = [str((_dargs or {}).get("path", "") or "")]
+                    for _rbp in _cand_rpaths:
+                        _rbn = _norm_seen_key(_rbp)
+                        if not _rbn or _rbn == ".":
+                            continue
+                        # PERF-TELEMETRY: a read of an already-read path is a
+                        # re-read (driven by truncation or compaction).
+                        if _rbn in trs.reads_seen:
+                            _perf["reread_count"] += 1
+                        trs.reads_seen[_rbn] = True
+                    _new_seen_n = len(trs.reads_seen)
+                    # EXPLORE-PROGRESS LEASE: every 10 genuinely read distinct files
+                    # refreshes a +240s deadline lease (capped at 5 extensions = +1200s max).
+                    # Failed/missing/deferred paths are excluded above so fake paths never extend.
+                    _lease_ref = getattr(trs, "explore_lease_count", None)
+                    _lease_used = int(_lease_ref[0]) if isinstance(_lease_ref, list) and _lease_ref else 0
+                    if (
+                        trs.duo_deadline_at > 0
+                        and _new_seen_n > _prev_seen_n
+                        and (_new_seen_n // 10) > (_prev_seen_n // 10)
+                        and _lease_used < 5
+                    ):
+                        _read_lease_at = time.monotonic() + 240.0
+                        if _read_lease_at > trs.duo_deadline_at:
+                            trs.duo_deadline_at = _read_lease_at
+                            result.deadline_extended_to = _read_lease_at
+                            if isinstance(_lease_ref, list) and _lease_ref:
+                                _lease_ref[0] = _lease_used + 1
+                            _logger.info(
+                                "[EXPLORE-LEASE] %d distinct files read — deadline extended to +240s (lease %d/5)",
+                                _new_seen_n, _lease_used + 1,
+                            )
             elif (_dname in _EDIT_TOOLS
                     and not _tool_call_failed(_dresult, _dname)
                     and len(trs.freshness_warned) < 4):
@@ -1442,7 +1507,7 @@ async def _execute_tool_round_impl(
                 for _rbp in _fresh_paths:
                     if len(trs.freshness_warned) >= 4:
                         break
-                    _rbn = os.path.normcase(os.path.normpath(_rbp)) if _rbp else ""
+                    _rbn = _norm_seen_key(_rbp) if _rbp else ""
                     if (_rbn and _rbn not in trs.reads_seen
                             and _rbn not in trs.freshness_warned):
                         trs.freshness_warned[_rbn] = True
@@ -1604,7 +1669,8 @@ async def _execute_tool_round_impl(
                 _logger.debug("[EDIT-COMPACT] failed: %s", _stale_cmp_err)
         # ── Context LRU registration ──
         _register_context_lru(dtool_msgs, trs.tool_ctx_lru, _focus_path, _dname, _dresult,
-                              cache_horizon=trs.cache_horizon, superseded=trs.superseded_paths)
+                              cache_horizon=trs.cache_horizon, superseded=trs.superseded_paths,
+                              batch_read_info=_round_batch_read_info)
         # ── Same-file repeat-read loop tracker (persistent across rounds) ──
         _, _same_file_read_cnt = _track_same_file_read(
             trs,

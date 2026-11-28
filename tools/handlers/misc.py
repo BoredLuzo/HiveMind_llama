@@ -106,10 +106,14 @@ async def _inline_tool_task_complete(args: dict, _workspace: Path, _workspace_lo
     _more_raw = args.get("more_work_remaining")
     if _more_raw is None:
         _more_raw = status.get("more_work_remaining")
-    _more_work = (
+    _explicit_false = (
+        _more_raw is False
+        or (isinstance(_more_raw, str) and _more_raw.strip().lower() in ("false", "0", "no"))
+    )
+    _more_work = (not _explicit_false) and (
         _more_raw is True
         or (isinstance(_more_raw, str) and _more_raw.strip().lower() in ("true", "1", "yes"))
-        or str(build_status or "").strip().lower() in ("in_progress", "partial")
+        or (_more_raw is None and str(build_status or "").strip().lower() in ("in_progress", "partial"))
     )
     if _more_work:
         lines = [f"[task_complete: CHECKPOINT - continuing run] Build: {build_status}"]

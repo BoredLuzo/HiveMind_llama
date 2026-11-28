@@ -1341,8 +1341,10 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
             if result.last_run_bash_failure:
                 result.changed_since_failure.add(_fc_path)
 
-def _register_context_lru(dtool_msgs, tool_ctx_lru, _focus_path, _dname, _dresult,
-                          cache_horizon: int = 0, superseded: list | None = None):
+def _register_context_lru(dtool_msgs: list[dict], tool_ctx_lru, _focus_path: str,
+                          _dname: str, _dresult: str,
+                          cache_horizon: int = 0, superseded: list | None = None,
+                          batch_read_info: list[tuple[str, str, bool]] | None = None):
     """S16: context LRU registration (from execute_tool_round).
 
     LRU-B (dedupe): when a NEW read_file output for a path already present in
@@ -1350,7 +1352,7 @@ def _register_context_lru(dtool_msgs, tool_ctx_lru, _focus_path, _dname, _dresul
     stale/redundant - evict them immediately (recall marker) so repeated reads
     of one file do not occupy multiple copies of the context window.
 
-    cache_horizon/superseded: siehe
+    cache_horizon/superseded: see
     context.compression.evict_stale_reads_for_path (CACHE-HORIZON).
     """
     _tool_msg_idx = -1
@@ -1360,32 +1362,73 @@ def _register_context_lru(dtool_msgs, tool_ctx_lru, _focus_path, _dname, _dresul
         _tool_msg_idx = len(dtool_msgs) - 2
     if _tool_msg_idx >= 0:
         from context.compression import _weighted_ttl
+        _res_str = str(_dresult or "")
+        _reg_paths: list[str] = []
+        _batch_full_paths: list[str] = []
+        if _dname == "read_file":
+            if _focus_path:
+                _reg_paths.append(str(_focus_path))
+            if batch_read_info is not None:
+                for _req_p, _abs_p, _is_full_item in batch_read_info:
+                    for _cand in (_req_p, _abs_p):
+                        _cs = str(_cand or "").strip()
+                        if _cs and _cs not in _reg_paths:
+                            _reg_paths.append(_cs)
+                    if _is_full_item:
+                        _fp_key = str(_req_p or _abs_p or "").strip()
+                        if _fp_key and _fp_key not in _batch_full_paths:
+                            _batch_full_paths.append(_fp_key)
+            else:
+                for _bm in re.finditer(
+                    r"(?:\A|\n\n)===\s*\[([^\r\n]+?)\s+(total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\]\s*===",
+                    _res_str,
+                ):
+                    _bp = _bm.group(1).strip()
+                    if _bp:
+                        if _bp not in _reg_paths:
+                            _reg_paths.append(_bp)
+                        if _bm.group(2).startswith("total lines:") and _bp not in _batch_full_paths:
+                            _batch_full_paths.append(_bp)
+                _shdr = re.match(r"\[([^\r\n]+?)\s+(?:total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\]", _res_str)
+                if _shdr:
+                    _sp = _shdr.group(1).strip()
+                    if _sp and _sp not in _reg_paths:
+                        _reg_paths.append(_sp)
         tool_ctx_lru.register(
             _tool_msg_idx,
             path=_focus_path,
-            size_chars=len(str(_dresult or "")),
+            size_chars=len(_res_str),
             kind=_dname,
-            ttl_override=_weighted_ttl(str(_dresult or ""), tool_ctx_lru.default_ttl))
-        if _dname == "read_file" and _focus_path:
+            ttl_override=_weighted_ttl(_res_str, tool_ctx_lru.default_ttl),
+            paths=_reg_paths if _reg_paths else None,
+        )
+        if _dname == "read_file":
             # Only dedupe when the NEW read is a FULL read ("total lines: N"
             # header). Partial reads (start_line/end_line windows of the same
             # file) carry different content and are NOT duplicates - keep them.
-            _res_str = str(_dresult or "")
-            _is_full_read = re.match(r"\[[^\]]* total lines: \d+\]", _res_str) is not None
-            if _is_full_read:
+            _dedup_targets: list[str] = list(_batch_full_paths)
+            if (
+                batch_read_info is None
+                and not _dedup_targets
+                and _focus_path
+                and re.match(r"\[[^\r\n]+?\s+total lines:\s*\d+\]", _res_str) is not None
+            ):
+                _dedup_targets.append(_focus_path)
+            if _dedup_targets:
                 from context.compression import evict_stale_reads_for_path as _evict_dup
-                _evicted_dup = _evict_dup(
-                    messages=dtool_msgs,
-                    lru=tool_ctx_lru,
-                    path=_focus_path,
-                    exclude_idx=_tool_msg_idx,  # keep the newest copy
-                    cache_horizon=cache_horizon,
-                    superseded=superseded,
-                )
-                if _evicted_dup:
-                    logger.debug(
-                        "[LRU-DEDUP] read_file dedupe: evicted %d older full copies of %s",
-                        _evicted_dup, _focus_path)
+                for _dt in _dedup_targets:
+                    _evicted_dup = _evict_dup(
+                        messages=dtool_msgs,
+                        lru=tool_ctx_lru,
+                        path=_dt,
+                        exclude_idx=_tool_msg_idx,  # keep the newest copy
+                        cache_horizon=cache_horizon,
+                        superseded=superseded,
+                    )
+                    if _evicted_dup:
+                        logger.debug(
+                            "[LRU-DEDUP] read_file dedupe: evicted %d older full copies of %s",
+                            _evicted_dup, _dt)
 
 
 @dataclass
@@ -1401,6 +1444,7 @@ class ToolRoundState:
     # Shared list because this dataclass is rebuilt every round; a per-round
     # counter granted the extension again each time.
     grace_extensions_ref: list = field(default_factory=lambda: [0])
+    explore_lease_count: list = field(default_factory=lambda: [0])
     verify_mutation_serial: int = 0
     verify_last_ok_serial: int = 0
     last_run_bash_failure: dict | None = None

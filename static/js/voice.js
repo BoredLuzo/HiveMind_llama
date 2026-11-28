@@ -612,7 +612,7 @@ function _historyTextOnly(bodyEl) {
         .replace(/\[UNTRUSTED CONTENT - source:[^\]]*\][\s\S]*?\[END UNTRUSTED CONTENT\]/g, '')
         .replace(/\r\n/g, '\n')
         .trim();
-      if (tcTxt) return tcTxt.slice(0, 4000);
+      if (tcTxt && tcTxt.indexOf('[task_complete: CHECKPOINT') !== 0) return tcTxt.slice(0, 4000);
     }
   } catch (e) {}
   return '';

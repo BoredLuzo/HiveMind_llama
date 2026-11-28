@@ -1121,19 +1121,26 @@ var EVENT_HANDLERS = {
   },
 
   'test_result': function(d) {
-    // Test-Runner Resultat — sauberer Pass/Fail Divider
+    // Test-Runner result — clean Pass / No-Suite / Fail divider
     rmEl('status-el');
     var _tPass = d.passed;
     var _tFail = d.failures || 0;
     var _tLang = d.language || '?';
+    var _tNoSuite = !_tPass && !_tFail && !d.runner_error && (!d.command || _tLang === 'unknown' || _tLang === '?');
     var _tDiv = document.createElement('div');
     _tDiv.className = 'msg divider';
     _tDiv.style.cssText = _tPass
       ? 'color:#3a9960;border-color:rgba(58,153,96,.25);font-size:9px;letter-spacing:.05em'
-      : 'color:#d04040;border-color:rgba(208,64,64,.25);font-size:9px;letter-spacing:.05em';
+      : (_tNoSuite
+        ? 'color:var(--dim,#7a869a);border-color:rgba(122,134,154,.2);font-size:9px;letter-spacing:.05em'
+        : 'color:#d04040;border-color:rgba(208,64,64,.25);font-size:9px;letter-spacing:.05em');
     _tDiv.textContent = _tPass
       ? '✅ Tests passed (' + _tLang + ')'
-      : '❌ ' + _tFail + ' test failure(s) (' + _tLang + ')';
+      : (_tNoSuite
+        ? '⏭ No test suite configured'
+        : (d.runner_error && !_tFail
+          ? '❌ Test runner error (' + _tLang + ')'
+          : '❌ ' + _tFail + ' test failure(s) (' + _tLang + ')'));
     document.getElementById('chat').appendChild(_tDiv);
     scrollBtmIfNearBottom(120);
   },
@@ -1695,43 +1702,7 @@ var EVENT_HANDLERS = {
   // ── File-Change (live during tool loop) ──────────────────────────────────
 
   'file_change': function(d) {
-    // 1. inline badge in the active coder bubble
-    if (S.curAgent && S.curAgent.body) {
-      var _tcBody = document.getElementById('ab-' + S.curAgent.tid) || S.curAgent.body;
-      var _tcPath = (d.path || '').replace(/\\/g, '/');
-      var _tcSegs = _tcPath.split('/').filter(Boolean);
-      var _tcShort = _tcSegs.length > 2 ? '\u2026/' + _tcSegs.slice(-2).join('/') : _tcPath;
-      var _tcOp = (d.op || 'write').toLowerCase();
-      var _tcLabel = {write: 'WRITE', edit: 'EDIT', append: 'APPEND'}[_tcOp] || _tcOp.toUpperCase();
-      var _tcLine = document.createElement('div');
-      _tcLine.className = 'tool-act';
-      var _tcDelta = '';
-      if (typeof d.lines_added === 'number' && (d.lines_added || d.lines_removed)) {
-        _tcDelta = ' <span class="tool-act-delta">+' + (d.lines_added || 0)
-          + '/-' + (d.lines_removed || 0) + '</span>';
-      }
-      _tcLine.innerHTML = '<span class="tool-act-op ' + _tcOp + '">' + _tcLabel + '</span>'
-        + '<span class="tool-act-path" title="' + esc(d.path) + '">' + esc(_tcShort) + '</span>' + _tcDelta;
-      _appendToolEl(_tcBody, _tcLine);
-      // 1b. file content as expandable preview (2026-08-25: starts COLLAPSED
-      //     — no auto-open/auto-close anymore; clicking "📄 N lines · X KB" opens it)
-      if (d.content) {
-        var _fcPreview = document.createElement('details');
-        _fcPreview.className = 'fc-preview';
-        var _fcLines = d.lines || 0;
-        var _fcSize = d.content.length;
-        var _fcSizeStr = _fcSize > 1024 ? (_fcSize/1024).toFixed(1)+' KB' : _fcSize+' B';
-        var _fcSum = document.createElement('summary');
-        _fcSum.textContent = '\uD83D\uDCC4 ' + _fcLines + ' lines \u00B7 ' + _fcSizeStr;
-        _fcPreview.appendChild(_fcSum);
-        var _fcPre = document.createElement('pre');
-        _fcPre.textContent = d.content;
-        _fcPreview.appendChild(_fcPre);
-        _appendToolEl(_tcBody, _fcPreview);
-      }
-      scrollBtmIfNearBottom(80);
-    }
-    // 2a. live code panel — show content if present
+    // Update live code panel only (inline chat already renders tool_call + tool_result diff)
     if (d.content) {
       _cpAddOrUpdateFile(d.path || '', d.content, d.op || 'write');
       // keep the stream-follow position across the stream→real-file swap

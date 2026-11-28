@@ -47,27 +47,48 @@ def repeat_guard():
     return _after_round
 
 
-def _release_compacted_read_path(head_line: str) -> None:
-    """Drop a compacted read_file header path from read-dedup / read-guard sets."""
+def _release_compacted_read_paths(paths_or_text: str | list[str]) -> None:
+    """Drop compacted/evicted read_file path(s) from read-dedup and read-guard sets."""
     import re as _re_hdr
-    m = _re_hdr.match(r"^(?:===\s*)?\[(.+?)\s+(?:total lines:|lines\s+\d+)", head_line.strip())
-    if not m:
-        return
-    raw_p = m.group(1).strip()
-    if not raw_p:
+    raw_paths: list[str] = []
+    if isinstance(paths_or_text, list):
+        raw_paths = [str(p or "").strip() for p in paths_or_text if str(p or "").strip()]
+    else:
+        text = str(paths_or_text or "")
+        for m in _re_hdr.finditer(
+            r"(?m)^(?:===\s*)?\[([^\r\n]+?)\s+(?:total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\](?:\s*===)?\s*$",
+            text,
+        ):
+            rp = m.group(1).strip()
+            if rp and rp not in raw_paths:
+                raw_paths.append(rp)
+        for m2 in _re_hdr.finditer(
+            r"\[Compacted tool output \(read_file,\s*\d+\s*chars\):\s*(?:===\s*)?\[([^\r\n]+?)\s+(?:total lines:|lines\s+\d+)",
+            text,
+        ):
+            rp2 = m2.group(1).strip()
+            if rp2 and rp2 not in raw_paths:
+                raw_paths.append(rp2)
+    if not raw_paths:
         return
     try:
         from context.compression import _drop_read_guard_paths
-        _drop_read_guard_paths([raw_p])
+        _drop_read_guard_paths(raw_paths)
     except (ImportError, OSError, RuntimeError, ValueError):
         pass
     try:
         from tools.runner import _read_signatures as _rs_map
-        norm = raw_p.replace("\\", "/").rstrip("/").lower()
-        for k in [k for k in list(_rs_map) if k.rstrip("/") == norm or k.rstrip("/").endswith("/" + norm)]:
-            _rs_map.pop(k, None)
+        for raw_p in raw_paths:
+            norm = raw_p.replace("\\", "/").rstrip("/").lower()
+            for k in [k for k in list(_rs_map) if k.rstrip("/") == norm or k.rstrip("/").endswith("/" + norm)]:
+                _rs_map.pop(k, None)
     except (ImportError, AttributeError, TypeError):
         pass
+
+
+def _release_compacted_read_path(head_line: str) -> None:
+    """Backward-compatible single-header wrapper around _release_compacted_read_paths."""
+    _release_compacted_read_paths(head_line)
 
 
 def make_tool_context_compactor(num_ctx: int = 8192, keep_recent_tools: int = 6):
@@ -116,7 +137,7 @@ def make_tool_context_compactor(num_ctx: int = 8192, keep_recent_tools: int = 6)
                     first_ln = next((ln.strip() for ln in content.splitlines() if ln.strip()), "")[:140]
                     tname = str(msg.get("name") or "tool")
                     if tname == "read_file":
-                        _release_compacted_read_path(first_ln)
+                        _release_compacted_read_paths(content)
                     stub = (
                         f"[Compacted tool output ({tname}, {len(content)} chars): "
                         f"{first_ln} — call {tname} again if exact details are needed]"
@@ -203,6 +224,21 @@ def make_tool_context_compactor(num_ctx: int = 8192, keep_recent_tools: int = 6)
         drop_idx: set[int] = set()
         for gs, ge in drop_spans:
             drop_idx.update(range(gs, ge))
+
+        for didx in sorted(drop_idx):
+            dm = out[didx]
+            if not isinstance(dm, dict):
+                continue
+            if dm.get("role") == "tool" and dm.get("name") == "read_file":
+                _release_compacted_read_paths(str(dm.get("content") or ""))
+            elif dm.get("role") == "assistant" and dm.get("tool_calls"):
+                try:
+                    from context.compression import _extract_read_file_paths
+                    _asst_rpaths = _extract_read_file_paths(dm)
+                    if _asst_rpaths:
+                        _release_compacted_read_paths(_asst_rpaths)
+                except (ImportError, ValueError, TypeError):
+                    pass
 
         note = f"[Compacted {dropped_rounds} earlier tool round(s) to fit context window; recent tool outputs remain intact.]"
         pruned: list[dict] = []

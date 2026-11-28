@@ -17,8 +17,10 @@ logger = logging.getLogger("hivemind.compression")
 _RE_READ_PATH = re.compile(
     r"(?:(?<![A-Za-z])[A-Za-z]:[\\/](?![\\/])[^\s\]'\"]+|(?<![A-Za-z0-9_/:])/(?:[^\s\]'\"/:]+/)+[^\s\]'\"/:]+)"
 )
-# matches read_file header `[<path> total lines: N]` / `[<path> lines a-b / N]` (incl. spaces / relative paths)
-_RE_READ_HEADER_PATH = re.compile(r"^\[([^\[\]\r\n]+?)\s+(?:total lines:|lines\s+\d+-)")
+# matches read_file header `[<path> total lines: N]` / `[<path> lines a-b / N]` / `=== [<path> total lines: N] ===` (including `[` / `]` in filenames)
+_RE_READ_HEADER_PATH = re.compile(
+    r"(?m)^(?:===\s*)?\[([^\r\n]+?)\s+(?:total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\](?:\s*===)?\s*$"
+)
 _RE_THINK_BLOCK = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
 
 
@@ -46,6 +48,12 @@ def _extract_read_file_paths(msg: dict) -> list[str]:
                 p = str(raw_args.get("path") or "").strip()
                 if p:
                     out.append(p)
+                raw_ps = raw_args.get("paths")
+                if isinstance(raw_ps, list):
+                    for xp in raw_ps:
+                        xs = str(xp or "").strip()
+                        if xs and xs not in out:
+                            out.append(xs)
         return out
     if role == "tool" and msg.get("name") == "read_file":
         content = msg.get("content", "")
@@ -55,9 +63,10 @@ def _extract_read_file_paths(msg: dict) -> list[str]:
                 for p in content
             )
         text = str(content or "")
-        hdr = _RE_READ_HEADER_PATH.match(text)
-        if hdr:
-            out.append(hdr.group(1).strip())
+        for hdr in _RE_READ_HEADER_PATH.finditer(text):
+            hp = hdr.group(1).strip()
+            if hp:
+                out.append(hp)
         for rm in _RE_READ_PATH.finditer(text):
             out.append(rm.group())
     return out
@@ -143,6 +152,9 @@ def evict_stale_reads_for_path(
     superseded_added = False
     cache_horizon = int(cache_horizon or 0)
     _sup = superseded if isinstance(superseded, list) else None
+    _ev_paths: list[str] = [path]
+    from hive_functions.memory import _norm_path as _lru_norm, _path_matches as _lru_match
+    _q_norm = _lru_norm(path)
     # oldest first -> keep the newest read of the path alive
     for entry in lru.alive_by_path(path, kind="read_file"):
         idx = int(entry.get("idx", -1))
@@ -157,18 +169,31 @@ def evict_stale_reads_for_path(
         if not old or old.startswith("[System: Content of"):
             lru.mark_evicted(idx)
             continue
+        _entry_ps = [str(x) for x in (entry.get("paths") or ()) if str(x or "").strip()]
         if idx < cache_horizon:
-            # Im bereits gesendeten Prefix -> nicht in-place anfassen. Nur
-            # LRU markieren; der semantische Hinweis wird als Tail-Note durch
-            # den Aufrufer angehaengt (cache-sicher).
-            lru.mark_evicted(idx)
+            # Prefix message stays untouched in context so KV cache survives and
+            # unedited sibling files in a batch read remain valid; only mark the
+            # edited target path as superseded!
+            _rem_ps = [xp for xp in _entry_ps if not _lru_match(_lru_norm(xp), _q_norm)]
+            if _rem_ps and len(_entry_ps) > 1:
+                entry["paths"] = _rem_ps
+                if _lru_match(_lru_norm(str(entry.get("path") or "")), _q_norm):
+                    entry["path"] = _rem_ps[0]
+            else:
+                lru.mark_evicted(idx)
             superseded_added = True
             if _sup is not None and path not in _sup:
                 _sup.append(path)
             continue
+        for _ep in _entry_ps:
+            if _ep not in _ev_paths:
+                _ev_paths.append(_ep)
+        _marker_label = entry.get("path", "") or path
+        if len(_entry_ps) > 1:
+            _marker_label = f"{_marker_label} (+{len(_entry_ps) - 1} batch files)"
         messages[idx] = {
             **msg,
-            "content": _recall_marker(entry.get("path", "") or path),
+            "content": _recall_marker(_marker_label),
         }
         lru.mark_evicted(idx)
         evicted += 1
@@ -176,8 +201,20 @@ def evict_stale_reads_for_path(
         # SKIP-TRAP-FIX (2026-09-13): the read-guard set still contains the
         # path, so a fresh read_file returned "[SKIP: already read ... full
         # content is in your context]" — which is FALSE after eviction (the
-        # content is gone). Drop the path so re-reads are allowed again.
-        _drop_read_guard_paths([path])
+        # content is gone). Drop all paths carried by an in-place evicted entry
+        # (or just `path` when only superseded across the cache horizon).
+        _drop_read_guard_paths(_ev_paths)
+        try:
+            from tools.runner import _read_signatures as _rs_dup_map
+            for _dp in _ev_paths:
+                if exclude_idx is not None and _lru_match(_lru_norm(_dp), _q_norm):
+                    continue
+                _dp_norm = str(_dp).replace("\\", "/").rstrip("/").lower()
+                for _k in [k for k in list(_rs_dup_map)
+                           if k.rstrip("/") == _dp_norm or k.rstrip("/").endswith("/" + _dp_norm)]:
+                    _rs_dup_map.pop(_k, None)
+        except (ImportError, AttributeError, TypeError):
+            pass
     return evicted
 
 
@@ -280,14 +317,20 @@ def _evict_stale_tool_outputs(
             continue
 
         p = entry.get("path", "") or msg.get("name", "tool output")
-        placeholder = _recall_marker(p)
+        _entry_ps = [str(x) for x in (entry.get("paths") or ()) if str(x or "").strip()]
+        if p and str(entry.get("kind", "") or "") == "read_file" and str(p) not in _entry_ps:
+            _entry_ps.insert(0, str(p))
+        _marker_p = f"{p} (+{len(_entry_ps) - 1} batch files)" if len(_entry_ps) > 1 else p
+        placeholder = _recall_marker(_marker_p)
         messages[idx] = {
             **msg,
             "content": placeholder,
         }
         lru.mark_evicted(idx)
-        if str(entry.get("kind", "") or "") == "read_file" and p:
-            _evicted_read_paths.append(str(p))
+        if str(entry.get("kind", "") or "") == "read_file":
+            for _ep in (_entry_ps or ([str(p)] if p else [])):
+                if _ep not in _evicted_read_paths:
+                    _evicted_read_paths.append(_ep)
         # P1-4 FIX: Incremental token delta instead of O(n) full re-scan.
         # Previously: est = _estimate_ctx_tokens(messages) — O(n) per eviction.
         # Now: adjust by the delta of old vs placeholder content.
