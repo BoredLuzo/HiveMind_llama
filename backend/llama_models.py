@@ -887,13 +887,19 @@ def list_available_models(force_refresh: bool = False) -> list[str]:
     _clean_overrides = {_strip_alias(k): v for k, v in overrides.items() if isinstance(k, str)}
     _override_keys = set(_clean_overrides.keys())
 
+    from backend.custom_engine import is_custom_engine_model as _is_custom_engine_model
+
     _to_remove: set[str] = set()
     for path_key, name_list in file_to_names.items():
         if len(name_list) > 1:
             _pk_fname = Path(path_key).name.lower()
             _own_mtag = _known_tags_map.get(_pk_fname)
 
-            def _name_rank(n: str, _own=_own_mtag, _pk=path_key) -> tuple[int, int]:
+            _ce_names = {n for n in name_list if _is_custom_engine_model(n)}
+
+            def _name_rank(n: str, _own=_own_mtag, _pk=path_key, _ce=_ce_names) -> tuple[int, int]:
+                if n in _ce:
+                    return (3, len(n))
                 if _own and n == _own:
                     return (0, len(n))
                 if n in _override_keys and _norm_path_key(str(_clean_overrides.get(n, ""))) == _pk:
@@ -906,6 +912,8 @@ def list_available_models(force_refresh: bool = False) -> list[str]:
 
             name_list.sort(key=_name_rank)
             for dup in name_list[1:]:
+                if dup in _ce_names:
+                    continue
                 # DEDUP FIX (2026-10-07, user feedback: minicpm listed twice under different names): an override name stays protected
                 # only when it points at a DIFFERENT file. Same-file aliases
                 # (manifest tag vs models.json override vs parsed name) now

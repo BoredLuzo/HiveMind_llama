@@ -8,6 +8,10 @@ import re
 import time
 from typing import Callable
 from hive_functions.memory import ToolContextLRU, _recall_marker
+from utils.file import (
+    READ_HEADER_PATH_RE as _RE_READ_HEADER_PATH,
+    paths_match as _paths_match,
+)
 from utils.token import estimate_ctx_tokens as _estimate_ctx_tokens
 from utils.patterns import _RE_PATH_KEY
 
@@ -16,10 +20,6 @@ logger = logging.getLogger("hivemind.compression")
 # matches both Windows drive paths and POSIX absolute paths in read_file outputs
 _RE_READ_PATH = re.compile(
     r"(?:(?<![A-Za-z])[A-Za-z]:[\\/](?![\\/])[^\s\]'\"]+|(?<![A-Za-z0-9_/:])/(?:[^\s\]'\"/:]+/)+[^\s\]'\"/:]+)"
-)
-# matches read_file header `[<path> total lines: N]` / `[<path> lines a-b / N]` / `=== [<path> total lines: N] ===` (including `[` / `]` in filenames)
-_RE_READ_HEADER_PATH = re.compile(
-    r"(?m)^(?:===\s*)?\[([^\r\n]+?)\s+(?:total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\](?:\s*===)?\s*$"
 )
 _RE_THINK_BLOCK = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
 
@@ -153,8 +153,6 @@ def evict_stale_reads_for_path(
     cache_horizon = int(cache_horizon or 0)
     _sup = superseded if isinstance(superseded, list) else None
     _ev_paths: list[str] = [path]
-    from hive_functions.memory import _norm_path as _lru_norm, _path_matches as _lru_match
-    _q_norm = _lru_norm(path)
     # oldest first -> keep the newest read of the path alive
     for entry in lru.alive_by_path(path, kind="read_file"):
         idx = int(entry.get("idx", -1))
@@ -174,10 +172,10 @@ def evict_stale_reads_for_path(
             # Prefix message stays untouched in context so KV cache survives and
             # unedited sibling files in a batch read remain valid; only mark the
             # edited target path as superseded!
-            _rem_ps = [xp for xp in _entry_ps if not _lru_match(_lru_norm(xp), _q_norm)]
+            _rem_ps = [xp for xp in _entry_ps if not _paths_match(xp, path)]
             if _rem_ps and len(_entry_ps) > 1:
                 entry["paths"] = _rem_ps
-                if _lru_match(_lru_norm(str(entry.get("path") or "")), _q_norm):
+                if _paths_match(str(entry.get("path") or ""), path):
                     entry["path"] = _rem_ps[0]
             else:
                 lru.mark_evicted(idx)
@@ -207,11 +205,9 @@ def evict_stale_reads_for_path(
         try:
             from tools.runner import _read_signatures as _rs_dup_map
             for _dp in _ev_paths:
-                if exclude_idx is not None and _lru_match(_lru_norm(_dp), _q_norm):
+                if exclude_idx is not None and _paths_match(_dp, path):
                     continue
-                _dp_norm = str(_dp).replace("\\", "/").rstrip("/").lower()
-                for _k in [k for k in list(_rs_dup_map)
-                           if k.rstrip("/") == _dp_norm or k.rstrip("/").endswith("/" + _dp_norm)]:
+                for _k in [k for k in list(_rs_dup_map) if _paths_match(k, _dp)]:
                     _rs_dup_map.pop(_k, None)
         except (ImportError, AttributeError, TypeError):
             pass
@@ -239,14 +235,12 @@ def _drop_read_guard_paths(paths) -> int:
         return 0
     if _rs is None:
         return 0
-    _wanted = [str(p).replace("\\", "/").strip().lower().lstrip("./")
-               for p in (paths or []) if str(p or "").strip()]
+    _wanted = [str(p).strip() for p in (paths or []) if str(p or "").strip()]
     if not _wanted:
         return 0
     _dropped = 0
     for _g in list(_rs):
-        _gn = str(_g).replace("\\", "/").strip().lower()
-        if any(_gn == _w or _gn.endswith("/" + _w) for _w in _wanted):
+        if any(_paths_match(str(_g), _w) for _w in _wanted):
             _rs.discard(_g)
             _dropped += 1
     if _dropped:

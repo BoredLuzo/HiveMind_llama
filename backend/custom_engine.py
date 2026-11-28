@@ -1,0 +1,341 @@
+# -*- coding: utf-8 -*-
+"""Generic support for user-configured local/external custom inference binaries.
+
+Profiles under ``model_configs/user/*.json`` may declare ``server_bin`` (a
+local OpenAI-compatible server binary) or ``external_port`` (an already-running
+local server). Keeping all custom-engine logic isolated here avoids hardcoding
+engine-specific branches in ``manager_load.py`` or maintaining live-only forks.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import httpx
+
+from utils.file import paths_match
+
+if TYPE_CHECKING:
+    from backend.llama_slots import ModelSlot
+
+logger = logging.getLogger("hivemind.custom_engine")
+
+_WIN_CNF = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_DENY_BIN_STEMS = frozenset({
+    "cmd", "powershell", "pwsh", "python", "python3", "pythonw",
+    "node", "bash", "sh", "zsh", "explorer", "svchost", "conhost",
+    "system", "init", "systemd", "services", "wininit", "lsass",
+})
+
+
+def custom_engine_profile(model: str) -> dict:
+    """Return profile dict when *model* configures ``server_bin`` or ``external_port``."""
+    try:
+        from model_configs.models_registry import get_profile as _get_profile
+        prof = _get_profile(model) or {}
+        if prof.get("server_bin") or prof.get("external_port"):
+            return dict(prof)
+    except (ImportError, OSError, ValueError, TypeError, AttributeError):
+        pass
+    return {}
+
+
+def is_custom_engine_model(model: str) -> bool:
+    """Return True when *model* uses a user-configured custom server binary or external port."""
+    return bool(custom_engine_profile(model))
+
+
+def allowed_engine_bin_stems(root_dir: Path | None = None) -> set[str]:
+    """Return lowercase executable stems safe to terminate during stale-port cleanup."""
+    allowed = {"llama-server", "llama_server"}
+    user_dir = (root_dir or _REPO_ROOT) / "model_configs" / "user"
+    try:
+        if not user_dir.is_dir():
+            return allowed
+        for prof_file in user_dir.glob("*.json"):
+            try:
+                data = json.loads(prof_file.read_text(encoding="utf-8", errors="replace"))
+                server_bin = str((data or {}).get("server_bin") or "").strip()
+                if server_bin:
+                    stem = Path(server_bin).stem.strip().lower()
+                    if len(stem) >= 3 and stem not in _DENY_BIN_STEMS:
+                        allowed.add(stem)
+            except (OSError, ValueError, TypeError):
+                continue
+    except (OSError, RuntimeError):
+        pass
+    return allowed
+
+
+def resolve_custom_model_from_props(
+    props: dict,
+    model_path: str,
+    root_dir: Path | None = None,
+) -> str | None:
+    """Resolve an orphan custom-engine server's ``/props`` back to its ``:custom`` model key."""
+    if not isinstance(props, dict) or not model_path:
+        return None
+    eng_tag = str(props.get("engine") or "").strip().lower()
+    if not eng_tag or eng_tag in ("llama", "llama.cpp", "llama-server"):
+        return None
+    models_file = (root_dir or _REPO_ROOT) / "models.json"
+    try:
+        if not models_file.is_file():
+            return None
+        mapping = json.loads(models_file.read_text(encoding="utf-8", errors="replace"))
+        if not isinstance(mapping, dict):
+            return None
+    except (OSError, ValueError, TypeError):
+        return None
+
+    matches: list[str] = []
+    for mk, mv in mapping.items():
+        if ":custom" not in str(mk).lower():
+            continue
+        cand_p = str(mv.get("path") if isinstance(mv, dict) else (mv or "")).strip()
+        if cand_p and paths_match(model_path, cand_p):
+            matches.append(str(mk))
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+    # Tie-break multiple :custom profiles sharing one GGUF by live vision modality.
+    live_vision = bool((props.get("modalities") or {}).get("vision")) if isinstance(props.get("modalities"), dict) else None
+    if live_vision is not None:
+        for mk in matches:
+            prof = custom_engine_profile(mk)
+            caps = prof.get("capabilities") if isinstance(prof.get("capabilities"), dict) else {}
+            if "vision" in caps and bool(caps.get("vision")) == live_vision:
+                return mk
+    return matches[0]
+
+
+async def start_custom_engine_process(
+    manager,
+    slot: ModelSlot,
+    model: str,
+    gguf_path,
+    num_ctx: int,
+    n_parallel: int,
+    ce_prof: dict,
+    *,
+    vision: bool = False,
+) -> None:
+    """Spawn a user-configured custom server binary (``server_bin`` in user profile).
+
+    Skips llama-server-only CLI flags and rigid llama-server VRAM pre-flight so
+    self-balancing custom engines manage GPU/CPU placement themselves.
+    """
+    from backend.llama_manager_utils import (
+        LLAMA_STARTUP_READY_TIMEOUT_SECONDS,
+        SlotAbortedError,
+        _kill_slot_async,
+    )
+    from backend.manager_load import (
+        _archive_old_slot_logs,
+        _get_reasoning_override,
+        _omit_mmproj_for,
+    )
+
+    bin_raw = str(ce_prof.get("server_bin") or "").strip()
+    bin_path = Path(bin_raw)
+    if not bin_path.is_file():
+        raise FileNotFoundError(
+            f"Custom engine binary for '{model}' not found: {bin_path}"
+        )
+    engine_label = str(ce_prof.get("engine_label") or bin_path.stem).strip() or "CustomEngine"
+    extra_raw = ce_prof.get("server_extra_args")
+    extra_args: list[str] = []
+    if isinstance(extra_raw, str):
+        extra_args = [tok for tok in extra_raw.split() if tok]
+    elif isinstance(extra_raw, list):
+        extra_args = [str(tok).strip() for tok in extra_raw if str(tok).strip()]
+
+    ea_low = {a.lower() for a in extra_args}
+    vis_args: list[str] = []
+    caps = ce_prof.get("capabilities") if isinstance(ce_prof.get("capabilities"), dict) else {}
+    vis_cap = caps.get("vision")
+    mmp_fn = str(ce_prof.get("mmproj_filename") or "").strip()
+    if not ({"--mmproj", "--no-mmproj", "--no-vision"} & ea_low):
+        if vis_cap is False or _omit_mmproj_for(model, vision=bool(vision or vis_cap)):
+            vis_args.append("--no-mmproj")
+        elif mmp_fn:
+            mmp_cand = Path(gguf_path).resolve().parent / mmp_fn
+            if not mmp_cand.is_file():
+                from backend.llama_models import resolve_mmproj_path
+                _alt_mmp = resolve_mmproj_path(model)
+                if _alt_mmp and Path(_alt_mmp).is_file():
+                    mmp_cand = Path(_alt_mmp)
+            if mmp_cand.is_file():
+                vis_args.extend(["--mmproj", str(mmp_cand)])
+
+    cmd = [
+        str(bin_path),
+        "--model", str(gguf_path),
+        "--host", "127.0.0.1",
+        "--port", str(slot.port),
+        "--ctx-size", str(num_ctx),
+        "--parallel", str(max(1, n_parallel)),
+        "--serve",
+        *vis_args,
+        *extra_args,
+    ]
+
+    log_path = (
+        _REPO_ROOT / "logs"
+        / f"llama_server_{slot.port}_{time.strftime('%Y%m%d-%H%M%S')}.log"
+    )
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_file = open(log_path, "w", encoding="utf-8", errors="replace")
+    try:
+        _archive_old_slot_logs(log_path.parent, slot.port)
+    except OSError as cleanup_exc:
+        logger.warning("SLOT-LOG-CLEANUP failed: %s", cleanup_exc)
+    log_file_closed = False
+    entry_slot_gen = getattr(slot, "_lifecycle_gen", None)
+    try:
+        log_file.write(
+            f"=== {engine_label} START ===\n"
+            f"Model   : {model}\n"
+            f"Binary  : {bin_path}\n"
+            f"GGUF    : {gguf_path}\n"
+            f"Port    : {slot.port}\n"
+            f"ctx     : {num_ctx}\n"
+            f"CMD     : {' '.join(cmd)}\n"
+            f"========================\n\n"
+        )
+        log_file.flush()
+
+        await manager._kill_port(slot.port)
+        logger.info("Starting %s: model=%s port=%d ctx=%d", engine_label, model, slot.port, num_ctx)
+        logger.info("GGUF path: %s", gguf_path)
+        logger.info("CMD: %s", " ".join(cmd))
+
+        if entry_slot_gen is not None and getattr(slot, "_lifecycle_gen", entry_slot_gen) != entry_slot_gen:
+            raise SlotAbortedError(f"Model load for '{model}' aborted before process spawn.")
+        slot._ready_event.clear()
+
+        wait_aborted = False
+        spawned_proc = None
+        async with manager._vulkan_init_sem:
+            if entry_slot_gen is not None and getattr(slot, "_lifecycle_gen", entry_slot_gen) != entry_slot_gen:
+                raise SlotAbortedError(
+                    f"Model load for '{model}' aborted while waiting for GPU-init semaphore."
+                )
+            slot.process = subprocess.Popen(
+                cmd,
+                stdout=log_file,
+                stderr=log_file,
+                cwd=str(bin_path.parent),
+                creationflags=_WIN_CNF,
+            )
+            log_file.close()
+            log_file_closed = True
+            spawned_proc = slot.process
+            spawned_gen = getattr(slot, "_lifecycle_gen", None)
+            slot.model = model
+            slot.loaded_at = time.time()
+            slot._vision = False
+            slot._num_ctx = num_ctx
+            slot._n_parallel = max(1, n_parallel)
+            slot._jinja = bool(ce_prof.get("jinja", True))
+            ro = _get_reasoning_override(manager, model)
+            if ro is not None:
+                slot._reasoning_on = bool(ro)
+            else:
+                rv = str(ce_prof.get("reasoning") or "").strip().lower()
+                slot._reasoning_on = True if rv == "on" else (False if rv == "off" else None)
+
+            wait_done = False
+            try:
+                ready = await slot.wait_ready(
+                    timeout=LLAMA_STARTUP_READY_TIMEOUT_SECONDS,
+                    http_client=manager._get_shared_http_client(),
+                    expected_process=spawned_proc,
+                    lifecycle_gen=spawned_gen,
+                )
+                wait_aborted = (
+                    (spawned_gen is not None and getattr(slot, "_lifecycle_gen", spawned_gen) != spawned_gen)
+                    or slot.process is not spawned_proc
+                )
+                wait_done = True
+            finally:
+                if not wait_done:
+                    if spawned_proc is not None and spawned_proc.poll() is None:
+                        try:
+                            spawned_proc.terminate()
+                        except OSError:
+                            pass
+                    if slot.process is spawned_proc:
+                        slot._loading = False
+        if wait_aborted:
+            if spawned_proc is not None and spawned_proc.poll() is None and slot.process is not spawned_proc:
+                try:
+                    spawned_proc.terminate()
+                except OSError:
+                    pass
+            raise SlotAbortedError(f"Model load for '{model}' aborted (slot killed or purged).")
+        if not ready:
+            slot._loading = False
+            exit_code = slot.process.poll() if slot.process else -1
+            log_content = log_path.read_text(encoding="utf-8", errors="replace")[-8000:]
+            await _kill_slot_async(slot)
+            if exit_code is not None:
+                raise RuntimeError(
+                    f"{engine_label} for '{model}' crashed (exit={exit_code}).\n"
+                    f"Log ({log_path}):\n{log_content}"
+                )
+            raise RuntimeError(
+                f"{engine_label} for '{model}' timeout "
+                f"({int(LLAMA_STARTUP_READY_TIMEOUT_SECONDS)}s, process still running).\n"
+                f"Log ({log_path}):\n{log_content}"
+            )
+
+        slot.last_warning = ""
+        props_timeout = httpx.Timeout(connect=2.0, read=10.0, write=2.0, pool=2.0)
+        try:
+            shared_c = (
+                manager._get_shared_http_client()
+                if hasattr(manager, "_get_shared_http_client")
+                else None
+            )
+            if shared_c is not None and not getattr(shared_c, "is_closed", False):
+                props = (
+                    await shared_c.get(f"http://127.0.0.1:{slot.port}/props", timeout=props_timeout)
+                ).json()
+            else:
+                async with httpx.AsyncClient(timeout=props_timeout) as client:
+                    props = (await client.get(f"http://127.0.0.1:{slot.port}/props")).json()
+            attn = props.get("attention", {}) if isinstance(props, dict) else {}
+            slot.swa_window = int(
+                attn.get("sliding_window_size")
+                or attn.get("sliding_window")
+                or attn.get("rope_sliding_window")
+                or 0
+            )
+            slot.hybrid_swa_window = int(attn.get("hybrid_swa_window") or 0)
+            slot.vision_active = bool(((props.get("modalities") or {}) if isinstance(props, dict) else {}).get("vision"))
+            slot._vision = slot.vision_active
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError,
+                AttributeError, IndexError, httpx.HTTPError):
+            slot.swa_window = 0
+
+        if entry_slot_gen is not None and getattr(slot, "_lifecycle_gen", entry_slot_gen) != entry_slot_gen:
+            raise SlotAbortedError(f"Model load for '{model}' aborted (slot killed or purged).")
+        slot._loading = False
+        slot._ready_event.set()
+        logger.info("Slot %d: %s (%s) ready on port %d", slot.slot_id, model, engine_label, slot.port)
+    finally:
+        if entry_slot_gen is None or getattr(slot, "_lifecycle_gen", entry_slot_gen) == entry_slot_gen:
+            slot._loading = False
+        if not log_file_closed:
+            try:
+                log_file.close()
+            except OSError:
+                pass

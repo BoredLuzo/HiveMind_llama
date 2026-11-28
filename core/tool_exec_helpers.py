@@ -1379,21 +1379,15 @@ def _register_context_lru(dtool_msgs: list[dict], tool_ctx_lru, _focus_path: str
                         if _fp_key and _fp_key not in _batch_full_paths:
                             _batch_full_paths.append(_fp_key)
             else:
-                for _bm in re.finditer(
-                    r"(?:\A|\n\n)===\s*\[([^\r\n]+?)\s+(total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\]\s*===",
-                    _res_str,
-                ):
-                    _bp = _bm.group(1).strip()
-                    if _bp:
-                        if _bp not in _reg_paths:
-                            _reg_paths.append(_bp)
-                        if _bm.group(2).startswith("total lines:") and _bp not in _batch_full_paths:
-                            _batch_full_paths.append(_bp)
-                _shdr = re.match(r"\[([^\r\n]+?)\s+(?:total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\]", _res_str)
-                if _shdr:
-                    _sp = _shdr.group(1).strip()
-                    if _sp and _sp not in _reg_paths:
-                        _reg_paths.append(_sp)
+                from utils.file import extract_read_header_paths as _extract_hdr_paths
+                _hdr_items = _extract_hdr_paths(_res_str, batch_only=True)
+                if not _hdr_items:
+                    _hdr_items = _extract_hdr_paths(_res_str.splitlines()[0] if _res_str else "")
+                for _bp, _is_full_hdr in _hdr_items:
+                    if _bp not in _reg_paths:
+                        _reg_paths.append(_bp)
+                    if _is_full_hdr and _bp not in _batch_full_paths:
+                        _batch_full_paths.append(_bp)
         tool_ctx_lru.register(
             _tool_msg_idx,
             path=_focus_path,

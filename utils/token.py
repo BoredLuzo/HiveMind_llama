@@ -82,3 +82,42 @@ def estimate_ctx_tokens(messages: list[dict], image_tokens: int = IMAGE_TOKENS_E
         for _tc in (m.get("tool_calls") or []):
             total += len(str(_tc.get("function", {}).get("arguments", ""))) / CHARS_PER_TOKEN
     return total
+
+
+class ImageTokenCalibrator:
+    """Tracks per-image token cost from observed ``usage_meta.prompt_tokens`` deltas.
+
+    Starts at ``IMAGE_TOKENS_ESTIMATE`` (1024) and calibrates cleanly to the
+    active vision model (e.g. ~280-576 soft tokens vs ~2000+ high-res VLMs) on
+    the first round where new images enter the message list.
+    """
+
+    def __init__(self, initial: int = IMAGE_TOKENS_ESTIMATE) -> None:
+        self.tokens_per_image: int = int(initial)
+        self._calibrated: bool = False
+        self._prev_imgs: int = 0
+        self._prev_text_est: float = 0.0
+
+    def observe(
+        self,
+        *,
+        new_real_prompt: int,
+        prev_real_prompt: int,
+        prev_est_at_real: float,
+        prev_msgs_len: int,
+        messages: list[dict],
+    ) -> int:
+        """Update and return the calibrated per-image token estimate."""
+        cur_imgs = count_ctx_images(messages)
+        cur_text_est = estimate_ctx_tokens(messages, image_tokens=0)
+        if prev_real_prompt > 0 and cur_imgs > self._prev_imgs and len(messages) > prev_msgs_len:
+            text_scale = max(0.75, min(1.60, prev_real_prompt / max(1.0, float(prev_est_at_real))))
+            delta_text = cur_text_est - self._prev_text_est
+            obs_per_img = ((new_real_prompt - prev_real_prompt) - (delta_text * text_scale)) / (cur_imgs - self._prev_imgs)
+            if obs_per_img >= 64.0:
+                clamped = int(max(128, min(4096, round(obs_per_img))))
+                self.tokens_per_image = (self.tokens_per_image + clamped) // 2 if self._calibrated else clamped
+                self._calibrated = True
+        self._prev_imgs = cur_imgs
+        self._prev_text_est = cur_text_est
+        return self.tokens_per_image

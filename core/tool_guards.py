@@ -50,17 +50,14 @@ def repeat_guard():
 def _release_compacted_read_paths(paths_or_text: str | list[str]) -> None:
     """Drop compacted/evicted read_file path(s) from read-dedup and read-guard sets."""
     import re as _re_hdr
+    from utils.file import extract_read_header_paths, paths_match
     raw_paths: list[str] = []
     if isinstance(paths_or_text, list):
         raw_paths = [str(p or "").strip() for p in paths_or_text if str(p or "").strip()]
     else:
         text = str(paths_or_text or "")
-        for m in _re_hdr.finditer(
-            r"(?m)^(?:===\s*)?\[([^\r\n]+?)\s+(?:total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\](?:\s*===)?\s*$",
-            text,
-        ):
-            rp = m.group(1).strip()
-            if rp and rp not in raw_paths:
+        for rp, _ in extract_read_header_paths(text):
+            if rp not in raw_paths:
                 raw_paths.append(rp)
         for m2 in _re_hdr.finditer(
             r"\[Compacted tool output \(read_file,\s*\d+\s*chars\):\s*(?:===\s*)?\[([^\r\n]+?)\s+(?:total lines:|lines\s+\d+)",
@@ -79,8 +76,7 @@ def _release_compacted_read_paths(paths_or_text: str | list[str]) -> None:
     try:
         from tools.runner import _read_signatures as _rs_map
         for raw_p in raw_paths:
-            norm = raw_p.replace("\\", "/").rstrip("/").lower()
-            for k in [k for k in list(_rs_map) if k.rstrip("/") == norm or k.rstrip("/").endswith("/" + norm)]:
+            for k in [k for k in list(_rs_map) if paths_match(k, raw_p)]:
                 _rs_map.pop(k, None)
     except (ImportError, AttributeError, TypeError):
         pass

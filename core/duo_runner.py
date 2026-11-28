@@ -60,7 +60,7 @@ from tools.workspace import new_transaction
 from utils.tool import parse_tool_args as _parse_tool_args, run_bash_failed as _run_bash_failed
 from utils.token import (
     IMAGE_TOKENS_ESTIMATE as _IMAGE_TOKENS_ESTIMATE,
-    count_ctx_images as _count_ctx_images,
+    ImageTokenCalibrator as _ImageTokenCalibrator,
     estimate_ctx_tokens as _estimate_ctx_tokens,
 )
 
@@ -3843,44 +3843,25 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     # value (DELTA-ON-REAL, audit phase 2, 2026-10-14).
                     _coder_real_at_msgs_len: list = [0]
                     _coder_real_cached_tokens: list = [0]
+                    _coder_img_cal = _ImageTokenCalibrator(_IMAGE_TOKENS_ESTIMATE)
                     _coder_img_tok_est: list = [_IMAGE_TOKENS_ESTIMATE]
-                    _coder_img_tok_calibrated: list = [False]
-                    _coder_prev_real_imgs: list = [0]
-                    _coder_prev_real_text_est: list = [0.0]
                     _prev_msg_sig: list = [None]
 
                     async def _coder_emit_fn(event: dict) -> str:
                         if isinstance(event, dict) and event.get("type") == "usage_meta" and event.get("prompt_tokens"):
                             _new_real = int(event["prompt_tokens"])
-                            _cur_imgs = _count_ctx_images(_dtool_msgs)
-                            _cur_text_est = _estimate_ctx_tokens(_dtool_msgs, image_tokens=0)
-                            _prev_real = _coder_real_prompt_tokens[0]
-                            _prev_imgs = _coder_prev_real_imgs[0]
-                            if (
-                                _prev_real > 0
-                                and _cur_imgs > _prev_imgs
-                                and len(_dtool_msgs) > _coder_real_at_msgs_len[0]
-                            ):
-                                _text_scale = max(
-                                    0.75,
-                                    min(1.60, _prev_real / max(1.0, float(_coder_est_at_real[0]))),
-                                )
-                                _delta_text = _cur_text_est - float(_coder_prev_real_text_est[0])
-                                _obs_per_img = ((_new_real - _prev_real) - (_delta_text * _text_scale)) / (_cur_imgs - _prev_imgs)
-                                if _obs_per_img >= 64.0:
-                                    _clamped_img = int(max(128, min(4096, round(_obs_per_img))))
-                                    if _coder_img_tok_calibrated[0]:
-                                        _coder_img_tok_est[0] = (_coder_img_tok_est[0] + _clamped_img) // 2
-                                    else:
-                                        _coder_img_tok_est[0] = _clamped_img
-                                        _coder_img_tok_calibrated[0] = True
+                            _coder_img_tok_est[0] = _coder_img_cal.observe(
+                                new_real_prompt=_new_real,
+                                prev_real_prompt=_coder_real_prompt_tokens[0],
+                                prev_est_at_real=_coder_est_at_real[0],
+                                prev_msgs_len=_coder_real_at_msgs_len[0],
+                                messages=_dtool_msgs,
+                            )
                             _coder_real_prompt_tokens[0] = _new_real
                             _coder_est_at_real[0] = _estimate_ctx_tokens(
                                 _dtool_msgs, image_tokens=_coder_img_tok_est[0]
                             )
                             _coder_real_at_msgs_len[0] = len(_dtool_msgs)
-                            _coder_prev_real_imgs[0] = _cur_imgs
-                            _coder_prev_real_text_est[0] = _cur_text_est
                             _coder_real_cached_tokens[0] = int(event.get("cached_tokens") or 0)
                         _sse = await ctx.emit(event)
                         try:
@@ -4064,27 +4045,20 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         for _shr_ev in _shr.events:
                             yield await ctx.emit(_shr_ev)
                         if _shr_masked_paths:
-                            _masked_norms = {
-                                str(p).replace("\\", "/").rstrip("/").lower()
-                                for p in _shr_masked_paths if p
-                            }
-                            if _masked_norms:
+                            from utils.file import paths_match as _pm_mask
+                            _masked_list = [str(p).strip() for p in _shr_masked_paths if str(p or "").strip()]
+                            if _masked_list:
                                 _seen_explore_paths.difference_update({
                                     sp for sp in _seen_explore_paths
-                                    if any(
-                                        sp.split("#", 1)[0] == mn or sp.split("#", 1)[0].endswith("/" + mn)
-                                        for mn in _masked_norms
-                                    )
+                                    if any(_pm_mask(sp.split("#", 1)[0], mn) for mn in _masked_list)
                                 })
                                 for _rk_m in list(_read_counts):
-                                    _rk_base = _rk_m.split("#", 1)[0].replace("\\", "/").lower()
-                                    if any(_rk_base == mn or _rk_base.endswith("/" + mn) for mn in _masked_norms):
+                                    if any(_pm_mask(_rk_m.split("#", 1)[0], mn) for mn in _masked_list):
                                         _read_counts.pop(_rk_m, None)
                                 _sfr_map = state.get("_same_file_reads")
                                 if isinstance(_sfr_map, dict):
                                     for _sf_k in list(_sfr_map):
-                                        _sf_base = _sf_k.split("|", 1)[0].replace("\\", "/").lower()
-                                        if any(_sf_base == mn or _sf_base.endswith("/" + mn) for mn in _masked_norms):
+                                        if any(_pm_mask(_sf_k.split("|", 1)[0], mn) for mn in _masked_list):
                                             _sfr_map.pop(_sf_k, None)
                         if _shr.masked_n > 0 and not _compress_ok:
                             _lt_cap_mask = 999999 if ctx.duo_config.until_finished else max(240, _max_tool_rounds * 6)
