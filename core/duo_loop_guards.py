@@ -16,7 +16,10 @@ from core.duo.preflight import (
     calib_est_tokens as _calib_tokens,
     _ld_setter,
 )
-from utils.token import estimate_ctx_tokens as _estimate_ctx_tokens
+from utils.token import (
+    IMAGE_TOKENS_ESTIMATE as _IMAGE_TOKENS_ESTIMATE,
+    estimate_ctx_tokens as _estimate_ctx_tokens,
+)
 
 logger = logging.getLogger("hivemind.duo")
 
@@ -33,6 +36,7 @@ class _DuoLoopGuardsState:
     coder_real_prompt_tokens: list = dataclasses.field(default_factory=lambda: [0])
     coder_est_at_real: list = dataclasses.field(default_factory=lambda: [0])
     coder_real_at_msgs_len: list = dataclasses.field(default_factory=lambda: [0])
+    coder_img_tok_est: list = dataclasses.field(default_factory=lambda: [_IMAGE_TOKENS_ESTIMATE])
     dport: int | None = None
     cached_coder_port: int | None = None
     cached_coder_port_ctx: int | None = None
@@ -54,6 +58,7 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
     _coder_real_prompt_tokens = ps.coder_real_prompt_tokens
     _coder_est_at_real = ps.coder_est_at_real
     _coder_real_at_msgs_len = ps.coder_real_at_msgs_len
+    _img_tok_cost = int((ps.coder_img_tok_est or [_IMAGE_TOKENS_ESTIMATE])[0])
     _dport = ps.dport
     _cached_coder_port = ps.cached_coder_port
     _cached_coder_port_ctx = ps.cached_coder_port_ctx
@@ -117,7 +122,11 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
                     )
             except Exception as _pin_err:
                 logger.debug("[REPO-MAP-PIN] skipped: %s", _pin_err)
-        _est_tokens = int(_calib_tokens(_coder_real_prompt_tokens, _coder_est_at_real, int(_estimate_ctx_tokens(_dtool_msgs))))
+        _est_tokens = int(_calib_tokens(
+            _coder_real_prompt_tokens,
+            _coder_est_at_real,
+            int(_estimate_ctx_tokens(_dtool_msgs, image_tokens=_img_tok_cost)),
+        ))
         # GUARD-REAL-BASIS (2026-08-26): all guard decisions on the
         # (evict/compress/90%/72%/notices) use the real
         # prompt_tokens value of the last round, fallback to the
@@ -130,13 +139,12 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
         # past the compression trigger.
         if _coder_real_prompt_tokens[0] > 0 and len(_dtool_msgs) > _coder_real_at_msgs_len[0]:
             try:
-                _r2e = _coder_real_prompt_tokens[0] / max(1, _coder_est_at_real[0])
-                _delta_chars = sum(
-                    len(str(_m.get("content", "") or ""))
-                    + len(str(_m.get("tool_calls", "") or ""))
-                    for _m in _dtool_msgs[_coder_real_at_msgs_len[0]:]
+                _r2e = max(0.75, min(1.60, _coder_real_prompt_tokens[0] / max(1, _coder_est_at_real[0])))
+                _delta_est = _estimate_ctx_tokens(
+                    _dtool_msgs[_coder_real_at_msgs_len[0]:],
+                    image_tokens=_img_tok_cost,
                 )
-                _guard_tokens = int(_guard_tokens + _delta_chars / 4.0 * _r2e)
+                _guard_tokens = int(_guard_tokens + _delta_est * _r2e)
             except Exception:
                 pass
         # ── GUARD C: CTX-FLOOR-STOP (2026-09-06) ─────────────

@@ -33,6 +33,14 @@ def _norm_path(p: str) -> str:
     return str(p).replace('\\', '/').strip().lower()
 
 
+def _path_matches(stored: str, query: str) -> bool:
+    if not stored or not query:
+        return False
+    s = stored.rstrip('/')
+    q = query.rstrip('/')
+    return s == q or s.endswith('/' + q) or q.endswith('/' + s)
+
+
 def _tokenize(text: str) -> list[str]:
     if not text:
         return []
@@ -165,8 +173,25 @@ class ToolContextLRU:
         self._entries: list[dict] = []
         self._turn = 0
 
-    def register(self, message_index: int, path: str = '', size_chars: int = 0, kind: str = 'tool_output', ttl_override: int | None = None):
+    def register(
+        self,
+        message_index: int,
+        path: str = '',
+        size_chars: int = 0,
+        kind: str = 'tool_output',
+        ttl_override: int | None = None,
+        paths: list[str] | None = None,
+    ):
         _p = _norm_path(path)
+        _ps: list[str] = []
+        for _raw_p in (paths or ()):
+            _np = _norm_path(_raw_p)
+            if _np and _np not in _ps:
+                _ps.append(_np)
+        if _p and _p not in _ps:
+            _ps.insert(0, _p)
+        elif not _p and _ps:
+            _p = _ps[0]
         if ttl_override is not None:
             _ttl = max(1, int(ttl_override or 1))
         elif _p:
@@ -176,6 +201,7 @@ class ToolContextLRU:
         self._entries.append({
             'idx': int(message_index),
             'path': _p,
+            'paths': _ps,
             'ttl': _ttl,
             'size_chars': max(0, int(size_chars or 0)),
             'kind': str(kind or 'tool_output'),
@@ -194,7 +220,8 @@ class ToolContextLRU:
             if e.get('evicted'):
                 continue
             ep = e.get('path', '')
-            if f and ep == f:
+            eps = e.get('paths') or ()
+            if f and (_path_matches(ep, f) or any(_path_matches(xp, f) for xp in eps)):
                 e['ttl'] = self.default_ttl
                 e['turn'] = self._turn
             elif not ep:
@@ -217,8 +244,9 @@ class ToolContextLRU:
             if e.get('evicted'):
                 continue
             ep = e.get('path', '')
+            eps = e.get('paths') or ()
             if ep:
-                if f and ep == f:
+                if f and (_path_matches(ep, f) or any(_path_matches(xp, f) for xp in eps)):
                     continue  # already refreshed above
                 e['ttl'] = max(0, int(e.get('ttl', self.default_ttl)) - 1)
             else:
@@ -242,7 +270,8 @@ class ToolContextLRU:
         _p = _norm_path(path)
         hits = [
             e for e in self._entries
-            if not e.get('evicted') and e.get('path') == _p
+            if not e.get('evicted')
+            and (_path_matches(e.get('path', ''), _p) or any(_path_matches(xp, _p) for xp in (e.get('paths') or ())))
             and (kind is None or e.get('kind') == kind)
         ]
         hits.sort(key=lambda e: (int(e.get('turn', 0)), int(e.get('idx', 0))))

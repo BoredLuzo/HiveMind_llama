@@ -57,11 +57,12 @@ async def _inline_tool_get_signatures(args: dict, workspace: Path, workspace_loc
             "get_signatures: runtime dependencies not initialized.",
             tool="get_signatures" )
     try:
+        from core.budgets import active as _bgt_sig
+        _b_sig = _bgt_sig()
+        _cap = int(getattr(_b_sig, "read_char_cap", 16000) or 16000)
         if p.is_dir():
-            from core.budgets import active as _bgt_sig
             from hive_functions.hivemind_feature.ast_tools import get_directory_signatures_report
             _sec_root = workspace_lock or workspace
-            _cap = int(getattr(_bgt_sig(), "read_char_cap", 16000) or 16000)
             return await asyncio.to_thread(
                 get_directory_signatures_report,
                 p,
@@ -70,6 +71,9 @@ async def _inline_tool_get_signatures(args: dict, workspace: Path, workspace_loc
                 char_cap=_cap,
                 exclude_fn=lambda fp: is_secret_path(fp, _sec_root),
             )
+        import inspect as _insp_sig
+        if "char_cap" in _insp_sig.signature(_sig_fn).parameters:
+            return await asyncio.to_thread(_sig_fn, p, max_items, char_cap=_cap)
         return await asyncio.to_thread(_sig_fn, p, max_items)
     except Exception as e:
         return _tool_error_response(
@@ -249,7 +253,13 @@ async def _inline_tool_find_files(args: dict, workspace: Path, workspace_lock: s
         limit = max(1, min(500, int(args.get("limit") or _FIND_LIMIT)))
     except (TypeError, ValueError):
         limit = _FIND_LIMIT
-    stop_after = min(5000, offset + limit)
+    _SCAN_CEILING = 5000
+    if offset >= _SCAN_CEILING:
+        return (
+            f"(find_files scan ceiling of {_SCAN_CEILING} matches reached at offset={offset} in {base} — "
+            "narrow pattern or path)"
+        )
+    stop_after = min(_SCAN_CEILING, offset + limit)
     try:
         base_resolved = base.resolve()
         lock_resolved = Path(workspace_lock).resolve() if workspace_lock is not None else base_resolved
@@ -341,17 +351,33 @@ async def _inline_tool_find_files(args: dict, workspace: Path, workspace_lock: s
             if offset > 0:
                 return f"(no more matches for '{pattern}' at offset={offset} in {base})"
             return f"(no matches for '{pattern}' in {base})"
-        lines = []
+        from core.budgets import active as _bgt_ff
+        _b_ff = _bgt_ff()
+        _ff_rcap = int(getattr(_b_ff, "read_char_cap", 16000) or 16000)
+        _ff_body_cap = max(300, _ff_rcap - 220)
+        lines: list[str] = []
+        used_chars = 0
         for m in files:
             try:
                 rel = m.relative_to(base)
             except ValueError:
                 rel = m
-            lines.append(str(rel))
+            ln = str(rel)
+            add_c = len(ln) + (1 if lines else 0)
+            if lines and (used_chars + add_c > _ff_body_cap):
+                has_more = True
+                break
+            lines.append(ln)
+            used_chars += add_c
         result = "\n".join(lines)
         if has_more:
-            next_off = offset + len(files)
-            if offset == 0 and limit == _FIND_LIMIT:
+            next_off = offset + len(lines)
+            if next_off >= _SCAN_CEILING:
+                result += (
+                    f"\n… (showing {offset + 1}-{next_off}; scan ceiling of {_SCAN_CEILING} matches reached — "
+                    "narrow pattern or path)"
+                )
+            elif offset == 0 and limit == _FIND_LIMIT and len(lines) == len(files):
                 result += (
                     f"\n… (more than {_FIND_LIMIT} matches — pass offset={next_off} or limit=500 "
                     "for next batch, or narrow pattern/path)"

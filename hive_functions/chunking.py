@@ -545,6 +545,7 @@ async def run_chunk_auto_test(
     else:
         await emit_fn({"type": "status",
             "content": f"\U0001f9ea Verifying chunk {di+1}/{n_items}..."})
+    _chunk_runner_err = False
     try:
         _test_result = await _run_tests(
             workspace=workspace,
@@ -553,6 +554,7 @@ async def run_chunk_auto_test(
             paths=_test_paths,
         )
     except Exception as _cte:
+        _chunk_runner_err = True
         _test_result = _TestResult(
             success=False, language="unknown", command="",
             failure_count=0, error_lines=[str(_cte)],
@@ -567,6 +569,7 @@ async def run_chunk_auto_test(
         "language": _test_result.language,
         "failures": _test_result.failure_count,
         "command": _test_result.command,
+        "runner_error": _chunk_runner_err,
     })
     return _test_result, _test_result.is_clean()
 

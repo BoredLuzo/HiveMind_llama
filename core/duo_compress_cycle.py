@@ -91,7 +91,12 @@ _FORMAT_EXTRA_IGNORE_PREFIXES = (
 )
 
 
-def _walk_workspace_inventory(ws_str: str, cap: int = 80) -> list[str]:
+def _walk_workspace_inventory(
+    ws_str: str,
+    cap: int = 80,
+    *,
+    extra_ignore_dirs: tuple[str, ...] = (),
+) -> list[str]:
     """SYNC helper — the caller MUST run it via ``asyncio.to_thread``.
 
     Relative (forward-slash) paths of the first `cap` files found by a
@@ -99,14 +104,24 @@ def _walk_workspace_inventory(ws_str: str, cap: int = 80) -> list[str]:
     """
     _inv: list[str] = []
     _inv_n = 0
+    _extra_lower = frozenset(d.lower() for d in extra_ignore_dirs if d)
     for _iroot, _idirs, _ifnames in os.walk(ws_str):
-        _idirs[:] = [x for x in _idirs if x not in _COMPRESS_INVENTORY_IGNORE_DIRS]
+        if _extra_lower:
+            _idirs[:] = [
+                x for x in _idirs
+                if x not in _COMPRESS_INVENTORY_IGNORE_DIRS and x.lower() not in _extra_lower
+            ]
+        else:
+            _idirs[:] = [x for x in _idirs if x not in _COMPRESS_INVENTORY_IGNORE_DIRS]
         for _ifn in _ifnames:
             if _inv_n >= cap:
                 break
             _irel = os.path.relpath(
                 os.path.join(_iroot, _ifn), ws_str)
-            _inv.append(_irel.replace("\\", "/"))
+            _irel_fwd = _irel.replace("\\", "/")
+            if _extra_lower and _is_secret_path(_irel_fwd):
+                continue
+            _inv.append(_irel_fwd)
             _inv_n += 1
         if _inv_n >= cap:
             break
@@ -131,15 +146,22 @@ def _format_compress_inventory(
     if not filtered_inv:
         return ""
     inv = filtered_inv
-    ws_norm = _normalize_tool_path(ws_str, ws_str).rstrip("/")
+    ws_raw = str(ws_str or "").replace("\\", "/").rstrip("/").lower()
+    ws_norm = _normalize_tool_path(ws_str, ws_str).rstrip("/").lower()
     read_rel: set[str] = set()
     for rp in (read_paths or ()):
         rp_n = str(rp or "").replace("\\", "/").rstrip("/").lower()
         if not rp_n:
             continue
-        if ws_norm and rp_n.startswith(ws_norm + "/"):
-            rp_n = rp_n[len(ws_norm) + 1:]
-        read_rel.add(rp_n.lstrip("./"))
+        for _wpfx in (ws_norm, ws_raw):
+            if _wpfx and rp_n.startswith(_wpfx + "/"):
+                rp_n = rp_n[len(_wpfx) + 1:]
+                break
+        while rp_n.startswith("./"):
+            rp_n = rp_n[2:]
+        rp_n = rp_n.lstrip("/")
+        if rp_n:
+            read_rel.add(rp_n)
 
     if len(inv) <= sample_cap and not read_rel:
         return (
@@ -713,7 +735,8 @@ async def _duo_compress_cycle(ctx, ps):
         if _ctx_compressions < _MAX_COMPRESSIONS:
             _total_tool_rounds = 0
             ctx.exec_ctrl.sync_tool_rounds(0)
-            if _lifetime_tool_rounds >= max(600, _max_tool_rounds * 10):
+            _lt_cap_cc = 999999 if getattr(ctx.duo_config, "until_finished", False) else max(240, _max_tool_rounds * 6)
+            if _lifetime_tool_rounds >= _lt_cap_cc:
                 _MAX_COMPRESSIONS = -1
                 yield await ctx.emit({
                     "type": "system_warning",
@@ -868,10 +891,18 @@ async def _duo_compress_cycle(ctx, ps):
             _inv_cap = 2000
             if isinstance(_s_inv, dict):
                 try:
-                    _inv_cap = max(80, min(5000, int(_s_inv.get("duo_index_max_files", 2000) or 2000)))
+                    _inv_cap = max(80, min(20000, int(_s_inv.get("duo_index_max_files", 2000) or 2000)))
                 except (TypeError, ValueError):
                     _inv_cap = 2000
-            _inv = await asyncio.to_thread(_walk_workspace_inventory, _ws_str, _inv_cap)
+            _inv = await asyncio.to_thread(
+                _walk_workspace_inventory,
+                _ws_str,
+                _inv_cap,
+                extra_ignore_dirs=(
+                    ".venv", "venv", "build", ".pytest_cache",
+                    ".ruff_cache", ".mypy_cache", "site-packages",
+                ),
+            )
             if _inv:
                 try:
                     from tools.runner import get_read_file_stats as _get_rfs

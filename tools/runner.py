@@ -2045,11 +2045,12 @@ def _enforce_read_write_guards(
                         f"Fix: Call read_file('{_ap_raw}') first, then retry apply_patch."
                     ), _resolve_hint
 
-    _is_batch_read_post = (
-        name == "read_file"
-        and isinstance(args.get("paths"), list)
-        and len(args.get("paths") or []) > 0
-    )
+    _is_batch_read_post = False
+    if name == "read_file" and isinstance(args.get("paths"), list) and len(args.get("paths") or []) > 0:
+        from tools.handlers.file_ops import normalize_batch_read_paths as _norm_brp
+        _is_batch_read_post, _merged_brp = _norm_brp(args)
+        if not _is_batch_read_post and _merged_brp:
+            args["path"] = _merged_brp[0]
     if name == "read_file" and "path" in args and not _is_batch_read_post:
         _rp_str = _normalize_tool_path(args["path"], workspace)
         _ctx_set = _files_in_context.get(None)
@@ -2166,11 +2167,12 @@ async def _post_dispatch_inline_hooks(
         # so the model reads the guidance together with the outcome
         _result = f"{_result}\n[USER NOTE]: {_appr_note}"
 
-    _is_batch_read_post = (
-        name == "read_file"
-        and isinstance(args.get("paths"), list)
-        and len(args.get("paths") or []) > 0
-    )
+    _is_batch_read_post = False
+    if name == "read_file" and isinstance(args.get("paths"), list) and len(args.get("paths") or []) > 0:
+        from tools.handlers.file_ops import normalize_batch_read_paths as _norm_brp
+        _is_batch_read_post, _merged_brp = _norm_brp(args)
+        if not _is_batch_read_post and _merged_brp:
+            args["path"] = _merged_brp[0]
     if name == "read_file" and "path" in args and not _is_batch_read_post:
         _is_range_read = bool(args.get("start_line") or args.get("end_line"))
         _rp_ok = _normalize_tool_path(args["path"], workspace)

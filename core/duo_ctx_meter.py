@@ -23,7 +23,10 @@ from context.ctx_guard import (
     DEFAULT_EVICT_HARD_FLOOR_PCT as _EVICT_HARD_FLOOR_PCT,
 )
 from core.duo.preflight import calib_est_tokens as _calib_tokens
-from utils.token import estimate_ctx_tokens as _estimate_ctx_tokens
+from utils.token import (
+    IMAGE_TOKENS_ESTIMATE as _IMAGE_TOKENS_ESTIMATE,
+    estimate_ctx_tokens as _estimate_ctx_tokens,
+)
 
 logger = logging.getLogger("hivemind.duo")
 
@@ -137,12 +140,19 @@ class _CtxShrinkResult:
     events: list = dataclasses.field(default_factory=list)
 
 
+def _est_ctx_int(messages: list[dict], image_tokens: int) -> int:
+    if int(image_tokens) == _IMAGE_TOKENS_ESTIMATE:
+        return int(_estimate_ctx_tokens(messages))
+    return int(_estimate_ctx_tokens(messages, image_tokens=int(image_tokens)))
+
+
 def _ctx_shrink_round(
     *, dtool_ctx, compress_threshold, est_tokens, guard_tokens,
     can_compress, force_compress_next, total_tool_rounds, dtool_msgs,
     tool_ctx_lru, coder_real_prompt_tokens, coder_est_at_real,
     recent_focus_paths, mask_enabled, cache_horizon: int = 0,
     evicted_paths_out: list[str] | None = None,
+    image_tokens: int = _IMAGE_TOKENS_ESTIMATE,
 ) -> _CtxShrinkResult:
     """Emergency-evict + mask-before-compress decision.
 
@@ -199,7 +209,11 @@ def _ctx_shrink_round(
             # sees the post-eviction token count.
             coder_real_prompt_tokens[0] = 0
             coder_est_at_real[0] = 0
-            res.est_tokens = _calib_tokens(coder_real_prompt_tokens, coder_est_at_real, int(_estimate_ctx_tokens(dtool_msgs)))
+            res.est_tokens = _calib_tokens(
+                coder_real_prompt_tokens,
+                coder_est_at_real,
+                _est_ctx_int(dtool_msgs, image_tokens),
+            )
             res.guard_tokens = int(res.est_tokens)
             logger.warning(
                 "[CTX-EVICT-EMERGENCY] est_before=%d evicted=%d est_after=%d ctx=%d target=%d hard_floor=%d real_before=%d reason=%s",
@@ -257,7 +271,11 @@ def _ctx_shrink_round(
             # res.guard_tokens reflects the post-mask estimate cleanly.
             coder_real_prompt_tokens[0] = 0
             coder_est_at_real[0] = 0
-            res.est_tokens = _calib_tokens(coder_real_prompt_tokens, coder_est_at_real, int(_estimate_ctx_tokens(dtool_msgs)))
+            res.est_tokens = _calib_tokens(
+                coder_real_prompt_tokens,
+                coder_est_at_real,
+                _est_ctx_int(dtool_msgs, image_tokens),
+            )
             res.guard_tokens = int(res.est_tokens)
             if res.guard_tokens <= int(compress_threshold):
                 res.compress_ok = False

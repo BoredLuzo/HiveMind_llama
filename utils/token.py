@@ -47,9 +47,23 @@ def window_by_budget(messages: list[dict], budget_tokens: int) -> list[dict]:
     return kept
 
 
-def estimate_ctx_tokens(messages: list[dict]) -> float:
+def count_ctx_images(messages: list[dict]) -> int:
+    """Count image_url content parts across a chat message list."""
+    total = 0
+    for m in messages:
+        content = m.get("content", "")
+        if isinstance(content, list):
+            total += sum(
+                1 for p in content
+                if isinstance(p, dict) and str(p.get("type", "")) == "image_url"
+            )
+    return total
+
+
+def estimate_ctx_tokens(messages: list[dict], image_tokens: int = IMAGE_TOKENS_ESTIMATE) -> float:
 
     total = 0.0
+    img_cost = max(0, int(image_tokens))
     for m in messages:
         content = m.get("content", "")
         if isinstance(content, list):
@@ -61,7 +75,7 @@ def estimate_ctx_tokens(messages: list[dict]) -> float:
                 1 for p in content
                 if isinstance(p, dict) and str(p.get("type", "")) == "image_url"
             )
-            total += _images * IMAGE_TOKENS_ESTIMATE
+            total += _images * img_cost
         else:
             text = str(content)
         total += len(text) / CHARS_PER_TOKEN

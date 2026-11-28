@@ -18,8 +18,11 @@ Run:
 """
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -499,6 +502,7 @@ SUITES = [
     ("wave4_audit_consolidation", "tests/test_wave4_audit_consolidation.py", 60),
     ("perf_and_cleanup_wave5", "tests/test_perf_and_cleanup_wave5.py", 45),
     ("large_repo_exploration", "tests/test_large_repo_exploration.py", 45),
+    ("glm54_v167_audit_fixes", "tests/test_glm54_v167_audit_fixes.py", 45),
 
 ]
 
@@ -896,6 +900,7 @@ def main() -> int:
               f"  [ref: {changed_ref}]")
 
     _silent_choice_dir = ensure_silent_choice_dir()
+    _run_tmp = tempfile.mkdtemp(prefix="hm_regr_")
 
     # PARALLEL RUNNER (2026-11-05 maintainability audit): 313 sequential
     # subprocess suites took ~18 min wall clock. Suites are independent
@@ -955,6 +960,9 @@ def main() -> int:
             **os.environ,
             "PYTHONIOENCODING": "utf-8:replace",
             "HIVEMIND_NO_NOTIFY": "1",
+            "TMP": _run_tmp,
+            "TEMP": _run_tmp,
+            "TMPDIR": _run_tmp,
         }
         if _silent_choice_dir:
             _suite_env["PATH"] = prepend_silent_choice_to_path(
@@ -1002,30 +1010,39 @@ def main() -> int:
         key=lambda item: _est_durs.get(item[1], 0.0),
         reverse=True,
     )
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        _light_futs = {
-            pos: pool.submit(_run_suite, pos, rel, timeout)
-            for pos, _name, rel, timeout in _light_pending
-        }
-        for pos, _name, _rel, _timeout in _light_pending:
-            _light_futs[pos].result()
-    with ThreadPoolExecutor(max_workers=min(2, max(1, jobs))) as heavy_pool:
-        _heavy_futs = {
-            pos: heavy_pool.submit(_run_suite, pos, rel, timeout)
-            for pos, _name, rel, timeout in _heavy_pending
-        }
-        for pos, _name, _rel, _timeout in _heavy_pending:
-            _heavy_futs[pos].result()
-    _fut_by_pos = {**_light_futs, **_heavy_futs}
-    for pos, name, _rel, _timeout in pending:
-        ok, dur, r = _fut_by_pos[pos].result()
-        _report(pos, name, ok, dur, r)
-    _ran.extend(pending)
-    # exclusive lane: sequential, after the parallel batch
-    for pos, name, rel, timeout in exclusive:
-        ok, dur, r = _run_suite(pos, rel, timeout)
-        _report(pos, name, ok, dur, r)
-    _ran.extend(exclusive)
+    try:
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            _light_futs = {
+                pos: pool.submit(_run_suite, pos, rel, timeout)
+                for pos, _name, rel, timeout in _light_pending
+            }
+            for pos, _name, _rel, _timeout in _light_pending:
+                _light_futs[pos].result()
+        with ThreadPoolExecutor(max_workers=min(2, max(1, jobs))) as heavy_pool:
+            _heavy_futs = {
+                pos: heavy_pool.submit(_run_suite, pos, rel, timeout)
+                for pos, _name, rel, timeout in _heavy_pending
+            }
+            for pos, _name, _rel, _timeout in _heavy_pending:
+                _heavy_futs[pos].result()
+        _fut_by_pos = {**_light_futs, **_heavy_futs}
+        for pos, name, _rel, _timeout in pending:
+            ok, dur, r = _fut_by_pos[pos].result()
+            _report(pos, name, ok, dur, r)
+        _ran.extend(pending)
+        # exclusive lane: sequential, after the parallel batch
+        for pos, name, rel, timeout in exclusive:
+            ok, dur, r = _run_suite(pos, rel, timeout)
+            _report(pos, name, ok, dur, r)
+        _ran.extend(exclusive)
+    finally:
+        def _rm_ro(_func, _path, _exc):
+            try:
+                os.chmod(_path, stat.S_IWRITE)
+                _func(_path)
+            except OSError:
+                pass
+        shutil.rmtree(_run_tmp, onexc=_rm_ro)
 
     results = [r for r in results if r is not None]
     print("=" * 64)

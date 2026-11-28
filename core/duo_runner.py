@@ -58,7 +58,11 @@ from tools.workspace import new_transaction
 
 # ── Utils ──
 from utils.tool import parse_tool_args as _parse_tool_args, run_bash_failed as _run_bash_failed
-from utils.token import estimate_ctx_tokens as _estimate_ctx_tokens
+from utils.token import (
+    IMAGE_TOKENS_ESTIMATE as _IMAGE_TOKENS_ESTIMATE,
+    count_ctx_images as _count_ctx_images,
+    estimate_ctx_tokens as _estimate_ctx_tokens,
+)
 
 # ── SSE ──
 
@@ -1493,6 +1497,13 @@ async def _duo_final_test(ctx, state, _cs, _n_items, *, _eff_run_ws):
     # indent). Reads shared objects only (_cs mutated in place).
     _final_test_fb = bool(ctx.duo_config.test_feedback_final)
     if _final_test_fb and _cs.has_written_files and not is_ctx_aborted(ctx):
+        from core.duo.preflight import needs_test_verification as _needs_final_verify
+        if _cs.written_files and not _needs_final_verify(_cs.written_files):
+            logger.info(
+                "[FINAL-TEST] static-only changes (%d file(s)) — skipping final test suite",
+                len(_cs.written_files),
+            )
+            return
         yield await ctx.emit({"type": "status", "content": "\U0001f9ea Final test run after all chunks..."})
         try:
             _final_test_result = await _run_test_suite(
@@ -1506,6 +1517,18 @@ async def _duo_final_test(ctx, state, _cs, _n_items, *, _eff_run_ws):
                 failure_count=0, error_lines=[str(_fte)],
                 raw_output="", inject_msg=f"\u26a0\ufe0f Final test runner error: {_fte}"
             )
+        _no_suite_found = (
+            not _final_test_result.is_clean()
+            and not _final_test_result.command
+            and _final_test_result.failure_count == 0
+            and not str(_final_test_result.inject_msg or "").startswith("\u26a0\ufe0f Final test runner error:")
+        )
+        if _no_suite_found:
+            yield await ctx.emit({
+                "type": "status",
+                "content": "\u23ed No test suite configured — skipping final test run.",
+            })
+            return
         yield await ctx.emit({
             "type": "test_result",
             "chunk": "final",
@@ -1514,6 +1537,7 @@ async def _duo_final_test(ctx, state, _cs, _n_items, *, _eff_run_ws):
             "language": _final_test_result.language,
             "failures": _final_test_result.failure_count,
             "command": _final_test_result.command,
+            "runner_error": str(_final_test_result.inject_msg or "").startswith("\u26a0\ufe0f Final test runner error:"),
         })
         if _final_test_result.is_clean():
             yield await ctx.emit({"type": "status", "content": f"\u2705 All tests passed ({_final_test_result.language})"})
@@ -1606,6 +1630,8 @@ async def _duo_exec_round_task(
             duo_deadline_at=_duo_deadline_at,
             grace_extensions_ref=state.setdefault(
                 "_grace_extensions_ref", [0]),
+            explore_lease_count=state.setdefault(
+                "_explore_lease_count", [0]),
             verify_mutation_serial=_verify_mutation_serial,
             verify_last_ok_serial=_verify_last_ok_serial,
             last_run_bash_failure=_last_run_bash_failure,
@@ -3817,13 +3843,44 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     # value (DELTA-ON-REAL, audit phase 2, 2026-10-14).
                     _coder_real_at_msgs_len: list = [0]
                     _coder_real_cached_tokens: list = [0]
+                    _coder_img_tok_est: list = [_IMAGE_TOKENS_ESTIMATE]
+                    _coder_img_tok_calibrated: list = [False]
+                    _coder_prev_real_imgs: list = [0]
+                    _coder_prev_real_text_est: list = [0.0]
                     _prev_msg_sig: list = [None]
 
                     async def _coder_emit_fn(event: dict) -> str:
                         if isinstance(event, dict) and event.get("type") == "usage_meta" and event.get("prompt_tokens"):
-                            _coder_real_prompt_tokens[0] = int(event["prompt_tokens"])
-                            _coder_est_at_real[0] = _estimate_ctx_tokens(_dtool_msgs)
+                            _new_real = int(event["prompt_tokens"])
+                            _cur_imgs = _count_ctx_images(_dtool_msgs)
+                            _cur_text_est = _estimate_ctx_tokens(_dtool_msgs, image_tokens=0)
+                            _prev_real = _coder_real_prompt_tokens[0]
+                            _prev_imgs = _coder_prev_real_imgs[0]
+                            if (
+                                _prev_real > 0
+                                and _cur_imgs > _prev_imgs
+                                and len(_dtool_msgs) > _coder_real_at_msgs_len[0]
+                            ):
+                                _text_scale = max(
+                                    0.75,
+                                    min(1.60, _prev_real / max(1.0, float(_coder_est_at_real[0]))),
+                                )
+                                _delta_text = _cur_text_est - float(_coder_prev_real_text_est[0])
+                                _obs_per_img = ((_new_real - _prev_real) - (_delta_text * _text_scale)) / (_cur_imgs - _prev_imgs)
+                                if _obs_per_img >= 64.0:
+                                    _clamped_img = int(max(128, min(4096, round(_obs_per_img))))
+                                    if _coder_img_tok_calibrated[0]:
+                                        _coder_img_tok_est[0] = (_coder_img_tok_est[0] + _clamped_img) // 2
+                                    else:
+                                        _coder_img_tok_est[0] = _clamped_img
+                                        _coder_img_tok_calibrated[0] = True
+                            _coder_real_prompt_tokens[0] = _new_real
+                            _coder_est_at_real[0] = _estimate_ctx_tokens(
+                                _dtool_msgs, image_tokens=_coder_img_tok_est[0]
+                            )
                             _coder_real_at_msgs_len[0] = len(_dtool_msgs)
+                            _coder_prev_real_imgs[0] = _cur_imgs
+                            _coder_prev_real_text_est[0] = _cur_text_est
                             _coder_real_cached_tokens[0] = int(event.get("cached_tokens") or 0)
                         _sse = await ctx.emit(event)
                         try:
@@ -3921,6 +3978,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             coder_real_prompt_tokens=_coder_real_prompt_tokens,
                             coder_est_at_real=_coder_est_at_real,
                             coder_real_at_msgs_len=_coder_real_at_msgs_len,
+                            coder_img_tok_est=_coder_img_tok_est,
                             dport=_dport,
                             cached_coder_port=_cached_coder_port,
                             cached_coder_port_ctx=_cached_coder_port_ctx,
@@ -3997,6 +4055,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             mask_enabled=bool(ctx.settings.get("duo_mask_before_compress", True)),
                             cache_horizon=int(_coder_real_at_msgs_len[0] or 0),
                             evicted_paths_out=_shr_masked_paths,
+                            image_tokens=int(_coder_img_tok_est[0]),
                         )
                         _est_tokens = _shr.est_tokens
                         _guard_tokens = _shr.guard_tokens
@@ -4028,9 +4087,11 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                         if any(_sf_base == mn or _sf_base.endswith("/" + mn) for mn in _masked_norms):
                                             _sfr_map.pop(_sf_k, None)
                         if _shr.masked_n > 0 and not _compress_ok:
-                            if _lifetime_tool_rounds < max(600, _max_tool_rounds * 10):
+                            _lt_cap_mask = 999999 if ctx.duo_config.until_finished else max(240, _max_tool_rounds * 6)
+                            if _lifetime_tool_rounds < _lt_cap_mask:
                                 _total_tool_rounds = 0
                                 _dr = -1
+                                _last_force_compress_round = -10
                                 _limit_warned = False
                                 ctx.exec_ctrl.sync_tool_rounds(0)
                         if _compress_ok:
@@ -4102,6 +4163,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                     _sfr_cmp.clear()
                                 if _cc_ps._total_tool_rounds == 0:
                                     _dr = -1
+                                    _last_force_compress_round = -10
                                     _limit_warned = False
                             _ctx_critical_warned = _cc_ps._ctx_critical_warned
                             _ctx_full_skips = _cc_ps._ctx_full_skips
@@ -4187,7 +4249,11 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         # worst-case factor 1.35). Full budgets stay as long
                         # as there is room; near the compression threshold
                         # the output budget shrinks instead of overflowing.
-                        _est_now = _calib_tokens(_coder_real_prompt_tokens, _coder_est_at_real, _estimate_ctx_tokens(_dtool_msgs))
+                        _est_now = _calib_tokens(
+                            _coder_real_prompt_tokens,
+                            _coder_est_at_real,
+                            _estimate_ctx_tokens(_dtool_msgs, image_tokens=int(_coder_img_tok_est[0])),
+                        )
                         _round_base_output = int(_dtool_opts.get("num_predict", 1024) or 1024)
                         _round_reserve = max(
                             768,
@@ -4823,7 +4889,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 for _tcm in reversed(_dtool_msgs):
                                     if _tcm.get("role") == "tool" and _tcm.get("name") == "task_complete":
                                         _tc_c = str(_tcm.get("content") or "").strip()
-                                        if _tc_c:
+                                        if _tc_c and not _tc_c.startswith("[task_complete: CHECKPOINT"):
                                             _last_task_complete_summary = _tc_c[:4000]
                                             break
                                 break
@@ -4862,7 +4928,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         if _round_wrote_file:
                             _no_write_rounds = 0
                             _no_write_nudged = False
-                        elif not _read_only_task and not _eg.explored_new:
+                        elif not _read_only_task and not (_eg.explored_new and len(_seen_explore_paths) <= 80):
                             _no_write_rounds += 1
                         _round_wrote_file = False
                         _no_write_threshold = 14 if ctx.duo_config.until_finished else 8

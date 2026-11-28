@@ -7,10 +7,25 @@ from utils.file import _inline_resolve_path, _inline_check_workspace
 from tools.errors import tool_error_response as _tool_error_response
 import asyncio
 from tools.workspace import get_transaction
+import contextvars
 import json
 import os
 import re
 import sys
+
+_last_batch_read_info: contextvars.ContextVar[list[tuple[str, str, bool]] | None] = (
+    contextvars.ContextVar("last_batch_read_info", default=None)
+)
+
+
+def reset_last_batch_read_info() -> None:
+    _last_batch_read_info.set(None)
+
+
+def consume_last_batch_read_info() -> list[tuple[str, str, bool]] | None:
+    val = _last_batch_read_info.get(None)
+    _last_batch_read_info.set(None)
+    return val
 
 from . import _shared
 
@@ -257,10 +272,45 @@ def _fast_newline_count(p: Path, cap: int = 401) -> tuple:
 _MAX_BATCH_READ_FILES = 20
 
 
+def normalize_batch_read_paths(args: dict) -> tuple[bool, list[str]]:
+    """Classify read_file(path=..., paths=[...]) into (is_batch, deduped_paths).
+
+    - Single effective path (e.g. ``read_file(path="a.py", paths=[""])`` or
+      ``read_file(paths=["a.py"])``) returns ``(False, ["a.py"])`` so single-file
+      guards, range args, and ``_read_set`` registration apply consistently.
+    - Two or more distinct non-empty paths returns ``(True, [...])``.
+    - ``paths`` provided as a list with zero non-empty paths everywhere returns
+      ``(True, [])`` so the batch handler emits ``INVALID_ARGUMENT``.
+    """
+    if not isinstance(args, dict):
+        return False, []
+    raw_paths = args.get("paths")
+    if not isinstance(raw_paths, list) or len(raw_paths) == 0:
+        p0 = str(args.get("path") or "").strip()
+        return False, ([p0] if p0 else [])
+    deduped: list[str] = []
+    seen: set[str] = set()
+    p_primary = str(args.get("path") or "").strip()
+    if p_primary:
+        seen.add(p_primary)
+        deduped.append(p_primary)
+    for item in raw_paths:
+        s = str(item or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            deduped.append(s)
+    if not deduped:
+        return True, []
+    return len(deduped) > 1, deduped
+
+
 async def _read_multiple_files_batch(
     raw_paths: list[str],
     workspace: Path,
     workspace_lock: str | None,
+    *,
+    start_line: int | None = None,
+    end_line: int | None = None,
 ) -> str:
     from core.budgets import active as _bgt_active
     from tools.runner import (
@@ -271,6 +321,7 @@ async def _read_multiple_files_batch(
         _record_read_file_stat as _batch_stat,
     )
 
+    _last_batch_read_info.set(None)
     deduped: list[str] = []
     seen_req: set[str] = set()
     for item in raw_paths:
@@ -285,55 +336,124 @@ async def _read_multiple_files_batch(
             tool="read_file",
         )
 
+    is_range = start_line is not None or end_line is not None
+    s_idx = 0
+    e_idx: int | None = None
+    if is_range:
+        try:
+            s_idx = max(0, int(start_line) - 1) if start_line is not None else 0
+            e_idx = int(end_line) if end_line is not None else None
+        except (TypeError, ValueError):
+            return _tool_error_response(
+                "INVALID_ARGUMENT",
+                "start_line and end_line must be integers.",
+                tool="read_file",
+            )
+        if e_idx is not None and e_idx < s_idx + 1:
+            return _tool_error_response(
+                "INVALID_ARGUMENT",
+                f"end_line ({end_line}) must be >= start_line ({s_idx + 1}).",
+                tool="read_file",
+            )
+
     deferred: list[str] = []
     if len(deduped) > _MAX_BATCH_READ_FILES:
         deferred.extend(deduped[_MAX_BATCH_READ_FILES:])
         deduped = deduped[:_MAX_BATCH_READ_FILES]
 
-    total_cap = max(8000, int(getattr(_bgt_active(), "read_char_cap", 16000) or 16000))
-    footer_reserve = 300
+    total_cap = max(1200, int(getattr(_bgt_active(), "read_char_cap", 16000) or 16000))
+    footer_reserve = 520
+    body_cap = max(400, total_cap - footer_reserve)
+    per_file_cap = max(240, body_cap - 120)
     read_set = _batch_read_cv.get(None)
     seen_set = _batch_seen_cv.get(None)
 
     blocks: list[str] = []
+    read_records: list[tuple[str, str, bool]] = []
     used_chars = 0
+
+    def _append_or_defer(idx_cur: int, block_str: str) -> bool:
+        nonlocal used_chars, deferred
+        sep = 2 if blocks else 0
+        if blocks and (used_chars + sep + len(block_str) > body_cap):
+            deferred = deduped[idx_cur:] + deferred
+            return False
+        blocks.append(block_str)
+        used_chars += sep + len(block_str)
+        return True
+
     for idx, req_path in enumerate(deduped):
         fp = _inline_resolve_path(workspace, req_path)
         if err := _inline_check_workspace(fp, workspace_lock, "read_file"):
-            blocks.append(f"=== [{req_path}] ===\n{err}")
-            used_chars += len(blocks[-1]) + 2
+            if not _append_or_defer(idx, f"=== [{req_path}] ===\n{err}"):
+                break
             continue
         if not fp.exists() or not fp.is_file():
-            blocks.append(f"=== [{req_path}] ===\n[read_file error: file not found or is a directory: '{req_path}']")
-            used_chars += len(blocks[-1]) + 2
+            if not _append_or_defer(
+                idx,
+                f"=== [{req_path}] ===\n[read_file error: file not found or is a directory: '{req_path}']",
+            ):
+                break
+            continue
+        if is_range:
+            try:
+                head_b = await asyncio.to_thread(_read_head_bytes, fp, 1024)
+                if _looks_binary_bytes(head_b):
+                    if not _append_or_defer(idx, f"=== [{req_path}] ===\n[binary file skipped]"):
+                        break
+                    continue
+                raw_txt = await asyncio.to_thread(fp.read_text, encoding="utf-8", errors="replace")
+            except OSError as exc:
+                if not _append_or_defer(idx, f"=== [{req_path}] ===\n[read_file error: {exc}]"):
+                    break
+                continue
+            all_lns = raw_txt.splitlines(keepends=True)
+            n_lines = len(all_lns)
+            e_clamped = min(e_idx, n_lines) if e_idx is not None else n_lines
+            s_clamped = min(s_idx, max(0, n_lines))
+            sliced = "".join(all_lns[s_clamped:e_clamped])
+            if len(sliced) > per_file_cap:
+                sliced = sliced[:per_file_cap] + "\n[TRUNCATED to fit batch cap]"
+            shown_start = min(s_clamped + 1, max(1, n_lines))
+            entry = f"=== [{fp} lines {shown_start}-{e_clamped} / {n_lines}] ===\n{sliced}"
+            if not _append_or_defer(idx, entry):
+                break
+            try:
+                fp_res = fp.resolve()
+                norm_k = _batch_ntp(str(fp_res), workspace)
+                if isinstance(seen_set, set) and norm_k:
+                    seen_set.add(norm_k)
+                if norm_k:
+                    _batch_stat(norm_k, len(sliced))
+                read_records.append((req_path, str(fp_res), False))
+            except OSError:
+                read_records.append((req_path, str(fp), False))
             continue
         try:
             is_bin, sz_bytes, full_text = await asyncio.to_thread(
-                _read_full_if_within_cap, fp, total_cap
+                _read_full_if_within_cap, fp, per_file_cap
             )
         except OSError as exc:
-            blocks.append(f"=== [{req_path}] ===\n[read_file error: {exc}]")
-            used_chars += len(blocks[-1]) + 2
+            if not _append_or_defer(idx, f"=== [{req_path}] ===\n[read_file error: {exc}]"):
+                break
             continue
         if is_bin:
-            blocks.append(f"=== [{req_path}] ===\n[binary file skipped]")
-            used_chars += len(blocks[-1]) + 2
+            if not _append_or_defer(idx, f"=== [{req_path}] ===\n[binary file skipped]"):
+                break
             continue
         if full_text is None:
-            blocks.append(
+            if not _append_or_defer(
+                idx,
                 f"=== [{req_path}] ===\n"
-                f"[FILE_TOO_LARGE_FOR_BATCH: ~{sz_bytes} chars > {total_cap} cap — "
-                "call get_signatures or read_file with start_line/end_line]"
-            )
-            used_chars += len(blocks[-1]) + 2
+                f"[FILE_TOO_LARGE_FOR_BATCH: ~{sz_bytes} chars > {per_file_cap} batch cap — "
+                "call get_signatures or read_file with start_line/end_line]",
+            ):
+                break
             continue
         n_lines = len(full_text.splitlines())
         entry = f"=== [{fp} total lines: {n_lines}] ===\n{full_text}"
-        if blocks and (used_chars + len(entry) + 2 > total_cap - footer_reserve):
-            deferred = deduped[idx:] + deferred
+        if not _append_or_defer(idx, entry):
             break
-        blocks.append(entry)
-        used_chars += len(entry) + 2
         try:
             fp_res = fp.resolve()
             st = fp_res.stat()
@@ -348,27 +468,40 @@ async def _read_multiple_files_batch(
                         _batch_sigs.pop(next(iter(_batch_sigs)), None)
                 _batch_sigs[norm_k] = (st.st_mtime_ns, st.st_size)
                 _batch_stat(norm_k, len(full_text))
+            read_records.append((req_path, str(fp_res), True))
         except OSError:
-            pass
+            read_records.append((req_path, str(fp), True))
 
+    _last_batch_read_info.set(read_records)
     out = "\n\n".join(blocks)
     if deferred:
-        next_slice = deferred[:_MAX_BATCH_READ_FILES]
-        out += (
+        shown_def = deferred[:8]
+        while len(shown_def) > 1 and len(json.dumps(shown_def)) > 280:
+            shown_def = shown_def[:-1]
+        rem_after = len(deferred) - len(shown_def)
+        rem_note = f" (+{rem_after} more)" if rem_after > 0 else ""
+        footer = (
             f"\n\n[BATCH READ CAP REACHED ({total_cap} chars): {len(deferred)} file(s) deferred — "
-            f"call read_file(path={json.dumps(next_slice[0])}, paths={json.dumps(next_slice[1:])}) next]"
+            f"call read_file(path={json.dumps(shown_def[0])}, paths={json.dumps(shown_def[1:])}) next{rem_note}]"
         )
+        if len(out) + len(footer) > total_cap:
+            avail = max(0, total_cap - len(footer))
+            out = out[:avail].rstrip()
+        out += footer
     return out
 
 
 async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: str | None) -> str:
-    raw_paths = args.get("paths")
-    if isinstance(raw_paths, list) and raw_paths:
-        merged_paths = ([str(args["path"])] if str(args.get("path") or "").strip() else []) + [
-            str(x) for x in raw_paths if str(x or "").strip()
-        ]
-        if len(merged_paths) > 1 or not str(args.get("path") or "").strip():
-            return await _read_multiple_files_batch(merged_paths, workspace, workspace_lock)
+    is_batch, merged_paths = normalize_batch_read_paths(args)
+    if is_batch:
+        return await _read_multiple_files_batch(
+            merged_paths,
+            workspace,
+            workspace_lock,
+            start_line=args.get("start_line"),
+            end_line=args.get("end_line"),
+        )
+    if merged_paths and str(args.get("path") or "").strip() != merged_paths[0]:
         args = {**args, "path": merged_paths[0]}
     p = _inline_resolve_path(workspace, args.get("path", ""))
     if err := _inline_check_workspace(p, workspace_lock, "read_file"):
