@@ -14,7 +14,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from utils.file import write_json_atomic
+from utils.file import norm_rel_path, paths_match, write_json_atomic
 
 logger = logging.getLogger("hivemind.memory")
 
@@ -28,17 +28,11 @@ def _now_iso() -> str:
 
 
 def _norm_path(p: str) -> str:
-    if not p:
-        return ''
-    return str(p).replace('\\', '/').strip().lower()
+    return norm_rel_path(p)
 
 
 def _path_matches(stored: str, query: str) -> bool:
-    if not stored or not query:
-        return False
-    s = stored.rstrip('/')
-    q = query.rstrip('/')
-    return s == q or s.endswith('/' + q) or q.endswith('/' + s)
+    return paths_match(stored, query)
 
 
 def _tokenize(text: str) -> list[str]:

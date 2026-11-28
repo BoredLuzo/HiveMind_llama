@@ -518,8 +518,11 @@ def _kill_port_via_proc(port: int) -> bool:
                 _cmd = _cf.read().decode("utf-8", "replace")
         except Exception:
             continue
-        if "llama-server" not in _cmd:
-            logger.warning(f"Port-Cleanup: PID {_pid} on port {port} is not a llama-server - skip")
+        from backend.custom_engine import allowed_engine_bin_stems
+        _allowed_bins = allowed_engine_bin_stems()
+        _argv0_stem = Path(_cmd.split("\x00", 1)[0]).stem.strip().lower()
+        if _argv0_stem not in _allowed_bins:
+            logger.warning(f"Port-Cleanup: PID {_pid} on port {port} is not an allowed engine binary ({_argv0_stem or '?'}) - skip")
             continue
         try:
             os.kill(_pid, 9)
@@ -579,6 +582,8 @@ def _kill_port_sync(port: int):
                 pids.add(int(parts[-1]))
             except ValueError:
                 continue
+        from backend.custom_engine import allowed_engine_bin_stems
+        _allowed_bins = allowed_engine_bin_stems()
         for pid in pids:
             if pid <= 4:
                 continue
@@ -589,9 +594,11 @@ def _kill_port_sync(port: int):
                     encoding="utf-8", errors="replace",
                     creationflags=_WIN_CNF,
                 )
-                tline = (tr.stdout or "").strip().lower()
-                if "llama-server" not in tline and "llama_server" not in tline:
-                    logger.warning(f"Port-Cleanup: PID {pid} on port {port} is not a llama-server - skip")
+                tline = (tr.stdout or "").strip()
+                _first_col = tline.split(",", 1)[0].strip().strip('"')
+                _img_stem = Path(_first_col).stem.strip().lower() if _first_col else ""
+                if _img_stem not in _allowed_bins:
+                    logger.warning(f"Port-Cleanup: PID {pid} on port {port} is not an allowed engine binary ({_img_stem or '?'}) - skip")
                     continue
             except Exception:
                 logger.warning(f"Port-Cleanup: PID {pid} on port {port} could not be verified - skip")

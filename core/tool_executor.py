@@ -1454,12 +1454,9 @@ async def _execute_tool_round_impl(
                                 for x in ([(_dargs or {}).get("path")] + list((_dargs or {}).get("paths") or []))
                                 if str(x or "").strip()
                             }
+                            from utils.file import extract_read_header_paths as _extract_batch_hdrs
                             _cand_rpaths = []
-                            for _bm_hdr in re.finditer(
-                                r"(?:\A|\n\n)===\s*\[([^\r\n]+?)\s+(?:total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\]\s*===",
-                                _res_s,
-                            ):
-                                _hp = _bm_hdr.group(1).strip()
+                            for _hp, _ in _extract_batch_hdrs(_res_s, batch_only=True):
                                 _hnorm = _norm_seen_key(_hp)
                                 if _hp and (not _req_allow or _hnorm in _req_allow or any(_hnorm.endswith(os.sep + ra) for ra in _req_allow)):
                                     _cand_rpaths.append(_hp)

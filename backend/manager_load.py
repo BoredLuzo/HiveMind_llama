@@ -606,7 +606,8 @@ class LlamaLoadMixin:
                 # llama-server /props: {"model_path": "/path/to/model.gguf", ...}
                 model_path = props.get("model_path") or props.get("default_generation_settings", {}).get("model", "")
                 if model_path:
-                    model_name = _gguf_path_to_model_name(model_path)
+                    from backend.custom_engine import resolve_custom_model_from_props
+                    model_name = resolve_custom_model_from_props(props, model_path) or _gguf_path_to_model_name(model_path)
                     if not model_name:
                         from pathlib import Path as _P
                         model_name = _P(model_path).stem
@@ -646,6 +647,7 @@ class LlamaLoadMixin:
                 or 0
             )
             slot.swa_window = int(_swa_window) if _swa_window else 0
+            slot.hybrid_swa_window = int(_attn.get("hybrid_swa_window") or 0)
             _modalities = props.get("modalities")
             if isinstance(_modalities, dict):
                 _vis = bool(_modalities.get("vision"))
@@ -1083,6 +1085,20 @@ class LlamaLoadMixin:
                 f"Model '{model}' exceeds the VRAM budget ({_vram_of(_canonical):.1f}GB > {VRAM_BUDGET_GB}GB). "
                 f"Not loadable on this GPU (8GB)."
             )
+        # Custom external-port engine routing (user profile `external_port`).
+        from backend.custom_engine import custom_engine_profile
+        _ce_ext = custom_engine_profile(model)
+        _ext_port_raw = _ce_ext.get("external_port")
+        if _ext_port_raw:
+            _ext_port = int(_ext_port_raw)
+            _ext_label = str(_ce_ext.get("engine_label") or "CustomEngine")
+            if not await self._port_alive(_ext_port):
+                raise RuntimeError(
+                    f"External engine '{_ext_label}' for '{model}' is not reachable on port {_ext_port}."
+                )
+            logger.info("ensure_loaded: %s routed to external %s on port %d", model, _ext_label, _ext_port)
+            clear_reasoning_override(self, model)
+            return _ext_port
         _need_start = False
         _claim_gen = 0
         _owned_gen: Optional[int] = None
@@ -1751,11 +1767,19 @@ class LlamaLoadMixin:
                              gpu_layers_override: Optional[int] = None,
                              ctx_graceful: bool = True,
                              moe_cache: bool = True):
-        """Starts llama-server. Sets _ready_event when /health is OK."""
+        """Starts llama-server (or a profile-configured custom engine binary)."""
         # OUTSOURCED (split 4.1): slot claim + eviction sweep → _phase_claim().
         _claim = await _phase_claim(self, slot, model, num_ctx)
         gguf_path = _claim.gguf_path
         _evicted_here = _claim.evicted
+        from backend.custom_engine import custom_engine_profile, start_custom_engine_process
+        _ce_prof = custom_engine_profile(model)
+        if _ce_prof.get("server_bin"):
+            await start_custom_engine_process(
+                self, slot, model, gguf_path, num_ctx, n_parallel, _ce_prof,
+                vision=vision,
+            )
+            return
         # OUTSOURCED (split 4.2): build check + flags/threads config → _phase_flags().
         _flags = await _phase_flags(self, model, gpu_layers_override)
         _gpu_layers = _flags.gpu_layers

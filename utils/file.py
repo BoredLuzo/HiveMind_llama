@@ -70,6 +70,50 @@ _SECRET_PATH_RE = re.compile(
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _SEARCH_ROW_RE = re.compile(r"^(.+?):(?:\d+:|$)")
 _WIN_DRIVE_PREFIX_RE = re.compile(r"^/[A-Za-z]:[/\\]")
+_RE_LEADING_DOTSLASH = re.compile(r"^(?:\./)+")
+_RE_MULTI_SLASH = re.compile(r"/{2,}")
+READ_HEADER_PATH_RE = re.compile(
+    r"(?m)^(?:===\s*)?\[([^\r\n]+?)\s+(total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\](?:\s*===)?\s*$"
+)
+READ_BATCH_HEADER_RE = re.compile(
+    r"(?:\A|\n\n)===\s*\[([^\r\n]+?)\s+(total lines:\s*\d+|lines\s+\d+-\d+\s*/\s*\d+)\]\s*==="
+)
+
+
+def norm_rel_path(path: str) -> str:
+    """Normalize a relative or absolute path for trailing-segment matching.
+
+    Strips leading ``./`` prefixes and collapses duplicate slashes without
+    corrupting dotfiles like ``.gitignore``.
+    """
+    if not path:
+        return ""
+    s = _RE_MULTI_SLASH.sub("/", str(path).replace("\\", "/").strip().lower())
+    return _RE_LEADING_DOTSLASH.sub("", s)
+
+
+def paths_match(a: str, b: str) -> bool:
+    """Return True when two paths refer to the same file across relative/absolute forms."""
+    na = norm_rel_path(a).rstrip("/")
+    nb = norm_rel_path(b).rstrip("/")
+    if not na or not nb:
+        return False
+    return na == nb or na.endswith("/" + nb) or nb.endswith("/" + na)
+
+
+def extract_read_header_paths(text: str, *, batch_only: bool = False) -> list[tuple[str, bool]]:
+    """Extract unique ``(path, is_full_read)`` pairs from ``read_file`` header lines."""
+    if not text:
+        return []
+    pat = READ_BATCH_HEADER_RE if batch_only else READ_HEADER_PATH_RE
+    out: list[tuple[str, bool]] = []
+    seen: set[str] = set()
+    for m in pat.finditer(text):
+        p = m.group(1).strip()
+        if p and p not in seen:
+            seen.add(p)
+            out.append((p, m.group(2).startswith("total lines:")))
+    return out
 
 
 def _normalize_secret_part(part: str) -> str:
