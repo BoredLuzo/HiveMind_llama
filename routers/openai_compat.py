@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+import core.state as _state
 from core.duo_helpers import _bucket_stop_reason
 from tools.definitions import _get_inline_tools
 from tools.errors import tool_error_response as _tool_error_response
@@ -20,12 +22,11 @@ router = APIRouter(tags=["OpenAI"])
 
 async def _v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_stream):
     """AGENT MODE: tool-call loop for an OpenAI-compatible endpoint."""
-    import server as _srv
-    S_models_cache = _srv.S_models_cache
-    _WEBSEARCH_AVAILABLE = _srv._WEBSEARCH_AVAILABLE
-    _get_num_ctx = _srv._get_num_ctx
-    _run_inline_tool = _srv._run_inline_tool
-    settings = _srv.settings
+    from tools.runner import _run_inline_tool
+    S_models_cache = _state.S_models_cache
+    _WEBSEARCH_AVAILABLE = _state._WEBSEARCH_AVAILABLE
+    _get_num_ctx = _state._get_num_ctx
+    settings = _state.settings
     _TOOL_PRIORITY = ["granite-4.1:3b", "qwen3.5:2b", "qwen3.5:9b-ud", "rnj-1:8b"]
     explicit = raw_model[6:].lstrip(":") if ":" in raw_model.replace("agent", "", 1) else ""
     agent_model = explicit if explicit else next(
@@ -199,9 +200,10 @@ async def _v1_direct_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_s
     Runs in-process through the same direct path as the UI (incl. optional
     chat tools) and returns OpenAI-compatible answers.
     """
-    import server as _srv
-    run_stream = _srv.run_stream
-    settings = _srv.settings
+    from core.chat_run import run_stream as _core_run_stream
+    _srv_mod = sys.modules.get("server")
+    run_stream = getattr(_srv_mod, "run_stream", _core_run_stream)
+    settings = _state.settings
     _last_user_idx = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1)
     if _last_user_idx < 0 or not str(msgs[_last_user_idx].get("content") or "").strip():
         return JSONResponse({"error": "no user message"}, status_code=400)
@@ -287,8 +289,7 @@ async def _v1_direct_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_s
 @router.post("/v1/chat/completions")
 async def v1_chat_completions(req: Request):
     """OpenAI-kompatibler /v1/chat/completions Endpunkt."""
-    import server as _srv
-    settings = _srv.settings
+    settings = _state.settings
     body = await req.json()
     if not isinstance(body, dict):
         return JSONResponse({"error": "request body must be a JSON object"}, status_code=400)
@@ -332,10 +333,12 @@ async def v1_chat_completions(req: Request):
         if not hmac.compare_digest(_v1_given, _v1_tok):
             return JSONResponse(
                 {"error": "invalid X-Hivemind-Internal-Token"}, status_code=403)
-        return await _srv._v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_stream)
+        _agent_fn = getattr(sys.modules.get("server"), "_v1_agent_mode", _v1_agent_mode)
+        return await _agent_fn(msgs, raw_model, temp, max_tok, chat_id, created, do_stream)
     elif use_pipeline:
         return JSONResponse({"error": "pipeline mode not yet implemented"}, status_code=501)
     else:
-        return await _srv._v1_direct_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_stream)
+        _direct_fn = getattr(sys.modules.get("server"), "_v1_direct_mode", _v1_direct_mode)
+        return await _direct_fn(msgs, raw_model, temp, max_tok, chat_id, created, do_stream)
 
 

@@ -152,8 +152,11 @@ class _BridgeCommandsMixin:
             if clear_fn is not None:
                 try:
                     res = await clear_fn()
-                except HTTPError as exc:
-                    if getattr(getattr(exc, "response", None), "status_code", None) == 409:
+                except (HTTPError, HiveUnreachable) as exc:
+                    _code = getattr(exc, "status_code", None)
+                    if _code is None:
+                        _code = getattr(getattr(exc, "response", None), "status_code", None)
+                    if _code == 409:
                         return ("⏳ An active HiveMind run is in progress — "
                                 "cannot clear default_workspace.")
                     raise

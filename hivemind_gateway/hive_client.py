@@ -22,10 +22,18 @@ DONE_STOP_REASONS = (
 
 
 class HiveUnreachable(RuntimeError):
-    pass
+    def __init__(self, message: str = "", *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class HiveClient:
+    @staticmethod
+    def _check_status(r: httpx.Response, path: str) -> None:
+        if r.status_code >= 400:
+            raise HiveUnreachable(
+                f"{path} HTTP {r.status_code}", status_code=r.status_code)
+
     def __init__(self, base_url: str):
         self._base = base_url.rstrip("/")
         # trust_env=False: loopback traffic must NEVER detour through a
@@ -211,7 +219,7 @@ class HiveClient:
         if workspace:
             body["workspace"] = workspace
         r = await self._post_json("/chats", body)
-        r.raise_for_status()
+        self._check_status(r, "/chats")
         return r.json()
 
     async def put_chat_messages(self, chat_id: str, messages: list,
@@ -228,7 +236,7 @@ class HiveClient:
     async def get_chats(self) -> list:
         """Chat-Liste des Engines (id, title, updated_at, msg_count ...)."""
         r = await self._get("/chats")
-        r.raise_for_status()
+        self._check_status(r, "/chats")
         data = r.json()
         if isinstance(data, dict):
             data = data.get("chats") or []
@@ -242,7 +250,7 @@ class HiveClient:
         r = await self._get("/workspace/placeholder")
         if r.status_code == 404:
             return {}
-        r.raise_for_status()
+        self._check_status(r, "/workspace/placeholder")
         data = r.json()
         return data if isinstance(data, dict) else {}
 
@@ -251,7 +259,7 @@ class HiveClient:
         r = await self._post_json("/workspace/placeholder/clear", {})
         if r.status_code == 404:
             return {"ok": True, "cleared": 0}
-        r.raise_for_status()
+        self._check_status(r, "/workspace/placeholder/clear")
         data = r.json()
         return data if isinstance(data, dict) else {}
 
@@ -263,14 +271,14 @@ class HiveClient:
                 params={"chat_id": chat_id, "silent": str(silent).lower()})
         except httpx.HTTPError as exc:
             raise HiveUnreachable(str(exc)) from None
-        r.raise_for_status()
+        self._check_status(r, "/abort")
         return r.json()
 
     async def purge_models(self) -> dict:
         """/purge on the phone - kill ALL loaded
         llama-servers (free VRAM). Engine route: POST /vram/kill_all."""
         r = await self._post_json("/vram/kill_all", {})
-        r.raise_for_status()
+        self._check_status(r, "/vram/kill_all")
         try:
             data = r.json()
         except ValueError:

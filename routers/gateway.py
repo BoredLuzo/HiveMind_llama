@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 router = APIRouter(tags=["Gateway"])
+_THIS_DIR = Path(__file__).resolve().parent.parent
 
 # -- Gateway supervisor (P8-lite, 2026-10-05) -------------------------------
 # The running Telegram gateway POSTs a heartbeat every 5 s (mirror loop);
@@ -52,10 +54,6 @@ _gateway_start_lock: asyncio.Lock | None = None
 
 @router.post("/gateway/start", include_in_schema=False)
 async def gateway_start(req: Request):
-    import server as _srv
-    os = _srv.os
-    asyncio = _srv.asyncio
-    _THIS_DIR = _srv._THIS_DIR
     global _gateway_start_lock
     from infra import gateway_supervisor as _sup
     if not _sup.is_loopback_request(req):
@@ -144,9 +142,6 @@ async def gateway_start(req: Request):
 @router.post("/gateway/stop", include_in_schema=False)
 async def gateway_stop(req: Request):
     import subprocess
-    import server as _srv
-    os = _srv.os
-    asyncio = _srv.asyncio
     from infra import gateway_supervisor as _sup
     if not _sup.is_loopback_request(req):
         return JSONResponse({"ok": False, "error": "loopback client required"},

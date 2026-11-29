@@ -1,5 +1,4 @@
 """Automap API-Router."""
-import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -48,14 +47,21 @@ async def automap_preview(req: Request):
 async def automap_apply(req: Request):
     data = await req.json()
     assignments = data.get("assignments", {})
+    applied_agents: dict[str, str] = {}
     for agent_key, model in assignments.items():
         if _state.pipeline and agent_key in _state.pipeline.agents:
             registry_set(agent_key, model)
-            if agent_key in settings.get("agents", {}):
-                settings["agents"][agent_key]["model"] = model
-    settings["automap_excluded"] = []
-    import copy as _am_copy
-    await asyncio.to_thread(save_settings, _am_copy.deepcopy(settings))
+            applied_agents[agent_key] = model
+
+    def _apply_automap(s: dict) -> None:
+        agents = s.get("agents")
+        if isinstance(agents, dict):
+            for agent_key, model in applied_agents.items():
+                if agent_key in agents and isinstance(agents[agent_key], dict):
+                    agents[agent_key]["model"] = model
+        s["automap_excluded"] = []
+
+    await _state.persist_settings_update(_apply_automap, save_fn=save_settings)
     return {"ok": True, "applied": assignments}
 
 
