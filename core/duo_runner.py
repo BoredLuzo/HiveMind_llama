@@ -2031,7 +2031,7 @@ async def _duo_final_cleanup(ctx, ps: _DuoFinalCleanupState):
     # This finally-block also runs on abort, so an aborted run releases the
     # slot too.
     try:
-        if str(ctx.settings.get("duo_coder_after_run", "keep")).strip().lower() == "evict" and exec_mdl:
+        if str(ctx.settings.get("duo_coder_after_run", "evict")).strip().lower() == "evict" and exec_mdl:
             from backend.llama_server_manager import manager as _lsm_car
             await _lsm_car.evict(exec_mdl)
             logger.info("[CODER-AFTER-RUN] coder slot evicted (duo_coder_after_run=evict)")

@@ -6,7 +6,7 @@ from .llama_manager_utils import (
     CanFitResult, VRAM_BUDGET_GB,
     _VRAM_PRE_FLIGHT_GRACE_S,
     VRAM_PRE_FLIGHT_MARGIN_MIB,
-    _kill_slot_async, _nm,
+    _kill_slot_async, _nm, resolve_default_idle_timeout,
 )
 from .llama_slots import ModelSlot
 from .llama_config import DEFAULT_IDLE_TIMEOUT_SECONDS, ubatch_extra_mib
@@ -62,10 +62,15 @@ class LlamaEvictMixin:
         """
         _n = 0
         _want = _nm(model)
+        _idle_to = resolve_default_idle_timeout()
         for slot in self._slots:
             if _nm(slot.model) == _want and slot.pinned:
                 slot.pinned = False
                 slot.pinned_at = 0.0
+                if getattr(slot, "_idle_timeout", None) is None:
+                    slot._idle_timeout = _idle_to
+                if callable(getattr(slot, "touch", None)):
+                    slot.touch()
                 _n += 1
         return _n
 
@@ -73,10 +78,15 @@ class LlamaEvictMixin:
         """Run-start reset (2026-10-02): clear EVERY pin — a stale pin from
         a crashed previous run must never block eviction for the new run."""
         _n = 0
+        _idle_to = resolve_default_idle_timeout()
         for slot in self._slots:
             if slot.pinned:
                 slot.pinned = False
                 slot.pinned_at = 0.0
+                if getattr(slot, "_idle_timeout", None) is None:
+                    slot._idle_timeout = _idle_to
+                if callable(getattr(slot, "touch", None)):
+                    slot.touch()
                 _n += 1
         return _n
 

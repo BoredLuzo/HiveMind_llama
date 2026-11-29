@@ -135,7 +135,7 @@ async def _refresh_judge_keepalive():
     except Exception:
         pass
 
-    _judge_keep = str(_settings.get("default_keep_alive", "30m"))
+    _judge_keep = str(_settings.get("default_keep_alive", "10m"))
     _judge_ctx_r = _get_num_ctx(_judge)
     try:
         from backend.llama_server_manager import manager as _jkm

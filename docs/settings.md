@@ -45,7 +45,7 @@ its comment) in either file, then re-run the generator.
 | `duo_auto_test_timeout` | int | `60` | yes |  |
 | `duo_caps` | object | `{}` | - |  |
 | `duo_chunking` | bool | `False` | yes | CHUNKING DEFAULT OFF : stays a working opt-in, but a fresh install runs one coder pass (the planner subtasks are skipped with an honest status) instead of silently chunking. |
-| `duo_coder_after_run` | str | `keep` | yes | CODER LIFETIME : keep = the slot stays warm after the run (idle TTL decides), evict = release it at the run end so the next prompt can load any model/mode without evicting anything. |
+| `duo_coder_after_run` | str | `evict` | yes | CODER LIFETIME: evict (default) = release the coder slot at run end so VRAM is freed unless the user explicitly sets "keep" in Configs. |
 | `duo_coder_always_vision` | bool | `False` | yes | Preload --mmproj on the coder slot even on text-only tasks so mid-run image steers skip a reload (costs projector VRAM; ignored if Coder off). |
 | `duo_coder_ctx_agentic` | null | `None` | yes |  |
 | `duo_coder_ctx_normal` | null | `None` | yes |  |

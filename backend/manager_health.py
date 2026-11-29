@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Optional
 from .llama_manager_utils import (
     _WIN_CNF, VRAM_BUDGET_GB,
+    _kill_port_sync,
     _kill_slot_async,
     _nm,
+    resolve_default_idle_timeout,
 )
 from .llama_vram_table import slot_effective_vram_gb, vram_of_with_ctx as _vram_of_ctx
 import asyncio
@@ -34,6 +36,7 @@ def _idle_evictable(slot, now: float) -> bool:
             and not getattr(slot, "_loading", False)
             and not _in_flight
             and slot._idle_timeout is not None
+            and slot._idle_timeout >= 0
             and (now - slot.last_used) > slot._idle_timeout)
 
 
@@ -151,15 +154,20 @@ class LlamaHealthMixin:
                     return True
         return False
 
-    async def unpin(self, model: str, keep_alive_seconds: float = 600.0):
+    async def unpin(self, model: str, keep_alive_seconds: Optional[float] = None):
         slot = await self._find_loaded(model)
         if slot:
+            _idle_to = (
+                resolve_default_idle_timeout()
+                if keep_alive_seconds is None
+                else (None if float(keep_alive_seconds) < 0 else float(keep_alive_seconds))
+            )
             async with self._lock:
                 if _nm(slot.model) == _nm(model):
                     slot.pinned        = False
                     if hasattr(slot, "pinned_at"):
                         slot.pinned_at = 0.0
-                    slot._idle_timeout = keep_alive_seconds
+                    slot._idle_timeout = _idle_to
                     if hasattr(slot, "touch"):
                         slot.touch()
 
@@ -239,7 +247,24 @@ class LlamaHealthMixin:
             except Exception as _e:      # already gone / no permission
                 logger.debug("force_kill_all: pid %s not killed (%s)", _pid, _e)
 
+        # Also sweep any untracked orphan llama-server processes listening on
+        # THIS manager's own slot ports (e.g. after a restart before adoption).
+        for _s in self._slots:
+            _sp = getattr(_s, "port", None)
+            if _sp and getattr(_s, "process", None) is None:
+                try:
+                    if await self._port_alive(int(_sp)):
+                        await asyncio.to_thread(_kill_port_sync, int(_sp))
+                        killed.append(f"port:{_sp}")
+                except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as _pe:
+                    logger.debug("force_kill_all: port %s cleanup skipped (%s)", _sp, _pe)
+
         if include_foreign:
+            try:
+                from backend.custom_engine import allowed_engine_bin_stems
+                _extra_stems = sorted(s for s in allowed_engine_bin_stems() if s != "llama-server")
+            except (ImportError, AttributeError):
+                _extra_stems = []
             if platform.system() == "Windows":
                 try:
                     r = await asyncio.to_thread(
@@ -253,6 +278,18 @@ class LlamaHealthMixin:
                         logger.info("force_kill_all: name-wide sweep OK (explicit)")
                 except Exception as e:
                     logger.warning(f"force_kill_all: taskkill failed: {e}")
+                for _stem in _extra_stems:
+                    try:
+                        _r2 = await asyncio.to_thread(
+                            subprocess.run,
+                            ["taskkill", "/F", "/IM", f"{_stem}.exe", "/T"],
+                            capture_output=True, text=True, timeout=10,
+                            encoding="utf-8", errors="replace",
+                        )
+                        if _r2.returncode == 0:
+                            killed.append(f"taskkill:{_stem}.exe")
+                    except (OSError, subprocess.SubprocessError):
+                        pass
             else:
                 try:
                     await asyncio.to_thread(
@@ -261,6 +298,14 @@ class LlamaHealthMixin:
                     killed.append("pkill:llama-server")
                 except Exception:    # pkill missing/denied: the HTTP path still runs
                     logger.debug("force_kill_all: pkill unavailable")
+                for _stem in _extra_stems:
+                    try:
+                        await asyncio.to_thread(
+                            subprocess.run, ["pkill", "-9", "-f", _stem],
+                            timeout=5)
+                        killed.append(f"pkill:{_stem}")
+                    except (OSError, subprocess.SubprocessError):
+                        pass
 
         c = self._get_shared_http_client()
         for s in self._slots:

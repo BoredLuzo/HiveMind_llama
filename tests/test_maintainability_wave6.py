@@ -617,6 +617,80 @@ def _run_all() -> None:
             str(rep["buckets"]),
         )
 
+    # ── Unload defaults, clear_pin/unpin_all idle-timeout restoration & stop_llama ──
+    from backend.llama_manager_utils import resolve_default_idle_timeout
+    from backend.manager_evict import LlamaEvictMixin
+    from backend.manager_health import _idle_evictable
+    from settings import DEFAULT_SETTINGS as _DEF_S
+
+    check(
+        "Unload defaults: duo_coder_after_run=evict, pin_direct_after_response=False, default_keep_alive=10m",
+        _DEF_S.get("duo_coder_after_run") == "evict"
+        and _DEF_S.get("pin_direct_after_response") is False
+        and _DEF_S.get("default_keep_alive") == "10m",
+    )
+
+    class _FakeUnpinMgr(LlamaEvictMixin):
+        def __init__(self, slots):
+            self._slots = slots
+
+    orig_dka = CS.settings.get("default_keep_alive", "__MISSING__")
+    try:
+        CS.settings["default_keep_alive"] = "5m"
+        check("resolve_default_idle_timeout reads live default_keep_alive=5m -> 300.0",
+              resolve_default_idle_timeout() == 300.0)
+        slot_p = SimpleNamespace(
+            model="demo:1b", pinned=True, pinned_at=1.0, _idle_timeout=None,
+            is_running=True, _loading=False, in_flight=0, last_used=10.0,
+            touch=lambda: None,
+        )
+        mgr_p = _FakeUnpinMgr([slot_p])
+        mgr_p.clear_pin("demo:1b")
+        check(
+            "clear_pin restores _idle_timeout from settings so previously pinned slot becomes idle-evictable",
+            slot_p.pinned is False
+            and slot_p._idle_timeout == 300.0
+            and _idle_evictable(slot_p, 315.0) is True,
+            f"to={slot_p._idle_timeout}",
+        )
+
+        slot_u = SimpleNamespace(
+            model="demo:2b", pinned=True, pinned_at=1.0, _idle_timeout=None,
+            is_running=True, _loading=False, in_flight=0, last_used=10.0,
+            touch=lambda: None,
+        )
+        mgr_u = _FakeUnpinMgr([slot_u])
+        mgr_u.unpin_all()
+        check(
+            "unpin_all restores _idle_timeout so stale pinned slots can idle-evict",
+            slot_u.pinned is False and slot_u._idle_timeout == 300.0,
+        )
+
+        CS.settings["default_keep_alive"] = "-1"
+        check("resolve_default_idle_timeout honors explicit default_keep_alive=-1 -> None",
+              resolve_default_idle_timeout() is None)
+    finally:
+        if orig_dka == "__MISSING__":
+            CS.settings.pop("default_keep_alive", None)
+        else:
+            CS.settings["default_keep_alive"] = orig_dka
+
+    vram_r_src = (ROOT / "routers" / "vram.py").read_text(encoding="utf-8")
+    vram_js_src = (ROOT / "static" / "js" / "panels_vram_models.js").read_text(encoding="utf-8")
+    stop_bat_src = (ROOT / "stop_llama.bat").read_text(encoding="utf-8")
+    check(
+        "/vram/load defaults keep_alive from settings (not permanent -1) and UI Force Kill calls ?all=true",
+        'data.get("keep_alive", "-1")' not in vram_r_src
+        and "/vram/kill_all?all=true" in vram_js_src,
+    )
+    check(
+        "stop_llama.bat sweeps all llama.cpp servers (image kill + Win32_Process sweep + verification)",
+        "llama-server.exe" in stop_bat_src
+        and "llama[-_]server" in stop_bat_src
+        and "Win32_Process" in stop_bat_src
+        and "LLAMA_LEFT" in stop_bat_src,
+    )
+
 
 _run_all()
 sys.exit(h.finish("maintainability_wave6"))

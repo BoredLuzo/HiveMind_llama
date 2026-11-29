@@ -34,7 +34,7 @@ from .llama_manager_utils import (
     _needs_mmproj, _gguf_path_to_model_name,
     _probe_binary_build,
     _probe_backend_devices, _probe_backend_dlls,
-    _prefetch_key, _tcp_alive, _kill_port_sync, _nm,
+    _prefetch_key, _tcp_alive, _kill_port_sync, _nm, resolve_default_idle_timeout,
 )
 from .llama_slots import ModelSlot
 from .manager_process import _slot_in_flight
@@ -927,7 +927,11 @@ class LlamaLoadMixin:
                             n_parallel: int = 1,
                             ctx_graceful: bool = True,
                             keep_alive_seconds: Optional[float] = None) -> int:
-        _idle_to = DEFAULT_IDLE_TIMEOUT_SECONDS if keep_alive_seconds is None else float(keep_alive_seconds)
+        _idle_to = (
+            resolve_default_idle_timeout()
+            if keep_alive_seconds is None
+            else (None if float(keep_alive_seconds) < 0 else float(keep_alive_seconds))
+        )
 
 
         _canonical = _strip_alias(model)
@@ -1121,6 +1125,8 @@ class LlamaLoadMixin:
                             if pin and not slot.pinned:
                                 slot.set_pinned(True)
                                 slot._idle_timeout = None
+                            elif not pin and not slot.pinned and slot._idle_timeout is None:
+                                slot._idle_timeout = _idle_to
                             clear_reasoning_override(self, model)
                             return slot.port
                         logger.warning(
@@ -1542,7 +1548,7 @@ class LlamaLoadMixin:
             _slot._lifecycle_gen = _upgrade_gen
             _slot._loading = True
             _slot.model = _model
-            _slot._idle_timeout = None if _was_pinned else DEFAULT_IDLE_TIMEOUT_SECONDS
+            _slot._idle_timeout = None if _was_pinned else resolve_default_idle_timeout()
             _slot.set_pinned(_was_pinned)
             if hasattr(_slot, "_ready_event"):
                 _slot._ready_event.clear()
