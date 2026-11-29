@@ -1464,7 +1464,8 @@ async def _duo_critic_review(
         final_verdict  = _critic_verdict.get("verdict", "")
         _approved      = bool(_critic_verdict.get("approved", False))
         _verify_gate_blocked = False
-        if _verify_mutation_serial > _verify_last_ok_serial:
+        if (getattr(getattr(ctx, "duo_config", None), "test_feedback_final", True)
+                and _verify_mutation_serial > _verify_last_ok_serial):
             _verify_gate_blocked = True
             _verify_issue = "Verification missing: run_bash must pass after the latest file changes."
             if _verify_issue not in critic_issues:

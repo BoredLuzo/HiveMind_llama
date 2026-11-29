@@ -2146,19 +2146,22 @@ var EVENT_HANDLERS = {
     });
     _tcRow.appendChild(_tcChip);
     if (_tcExtra) _tcRow.appendChild(_tcExtra);
-    // Pre-Call Reasoning: Text vor dem ersten Tool-Call kollabieren
+    // Pre-Call Reasoning: keep visible & styled as a collapsible callout above the tool call
     var _preText = (_tcBody._liveRaw || (_tcBody._textRun && _tcBody._textRun.textContent) || '').trim();
     if (_preText) {
       var _preWrap = document.createElement('div');
-      _preWrap.className = 'pre-call-reasoning';
+      _preWrap.className = 'pre-call-reasoning open';
       var _preHdr = document.createElement('div');
       _preHdr.className = 'pcr-hdr';
+      _preHdr.setAttribute('role', 'button');
+      _preHdr.setAttribute('tabindex', '0');
+      _preHdr.setAttribute('aria-expanded', 'true');
       var _preIcon = document.createElement('span');
       _preIcon.className = 'pcr-icon';
       _preIcon.textContent = '\uD83D\uDCAD';
       var _preToggle = document.createElement('span');
       _preToggle.className = 'pcr-toggle';
-      _preToggle.textContent = '\u25b8';
+      _preToggle.textContent = '\u25be';
       var _preLabel = document.createElement('span');
       _preLabel.className = 'pcr-label';
       _preLabel.textContent = 'Reasoning';
@@ -2170,7 +2173,11 @@ var EVENT_HANDLERS = {
       _preSummary.textContent = _preText.length > 80 ? _preText.slice(0,80) + '\u2026' : _preText;
       var _preBody = document.createElement('div');
       _preBody.className = 'pcr-body';
-      _preBody.textContent = _preText;
+      if (typeof _mdRender === 'function') {
+        _preBody.innerHTML = _mdRender(_preText);
+      } else {
+        _preBody.textContent = _preText;
+      }
       _preHdr.appendChild(_preIcon);
       _preHdr.appendChild(_preToggle);
       _preHdr.appendChild(_preLabel);
@@ -2178,9 +2185,14 @@ var EVENT_HANDLERS = {
       _preHdr.appendChild(_preSummary);
       _preWrap.appendChild(_preHdr);
       _preWrap.appendChild(_preBody);
-      _preWrap.addEventListener('click', function() {
+      var _togglePcr = function() {
         var open = _preWrap.classList.toggle('open');
         _preToggle.textContent = open ? '\u25be' : '\u25b8';
+        _preHdr.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+      _preHdr.addEventListener('click', _togglePcr);
+      _preHdr.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _togglePcr(); }
       });
     if (_tcBody._liveEl) { _tcBody._liveEl.remove(); _tcBody._liveEl = null; }
     _liveMdReset(_tcBody);
