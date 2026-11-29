@@ -20,11 +20,13 @@ class WorkspaceTransaction:
 
     def __init__(self):
         self._snapshots: dict[str, bytes | None] = {}
+        self._initial_snapshots: dict[str, bytes | None] = {}
         self._active = False
 
     def begin(self):
         self._active = True
         self._snapshots.clear()
+        self._initial_snapshots.clear()
 
     def capture_before(self, filepath: str | Path):
         if not self._active:
@@ -38,6 +40,8 @@ class WorkspaceTransaction:
                 _cur = None
         except Exception:
             return
+        if p_str not in self._initial_snapshots:
+            self._initial_snapshots[p_str] = _cur
         if p_str in self._snapshots and self._snapshots[p_str] == _cur:
             return
         # RE-CAPTURE (2026-09-19): a second write/edit to the same file in a
@@ -65,6 +69,7 @@ class WorkspaceTransaction:
             except Exception:
                 pass
         self._snapshots.clear()
+        self._initial_snapshots.clear()
         self._active = False
         return restored
 
@@ -92,7 +97,53 @@ class WorkspaceTransaction:
 
     def commit(self):
         self._snapshots.clear()
+        self._initial_snapshots.clear()
         self._active = False
+
+    def run_line_diff(self, filepath: str | Path) -> tuple[int, int, str] | None:
+        """Compute net (lines_added, lines_removed, status) against the first
+        pre-run snapshot captured for *filepath* in this transaction.
+
+        Returns None when *filepath* has no baseline in this transaction.
+        Status is one of: ``created``, ``deleted``, ``edited``, ``unchanged``,
+        or ``reverted`` (absent both before and after).
+        """
+        import difflib
+        p = Path(filepath).resolve()
+        p_str = str(p)
+        if p_str not in self._initial_snapshots:
+            return None
+        raw_before = self._initial_snapshots[p_str]
+        try:
+            raw_after: bytes | None = p.read_bytes() if p.exists() else None
+        except OSError:
+            return None
+        if raw_before is None and raw_after is None:
+            return (0, 0, "reverted")
+        if raw_before is None and raw_after is not None:
+            after_lines = raw_after.decode("utf-8", errors="replace").splitlines()
+            return (len(after_lines), 0, "created")
+        if raw_before is not None and raw_after is None:
+            before_lines = raw_before.decode("utf-8", errors="replace").splitlines()
+            return (0, len(before_lines), "deleted")
+        if raw_before == raw_after:
+            return (0, 0, "unchanged")
+        before_lines = raw_before.decode("utf-8", errors="replace").splitlines()
+        after_lines = raw_after.decode("utf-8", errors="replace").splitlines()
+        autojunk = (len(before_lines) + len(after_lines)) > 20000
+        added = 0
+        removed = 0
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            None, before_lines, after_lines, autojunk=autojunk
+        ).get_opcodes():
+            if tag == "insert":
+                added += j2 - j1
+            elif tag == "delete":
+                removed += i2 - i1
+            elif tag == "replace":
+                removed += i2 - i1
+                added += j2 - j1
+        return (added, removed, "edited")
 
     @property
     def has_changes(self) -> bool:

@@ -1186,6 +1186,194 @@ def _unknown_error_hint(_dname, _dresult, _dtc_call, dtool_msgs, tool_error_retr
         tool_error_retries["unknown_error_consecutive"] = 0
 
 
+def _norm_fc_path(raw_path: str, ws_root: Path | None) -> str:
+    """Normalize a file_changes key to slash-separated workspace-relative form."""
+    raw = str(raw_path or "").strip()
+    if not raw:
+        return ""
+    if ws_root is not None:
+        try:
+            p = Path(raw)
+            if p.is_absolute():
+                return p.resolve().relative_to(ws_root).as_posix()
+        except (OSError, ValueError):
+            pass
+    norm = raw.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _compute_text_diff_counts(old_text: str, new_text: str) -> tuple[int, int]:
+    """Compute exact line-level (added, removed) counts between old_text and new_text."""
+    import difflib
+    old_lines = old_text.replace("\r\n", "\n").splitlines()
+    new_lines = new_text.replace("\r\n", "\n").splitlines()
+    autojunk = (len(old_lines) + len(new_lines)) > 20000
+    added = 0
+    removed = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, old_lines, new_lines, autojunk=autojunk
+    ).get_opcodes():
+        if tag == "insert":
+            added += j2 - j1
+        elif tag == "delete":
+            removed += i2 - i1
+        elif tag == "replace":
+            removed += i2 - i1
+            added += j2 - j1
+    return added, removed
+
+
+def _compute_edit_args_diff(dargs: dict | None) -> tuple[int, int] | None:
+    """Compute exact (added, removed) line counts from edit_file/patch_file args."""
+    if not isinstance(dargs, dict):
+        return None
+    _old_keys = ("old_text", "old_str", "old_string", "search")
+    _new_keys = ("new_text", "new_str", "new_string", "replace")
+    edits = dargs.get("edits")
+    if isinstance(edits, list) and edits:
+        tot_add = 0
+        tot_rem = 0
+        matched = 0
+        for item in edits:
+            if not isinstance(item, dict):
+                continue
+            ov = next((item[k] for k in _old_keys if isinstance(item.get(k), str)), None)
+            nv = next((item[k] for k in _new_keys if isinstance(item.get(k), str)), None)
+            if ov is not None and nv is not None:
+                a, r = _compute_text_diff_counts(ov, nv)
+                tot_add += a
+                tot_rem += r
+                matched += 1
+        if matched:
+            return tot_add, tot_rem
+    ov = next((dargs[k] for k in _old_keys if isinstance(dargs.get(k), str)), None)
+    nv = next((dargs[k] for k in _new_keys if isinstance(dargs.get(k), str)), None)
+    if ov is not None and nv is not None:
+        return _compute_text_diff_counts(ov, nv)
+    return None
+
+
+def _merge_file_change(
+    file_changes: dict,
+    path: str,
+    *,
+    op: str,
+    lines_added: int = 0,
+    lines_removed: int = 0,
+    blocks: int | None = None,
+) -> dict:
+    """Accumulate per-file change metrics across multiple edits in a run."""
+    prev = file_changes.get(path)
+    if prev is None:
+        entry: dict = {
+            "op": op,
+            "lines_added": int(lines_added),
+            "lines_removed": int(lines_removed),
+        }
+        if blocks is not None:
+            entry["blocks"] = int(blocks)
+        file_changes[path] = entry
+        return entry
+    prev_op = prev.get("op", op)
+    if op == "deleted":
+        merged_op = "deleted"
+    elif prev_op == "created":
+        merged_op = "created"
+    elif prev_op == "deleted" and op in ("created", "write", "rewrote"):
+        merged_op = "rewrote"
+    else:
+        merged_op = op
+    entry = {
+        "op": merged_op,
+        "lines_added": int(prev.get("lines_added", 0)) + int(lines_added),
+        "lines_removed": int(prev.get("lines_removed", 0)) + int(lines_removed),
+    }
+    prev_blocks = prev.get("blocks")
+    if blocks is not None or prev_blocks is not None:
+        entry["blocks"] = int(prev_blocks or 0) + int(blocks or 0)
+    file_changes[path] = entry
+    return entry
+
+
+def build_files_summary_payload(
+    file_changes: dict,
+    ws_root: str | Path | None = None,
+    tx=None,
+) -> dict | None:
+    """Build the final ``files_summary`` SSE payload, reconciling against the
+    run transaction's pre-run baselines when available so repeated edits to
+    the same file report exact net +added/-removed lines and reverted files
+    are omitted."""
+    if not file_changes:
+        return None
+    _ws = Path(ws_root).resolve() if ws_root else None
+    reconciled: list[dict] = []
+    for p, info in file_changes.items():
+        if not isinstance(info, dict):
+            continue
+        op = str(info.get("op") or "edited")
+        added = int(info.get("lines_added") or 0)
+        removed = int(info.get("lines_removed") or 0)
+        if op == "write":
+            op = "created"
+            if added == 0 and info.get("lines"):
+                added = int(info.get("lines") or 0)
+        if tx is not None and hasattr(tx, "run_line_diff"):
+            try:
+                _p = Path(p)
+                _abs = (
+                    _p.resolve()
+                    if _p.is_absolute()
+                    else ((_ws / _p).resolve() if _ws is not None else _p.resolve())
+                )
+                _diff = tx.run_line_diff(_abs)
+            except OSError:
+                _diff = None
+            if _diff is not None:
+                _d_add, _d_rem, _d_status = _diff
+                if _d_status in ("unchanged", "reverted"):
+                    continue
+                added, removed = _d_add, _d_rem
+                if _d_status == "created":
+                    op = "created"
+                elif _d_status == "deleted":
+                    op = "deleted"
+                elif op in ("write", "created"):
+                    op = "edited"
+        reconciled.append({
+            **info,
+            "path": p,
+            "op": op,
+            "lines_added": added,
+            "lines_removed": removed,
+        })
+    if not reconciled:
+        return None
+    created = sum(1 for f in reconciled if f["op"] == "created")
+    rewrote = sum(1 for f in reconciled if f["op"] == "rewrote")
+    edited = sum(1 for f in reconciled if f["op"] in ("edited", "patched"))
+    appended = sum(1 for f in reconciled if f["op"] == "append")
+    deleted = sum(1 for f in reconciled if f["op"] == "deleted")
+    total_added = sum(f["lines_added"] for f in reconciled)
+    total_removed = sum(f["lines_removed"] for f in reconciled)
+    return {
+        "type": "files_summary",
+        "files": reconciled,
+        "n_files": len(reconciled),
+        "summary": {
+            "created": created,
+            "edited": edited,
+            "rewrote": rewrote,
+            "appended": appended,
+            "deleted": deleted,
+            "lines_added": total_added,
+            "lines_removed": total_removed,
+        },
+    }
+
+
 async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
                                dtool_msgs, hooks, _is_git_repo, _ws_root=None):
     """S15: file-change tracking incl. git auto-diff (from execute_tool_round)."""
@@ -1198,7 +1386,7 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
             _fps = []
         _by_path: dict[str, dict] = {}
         for _fp in _fps:
-            _t = _fp.target
+            _t = _norm_fc_path(_fp.target, _ws)
             if not _t:
                 continue
             _entry = _by_path.setdefault(_t, {"added": 0, "removed": 0, "deleted": False, "created": _fp.is_new_file})
@@ -1217,7 +1405,7 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
                     return ""
                 return ""
             _fc_content = "" if _op == "deleted" else await asyncio.to_thread(_read_ap_content)
-            file_changes[_t] = {"op": _op, "lines_added": _st["added"], "lines_removed": _st["removed"]}
+            _merge_file_change(file_changes, _t, op=_op, lines_added=_st["added"], lines_removed=_st["removed"])
             await hooks.emit({"type": "file_change", "path": _t, "op": _op,
                               "lines_added": _st["added"], "lines_removed": _st["removed"],
                               "content": _fc_content})
@@ -1227,8 +1415,8 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
     if _dname not in ("write_file", "edit_file", "write_file_append",
                       "patch_file", "replace_lines", "edit_ast"):
         return
-    _fc_path = (_dargs or {}).get("path", "")
-    if _fc_path and not _tool_call_failed(_dresult, _dname):
+    _fc_raw_path = (_dargs or {}).get("path", "")
+    if _fc_raw_path and not _tool_call_failed(_dresult, _dname):
         _fc_content = ""
         # SYNC-IO-ASYNC (2026-09-09): file read off the event loop.
         # WS-FROM-CALLER (2026-09-19): use the run's real workspace — the
@@ -1237,9 +1425,10 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
         # shipped an EMPTY content and the panel's File view never showed
         # the whole file.
         _ws = Path(_ws_root).resolve() if _ws_root else Path(os.environ.get("HIVEMIND_WORKSPACE", ".")).resolve()
+        _fc_path = _norm_fc_path(_fc_raw_path, _ws)
         def _read_fc_content() -> str:
             try:
-                _p = Path(_fc_path)
+                _p = Path(_fc_raw_path)
                 _abs = _p.resolve() if _p.is_absolute() else (_ws / _p).resolve()
                 if _abs.exists() and _abs.stat().st_size <= 256 * 1024:
                     return _abs.read_text(encoding="utf-8", errors="replace")
@@ -1250,83 +1439,121 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
             _fc_content = await asyncio.to_thread(_read_fc_content)
         except Exception:
             _fc_content = ""
+        _res_str = str(_dresult or "")
         if _dname == "write_file":
-            _fc_lines = _fc_content.count("\n") + 1 if _fc_content else _dargs.get("content", "").count("\n") + 1
-            file_changes[_fc_path] = {"op": "write", "lines": _fc_lines}
-            await hooks.emit({"type": "file_change", "path": _fc_path,
-                              "op": "write", "lines": _fc_lines, "content": _fc_content})
+            _fc_lines = (
+                len(_fc_content.splitlines())
+                if _fc_content
+                else len(str((_dargs or {}).get("content", "")).splitlines())
+            )
+            _w_cr = re.search(r"\[write_file: created '[^']+' \(\+(\d+) lines\)\]", _res_str)
+            _w_rw = re.search(r"\[write_file: rewrote '[^']+' \(\+(\d+)/-(\d+|\?) lines\)\]", _res_str)
+            if _w_rw:
+                _w_add = int(_w_rw.group(1))
+                _w_rem = int(_w_rw.group(2)) if _w_rw.group(2).isdigit() else 0
+                _merge_file_change(file_changes, _fc_path, op="rewrote",
+                                   lines_added=_w_add, lines_removed=_w_rem)
+                await hooks.emit({"type": "file_change", "path": _fc_path,
+                                  "op": "rewrote", "lines_added": _w_add,
+                                  "lines_removed": _w_rem, "lines": _w_add,
+                                  "content": _fc_content})
+            else:
+                _w_add = int(_w_cr.group(1)) if _w_cr else _fc_lines
+                _merge_file_change(file_changes, _fc_path, op="created",
+                                   lines_added=_w_add, lines_removed=0)
+                await hooks.emit({"type": "file_change", "path": _fc_path,
+                                  "op": "created", "lines_added": _w_add,
+                                  "lines_removed": 0, "lines": _w_add,
+                                  "content": _fc_content})
             if result.last_run_bash_failure:
                 result.changed_since_failure.add(_fc_path)
         elif _dname == "edit_file":
             # Parse unified edit_file/write_file result: created / rewrote / edited
-            _cr = re.search(r"\[(?:edit_file|write_file): created '[^']+' \(\+(\d+) lines\)\]", _dresult)
-            _rw = re.search(r"\[(?:edit_file|write_file): rewrote '[^']+' \(\+(\d+)/-(\d+) lines\)\]", _dresult)
+            _cr = re.search(r"\[(?:edit_file|write_file): created '[^']+' \(\+(\d+) lines\)\]", _res_str)
+            _rw = re.search(r"\[(?:edit_file|write_file): rewrote '[^']+' \(\+(\d+)/-(\d+) lines\)\]", _res_str)
             _bl = (
-                re.search(r"\[(?:edit_file|write_file): '[^']+' - (\d+)/\d+ blocks applied \(([+-]\d+) lines\)\]", _dresult)
-                or re.search(r"\[(?:edit_file|write_file): '[^']+' applied (\d+) edits \(([+-]\d+) lines\)\]", _dresult)
+                re.search(r"\[(?:edit_file|write_file): '[^']+' - (\d+)/\d+ blocks applied \(([+-]\d+) lines\)\]", _res_str)
+                or re.search(r"\[(?:edit_file|write_file): '[^']+' applied (\d+) edits \(([+-]\d+) lines\)\]", _res_str)
             )
-            _rp = None if _bl else re.search(r"\[(?:edit_file|write_file): '[^']+' replaced \(([+-]\d+) lines\)\]", _dresult)
+            _rp = None if _bl else re.search(r"\[(?:edit_file|write_file): '[^']+' replaced \(([+-]\d+) lines\)\]", _res_str)
+            _fz = None if (_bl or _rp) else re.search(r"\[edit_file: '[^']+' edited via fuzzy match\]", _res_str)
             if _cr:
                 _added = int(_cr.group(1))
-                file_changes[_fc_path] = {"op": "created", "lines_added": _added, "lines_removed": 0}
+                _merge_file_change(file_changes, _fc_path, op="created", lines_added=_added, lines_removed=0)
                 await hooks.emit({"type": "file_change", "path": _fc_path,
                                   "op": "created", "lines_added": _added, "content": _fc_content})
             elif _rw:
                 _added = int(_rw.group(1))
                 _removed = int(_rw.group(2))
-                file_changes[_fc_path] = {"op": "rewrote", "lines_added": _added, "lines_removed": _removed}
+                _merge_file_change(file_changes, _fc_path, op="rewrote", lines_added=_added, lines_removed=_removed)
                 await hooks.emit({"type": "file_change", "path": _fc_path,
                                   "op": "rewrote", "lines_added": _added, "lines_removed": _removed, "content": _fc_content})
             else:
-                _m = _bl if _bl is not None else _rp
+                _m = _bl if _bl is not None else (_rp if _rp is not None else _fz)
                 if _m is not None:
                     _applied = int(_bl.group(1)) if _bl is not None else 1
-                    _delta = int(_bl.group(2)) if _bl is not None else int(_m.group(1))
-                    _added = max(0, _delta)
-                    _removed = abs(min(0, _delta))
-                    file_changes[_fc_path] = {"op": "edited", "blocks": _applied, "lines_added": _added, "lines_removed": _removed}
+                    _exact = _compute_edit_args_diff(_dargs)
+                    if _exact is not None:
+                        _added, _removed = _exact
+                    elif _bl is not None:
+                        _delta = int(_bl.group(2))
+                        _added, _removed = max(0, _delta), abs(min(0, _delta))
+                    elif _rp is not None:
+                        _delta = int(_rp.group(1))
+                        _added, _removed = max(0, _delta), abs(min(0, _delta))
+                    else:
+                        _added, _removed = 0, 0
+                    _merge_file_change(file_changes, _fc_path, op="edited",
+                                       lines_added=_added, lines_removed=_removed, blocks=_applied)
                     await hooks.emit({"type": "file_change", "path": _fc_path,
                                       "op": "edited", "blocks": _applied, "lines_added": _added, "lines_removed": _removed, "content": _fc_content})
             if result.last_run_bash_failure:
                 result.changed_since_failure.add(_fc_path)
         elif _dname == "write_file_append":
-            _fc_lines = _dargs.get("content", "").count("\n") + 1
-            _prev = file_changes.get(_fc_path, {"op": "append", "lines_added": 0, "lines_removed": 0})
-            _added = _prev.get("lines_added", 0) + _fc_lines
-            file_changes[_fc_path] = {"op": "append", "lines_added": _added, "lines_removed": 0}
+            _fc_lines = len(str((_dargs or {}).get("content", "")).splitlines()) or 1
+            _merge_file_change(file_changes, _fc_path, op="append", lines_added=_fc_lines, lines_removed=0)
             await hooks.emit({"type": "file_change", "path": _fc_path,
                               "op": "append", "lines_added": _fc_lines, "content": _fc_content})
             if result.last_run_bash_failure:
                 result.changed_since_failure.add(_fc_path)
         elif _dname == "patch_file":
-            _pf_m = re.search(r"(\d+)/(\d+) blocks applied", _dresult)
-            # PATCH-LINES (2026-09-10): parse the (+N/-M lines) delta — the UI
-            # showed 0/0 because only the block count was tracked.
-            _pf_delta = re.search(r"\(([+-]\d+) lines\)", _dresult)
-            _pf_added, _pf_removed = 0, 0
-            if _pf_delta:
+            _pf_m = re.search(r"(\d+)/(\d+) blocks applied", _res_str)
+            _pf_blocks = int(_pf_m.group(1)) if _pf_m else 1
+            _exact = _compute_edit_args_diff(_dargs)
+            _pf_pair = re.search(r"\(\+(\d+)/-(\d+) lines", _res_str)
+            _pf_delta = re.search(r"\(([+-]\d+) lines\)", _res_str)
+            if _exact is not None:
+                _pf_added, _pf_removed = _exact
+            elif _pf_pair:
+                _pf_added, _pf_removed = int(_pf_pair.group(1)), int(_pf_pair.group(2))
+            elif _pf_delta:
                 _pf_d = int(_pf_delta.group(1))
                 _pf_added, _pf_removed = max(0, _pf_d), abs(min(0, _pf_d))
-            file_changes[_fc_path] = {"op": "edited", "blocks": int(_pf_m.group(1)) if _pf_m else 1,
-                                       "lines_added": _pf_added, "lines_removed": _pf_removed}
+            else:
+                _pf_added, _pf_removed = 0, 0
+            _merge_file_change(file_changes, _fc_path, op="edited",
+                               lines_added=_pf_added, lines_removed=_pf_removed, blocks=_pf_blocks)
             await hooks.emit({"type": "file_change", "path": _fc_path,
                               "op": "edited",
-                              "blocks": int(_pf_m.group(1)) if _pf_m else 1,
+                              "blocks": _pf_blocks,
                               "lines_added": _pf_added, "lines_removed": _pf_removed,
                               "content": _fc_content})
+            if result.last_run_bash_failure:
+                result.changed_since_failure.add(_fc_path)
         elif _dname == "replace_lines":
             # REPLACE-LINES-TRACK (2026-09-10): was not tracked at all.
-            _rl_m = re.search(r"\(\+(\d+)/-(\d+)\)", _dresult)
+            _rl_m = re.search(r"\(\+(\d+)/-(\d+)\)", _res_str)
             _rl_added = int(_rl_m.group(1)) if _rl_m else 0
             _rl_removed = int(_rl_m.group(2)) if _rl_m else 0
-            file_changes[_fc_path] = {"op": "edited", "lines_added": _rl_added, "lines_removed": _rl_removed}
+            _merge_file_change(file_changes, _fc_path, op="edited",
+                               lines_added=_rl_added, lines_removed=_rl_removed)
             await hooks.emit({"type": "file_change", "path": _fc_path,
                               "op": "edited", "lines_added": _rl_added, "lines_removed": _rl_removed,
                               "content": _fc_content})
             if result.last_run_bash_failure:
                 result.changed_since_failure.add(_fc_path)
         elif _dname == "edit_ast":
-            _ea_m = re.search(r"\(lines\s+(\d+)-(\d+)\)", str(_dresult or ""))
+            _ea_m = re.search(r"\(lines\s+(\d+)-(\d+)\)", _res_str)
             _ea_removed = max(0, int(_ea_m.group(2)) - int(_ea_m.group(1)) + 1) if _ea_m else 0
             _ea_new = (_dargs or {}).get("new_code", "")
             _ea_added = (
@@ -1334,7 +1561,8 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
                 if isinstance(_ea_new, str) and _ea_new.strip()
                 else 0
             )
-            file_changes[_fc_path] = {"op": "edited", "lines_added": _ea_added, "lines_removed": _ea_removed}
+            _merge_file_change(file_changes, _fc_path, op="edited",
+                               lines_added=_ea_added, lines_removed=_ea_removed)
             await hooks.emit({"type": "file_change", "path": _fc_path,
                               "op": "edited", "lines_added": _ea_added, "lines_removed": _ea_removed,
                               "content": _fc_content})

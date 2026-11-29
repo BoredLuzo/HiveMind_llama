@@ -1717,29 +1717,140 @@ var EVENT_HANDLERS = {
 
   'files_summary': function(d) {
     rmEl('fc-panel');
-    var _fs = document.createElement('div');
-    _fs.className = 'files-summary';
-    var _created  = (d.files||[]).filter(function(f){return f.op==='created'}).length;
-    var _edited   = (d.files||[]).filter(function(f){return f.op==='edited'}).length;
-    var _rewrote  = (d.files||[]).filter(function(f){return f.op==='rewrote'}).length;
-    var _appended = (d.files||[]).filter(function(f){return f.op==='append'}).length;
+    var _files = Array.isArray(d.files) ? d.files : [];
+    var _nFiles = (typeof d.n_files === 'number' && d.n_files >= 0) ? d.n_files : _files.length;
+    if (!_nFiles && !_files.length) return;
     var _summ = d.summary || {};
-    var _cats = [];
-    if (_created)  _cats.push('<span class="fs-stat">'+_created+'</span> created');
-    if (_edited)   _cats.push('<span class="fs-stat">'+_edited+'</span> edited');
-    if (_rewrote)  _cats.push('<span class="fs-stat">'+_rewrote+'</span> rewritten');
-    if (_appended) _cats.push('<span class="fs-stat">'+_appended+'</span> appended');
-    var _delta = '';
-    if (_summ.lines_added || _summ.lines_removed) {
-      var _dp = [];
-      if (_summ.lines_added)   _dp.push('+'+_summ.lines_added);
-      if (_summ.lines_removed) _dp.push('-'+_summ.lines_removed);
-      _delta = ' &middot; <span class="fs-stat">'+_dp.join('/')+'</span> lines';
+    var _countOp = function(pred) {
+      return _files.filter(pred).length;
+    };
+    var _created  = (typeof _summ.created === 'number')  ? _summ.created  : _countOp(function(f){return f.op==='created'||f.op==='write';});
+    var _edited   = (typeof _summ.edited === 'number')   ? _summ.edited   : _countOp(function(f){return f.op==='edited'||f.op==='patched';});
+    var _rewrote  = (typeof _summ.rewrote === 'number')  ? _summ.rewrote  : _countOp(function(f){return f.op==='rewrote';});
+    var _appended = (typeof _summ.appended === 'number') ? _summ.appended : _countOp(function(f){return f.op==='append';});
+    var _deleted  = (typeof _summ.deleted === 'number')  ? _summ.deleted  : _countOp(function(f){return f.op==='deleted';});
+    var _totAdd = Math.max(0, Number(_summ.lines_added) || 0);
+    var _totDel = Math.max(0, Number(_summ.lines_removed) || 0);
+    if (!_totAdd && !_totDel && _files.length) {
+      _files.forEach(function(f) {
+        _totAdd += Math.max(0, Number(f.lines_added) || 0);
+        _totDel += Math.max(0, Number(f.lines_removed) || 0);
+      });
     }
-    _fs.innerHTML = '\uD83D\uDCC1 <span class="fs-stat">'+d.n_files+'</span> '
-      + (d.n_files===1?'file':'files') + ' changed'
-      + (_cats.length>1 ? ' &middot; '+_cats.join(', ') : '')
-      + _delta;
+
+    var _cats = [];
+    if (_created)  _cats.push('<span class="fs-cat fs-cat-new">' + _created + ' created</span>');
+    if (_edited)   _cats.push('<span class="fs-cat fs-cat-mod">' + _edited + ' edited</span>');
+    if (_rewrote)  _cats.push('<span class="fs-cat fs-cat-rew">' + _rewrote + ' rewritten</span>');
+    if (_appended) _cats.push('<span class="fs-cat fs-cat-add">' + _appended + ' appended</span>');
+    if (_deleted)  _cats.push('<span class="fs-cat fs-cat-del">' + _deleted + ' deleted</span>');
+
+    var _diffBar = '';
+    var _totLines = _totAdd + _totDel;
+    if (_totLines > 0) {
+      var _nPips = 5;
+      var _addPips = Math.round((_totAdd / _totLines) * _nPips);
+      if (_totAdd > 0 && _addPips === 0) _addPips = 1;
+      if (_totDel > 0 && _addPips === _nPips) _addPips = _nPips - 1;
+      var _delPips = _nPips - _addPips;
+      var _pipsHtml = '';
+      for (var _pi = 0; _pi < _addPips; _pi++) _pipsHtml += '<i class="fs-pip add"></i>';
+      for (var _pj = 0; _pj < _delPips; _pj++) _pipsHtml += '<i class="fs-pip del"></i>';
+      _diffBar = '<span class="fs-bar" aria-hidden="true">' + _pipsHtml + '</span>';
+    }
+
+    var _totDiffHtml = '';
+    if (_totAdd > 0 || _totDel > 0) {
+      if (_totAdd > 0) _totDiffHtml += '<span class="fs-add">+' + _totAdd + '</span>';
+      if (_totDel > 0) _totDiffHtml += '<span class="fs-del">&minus;' + _totDel + '</span>';
+      _totDiffHtml += _diffBar;
+    } else {
+      _totDiffHtml = '<span class="fs-neutral">modified</span>';
+    }
+
+    var _opMeta = function(op) {
+      switch (op) {
+        case 'created':
+        case 'write':   return { lbl: 'NEW', cls: 'new', title: 'Created' };
+        case 'rewrote': return { lbl: 'REW', cls: 'rew', title: 'Rewritten' };
+        case 'append':  return { lbl: 'ADD', cls: 'add', title: 'Appended' };
+        case 'deleted': return { lbl: 'DEL', cls: 'del', title: 'Deleted' };
+        default:        return { lbl: 'MOD', cls: 'mod', title: 'Modified' };
+      }
+    };
+
+    var _rowsHtml = '';
+    _files.forEach(function(f) {
+      var _rawPath = String(f.path || '');
+      var _normPath = _rawPath.replace(/\\/g, '/');
+      var _slash = _normPath.lastIndexOf('/');
+      var _dir = _slash >= 0 ? _normPath.slice(0, _slash + 1) : '';
+      var _base = _slash >= 0 ? _normPath.slice(_slash + 1) : _normPath;
+      var _meta = _opMeta(f.op);
+      var _fa = Math.max(0, Number(f.lines_added) || 0);
+      var _fd = Math.max(0, Number(f.lines_removed) || 0);
+      var _fDiff = '';
+      if (_fa > 0) _fDiff += '<span class="fs-add">+' + _fa + '</span>';
+      if (_fd > 0) _fDiff += '<span class="fs-del">&minus;' + _fd + '</span>';
+      if (!_fDiff) _fDiff = '<span class="fs-neutral">&mdash;</span>';
+      _rowsHtml += '<button type="button" class="fs-row" data-fs-path="' + esc(_rawPath) + '" title="' + esc(_normPath) + '">'
+        + '<span class="fs-op ' + _meta.cls + '" title="' + _meta.title + '">' + _meta.lbl + '</span>'
+        + '<span class="fs-path">'
+          + (_dir ? '<span class="fs-dir">' + esc(_dir) + '</span>' : '')
+          + '<span class="fs-file">' + esc(_base) + '</span>'
+        + '</span>'
+        + '<span class="fs-row-diff">' + _fDiff + '</span>'
+        + '</button>';
+    });
+
+    var _startExpanded = _files.length > 0 && _files.length <= 6;
+    var _fs = document.createElement('div');
+    _fs.className = 'files-summary' + (_startExpanded ? ' expanded' : '');
+    var _icoSvg = '<svg class="fs-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">'
+      + '<path fill="currentColor" d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688Z"/>'
+      + '</svg>';
+
+    _fs.innerHTML =
+      '<div class="fs-head" role="button" tabindex="0" aria-expanded="' + (_startExpanded ? 'true' : 'false') + '">'
+      + '<span class="fs-head-left">'
+        + (_files.length ? '<span class="fs-caret" aria-hidden="true">&#9656;</span>' : '')
+        + _icoSvg
+        + '<span class="fs-title"><span class="fs-stat">' + _nFiles + '</span> '
+          + (_nFiles === 1 ? 'file changed' : 'files changed') + '</span>'
+        + (_cats.length ? '<span class="fs-cats">' + _cats.join('') + '</span>' : '')
+      + '</span>'
+      + '<span class="fs-totals">' + _totDiffHtml + '</span>'
+      + '</div>'
+      + (_rowsHtml ? '<div class="fs-list">' + _rowsHtml + '</div>' : '');
+
+    var _head = _fs.querySelector('.fs-head');
+    if (_head && _files.length) {
+      var _toggleList = function() {
+        var _open = _fs.classList.toggle('expanded');
+        _head.setAttribute('aria-expanded', _open ? 'true' : 'false');
+      };
+      _head.addEventListener('click', _toggleList);
+      _head.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _toggleList(); }
+      });
+    }
+    _fs.querySelectorAll('.fs-row').forEach(function(rowBtn) {
+      rowBtn.addEventListener('click', function() {
+        var _p = rowBtn.getAttribute('data-fs-path') || '';
+        if (!_p || typeof _cpFindEntry !== 'function') return;
+        var _key = _cpFindEntry(_p);
+        if (_key) {
+          var _entry = _cpFiles[_key];
+          if (_entry) {
+            _entry.pinnedCallId = null;
+            _entry.view = (typeof _cpLastView !== 'undefined' && _cpLastView) ? _cpLastView : 'file';
+          }
+          _cpShowFile(_key);
+          toggleCodePanel(true);
+        }
+      });
+    });
+
     document.getElementById('chat').appendChild(_fs);
     scrollBtmIfNearBottom(120);
   },
