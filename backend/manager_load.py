@@ -623,7 +623,7 @@ class LlamaLoadMixin:
         slot.loaded_at = time.time()
         # MONOTONIC (audit A3): idle-eviction clock, pairs with touch()
         slot.last_used = time.monotonic()
-        slot._idle_timeout  = DEFAULT_IDLE_TIMEOUT_SECONDS
+        slot._idle_timeout  = resolve_default_idle_timeout()
         slot._ready_event.set()
         slot._orphan_port   = slot.port
         try:
@@ -827,7 +827,7 @@ class LlamaLoadMixin:
                 slot = free_cand
                 slot._loading = True
                 slot.model    = model
-                slot._idle_timeout = DEFAULT_IDLE_TIMEOUT_SECONDS
+                slot._idle_timeout = resolve_default_idle_timeout()
             else:
                 logger.info(f"Prefetch pending (VRAM full): {model} "
                             f"({current_vram:.1f}+{next_vram:.1f}>{VRAM_BUDGET_GB}GB)")
@@ -1028,14 +1028,19 @@ class LlamaLoadMixin:
                             # WITH projector only. A plain load (no vision flag — chat,
                             # compression, critic loads of the same model) must not
                             # strip a vision slot's projector.
-                            if needs_vision_reload(slot._vision, vision):
+                            _in_flight = (
+                                slot.in_flight_active()
+                                if hasattr(slot, "in_flight_active")
+                                else int(getattr(slot, "in_flight", 0) or 0) > 0
+                            )
+                            if needs_vision_reload(slot._vision, vision) and not _in_flight:
                                 self._metric_inc("evictions_total")
                                 slot._lifecycle_gen = int(getattr(slot, "_lifecycle_gen", 0)) + 1
                                 slot._loading = True
                                 slot.model = None
                                 _kill_before_retry = slot
                             # "Cannot read image.png" via GGUF chat template on b8940+.
-                            elif _wants_jinja(model, _base) and not slot._jinja:
+                            elif _wants_jinja(model, _base) and not slot._jinja and not _in_flight:
                                 logger.info(
                                     "ensure_loaded: %s jinja mismatch (--jinja missing) — reload.", model
                                 )
@@ -1045,12 +1050,12 @@ class LlamaLoadMixin:
                                 slot.model = None
                                 _kill_before_retry = slot
                             else:
+                                if _in_flight and (needs_vision_reload(slot._vision, vision) or (_wants_jinja(model, _base) and not slot._jinja)):
+                                    logger.warning(
+                                        "ensure_loaded: %s busy (in-flight) - deferring vision/jinja reload instead of killing active stream",
+                                        model,
+                                    )
                                 _req_ctx = num_ctx or CONTEXT_SIZE_DEFAULT
-                                _in_flight = (
-                                    slot.in_flight_active()
-                                    if hasattr(slot, "in_flight_active")
-                                    else int(getattr(slot, "in_flight", 0) or 0) > 0
-                                )
                                 _busy = _in_flight or (bool(getattr(slot, "pinned", False)) and not pin)
                                 _ctx_short = slot._num_ctx > 0 and _req_ctx > slot._num_ctx
                                 _par_short = (getattr(slot, "_n_parallel", 1) > 0
@@ -1527,6 +1532,14 @@ class LlamaLoadMixin:
                     _slot = _s
                     break
             if _slot is None or getattr(_slot, "_loading", False):
+                return False
+            _up_in_flight = (
+                _slot.in_flight_active()
+                if hasattr(_slot, "in_flight_active")
+                else int(getattr(_slot, "in_flight", 0) or 0) > 0
+            )
+            if _up_in_flight:
+                logger.warning("upgrade_port_to_vision: port %d busy (in-flight) — skipping reload", port)
                 return False
             if getattr(_slot, "_vision", False):
                 return True

@@ -978,8 +978,14 @@ async def _inline_tool_lsp_format(args: dict, workspace: Path,
         return (f"Formatted {_rel(workspace, p)}: the server returned no "
                 f"edits - the file already matches the server's format.")
     try:
-        with open(p, encoding="utf-8", errors="replace", newline="") as _fh:
-            original = _fh.read()
+        try:
+            with open(p, encoding="utf-8", errors="strict", newline="") as _fh:
+                original = _fh.read()
+        except UnicodeDecodeError:
+            return _tool_error_response(
+                "EDIT_FILE_NOT_UTF8",
+                f"'{_rel(workspace, p)}' is not valid UTF-8; refusing to format to avoid corrupting non-UTF-8 bytes.",
+                tool=tool)
         _crlf_n = original.count("\r\n")
         _lf_n = original.replace("\r\n", "").count("\n")
         _had_crlf = _crlf_n > _lf_n

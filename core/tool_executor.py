@@ -1149,10 +1149,16 @@ async def _execute_tool_round_impl(
                 trs.tc_consecutive[0] += 1
                 dtool_msgs.append({"role": "tool", "content": _dresult,
                                     "tool_call_id": _dtc_call.get("id", _dname), "name": _dname})
+
+                def _accept_task_complete():
+                    _pair_unexecuted_tool_calls(
+                        dtool_msgs, tool_calls, _i + 1, "not executed: task_complete reached",
+                    )
+                    result.task_complete_called = True
+
                 if trs.tc_consecutive[0] >= 2:
                     _logger.warning("[TC-DE-NAG] consecutive task_complete accepted (call #%d)", trs.tc_consecutive[0])
-                    _pair_unexecuted_tool_calls(dtool_msgs, tool_calls, _i + 1, "not executed: task_complete reached")
-                    result.task_complete_called = True
+                    _accept_task_complete()
                     break
                 _mutations_made = result.verify_mutation_serial > 0
                 # TC-BLOCKED-MARKER (2026-09-13): the handler emits
@@ -1197,7 +1203,7 @@ async def _execute_tool_round_impl(
                                 "[AUTO-TEST] no testable code changed (%d file(s)) "
                                 "- task_complete accepted without tests",
                                 len(_te_written))
-                            result.task_complete_called = True
+                            _accept_task_complete()
                             break
                     if _last_test_idx_at <= _last_write_idx_at:
                         _logger.info("[AUTO-TEST] No test run since last edit - running run_tests")
@@ -1227,7 +1233,7 @@ async def _execute_tool_round_impl(
                         if "[TEST-RESULT] ✅" in _at_res:
                             trs.last_test_outcome[0] = "green"
                             result.verify_last_ok_serial = result.verify_mutation_serial
-                            result.task_complete_called = True
+                            _accept_task_complete()
                             _logger.info("[AUTO-TEST] Tests green - task_complete allowed through")
                             break
                         if _at_res.startswith("[TEST-RESULT] ⚠️"):
@@ -1251,7 +1257,7 @@ async def _execute_tool_round_impl(
                                 continue
                             _logger.info("[AUTO-TEST] No tests in the project - task_complete allowed through (smoke check nudge already given)")
                             result.verify_last_ok_serial = result.verify_mutation_serial
-                            result.task_complete_called = True
+                            _accept_task_complete()
                             break
                         if "[TEST-RESULT] ❌" in _at_res:
                             trs.last_test_outcome[0] = "red"
@@ -1265,6 +1271,7 @@ async def _execute_tool_round_impl(
                         _auto_test_skips_gate = True
                         if _gate == "block":
                             continue
+                        _accept_task_complete()
                         break
 
                 # ── Ordered bash check: last run_bash must be AFTER last edit AND successful ──
@@ -1293,7 +1300,8 @@ async def _execute_tool_round_impl(
                     # Signal wie "passed"/"success"/"TEST-RESULT"). Triviale exit-0-Kommandos
                     if ((_last_bash_idx != -1 and not _last_bash_failed and _last_bash_verified)
                             or (_any_verified_exec and _last_bash_timed_out)):
-                        result.task_complete_called = True
+                        _accept_task_complete()
+                        break
                     else:
                         _gate = _task_complete_ladder(
                             trs, dtool_msgs, result, bool(_tc_blocked),
@@ -1302,6 +1310,7 @@ async def _execute_tool_round_impl(
                             "or verify something with run_bash before completing. Continue.",
                             _TC_ALLOWED_MSG if _tc_blocked else None)
                         if _gate == "allow_break":
+                            _accept_task_complete()
                             break
 
                 elif (not auto_test_before_complete
@@ -1312,7 +1321,7 @@ async def _execute_tool_round_impl(
                         _logger.info(
                             "[TASK-COMPLETE] accepted without final verification "
                             "(final check disabled, tool=%s)", _dname)
-                        result.task_complete_called = True
+                        _accept_task_complete()
                         break
 
                 elif _last_bash_idx == -1:
@@ -1333,6 +1342,7 @@ async def _execute_tool_round_impl(
                             "ensure exit code 0. Then call task_complete.",
                             _TC_ALLOWED_MSG if _tc_blocked else None)
                         if _gate == "allow_break":
+                            _accept_task_complete()
                             break
                         if _gate == "allow":
                             _logger.info("[TASK-COMPLETE] accepted without any "
@@ -1349,6 +1359,7 @@ async def _execute_tool_round_impl(
                         "Then call task_complete.",
                         _TC_ALLOWED_MSG if _tc_blocked else None)
                     if _gate == "allow_break":
+                        _accept_task_complete()
                         break
                     if _gate == "allow":
                         _logger.info("[TASK-COMPLETE] accepted without re-verification (verify nudge escalated, tool=%s)", _dname)
@@ -1361,6 +1372,7 @@ async def _execute_tool_round_impl(
                         "again before calling task_complete.",
                         _TC_ALLOWED_MSG if _tc_blocked else None)
                     if _gate == "allow_break":
+                        _accept_task_complete()
                         break
                     if _gate == "allow":
                         _logger.info("[TASK-COMPLETE] accepted after verify-failed nudge escalated (tool=%s)", _dname)
@@ -1370,7 +1382,7 @@ async def _execute_tool_round_impl(
                     if _chunk_incomplete_p():
                         pass  # blocked with message; loop continues
                     else:
-                        result.task_complete_called = True
+                        _accept_task_complete()
                         break
             else:
                 _unknown_error_hint(_dname, _dresult, _dtc_call, dtool_msgs, trs.tool_error_retries)

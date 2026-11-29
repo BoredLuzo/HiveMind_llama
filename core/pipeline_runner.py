@@ -440,6 +440,10 @@ async def run_pipeline(ctx):
                 ctx.clear_step_skip(ctx.run_id)
                 yield await ctx.emit({"type": "status", "content": "⏭ Step skipped"})
 
+            if ctx.aborted():
+                yield await ctx.emit({"type": "status", "content": "Aborted."})
+                break
+
             # Refiner
             if "refiner" not in ctx.skip_agents:
                 a     = ctx.pipeline.agents["refiner"]
@@ -547,6 +551,10 @@ async def run_pipeline(ctx):
                 ctx.clear_step_skip(ctx.run_id)
                 yield await ctx.emit({"type": "status", "content": "⏭ Step skipped"})
 
+            if ctx.aborted():
+                yield await ctx.emit({"type": "status", "content": "Aborted."})
+                break
+
             # Critic
             if "critic" not in ctx.skip_agents:
                 a     = ctx.pipeline.agents["critic"]
@@ -649,6 +657,16 @@ async def run_pipeline(ctx):
             })
 
         # Synthesizer
+        if ctx.aborted():
+            yield await ctx.emit(
+                ctx.done_event(
+                    round(time.time() - ctx.t_total, 1),
+                    "aborted",
+                    **ctx.collect_done_metrics(),
+                )
+            )
+            return
+
         if "synthesizer" not in ctx.skip_agents:
             a     = ctx.pipeline.agents["synthesizer"]
             sys_p = ctx.get_effective_prompt_with_override("synthesizer", ctx.active_preset, ctx.use_learned)
@@ -787,7 +805,7 @@ async def run_pipeline(ctx):
             })
 
             _synth_is_error = synth_out.startswith("[Synthesizer error:")
-            if not _synth_is_error:
+            if not _synth_is_error and synth_out.strip() and not ctx.aborted():
                 ctx.memory.add_to_session("user", ctx.user_input)
                 ctx.memory.add_to_session("assistant", synth_out)
                 _persist_pipeline_ctx_session(ctx)
@@ -823,10 +841,10 @@ async def run_pipeline(ctx):
 
             yield await ctx.emit({"type": "agent_done", "elapsed": 0})
 
-            ctx.memory.add_to_session("user", ctx.user_input)  # SESSION-ORDER FIX
-            ctx.memory.add_to_session("assistant", synth_out)
-
-            _persist_pipeline_ctx_session(ctx)
+            if synth_out.strip() and not ctx.aborted():
+                ctx.memory.add_to_session("user", ctx.user_input)  # SESSION-ORDER FIX
+                ctx.memory.add_to_session("assistant", synth_out)
+                _persist_pipeline_ctx_session(ctx)
 
             # FIX: start peer ratings BEFORE "done"
             run_count = ctx.increment_run_counter()

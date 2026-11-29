@@ -881,7 +881,7 @@ async def emit_chunk_planner_heartbeat(ctx, hb_queue, hb_stop, planner_model: st
         await asyncio.sleep(1.0)
 
 
-def write_pre_loop_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, written_files: list, halt_reason: str = "hard_stop") -> None:
+def write_pre_loop_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, written_files: list, halt_reason: str = "hard_stop", pending_send_files: list | None = None) -> None:
     try:
         if ctx.chat_id and not _load_resume_block(ctx.chat_id):
             _write_resume_block(
@@ -895,6 +895,7 @@ def write_pre_loop_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, writt
                 plan_msgs=[],
                 explore_ctx=explore_ctx,
                 halt_reason=halt_reason,
+                pending_send_files=list(pending_send_files or []),
             )
     except Exception as _rl_err:
         if isinstance(_rl_err, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
@@ -902,7 +903,7 @@ def write_pre_loop_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, writt
         logger.warning("[PRE-LOOP-RESUME] Write failed: %s", _rl_err)
 
 
-def halt_with_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, written_files: list, di: int, loop_items: list, n_items: int, halt_reason: str) -> None:
+def halt_with_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, written_files: list, di: int, loop_items: list, n_items: int, halt_reason: str, pending_send_files: list | None = None) -> None:
     _rem_halt = [{"title": str(t)} for t in loop_items[di:]]
     if ctx.chat_id and _rem_halt:
         _write_resume_block(
@@ -916,6 +917,7 @@ def halt_with_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, written_fi
             plan_msgs=[],
             explore_ctx=explore_ctx,
             halt_reason=halt_reason,
+            pending_send_files=list(pending_send_files or []),
         )
 
 

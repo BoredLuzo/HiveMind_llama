@@ -9,7 +9,7 @@ from .llama_manager_utils import (
     _kill_slot_async, _nm, resolve_default_idle_timeout,
 )
 from .llama_slots import ModelSlot
-from .llama_config import DEFAULT_IDLE_TIMEOUT_SECONDS, ubatch_extra_mib
+from .llama_config import ubatch_extra_mib
 from typing import Optional
 from .llama_models import _strip_alias
 from .llama_vram_table import (
@@ -111,7 +111,7 @@ class LlamaEvictMixin:
             self._pending_prefetch.pop(0)
             slot._loading = True
             slot.model    = model
-            slot._idle_timeout = DEFAULT_IDLE_TIMEOUT_SECONDS  # H-audit: prefetched models must age
+            slot._idle_timeout = resolve_default_idle_timeout()  # H-audit: prefetched models must age
             self._metric_inc("prefetch_dequeued")
             self._schedule_prefetch_task(slot, model, num_ctx)
 

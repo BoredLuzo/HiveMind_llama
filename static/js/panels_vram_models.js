@@ -252,15 +252,15 @@ function renderRoutingStatus() {
     always: 'always plan', decider: 'decider decides', never: 'never plan',
     // legacy values still resolve, they are just not offered any more
     auto: 'heuristic (free)', heuristic: 'heuristic (free)', judge: 'judge decides'
-  }[pln] || pln;
+  }[pln] || esc(String(pln || ''));
   if (S.routingPlannerLegacy) {
-    plnLabel += ' <span class="rt-warn">(stored: ' + S.routingPlannerLegacy + ')</span>';
+    plnLabel += ' <span class="rt-warn">(stored: ' + esc(String(S.routingPlannerLegacy)) + ')</span>';
   }
 
-  var line = 'Route: <b>' + who + '</b><br>Plan step: <b>' + plnLabel + '</b>';
+  var line = 'Route: <b>' + esc(String(who || '')) + '</b><br>Plan step: <b>' + plnLabel + '</b>';
   line += ' &middot; decider threshold ' + thr.toFixed(2);
   if (mode && mode !== 'auto') {
-    line += '<br><span class="rt-warn">Mode "' + mode + '" skips this card entirely.</span>';
+    line += '<br><span class="rt-warn">Mode "' + esc(String(mode)) + '" skips this card entirely.</span>';
   }
   box.innerHTML = line;
 }

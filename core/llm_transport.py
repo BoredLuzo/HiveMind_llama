@@ -721,6 +721,7 @@ async def iter_tool_loop_post(
         _st_first: float | None = None
         _last_timings: dict | None = None
         _last_usage: dict | None = None
+        _aborted_mid_stream = False
         try:
             async with contextlib.aclosing(
                 _stream_slot_once(
@@ -735,6 +736,7 @@ async def iter_tool_loop_post(
                 async for item in slot_stream:
                     _ab_chk = getattr(loop_obj, "_abort_check", None)
                     if callable(_ab_chk) and _ab_chk():
+                        _aborted_mid_stream = True
                         break
                     if isinstance(item, _SlotStreamError):
                         err_info = item
@@ -769,6 +771,12 @@ async def iter_tool_loop_post(
                         content_parts.append(ct)
                         yield {"type": "token", "content": ct}
                         partial_stream = True
+
+            if _aborted_mid_stream:
+                if hasattr(loop_obj, "__dict__"):
+                    loop_obj._last_finish_reason = "abort"
+                yield ({"role": "assistant", "content": None, "tool_calls": []}, "", [])
+                return
 
             if err_info is not None:
                 err_events: list[dict] = []

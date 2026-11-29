@@ -542,17 +542,28 @@ async def _duo_compress_cycle(ctx, ps):
         )
         _masked_n = 0
         if hasattr(_tool_ctx_lru, "candidates") and hasattr(_tool_ctx_lru, "mark_evicted"):
+            _lru_evicted_before = {
+                id(_e): bool(getattr(_e, "evicted", False))
+                for _e in (getattr(_tool_ctx_lru, "_entries", None) or [])
+            }
             _masked_n = _evict_stale_tool_outputs(
                 messages=_masked_msgs,
                 lru=_tool_ctx_lru,
                 target_token_budget=_mask_target,
                 hard_floor_tokens=_mask_floor,
+                protect_paths=list(getattr(ps, "_recent_focus_paths", None) or _written_files or ()),
+                cache_horizon=int(getattr(ps, "_cache_horizon", 0) or 0),
             )
+        else:
+            _lru_evicted_before = {}
         _after_mask_est = _estimate_ctx_tokens(_masked_msgs)
         if _masked_n > 0 and _after_mask_est < _est_tokens_before_compress * 0.90:
             _dtool_msgs = _masked_msgs
             _condensed_files = []
         else:
+            for _e in (getattr(_tool_ctx_lru, "_entries", None) or []):
+                if id(_e) in _lru_evicted_before:
+                    _e.evicted = _lru_evicted_before[id(_e)]
             _rule_msgs, _rule_evicted = _compress_rule_based(
                 messages=_msgs_before_compress,
                 target_tokens=_mask_target,

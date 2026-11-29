@@ -537,6 +537,8 @@ class Memory:
         return '\n'.join(lines)[:2000]
 
     def add_to_session(self, role: str, content: str):
+        if not content or not str(content).strip():
+            return
         self._session.append({'role': role, 'content': content})
         if len(self._session) > 40:
             self._session = self._session[-40:]

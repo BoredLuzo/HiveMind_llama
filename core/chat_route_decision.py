@@ -195,7 +195,8 @@ async def _chat_route_decision(ps):
         yield await emit({"type": "status",
             "content": "Simple tool request - direct tools (Code Duo is reserved for coding tasks)"})
 
-    _judge_route    = _judge_verdict.get("route", "")           # "direct"|"tool"|"pipeline"|""
+    _judge_cold = _judge_verdict.get("reason") == "judge_cold"
+    _judge_route    = "" if _judge_cold else _judge_verdict.get("route", "")  # "direct"|"tool"|"pipeline"|""
     _judge_tasktype = _judge_verdict.get("task_type", "") or _task_type
     _judge_toolsize = _judge_verdict.get("tool_model", "small")  # "small"|"large"
 

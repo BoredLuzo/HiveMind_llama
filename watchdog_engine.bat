@@ -44,20 +44,33 @@ exit /b 0
 :duty
 echo watchdog on duty [%date% %time%] > "%WDMARK%"
 echo [%date% %time%] watchdog started >> "%WDLOG%"
+set /a WD_FAILS=0
+set /a WD_MAX_FAILS=10
 
 :loop
 if not exist "%WDMARK%" goto stopped
 echo [%date% %time%] > "%WDMARK%"
 powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalPort %PORT% -State Listen -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }" >nul 2>&1
-if errorlevel 1 goto wait
-echo [%date% %time%] engine down on %PORT% - restarting (headless) >> "%WDLOG%"
+if errorlevel 1 goto healthy
+set /a WD_FAILS+=1
+if %WD_FAILS% GTR %WD_MAX_FAILS% goto max_restarts
+echo [%date% %time%] engine down on %PORT% - restarting (headless, attempt %WD_FAILS%/%WD_MAX_FAILS%) >> "%WDLOG%"
 set "WDHEAD=%~dp0start_engine_headless.bat"
 powershell -NoProfile -Command "Start-Process -FilePath $env:WDHEAD -WorkingDirectory $PWD.Path -WindowStyle Hidden" >nul 2>&1
 echo [%date% %time%] engine restart launched (headless) - watchdog stays on duty >> "%WDLOG%"
+goto wait
+
+:healthy
+set /a WD_FAILS=0
 
 :wait
 ping -n 21 127.0.0.1 >nul 2>&1
 goto loop
+
+:max_restarts
+echo [%date% %time%] watchdog halted after %WD_MAX_FAILS% consecutive restart attempts - manual check required >> "%WDLOG%"
+if exist "%WDMARK%" del "%WDMARK%" >nul 2>&1
+exit /b 1
 
 :stopped
 echo [%date% %time%] watchdog stop requested (marker gone) - exiting >> "%WDLOG%"

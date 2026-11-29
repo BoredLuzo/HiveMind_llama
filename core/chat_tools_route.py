@@ -142,12 +142,12 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
     # A4 (2026-11-07): round-limit parity with the direct route - one setting
     # controls both, so a user does not get 6 rounds on this path and 12 on
     # the direct one.
-    _tool_max_rounds = _tool_round_limit(settings)
+    _tool_max_rounds = _tool_round_limit(_eff_cfg)
     _tool_calls: bool = False
     _tool_round = 0
     _tool_stop_reason = "completed"
     # Timeout strategy:
-    _tool_read_timeout_s = float(settings.get("duo_llm_slow_timeout_s", 300))
+    _tool_read_timeout_s = float(_eff_cfg.get("duo_llm_slow_timeout_s", settings.get("duo_llm_slow_timeout_s", 300)))
     _tool_http_timeout = _make_httpx_timeout(read_s=_tool_read_timeout_s)
     try:
         from backend.llama_server_manager import manager as _lsm

@@ -122,7 +122,8 @@ async def _post_chat(port: int, model: str, messages: list[dict]) -> dict:
     return res.message
 
 
-async def _resolve_port(model: str, num_ctx: int, port: int | None) -> int:
+async def _resolve_port(model: str, num_ctx: int, port: int | None,
+                        pinned_out: list[str] | None = None) -> int:
     """Prefer the coder's warm port; fall back to ensure_loaded only when it
     is unreachable. NEVER evicts — the coder keeps these weights loaded."""
     from backend.llama_server_manager import manager
@@ -134,7 +135,10 @@ async def _resolve_port(model: str, num_ctx: int, port: int | None) -> int:
                     return int(port)
         except Exception:
             pass
-    return await manager.ensure_loaded(model, num_ctx=num_ctx, pin=True)
+    _loaded_port = await manager.ensure_loaded(model, num_ctx=num_ctx, pin=True)
+    if pinned_out is not None and model not in pinned_out:
+        pinned_out.append(model)
+    return _loaded_port
 
 
 def _stat_sig(p: Path):
@@ -156,11 +160,13 @@ async def run_fix_agent(*, path: str, handover: str, model: str,
         return {"status": "failed", "summary": "fix agent already running (single-flight)",
                 "changed": False}
     _active = True
+    _pinned_models: list[str] = []
     try:
         return await asyncio.wait_for(
             _run_fix_loop(path=path, handover=handover, model=model,
                           workspace_lock=workspace_lock, port=port,
-                          num_ctx=num_ctx, max_rounds=max_rounds),
+                          num_ctx=num_ctx, max_rounds=max_rounds,
+                          pinned_out=_pinned_models),
             timeout=float(timeout_s))
     except asyncio.TimeoutError:
         return {"status": "failed",
@@ -170,12 +176,19 @@ async def run_fix_agent(*, path: str, handover: str, model: str,
         return {"status": "failed", "summary": f"fix agent error ({type(e).__name__}: {str(e)[:150]})",
                 "changed": False}
     finally:
+        for _pm in _pinned_models:
+            try:
+                from backend.llama_server_manager import manager as _fm
+                await _fm.unpin(_pm)
+            except (ImportError, OSError, RuntimeError):
+                pass
         _active = False
 
 
 async def _run_fix_loop(*, path: str, handover: str, model: str,
                         workspace_lock: str, port: int | None,
-                        num_ctx: int, max_rounds: int) -> dict:
+                        num_ctx: int, max_rounds: int,
+                        pinned_out: list[str] | None = None) -> dict:
     from tools import runner as _tr
     from tools.runner import _run_inline_tool
 
@@ -194,7 +207,7 @@ async def _run_fix_loop(*, path: str, handover: str, model: str,
     with _tr.isolated_file_state():
         final_text = ""
         for rnd in range(max_rounds + 1):
-            live_port = await _resolve_port(model, num_ctx, port)
+            live_port = await _resolve_port(model, num_ctx, port, pinned_out=pinned_out)
             msg = await _post_chat(live_port, model, messages)
             tcs = msg.get("tool_calls") or []
             final_text = (msg.get("content") or "").strip()

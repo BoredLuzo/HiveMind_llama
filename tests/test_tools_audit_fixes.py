@@ -136,7 +136,7 @@ def test_escalations_append_tool_msg():
 def test_crlf_preserved_by_edit_paths():
     sys.path.insert(0, str(ROOT))
     src = (ROOT / "tools" / "handlers" / "file_ops.py").read_text(encoding="utf-8")
-    n = src.count('errors="replace", newline="")')
+    n = src.count('errors="replace", newline="")') + src.count("_read_utf8_strict, p)")
     if n >= 3 and "CRLF-PRESERVE" in src:
         ok(f"CRLF-erhaltende Reads an {n} Schreibpfaden")
     else:

@@ -246,12 +246,13 @@ class LlamaClient:
         exc: BaseException, attempt: int, max_attempts: int,
     ) -> int:
         """Wait backoff and recover port on ConnectError; raise LlamaError if exhausted."""
-        if attempt >= max_attempts - 1:
+        _eff_max = max_attempts if isinstance(exc, httpx.ConnectError) else min(max_attempts, 3)
+        if attempt >= _eff_max - 1:
             raise LlamaError(f"[{req_id}] llama-server for '{model}' unreachable (port {port})")
         backoff = _retry_backoff(attempt)
         self._log.warning(
             "req=%s %s transient error=%s model=%s attempt=%d/%d port=%s backoff=%.2fs",
-            req_id, kind, type(exc).__name__, model, attempt + 1, max_attempts, port, backoff,
+            req_id, kind, type(exc).__name__, model, attempt + 1, _eff_max, port, backoff,
         )
         new_port = port
         if isinstance(exc, httpx.ConnectError):

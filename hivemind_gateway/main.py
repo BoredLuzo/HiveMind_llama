@@ -1435,13 +1435,30 @@ async def process_update(gw: Gateway, raw: dict) -> None:
             log.info("[DROP] edited_message %s (edits never re-run)",
                      p.update_id)
         else:
+            def _spawn_media_task(coro, label: str) -> None:
+                _mt = asyncio.create_task(coro)
+                _bg = getattr(gw, "_bg_tasks", None)
+                if isinstance(_bg, set):
+                    _bg.add(_mt)
+
+                def _on_media_done(t: asyncio.Task) -> None:
+                    if isinstance(_bg, set):
+                        _bg.discard(t)
+                    if t.cancelled():
+                        return
+                    _exc = t.exception()
+                    if _exc is not None:
+                        log.warning("[%s] media task failed: %s", label, _exc)
+
+                _mt.add_done_callback(_on_media_done)
+
             # VOICE (1.4 / fixed 2026-10-22): a voice note has NO text — it
             # used to fall into start_owner_run, whose empty-text check
             # returned SILENTLY before the voice handler ever ran (live:
             # "audio sent, nothing happens"). Route it to the voice handler.
             if p.kind == "message" and p.voice_file_id:
                 if await gw._voice_in_enabled():
-                    await gw.handle_voice_note(p)
+                    _spawn_media_task(gw.handle_voice_note(p), "VOICE")
                 else:
                     await gw.reply(p.chat_id,
                                    "Voice notes are off. Enable 'voice_in' in "
@@ -1454,10 +1471,10 @@ async def process_update(gw: Gateway, raw: dict) -> None:
             # so the model answered "I cannot see an image". Route media to
             # its handlers; text keeps the old path.
             if p.kind == "message" and p.image_file_id:
-                await gw.handle_image(p)
+                _spawn_media_task(gw.handle_image(p), "IMAGE")
                 return
             if p.kind == "message" and p.document_file_id:
-                await gw.handle_document(p)
+                _spawn_media_task(gw.handle_document(p), "DOCUMENT")
                 return
             await gw.start_owner_run(p)
         return

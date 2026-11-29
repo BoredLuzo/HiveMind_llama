@@ -1959,6 +1959,11 @@ function setPauseBtnState(state) {
       pb.classList.remove('visible');
       break;
     case 'running':
+      if (S.mode === 'pipeline') {
+        pb.disabled = true;
+        pb.classList.remove('visible');
+        break;
+      }
       pb.disabled = false;
       pb.textContent = '\u23F8';
       pb.title = 'Pause after current chunk';
