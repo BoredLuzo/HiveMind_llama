@@ -616,6 +616,46 @@ def _kill_port_sync(port: int):
     except Exception as e:
         logger.debug(f"Port-Cleanup failed for port {port}: {e}")
 
+def resolve_default_idle_timeout() -> float | None:
+    """Resolve the default idle unload timeout (seconds) from live settings.
+
+    Reads ``default_keep_alive`` from ``core.state.settings`` (e.g. ``"10m"``,
+    ``"5m"``, ``"0"``, ``"-1"``) and falls back to
+    ``DEFAULT_IDLE_TIMEOUT_SECONDS``. Returns ``None`` only when the user
+    explicitly configured infinite keep-alive (``"-1"``).
+    """
+    import re as _re
+    from .llama_config import DEFAULT_IDLE_TIMEOUT_SECONDS as _DEF_TO
+
+    raw = None
+    try:
+        from core.state import settings as _st
+        if isinstance(_st, dict):
+            raw = _st.get("default_keep_alive")
+    except (ImportError, AttributeError):
+        raw = None
+    if raw is None or str(raw).strip() == "":
+        return float(_DEF_TO)
+    if isinstance(raw, (int, float)):
+        v = float(raw)
+        return None if v < 0 else v
+    s = str(raw).strip().lower()
+    if s in ("-1", "-1s", "inf", "infinite", "forever"):
+        return None
+    if s in ("0", "0s"):
+        return 0.0
+    m = _re.match(r"^(\d+(?:\.\d+)?)\s*([smhd]?)$", s)
+    if m:
+        n = float(m.group(1))
+        unit = m.group(2)
+        return n * {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0, "": 1.0}.get(unit, 1.0)
+    try:
+        v = float(s)
+        return None if v < 0 else v
+    except ValueError:
+        return float(_DEF_TO)
+
+
 def _nm(m):
     import re
     # SLOT-MATCH CANONICALIZATION: strip :latest (any casing) AND #N aliases,

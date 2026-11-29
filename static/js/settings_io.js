@@ -1137,7 +1137,7 @@ async function loadSettings() {
     S.duoCoderTtl = parseInt(s.duo_coder_ttl_seconds || 0) || 0;
     // CODER LIFETIME (2026-10-17): OFF = warm after the run (default), ON =
     // release the slot so the next prompt can load any model/mode.
-    S.duoCoderAfterRun = (String(s.duo_coder_after_run || 'keep').toLowerCase() === 'evict') ? 'evict' : 'keep';
+    S.duoCoderAfterRun = (String(s.duo_coder_after_run || 'evict').toLowerCase() === 'evict') ? 'evict' : 'keep';
     // VOICE (1.4): opt-in. Nothing runs while stt_enabled is off - the card
     // only renders a status line and the controls stay inert.
     S.sttEnabled = s.stt_enabled === true;

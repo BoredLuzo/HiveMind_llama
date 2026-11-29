@@ -1104,6 +1104,11 @@ async def vram_kill_all_ep(all: bool = False):
         _sm.start_idle_monitor()
     except Exception as _se:
         logger.debug("[VRAM-PURGE] manager shutdown: %s", _se)
+    try:
+        from routers.vram import _invalidate_vram_status_cache as _inv_vram_cache
+        _inv_vram_cache()
+    except (ImportError, AttributeError):
+        pass
     logger.info("[VRAM-PURGE] killed: %s", (_res or {}).get("killed", []))
     return {"ok": True, "killed": (_res or {}).get("killed", [])}
 

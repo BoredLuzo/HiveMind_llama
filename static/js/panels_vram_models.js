@@ -1166,7 +1166,7 @@ async function forceKillAll(btn) {
   if (!confirm('Hard-kill all llama-server processes?\n\nThis removes all loaded models from VRAM immediately.\nThe next request restarts the server (~30s).')) return;
   if (btn) { btn.disabled=true; btn.textContent='Killing...'; }
   try {
-    var r = await fetch('/vram/kill_all', {method:'POST'}).then(function(r) { return r.json(); });
+    var r = await fetch('/vram/kill_all?all=true', {method:'POST'}).then(function(r) { return r.json(); });
     if (r.ok) {
       showStatus('Force Kill OK \u2014 VRAM cleared. The next request restarts the server.');
       var fk = document.getElementById('force-kill-btn');

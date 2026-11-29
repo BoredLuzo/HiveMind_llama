@@ -36,13 +36,13 @@ _js = read_all_ui_js()
 _docs = (ROOT / "docs" / "settings.md").read_text(encoding="utf-8", errors="replace")
 
 # ── setting ─────────────────────────────────────────────────────────────────
-check("setting exists and defaults to keep",
-      DEFAULT_SETTINGS.get("duo_coder_after_run") == "keep")
+check("setting exists and defaults to evict",
+      DEFAULT_SETTINGS.get("duo_coder_after_run") == "evict")
 check("docs/settings.md documents it", "`duo_coder_after_run`" in _docs)
 
 # ── duo wiring ──────────────────────────────────────────────────────────────
 check("the run-end block compares the setting to evict",
-      'ctx.settings.get("duo_coder_after_run", "keep")' in _src
+      'ctx.settings.get("duo_coder_after_run", "evict")' in _src
       and '.strip().lower() == "evict"' in _src)
 check("evict calls the manager", "await _lsm_car.evict(exec_mdl)" in _src)
 check("the evict lives in the run's finally-block (also runs on abort)",
@@ -50,7 +50,7 @@ check("the evict lives in the run's finally-block (also runs on abort)",
 check("the evict failure path is narrow, not a broad except",
       "except (ImportError, AttributeError, TypeError, RuntimeError, OSError) as _car_err" in _src)
 check("keep is a no-op (no evict call outside the evict branch)",
-      'if str(ctx.settings.get("duo_coder_after_run", "keep")).strip().lower() == "evict"' in _src)
+      'if str(ctx.settings.get("duo_coder_after_run", "evict")).strip().lower() == "evict"' in _src)
 
 # ── UI ──────────────────────────────────────────────────────────────────────
 # ON/OFF toggle ("just make the coder thing an on/off
@@ -87,7 +87,7 @@ check("the orphaned compression hint is gone",
 check("that card no longer has an empty toggle row",
       '<div class="tgl-row">\n          <span class="sl"></span>' not in _html)
 check("app.js normalises the value",
-      "S.duoCoderAfterRun = (String(s.duo_coder_after_run || 'keep').toLowerCase() === 'evict')" in _js)
+      "S.duoCoderAfterRun = (String(s.duo_coder_after_run || 'evict').toLowerCase() === 'evict')" in _js)
 check("app.js syncs the checkbox",
       "_syncFlagCheck('duo-coder-after-run-toggle', S.duoCoderAfterRun === 'evict');" in _js)
 import re                                                        # noqa: E402

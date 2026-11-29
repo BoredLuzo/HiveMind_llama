@@ -372,7 +372,9 @@ async def ollama_load(req: Request):
     try:
         data = await req.json()
         model = data.get("model", "")
-        keep_alive = data.get("keep_alive", "-1")
+        keep_alive = data.get("keep_alive")
+        if keep_alive is None or str(keep_alive).strip() == "":
+            keep_alive = settings.get("default_keep_alive") or "10m"
         if not model:
             return JSONResponse({"error": "model missing"}, status_code=400)
         # CTX-PARAM (2026-10-26, measurement finding): accept an explicit
@@ -428,7 +430,7 @@ async def ollama_unload(req: Request):
 @router.post("/preload_pipeline")
 async def ollama_preload_pipeline():
     try:
-        keep = settings.get("default_keep_alive", "30m")
+        keep = settings.get("default_keep_alive", "10m")
         seen = set()
         models_to_load = []
         if _state.pipeline:
