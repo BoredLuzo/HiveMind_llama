@@ -126,12 +126,19 @@ def _as_sampling_dict(settings: dict, key: str, default: dict) -> dict:
     return clean
 
 
-def _broadcast_attr(attr_name: str, value) -> int:
-    """Set `attr_name` to `value` on every target backend/core module that defines it."""
+def _broadcast_attr(attr_name: str, value, *, load_missing: bool = True) -> int:
+    """Set `attr_name` to `value` on every target backend/core module that defines it.
+
+    When *load_missing* is False, only already-imported modules in `sys.modules`
+    are updated (used by `runtime_sync.sync_loader_settings` so bare tests do
+    not pull in optional backend modules as a side effect).
+    """
     updated = 0
     for mod_name in _TARGET_MODULES:
         mod = sys.modules.get(mod_name)
         if mod is None:
+            if not load_missing:
+                continue
             try:
                 mod = importlib.import_module(mod_name)
             except ImportError:

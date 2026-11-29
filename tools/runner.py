@@ -1,6 +1,7 @@
 """Tool runner and path utilities (extracted from server.py)."""
 from __future__ import annotations
 import asyncio
+import contextlib
 import contextvars as _contextvars
 import hashlib
 import json
@@ -274,6 +275,45 @@ def _seed_external_budgets() -> None:
     _web_fetch_count.set(_external_budget_windows["web_fetch"])
     _install_count.set(_external_budget_windows["install"])
     _mcp_call_count.set(_external_budget_windows["mcp"])
+
+
+@contextlib.contextmanager
+def isolated_file_state():
+    """Run a nested agent (fix_agent / subagent_lite) with isolated file-guard sets."""
+    tok_read = _files_read_in_run.set(set())
+    tok_seen = _files_seen_in_run.set(set())
+    tok_written = _files_written_in_run.set(set())
+    tok_inctx = _files_in_context.set(set())
+    try:
+        yield
+    finally:
+        _files_read_in_run.reset(tok_read)
+        _files_seen_in_run.reset(tok_seen)
+        _files_written_in_run.reset(tok_written)
+        _files_in_context.reset(tok_inctx)
+
+
+def init_run_file_tracking(run_id: str | None = None, *, epoch: float | None = None) -> None:
+    """Seed parent-task file-tracking sets and run epoch before parallel tool tasks spawn."""
+    if run_id is not None:
+        _files_written_by_run.pop(str(run_id), None)
+    if _files_read_in_run.get(None) is None:
+        _files_read_in_run.set(set())
+    if _files_seen_in_run.get(None) is None:
+        _files_seen_in_run.set(set())
+    if _files_written_in_run.get(None) is None:
+        _files_written_in_run.set(set())
+    _run_file_epoch.set(time.time() if epoch is None else float(epoch))
+
+
+def init_run_budgets(*, run_id: str, pause_timeout_s: int) -> None:
+    """Initialize run-scoped identity, pause timeout, and all four per-run call budgets."""
+    _current_run_id.set(run_id)
+    _pause_timeout_s.set(pause_timeout_s)
+    _web_search_count.set([0])
+    _web_fetch_count.set([0])
+    _install_count.set([0])
+    _mcp_call_count.set([0])
 
 # Phase-1 instrumentation: per-run counters + structured logs
 # for ask_user / destructive_gate (logging only, no behavior impact).

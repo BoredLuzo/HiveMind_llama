@@ -2904,22 +2904,10 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         # laufen via asyncio.gather (tool_executor _PARALLEL_SAFE) in Child-Tasks
         # bliebe _files_read_in_run im Parent None (Compression-Removal + SKIP-
         try:
-            import time as _time_epoch
-            from tools.runner import _files_read_in_run as _fir_run_ctx
-            from tools.runner import _files_seen_in_run as _fsr_run_ctx
-            from tools.runner import _files_written_in_run as _fw_run_ctx
-            from tools.runner import _run_file_epoch as _epoch_run_ctx
-            from tools.runner import _files_written_by_run as _fw_registry
-            _fw_registry.pop(str(ctx.run_id), None)
-            if _fir_run_ctx.get(None) is None:
-                _fir_run_ctx.set(set())
-            if _fsr_run_ctx.get(None) is None:
-                _fsr_run_ctx.set(set())
-            if _fw_run_ctx.get(None) is None:
-                _fw_run_ctx.set(set())
+            from tools.runner import init_run_file_tracking as _init_file_tracking
             # Fresh epoch per run: send_file may deliver a file produced by
             # run_python/run_bash, not only by write_file.
-            _epoch_run_ctx.set(_time_epoch.time())
+            _init_file_tracking(ctx.run_id)
         except Exception as _rg_err:
             logger.warning("[READ-GUARD] Parent context init failed: %s", _rg_err)
         _last_test_status = ""
@@ -3790,27 +3778,13 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         })
                     # chat_template_kwargs.enable_thinking im Tool-Payload unten.
                     # Set run_id ContextVar for ask_user tool handler
-                    from tools.runner import _current_run_id, _pause_timeout_s, _web_search_count, _install_count
-                    # ASK-USER-RUN-ID-FALLBACK (2026-09-02): agentic/workspace runs
-                    # have chat_id=None (RUN-ENTRY logs chat_id=None) yet carry a
-                    # real run_id that the UI uses for pause/resume. Keying the
-                    # ask_user pause on chat_id alone left run_id=None -> no pause
-                    # event under the UI's run_id -> /resume returned 404.
-                    # APPROVAL-SCOPE FIX (2026-09-20): run_id FIRST. The UI polls
-                    # /approval/pending with the run_id from the run_id event
-                    # (the registered id, e.g. 1789...-hex); keying approvals on
-                    # a persisted chat_id made the poll miss the pending entry,
-                    # wipe the staged card and park the run forever (live:
-                    # edit_file approval pending 15+ min, no card, "Processing
-                    # context 941s").
+                    from tools.runner import init_run_budgets as _init_run_budgets
+                    # APPROVAL-SCOPE FIX (2026-09-20): run_id FIRST.
                     _run_id_global = ctx.run_id or ctx.chat_id
-                    _current_run_id.set(_run_id_global)
-                    _pause_timeout_s.set(ctx.duo_config.pause_timeout_s)
-                    _web_search_count.set([0])
-                    # FETCH-BUDGET (2026-10-14, phase 7): own pool for web_fetch.
-                    from tools.runner import _web_fetch_count as _wf_count
-                    _wf_count.set([0])
-                    _install_count.set([0])
+                    _init_run_budgets(
+                        run_id=_run_id_global,
+                        pause_timeout_s=ctx.duo_config.pause_timeout_s,
+                    )
                     from infra.ask_user_governor import configure_run as _configure_governor
                     _configure_governor(_run_id_global, until_finished=ctx.duo_config.until_finished, settings=ctx.settings)
                     # ── Build hooks for shared tool executor ──

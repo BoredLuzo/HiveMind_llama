@@ -144,24 +144,9 @@ class AgenticToolLoop(ToolLoop):
 
     #  Public 
 
-    async def post_with_retry(self, payload: dict, *, dtool_msgs: list[dict],
-                              ctx, _parts: list[str]) -> dict:
-        """POST with configurable-attempt retry + SSE parse. Returns result dict with keys:
-        dr_msg, dr_content_parts, dr_thinking_parts, dr_tool_calls_acc, dport.
-        Modifies duo state (think_runtime, inject_no_think, parse_errors, etc.).
-        Calls ctx.emit() for status/token events.
-        Raises RuntimeError if all attempts fail.
-        """
-        payload = _t_norm_payload(payload)
-        result = {
-            "dr_msg": None, "dr_content_parts": [], "dr_thinking_parts": [],
-            "dr_tool_calls_acc": {}, "dport": self.round_state.current_port,
-            "dr_finish_reason": None,
-        }
-        _dr_post_errors: dict[str, int] = {}
-        # _dr_aborted_mid = User brach mitten im Stream ab (akkumulierte
-        _dr_stream_partial = False
-        _dr_aborted_mid = False
+    def _guard_assistant_tail(self, dtool_msgs: list[dict], payload: dict,
+                              result: dict) -> dict:
+        """Prevent consecutive assistant-only rounds without tool results."""
         if dtool_msgs and dtool_msgs[-1].get("role") == "assistant":
             # COUNTERS-ON-STATE (audit 2026-11-03): a fresh loop instance is
             # built per round, so `self` counters reset and the 4x guard was
@@ -219,29 +204,541 @@ class AgenticToolLoop(ToolLoop):
                     "executed and text-only responses do not advance the task. " + _coach
                 ),
             })
-            payload = {**payload, "messages": dtool_msgs}
-        else:
-            # RESET-ON-STATE (audit 2026-11-03): the counter lives on the
-            # run-shared state; resetting only the per-instance mirror made
-            # 4 non-consecutive text rounds stop a long run.
-            self._tail_guard_fires = 0
-            self.round_state.tail_guard_fires = 0
+            return {**payload, "messages": dtool_msgs}
+        # RESET-ON-STATE (audit 2026-11-03): the counter lives on the
+        # run-shared state; resetting only the per-instance mirror made
+        # 4 non-consecutive text rounds stop a long run.
+        self._tail_guard_fires = 0
+        self.round_state.tail_guard_fires = 0
+        return payload
 
-        # IMAGES-IN-REQUEST (2026-10-04): the duo tool loop is the
-        # coder's real per-round caller and bypassed the pipeline trace
-        # entirely. Count the OUTGOING list (payload["messages"] - the same
-        # list the POST below sends, post-compression), also at 0, so "the
-        # image fell out of the window" is measurable instead of arguable.
+    def _disable_thinking_for_retry(self, payload: dict, dtool_msgs: list[dict],
+                                    *, reset_parse_errors: bool = False) -> dict:
+        """Turn off tool-call thinking once and append the cache-safe [THINKING OFF] note."""
+        self.round_state.think_runtime = False
+        if reset_parse_errors:
+            self.round_state.parse_errors = 0
+        if not self.round_state.inject_no_think:
+            self.round_state.inject_no_think = True
+            # CACHE (task 4): was a full system-message rewrite (<|think_off|>
+            # prefix) - now the appended note below carries the switch.
+            dtool_msgs.append({
+                "role": "user",
+                "content": (
+                    "[THINKING OFF] Tool-call JSON errors were "
+                    "caused by thinking - continue WITHOUT a "
+                    "thinking section in your next answer."
+                ),
+            })
+            payload = {**payload, "messages": dtool_msgs}
+        payload = _t_disable_thinking(
+            payload,
+            max_tokens=int(self.round_state.dtool_opts.get("num_predict", 800) or 800),
+        )
+        self.round_state.force_grammar = True
+        return payload
+
+    async def _handle_http_error(
+        self,
+        _resp,
+        payload: dict,
+        dtool_msgs: list[dict],
+        result: dict,
+        _parts: list[str],
+        _dr_post_errors: dict[str, int],
+        _post_attempt: int,
+    ) -> tuple[str, dict]:
+        """Handle non-200 HTTP responses inside post_with_retry.
+
+        Returns ("continue", payload) to retry or ("break", payload) to exit
+        the POST attempt loop. Unhandled 4xx / exhausted 5xx raise RuntimeError.
+        """
+        #  5xx Handler
+        if _resp.status_code in (500, 502, 503, 504) and _post_attempt < self.cfg.max_post_attempts - 1:
+            _dr_post_errors["5xx"] = _dr_post_errors.get("5xx", 0) + 1
+            _err_body = await _t_err_text(_resp, limit=300)
+            if not self.round_state.first_err_body and _err_body:
+                self.round_state.first_err_body = f"HTTP 500: {_err_body[:150]}"
+                await self._emit({"type": "status", "content": f"? {self.round_state.first_err_body}"})
+
+            if _resp.status_code == 500 and "parse" in _err_body.lower():
+                _dr_post_errors["500-parse-json"] = _dr_post_errors.get("500-parse-json", 0) + 1
+                self.round_state.parse_errors += 1
+                if self.round_state.think_runtime:
+                    payload = self._disable_thinking_for_retry(
+                        payload, dtool_msgs, reset_parse_errors=True
+                    )
+                    await self._emit({
+                        "type": "status",
+                        "content": "? Tool thinking caused JSON errors — disabling thinking for tool calls and retrying.",
+                    })
+                    dtool_msgs.append({"role": "assistant", "content": "[tool-call JSON parse failed while thinking was enabled]"})
+                    dtool_msgs.append({"role": "user", "content": "Retry the same step with thinking disabled."})
+                    return "continue", payload
+                if self.round_state.parse_errors >= 3:
+                    _parts.append(f"[JSON parse error {self.round_state.parse_errors}x: too large patches]")
+                    await self._emit({"type": "token", "content": _parts[-1]})
+                    # A5 (audit 2026-11-03): a loop-detected stop
+                    # is a handled end, not a missing stream.
+                    result["dr_stream_ok"] = True
+                    result["loop_detected"] = True
+                    return "break", payload
+                self.round_state.force_grammar = True
+                dtool_msgs.append({"role": "assistant", "content": "[previous tool call was truncated]"})
+                dtool_msgs.append({"role": "user", "content": (
+                    f"[JSON parse error #{self.round_state.parse_errors}]: "
+                    f"Use edit_file for smaller changes. "
+                    f"Use plain JSON for tool call arguments  no markdown code blocks (```json ... ```)."
+                )})
+                await self._emit({"type": "token", "content": f"\n[JSON parse error #{self.round_state.parse_errors}]\n"})
+                return "continue", payload
+
+            if _resp.status_code == 500 and "CallExpression" in _err_body:
+                if self.round_state.think_runtime:
+                    payload = self._disable_thinking_for_retry(payload, dtool_msgs)
+                    await self._emit({
+                        "type": "status",
+                        "content": "? Grammar crash (CallExpression) — disabling tool thinking and retrying.",
+                    })
+                    return "continue", payload
+                if not self.round_state.no_extras_fallback:
+                    _dr_post_errors["500-fallback-stripped"] = _dr_post_errors.get("500-fallback-stripped", 0) + 1
+                    self.round_state.no_extras_fallback = True
+                    payload = _t_strip_extras(payload)
+                    self.round_state.force_grammar = True
+                    await self._emit({
+                        "type": "status",
+                        "content": "? 500 despite Thinking=off — stripping extras and retrying.",
+                    })
+                    return "continue", payload
+                _dr_post_errors["500-like(thinking_off)"] = _dr_post_errors.get("500-like(thinking_off)", 0) + 1
+                self.round_state.last_err_body = _err_body[:200] or "(HTTP 500 with empty body)"
+                return "break", payload
+
+            # F11 (2026-11-08): apply the F3 policy
+            # (backend/llama_client._should_retry_http_status):
+            # overflow-shaped body -> fail now, plain 500/502/504 -> 3 total
+            # attempts, 408/429/503 keep the long retry.
+            if not _f3_should_retry_status(
+                    _resp.status_code, _resp.text[:2000],
+                    _post_attempt, self.cfg.max_post_attempts):
+                self.round_state.last_err_body = (
+                    _err_body[:200]
+                    or f"(HTTP {_resp.status_code} with empty body)")
+                return "break", payload
+
+            await asyncio.sleep(1.5 + min(1.0, _post_attempt * 0.1))
+            await self._emit({"type": "status", "content": f"? Server {_resp.status_code}, retry {_post_attempt+1}/{self.cfg.max_post_attempts}"})
+            return "continue", payload
+
+        #  4xx / final-attempt 5xx Handlers
+        _err_body = await _t_err_text(_resp, limit=300)
+
+        if _resp.status_code == 404:
+            _dr_post_errors["404"] = _dr_post_errors.get("404", 0) + 1
+            self.round_state.http_404_retries += 1
+            if self.round_state.http_404_retries <= 2:
+                await self._emit({
+                    "type": "status",
+                    "content": f"? Tool loop HTTP 404 (attempt {self.round_state.http_404_retries}/2) — rebinding model port",
+                })
+                await _t_probe_evict(
+                    self.round_state.exec_model,
+                    check_health=False,
+                    evict_first=True,
+                )
+                result["dport"] = await self._ensure_loaded(self.round_state.exec_model)
+                self.round_state.cached_port = result["dport"]
+                return "continue", payload
+            _parts.append("[Tool loop HTTP 404: endpoint still unavailable after recovery.]")
+            await self._emit({"type": "token", "content": _parts[-1]})
+            result["dr_stream_ok"] = True   # A5: handled stop
+            result["loop_detected"] = True
+            return "break", payload
+
+        if _resp.status_code == 400 and any(k in _err_body.lower() for k in ("exceed", "context", "token", "prompt")):
+            _dr_post_errors["400-context-overflow"] = _dr_post_errors.get("400-context-overflow", 0) + 1
+            await self._emit({"type": "status", "content": "? Context overflow (HTTP 400) — forcing compression"})
+            result["force_compress"] = True
+            result["dr_stream_ok"] = True  # Signal: no crash, just needs compress
+            return "break", payload
+
+        # GRAMMAR-GUARD recovery (2026-08-25): 400 'Cannot use custom
+        # grammar' -> strip grammar + retry immediately
+        if _resp.status_code == 400 and payload.get("grammar") and "grammar" in _err_body.lower():
+            _dr_post_errors["400-grammar-stripped"] = _dr_post_errors.get("400-grammar-stripped", 0) + 1
+            payload.pop("grammar", None)
+            await self._emit({
+                "type": "status",
+                "content": "\u26a0 Grammar+tools rejected by server \u2014 stripped grammar, retrying\u2026",
+            })
+            return "continue", payload
+
+        if _resp.status_code == 400:
+            _dr_post_errors["400-other"] = _dr_post_errors.get("400-other", 0) + 1
+            _parts.append(f"[Tool round error HTTP 400: {_err_body[:200]}]")
+            await self._emit({"type": "token", "content": _parts[-1]})
+            result["dr_stream_ok"] = True   # A5: handled stop
+            result["loop_detected"] = True
+            return "break", payload
+
+        _dr_post_errors[f"unhandled-{_resp.status_code}"] = _dr_post_errors.get(f"unhandled-{_resp.status_code}", 0) + 1
+        raise RuntimeError(f"llama-server {_resp.status_code}: {_err_body}")
+
+    async def _log_usage_telemetry(
+        self,
+        usage_final: dict,
+        prompt_timings: dict | None,
+        gen_t0: float,
+    ) -> None:
+        """Emit per-round [CACHE], [PERF], and [DECODE-DROP] telemetry."""
+        try:
+            _cached = int(usage_final.get("cached_tokens") or 0)
+            _pt = int(usage_final.get("prompt_tokens") or 0)
+            if _pt <= 0:
+                return
+            _gen_s = round(time.monotonic() - gen_t0, 1)
+            _pre_n = int((prompt_timings or {}).get("prompt_n") or 0)
+            # VRAM-TREND (2026-10-27): sample free VRAM asynchronously
+            # only when INFO logging is enabled (no blocking PDH/nvidia-smi on event loop).
+            _free_mib = None
+            if logger.isEnabledFor(logging.INFO):
+                try:
+                    from backend.llama_vram_table import get_live_gpu_free_mib as _vfree
+                    _free_mib = await asyncio.to_thread(_vfree)
+                except (ImportError, OSError, AttributeError):
+                    _free_mib = None
+            logger.info(
+                "[CACHE] round=%s prompt=%d cached=%d reuse=%.0f%% "
+                "gen=%.1fs decode=%.1ft/s prefill_n=%d tok_out=%d "
+                "vram_free=%s",
+                getattr(self.round_state, "exec_model", "?"),
+                _pt, _cached,
+                (100.0 * _cached / _pt) if _pt else 0.0,
+                _gen_s,
+                float(getattr(self.round_state, "decode_tps", 0.0) or 0.0),
+                _pre_n,
+                int(usage_final.get("completion_tokens") or 0),
+                f"{int(_free_mib)}MiB" if _free_mib is not None else "n/a",
+            )
+            try:
+                from utils.perf_log import perf_line as _pl, perf_enabled as _perf_on
+                if _perf_on():
+                    logger.info(_pl(
+                        kind="main",
+                        model=getattr(self.round_state, "exec_model", "?"),
+                        port=getattr(self.round_state, "port", ""),
+                        usage=usage_final,
+                        timings={
+                            "prompt_n": _pre_n,
+                            "prompt_ms": (prompt_timings or {}).get("prompt_ms"),
+                            "predicted_n": usage_final.get("completion_tokens"),
+                            "predicted_per_second": getattr(self.round_state, "decode_tps", None),
+                        },
+                    ))
+            except (ImportError, AttributeError, TypeError) as _perf_err:
+                logger.debug("[PERF] skipped: %s", _perf_err)
+            # DECODE-DROP-WATCH (2026-10-30): warn only, NEVER auto-restart.
+            try:
+                from utils.perf_log import decode_warn_enabled as _ddw_on
+                _dt = float(getattr(self.round_state, "decode_tps", 0.0) or 0.0)
+                if _ddw_on() and _dt > 0:
+                    _hist = getattr(self.round_state, "decode_hist", None)
+                    if _hist is None:
+                        _hist = []
+                        self.round_state.decode_hist = _hist
+                    _prev = _hist[-8:]
+                    _hist.append(_dt)
+                    if len(_prev) >= 5:
+                        _sorted = sorted(_prev)
+                        _med = _sorted[len(_sorted) // 2]
+                        if _med > 0 and _dt < 0.5 * _med:
+                            logger.warning(
+                                "[DECODE-DROP] round decode %.2f t/s < 50%% of median %.2f t/s "
+                                "(last %d rounds) — warning only, no restart",
+                                _dt, _med, len(_prev),
+                            )
+            except (ImportError, TypeError, ValueError, IndexError):
+                pass
+        except Exception:
+            pass
+
+    async def _check_drift_cut(
+        self,
+        buf: str,
+        check_at: int,
+        detect_fn,
+        *,
+        status_msg: str,
+        appr_scope: str,
+        tr_stage,
+    ) -> tuple[bool, int]:
+        """Throttled repetition-drift probe; clears staged approval and emits status on hit."""
+        if len(buf) < check_at:
+            return False, check_at
+        next_check = len(buf) + 64
+        if not detect_fn(buf):
+            return False, next_check
+        if appr_scope:
+            tr_stage._clear_staged_approval(appr_scope)
+        await self._emit({"type": "status", "content": status_msg})
+        return True, next_check
+
+    async def _record_round_telemetry(
+        self,
+        payload: dict,
+        result: dict,
+        usage_final: dict | None,
+        prompt_timings: dict | None,
+        ttfb_ms: int | None,
+        t_last_ms: int | None,
+        finish_reason: str | None,
+    ) -> None:
+        """Append round telemetry row, optional debug dump, CPT-EMA, and write-calibration log."""
+        from core import telemetry as _tel
+        try:
+            _tel_msgs = payload.get("messages") or []
+            try:
+                from core.state import settings as _dump_settings
+                if (_tel.should_dump(_dump_settings)
+                        and not getattr(self.round_state, "request_dump_done", False)):
+                    self.round_state.request_dump_done = True
+                    _tel.dump_request(
+                        "coder", getattr(self.round_state, "chat_id", ""),
+                        _tel_msgs, payload.get("tools"),
+                        extra={"prompt_tokens": (usage_final or {}).get("prompt_tokens")})
+            except (OSError, ValueError) as _diag_exc:
+                logger.debug("[DEBUG-DUMP] request dump skipped: %s", _diag_exc)
+            _tel_hashes, _tel_fdi = _tel.message_hashes(_tel_msgs)
+            try:
+                _tel_chars = sum(
+                    len(str(_m.get("content", "") or ""))
+                    + len(str(_m.get("tool_calls", "") or ""))
+                    for _m in _tel_msgs
+                )
+                from core.budgets import update_cpt_ema as _update_cpt_ema
+                _update_cpt_ema(
+                    self.round_state.exec_model,
+                    _tel_chars,
+                    int((usage_final or {}).get("prompt_tokens") or 0),
+                )
+            except (OSError, ValueError) as _diag_exc:
+                logger.debug("[CPT-EMA] update skipped: %s", _diag_exc)
+            _tel_tools = [
+                _tfn
+                for _tk in sorted(result["dr_tool_calls_acc"].keys())
+                if (_tfn := str(((result["dr_tool_calls_acc"][_tk].get("function")) or {}).get("name", "") or ""))
+            ]
+            _diag_ub = None
+            _diag_free_ram = None
+            _diag_accept = None
+            try:
+                from backend.llama_config import LLAMA_UBATCH as _lc_ub
+                _diag_ub = int(_lc_ub)
+            except (ImportError, AttributeError, TypeError, ValueError):
+                pass
+            try:
+                from backend.llama_manager_utils import _available_ram_gb as _avail_ram
+                _ram_v = _avail_ram()
+                if _ram_v is not None:
+                    _diag_free_ram = round(float(_ram_v), 2)
+            except (ImportError, OSError, TypeError, ValueError):
+                pass
+            try:
+                _txt = await asyncio.to_thread(_diag_read_slot_log_tail)
+                if _txt:
+                    _am = re.findall(r"draft acceptance = ([\d.]+)", _txt)
+                    if _am:
+                        _diag_accept = float(_am[-1])
+            except (OSError, ValueError) as _diag_exc:
+                logger.debug("[LONG-RUN-DIAG] slot log read: %s", _diag_exc)
+            _tls = payload.get("tools") or []
+            _tls_sig = (
+                len(_tls),
+                tuple(
+                    ((_t.get("function") or {}).get("name", ""),
+                     len(str((_t.get("function") or {}).get("description", "") or "")))
+                    for _t in _tls if isinstance(_t, dict)
+                ),
+            )
+            _tsc = getattr(self.round_state, "_schema_chars_cache", None)
+            if _tsc and _tsc[0] == _tls_sig:
+                _tools_schema_chars = _tsc[1]
+            else:
+                _tools_schema_chars = sum(len(json.dumps(_t)) for _t in _tls) or None
+                try:
+                    setattr(self.round_state, "_schema_chars_cache", (_tls_sig, _tools_schema_chars))
+                except (AttributeError, TypeError):
+                    pass
+            await asyncio.to_thread(_tel.append_round, {
+                "phase": "coder",
+                "model": getattr(self.round_state, "exec_model", None),
+                "max_tokens": getattr(self.round_state, "max_tokens", None),
+                "prompt_tokens": (usage_final or {}).get("prompt_tokens"),
+                "cached_tokens": (usage_final or {}).get("cached_tokens"),
+                "cache_miss": (
+                    (usage_final or {}).get("cached_tokens") == 0
+                    and int((usage_final or {}).get("prompt_tokens") or 0) > 4000
+                ) or None,
+                "tools_schema_chars": _tools_schema_chars,
+                "prompt_n": (prompt_timings or {}).get("prompt_n"),
+                "prompt_ms": (prompt_timings or {}).get("prompt_ms"),
+                "prompt_tps": (prompt_timings or {}).get("prompt_per_second"),
+                "completion_tokens": (usage_final or {}).get("completion_tokens"),
+                "gen_ms": (usage_final or {}).get("gen_ms"),
+                "decode_tps": (usage_final or {}).get("decode_tps"),
+                "ub": _diag_ub,
+                "free_ram_gb": _diag_free_ram,
+                "draft_acceptance": _diag_accept,
+                "finish_reason": finish_reason,
+                "port": result.get("dport"),
+                "ttfb_ms": ttfb_ms,
+                "t_last_ms": t_last_ms,
+                "tools": ",".join(_tel_tools) or None,
+                "compression_id": _tel.compression_id(),
+                "n_messages": len(_tel_msgs),
+                "first_diff_idx": _tel_fdi,
+                "msg_hash_first": _tel_hashes[0] if _tel_hashes else None,
+                "msg_hash_last": _tel_hashes[-1] if _tel_hashes else None,
+            })
+        except Exception:
+            logger.exception("[TELEMETRY-APPEND-FAIL]")
+        try:
+            _cal_chars = 0
+            _cal_names = []
+            for _ck in sorted(result["dr_tool_calls_acc"].keys()):
+                _ctc = result["dr_tool_calls_acc"][_ck]
+                _cfn = str((_ctc.get("function") or {}).get("name", "") or "")
+                if _cfn in ("write_file", "write_file_append", "edit_file",
+                            "patch_file", "replace_lines"):
+                    _cal_chars += len(str((_ctc.get("function") or {}).get("arguments", "") or ""))
+                    _cal_names.append(_cfn)
+            if _cal_chars > 0 and usage_final:
+                _cal_toks = max(1, int(usage_final.get("completion_tokens") or 0))
+                logger.info(
+                    "[WRITE-CALIBRATION] completion_tokens=%d write_args_chars=%d "
+                    "ratio=%.2f chars/tok tools=%s finish=%s",
+                    _cal_toks, _cal_chars, _cal_chars / _cal_toks,
+                    ",".join(_cal_names) or "?", finish_reason or "?")
+        except Exception:
+            pass
+
+    async def _finalize_staged_approval(
+        self,
+        dr_tcs: list[dict],
+        tr_stage,
+        tr_scope: str,
+        *,
+        card_live: bool,
+        drift_cut: bool,
+        aborted_mid: bool,
+        finish_reason: str | None,
+    ) -> None:
+        """Clear or canonically bind staged approval cards after the stream completes."""
+        _has_truncated_args = False
+        for _ctc in dr_tcs:
+            _raw_cargs = (_ctc.get("function") or {}).get("arguments")
+            if isinstance(_raw_cargs, str) and _raw_cargs.strip():
+                try:
+                    _parsed_chk = json.loads(_raw_cargs)
+                    if not isinstance(_parsed_chk, dict):
+                        _has_truncated_args = True
+                        break
+                except ValueError:
+                    _has_truncated_args = True
+                    break
+        if drift_cut or aborted_mid or finish_reason in ("drift", "length") or _has_truncated_args:
+            if tr_scope:
+                tr_stage._clear_staged_approval(tr_scope)
+            return
+        if not tr_scope:
+            return
+        # CARD-REFRESH + C5a/b canonical args binding:
+        try:
+            _matched_gated = False
+            for _ctc in dr_tcs:
+                _cfn = str((_ctc.get("function") or {}).get("name", "") or "")
+                if _cfn in tr_stage._APPROVAL_TOOLS or tr_stage._approval_active_for(_cfn):
+                    _matched_gated = True
+                    _raw_cargs = (_ctc.get("function") or {}).get("arguments")
+                    if isinstance(_raw_cargs, dict):
+                        _cargs = _raw_cargs
+                    elif isinstance(_raw_cargs, str) and _raw_cargs.strip():
+                        _cargs = json.loads(_raw_cargs)
+                    else:
+                        _cargs = {}
+                    _canon_key = tr_stage._canonical_approval_key(_cfn, _cargs)
+                    _args_hash = tr_stage._canonical_args_hash(_cfn, _cargs)
+                    _real_prev = tr_stage._approval_preview(_cargs, tool=_cfn)
+                    if card_live or tr_scope in tr_stage._card_staged:
+                        tr_stage._card_staged[tr_scope] = {
+                            "tool": _cfn,
+                            "approval_key": _canon_key,
+                            "args_hash": _args_hash,
+                        }
+                    _pre_dec = tr_stage._approval_pre_decisions.get(tr_scope)
+                    if isinstance(_pre_dec, dict) and card_live:
+                        _pre_tool = _pre_dec.get("tool")
+                        if _pre_tool and _pre_tool != _cfn:
+                            tr_stage._clear_staged_approval(tr_scope)
+                        elif not _pre_dec.get("args_hash") and not _pre_dec.get("approval_key"):
+                            _pre_kind = tr_stage._parse_approval_answer(_pre_dec.get("answer", ""))
+                            if _pre_kind in ("once", "repo"):
+                                # Never retroactively bind an early approve to unseen final arguments.
+                                tr_stage._approval_pre_decisions.pop(tr_scope, None)
+                            else:
+                                _pre_dec["tool"] = _pre_tool or _cfn
+                                _pre_dec["approval_key"] = _canon_key
+                                _pre_dec["args_hash"] = _args_hash
+                        elif (
+                            (_pre_dec.get("args_hash") and _pre_dec["args_hash"] != _args_hash)
+                            or (_pre_dec.get("approval_key") and _pre_dec["approval_key"] != _canon_key)
+                        ):
+                            tr_stage._approval_pre_decisions.pop(tr_scope, None)
+                    _pend = tr_stage._pending_approvals.get(tr_scope)
+                    if isinstance(_pend, dict):
+                        _was_generating = str(_pend.get("preview", "")).startswith("(generating")
+                        _pend["approval_key"] = _canon_key
+                        _pend["args_hash"] = _args_hash
+                        if _was_generating:
+                            _pend["preview"] = _real_prev
+                            await self._emit({
+                                "type": "approval_request",
+                                "run_id": tr_scope,
+                                "tool": _cfn,
+                                "preview": _real_prev,
+                                "approval_key": _canon_key,
+                            })
+                    break
+            if card_live and not _matched_gated:
+                tr_stage._clear_staged_approval(tr_scope)
+        except (KeyError, AttributeError, TypeError, ValueError):
+            pass
+
+    async def post_with_retry(self, payload: dict, *, dtool_msgs: list[dict],
+                              ctx, _parts: list[str]) -> dict:
+        """POST with configurable-attempt retry + SSE parse. Returns result dict with keys:
+        dr_msg, dr_content_parts, dr_thinking_parts, dr_tool_calls_acc, dport.
+        Modifies duo state (think_runtime, inject_no_think, parse_errors, etc.).
+        Calls ctx.emit() for status/token events.
+        Raises RuntimeError if all attempts fail.
+        """
+        payload = _t_norm_payload(payload)
+        result = {
+            "dr_msg": None, "dr_content_parts": [], "dr_thinking_parts": [],
+            "dr_tool_calls_acc": {}, "dport": self.round_state.current_port,
+            "dr_finish_reason": None,
+        }
+        _dr_post_errors: dict[str, int] = {}
+        _dr_stream_partial = False
+        _dr_aborted_mid = False
+        payload = self._guard_assistant_tail(dtool_msgs, payload, result)
+
+        # IMAGES-IN-REQUEST (2026-10-04) + NOTE-RETRACT ON LOSS:
         _outgoing_imgs = _count_image_parts(payload.get("messages") or dtool_msgs)
         logging.getLogger("hivemind.tool_loop").info(
             "[TOOL-LOOP] model=%s port=%s images_in_request=%d",
             self.cfg.model, result.get("dport"), _outgoing_imgs)
-        # NOTE-RETRACT ON LOSS (2026-10-04):
-        # the system prompt claims "[VISION] ... you can see it" while the
-        # outgoing window no longer carries image parts (compression drops
-        # them after round 1 - measured live: 1 -> 0). The helper REPLACES
-        # the note with an explicit "image gone, don't invent" line; the
-        # user gets ONE visible status (not per round).
         _before = dtool_msgs[0].get("content") if dtool_msgs and isinstance(dtool_msgs[0], dict) else None
         _before_len = len(dtool_msgs)
         _retract_vision_note_if_lost(dtool_msgs)
@@ -256,9 +753,6 @@ class AgenticToolLoop(ToolLoop):
                 "no image parts anymore (images_in_request=0)")
             if not getattr(self.round_state, "_vision_note_retract_emitted", False):
                 try:
-                    # Dynamic flag (not a DuoRoundState field) - set via
-                    # setattr so the optional attribute stays out of the
-                    # dataclass schema; reads below use getattr defaults.
                     setattr(self.round_state, "_vision_note_retract_emitted", True)
                     await self._emit({"type": "status",
                         "content": "ℹ The image is no longer in the coder's context "
@@ -266,15 +760,11 @@ class AgenticToolLoop(ToolLoop):
                 except (AttributeError, TypeError):
                     pass
 
-        # Bound before the loop: with max_post_attempts <= 0 the range is
-        # empty and the error path below must not hit an unbound name.
         _post_attempt = 0
         for _post_attempt in range(self.cfg.max_post_attempts):
             try:
-                # ── S2 (2026-08-23): constrained decoding on retry rounds ──
                 if _USE_GBNF_GRAMMAR and getattr(self.round_state, "force_grammar", False):
                     self.round_state.force_grammar = False
-                    # GRAMMAR-GUARD (2026-08-25): llama.cpp lehnt grammar+tools
                     payload, _g_status = _t_apply_grammar(
                         payload, _grammar_compatible, _build_tool_call_grammar
                     )
@@ -293,191 +783,29 @@ class AgenticToolLoop(ToolLoop):
                     "POST", _t_chat_url(result["dport"]),
                     json=payload, timeout=_timeout,
                 ) as _resp:
-                    #  5xx Handler 
-                    if _resp.status_code in (500, 502, 503, 504) and _post_attempt < self.cfg.max_post_attempts - 1:
-                        _dr_post_errors["5xx"] = _dr_post_errors.get("5xx", 0) + 1
-                        _err_body = await _t_err_text(_resp, limit=300)
-                        if not self.round_state.first_err_body and _err_body:
-                            self.round_state.first_err_body = f"HTTP 500: {_err_body[:150]}"
-                            await self._emit({"type": "status", "content": f"? {self.round_state.first_err_body}"})
-
-                        if _resp.status_code == 500 and "parse" in _err_body.lower():
-                            _dr_post_errors["500-parse-json"] = _dr_post_errors.get("500-parse-json", 0) + 1
-                            self.round_state.parse_errors += 1
-                            if self.round_state.think_runtime:
-                                self.round_state.think_runtime = False
-                                self.round_state.parse_errors = 0
-                                if not self.round_state.inject_no_think:
-                                    self.round_state.inject_no_think = True
-                                    # CACHE (task 4): was a full system-message
-                                    # rewrite (<|think_off|> prefix) - now the
-                                    # appended note below carries the switch.
-                                    dtool_msgs.append({"role": "user", "content":
-                                        "[THINKING OFF] Tool-call JSON errors were "
-                                        "caused by thinking - continue WITHOUT a "
-                                        "thinking section in your next answer."})
-                                    payload = {**payload, "messages": dtool_msgs}
-                                payload = _t_disable_thinking(
-                                    payload,
-                                    max_tokens=int(self.round_state.dtool_opts.get("num_predict", 800) or 800),
-                                )
-                                self.round_state.force_grammar = True
-                                await self._emit({"type": "status",
-                                    "content": "? Tool thinking caused JSON errors — disabling thinking for tool calls and retrying."})
-                                dtool_msgs.append({"role": "assistant", "content": "[tool-call JSON parse failed while thinking was enabled]"})
-                                dtool_msgs.append({"role": "user", "content": "Retry the same step with thinking disabled."})
-                                continue
-                            if self.round_state.parse_errors >= 3:
-                                _parts.append(f"[JSON parse error {self.round_state.parse_errors}x: too large patches]")
-                                await self._emit({"type": "token", "content": _parts[-1]})
-                                # A5 (audit 2026-11-03): a loop-detected stop
-                                # is a handled end, not a missing stream.
-                                result["dr_stream_ok"] = True
-                                result["loop_detected"] = True
-                                break
-                            self.round_state.force_grammar = True
-                            dtool_msgs.append({"role": "assistant", "content": "[previous tool call was truncated]"})
-                            dtool_msgs.append({"role": "user", "content": (
-                                f"[JSON parse error #{self.round_state.parse_errors}]: "
-                                f"Use edit_file for smaller changes. "
-                                f"Use plain JSON for tool call arguments  no markdown code blocks (```json ... ```)."
-                            )})
-                            await self._emit({"type": "token", "content": f"\n[JSON parse error #{self.round_state.parse_errors}]\n"})
-                            continue
-
-                        if _resp.status_code == 500 and "CallExpression" in _err_body:
-                            if self.round_state.think_runtime:
-                                self.round_state.think_runtime = False
-                                payload = _t_disable_thinking(
-                                    payload,
-                                    max_tokens=int(self.round_state.dtool_opts.get("num_predict", 800) or 800),
-                                )
-                                if not self.round_state.inject_no_think:
-                                    self.round_state.inject_no_think = True
-                                    # CACHE (task 4): was a full system-message
-                                    # rewrite (<|think_off|> prefix) - now the
-                                    # appended note below carries the switch.
-                                    dtool_msgs.append({"role": "user", "content":
-                                        "[THINKING OFF] Tool-call JSON errors were "
-                                        "caused by thinking - continue WITHOUT a "
-                                        "thinking section in your next answer."})
-                                    payload = {**payload, "messages": dtool_msgs}
-                                await self._emit({"type": "status",
-                                    "content": "? Grammar crash (CallExpression) — disabling tool thinking and retrying."})
-                                self.round_state.force_grammar = True
-                                continue
-                            else:
-                                if not self.round_state.no_extras_fallback:
-                                    _dr_post_errors["500-fallback-stripped"] = _dr_post_errors.get("500-fallback-stripped", 0) + 1
-                                    self.round_state.no_extras_fallback = True
-                                    payload = _t_strip_extras(payload)
-                                    self.round_state.force_grammar = True
-                                    await self._emit({"type": "status",
-                                        "content": "? 500 despite Thinking=off — stripping extras and retrying."})
-                                    continue
-                                _dr_post_errors["500-like(thinking_off)"] = _dr_post_errors.get("500-like(thinking_off)", 0) + 1
-                                self.round_state.last_err_body = _err_body[:200] or "(HTTP 500 with empty body)"
-                                break
-
-                        # F11 (2026-11-08): the GENERIC fall-through below used
-                        # to retry any 5xx up to max_post_attempts (duo: 20)
-                        # with the full prompt body. Apply the F3 policy
-                        # (backend/llama_client._should_retry_http_status):
-                        # overflow-shaped body -> fail now, plain
-                        # 500/502/504 -> 3 total attempts, 408/429/503 keep
-                        # the long retry. The recovery branches above are
-                        # self-bounded and keep their own continue paths.
-                        if not _f3_should_retry_status(
-                                _resp.status_code, _resp.text[:2000],
-                                _post_attempt, self.cfg.max_post_attempts):
-                            self.round_state.last_err_body = (
-                                _err_body[:200]
-                                or f"(HTTP {_resp.status_code} with empty body)")
-                            break
-
-                        await asyncio.sleep(1.5 + min(1.0, _post_attempt * 0.1))
-                        await self._emit({"type": "status", "content": f"? Server {_resp.status_code}, retry {_post_attempt+1}/{self.cfg.max_post_attempts}"})
-                        continue
-
-                    #  4xx Handlers 
                     if _resp.status_code >= 400:
-                        _err_body = await _t_err_text(_resp, limit=300)
-
-                        if _resp.status_code == 404:
-                            _dr_post_errors["404"] = _dr_post_errors.get("404", 0) + 1
-                            self.round_state.http_404_retries += 1
-                            if self.round_state.http_404_retries <= 2:
-                                await self._emit({"type": "status",
-                                    "content": f"? Tool loop HTTP 404 (attempt {self.round_state.http_404_retries}/2) — rebinding model port"})
-                                await _t_probe_evict(
-                                    self.round_state.exec_model,
-                                    check_health=False,
-                                    evict_first=True,
-                                )
-                                result["dport"] = await self._ensure_loaded(self.round_state.exec_model)
-                                self.round_state.cached_port = result["dport"]
-                                continue
-                            _parts.append("[Tool loop HTTP 404: endpoint still unavailable after recovery.]")
-                            await self._emit({"type": "token", "content": _parts[-1]})
-                            result["dr_stream_ok"] = True   # A5: handled stop
-                            result["loop_detected"] = True
-                            break
-
-                        if _resp.status_code == 400 and any(k in _err_body.lower() for k in ("exceed", "context", "token", "prompt")):
-                            _dr_post_errors["400-context-overflow"] = _dr_post_errors.get("400-context-overflow", 0) + 1
-                            await self._emit({"type": "status", "content": "? Context overflow (HTTP 400) — forcing compression"})
-                            result["force_compress"] = True
-                            result["dr_stream_ok"] = True  # Signal: no crash, just needs compress
-                            break
-
-                        # GRAMMAR-GUARD recovery (2026-08-25): 400 'Cannot use custom
-                        # grammar' -> strip grammar + retry immediately
-                        if _resp.status_code == 400 and payload.get("grammar") and "grammar" in _err_body.lower():
-                            _dr_post_errors["400-grammar-stripped"] = _dr_post_errors.get("400-grammar-stripped", 0) + 1
-                            payload.pop("grammar", None)
-                            await self._emit({"type": "status",
-                                "content": "\u26a0 Grammar+tools rejected by server \u2014 stripped grammar, retrying\u2026"})
+                        _action, payload = await self._handle_http_error(
+                            _resp, payload, dtool_msgs, result,
+                            _parts, _dr_post_errors, _post_attempt,
+                        )
+                        if _action == "continue":
                             continue
-
-                        if _resp.status_code == 400:
-                            _dr_post_errors["400-other"] = _dr_post_errors.get("400-other", 0) + 1
-                            _parts.append(f"[Tool round error HTTP 400: {_err_body[:200]}]")
-                            await self._emit({"type": "token", "content": _parts[-1]})
-                            result["dr_stream_ok"] = True   # A5: handled stop
-                            result["loop_detected"] = True
-                            break
-
-                        _dr_post_errors[f"unhandled-{_resp.status_code}"] = _dr_post_errors.get(f"unhandled-{_resp.status_code}", 0) + 1
-                        raise RuntimeError(f"llama-server {_resp.status_code}: {_err_body}")
+                        break
 
                     #  status 200: parse SSE stream
                     result["dr_content_parts"] = []
                     result["dr_thinking_parts"] = []
                     result["dr_tool_calls_acc"] = {}
                     _dr_finish_reason: str | None = None
-                    # (server.py usage_meta) AND client (perfRealTokens/tok/s).
                     _dr_usage_final: dict | None = None
-                    # APPROVAL STAGING (2026-09-18, variant A): gated tool
-                    # calls get their approval card the moment the NAME
-                    # streams in — the generation itself KEEPS RUNNING (the
-                    # content streams to the UI, nothing executes or writes
-                    # before the decision), so an approved call costs zero
-                    # regeneration. The execution gate
-                    # (tools.runner._check_action_approval) consumes the
-                    # decision, or pauses when the user has not decided yet.
                     from tools import runner as _tr_stage
                     from tools.runner import (_APPROVAL_TOOLS as _gated_tool_names,
                                               _parse_approval_answer as _parse_appr_ans)
                     _appr_scope = str(_tr_stage._current_run_id.get() or "")
-                    _card_live = False        # a card was staged in THIS stream
-                    _dr_denied_mid = False    # user denied the staged card mid-stream
+                    _card_live = False
+                    _dr_denied_mid = False
                     _deny_tool = ""
                     _deny_note = ""
-                    # REPETITION-DRIFT (2026-09-30): raw tool-call arguments
-                    # accumulate here so a degenerate identical-line loop can
-                    # be cut EARLY — live, one write_file call repeated a line
-                    # 293x and burned the full 8000-token budget (~11 min at
-                    # 11.5 t/s) before finish_reason=length ever fired
                     from utils.tool import (
                         arguments_repetition_drift as _arg_drift,
                         text_repetition_drift as _text_drift,
@@ -497,31 +825,16 @@ class AgenticToolLoop(ToolLoop):
                             _ttfb_ms = int((time.monotonic() - _gen_t0) * 1000)
                         _t_last_ms = int((time.monotonic() - _gen_t0) * 1000)
                         _sse_usage = _sse_chunk.get("usage")
-                        # DECODE-RATE (2026-10-07): llama.cpp ships the real
-                        # per-call decode speed in the final chunk timings -
-                        # far more honest than any event-gap estimate.
                         _sse_timings = _sse_chunk.get("timings") or {}
                         if _sse_timings.get("predicted_per_second"):
-                            # decode_tps is a run-persistent ad-hoc counter
-                            # (not a declared DuoRoundState field) - setattr
-                            # keeps that dynamic contract explicit.
                             setattr(self.round_state, "decode_tps", float(
                                 _sse_timings["predicted_per_second"]))
-                        # PREFILL-RATE (2026-10-09): the same final chunk carries
-                        # the prompt-processing side - prompt_ms / prompt_n feed
-                        # the a+b*depth prefill model (step 1h).
                         _parsed_timings = _t_parse_timings(_sse_timings)
                         if _parsed_timings is not None:
                             _dr_prompt_timings = _parsed_timings
-                            # PREFILL-EMA FEED (2026-10-14, task 4): real
-                            # prompt tok/s per model -> persisted state file
-                            # (core/budgets reads it at the NEXT run's
-                            # resolve - freeze rule, no mid-run change).
                             try:
                                 if _dr_prompt_timings["prompt_ms"] > 0 and _dr_prompt_timings["prompt_n"] > 0:
                                     from core.budgets import update_prefill_ema as _upe
-                                    # exec_model is a declared DuoRoundState
-                                    # field (str) - direct access, always bound.
                                     _upe(self.round_state.exec_model,
                                          _dr_prompt_timings["prompt_n"]
                                          / (_dr_prompt_timings["prompt_ms"] / 1000.0),
@@ -534,100 +847,9 @@ class AgenticToolLoop(ToolLoop):
                             decode_tps=getattr(self.round_state, "decode_tps", None),
                         )
                         if _parsed_usage is not None:
-                            # D2-DIAG (2026-08-21): cached_tokens from
-                            # prompt_tokens_details → Cache-Reuse pro Request messbar.
-                            _cached = int(_parsed_usage.get("cached_tokens") or 0)
                             _dr_usage_final = _parsed_usage
-                            # CACHE-TELEMETRY (2026-09-04): reuse% per coder round.
-                            # prompt gross + cached klein => Prefix/Suffix-Cache
-                            # was invalidated (in-place mutation, compression).
-                            try:
-                                _pt = int(_dr_usage_final.get("prompt_tokens") or 0)
-                                if _pt > 0:
-                                    # ROUND-TIMING (2026-10-27, live slow run):
-                                    # the round took minutes while the model
-                                    # reported ~1000 tokens. gen_s is the model
-                                    # call; if a round is much longer than
-                                    # gen_s + prefill, the time is OUTSIDE the
-                                    # model (tool execution, loop, waits).
-                                    _gen_s = round(
-                                        (time.monotonic() - _gen_t0), 1)
-                                    _pre_n = int((_dr_prompt_timings or {}).get("prompt_n") or 0)
-                                    # VRAM-TREND (2026-10-27): sample free VRAM asynchronously
-                                    # only when INFO logging is enabled (no blocking PDH/nvidia-smi on event loop).
-                                    _free_mib = None
-                                    if logger.isEnabledFor(logging.INFO):
-                                        try:
-                                            from backend.llama_vram_table import \
-                                                get_live_gpu_free_mib as _vfree
-                                            _free_mib = await asyncio.to_thread(_vfree)
-                                        except (ImportError, OSError, AttributeError):
-                                            _free_mib = None
-                                    logger.info(
-                                        "[CACHE] round=%s prompt=%d cached=%d reuse=%.0f%% "
-                                        "gen=%.1fs decode=%.1ft/s prefill_n=%d tok_out=%d "
-                                        "vram_free=%s",
-                                        getattr(self.round_state, "exec_model", "?"),
-                                        _pt, _cached,
-                                        (100.0 * _cached / _pt) if _pt else 0.0,
-                                        _gen_s,
-                                        float(getattr(self.round_state, "decode_tps", 0.0) or 0.0),
-                                        _pre_n,
-                                        int(_dr_usage_final.get("completion_tokens") or 0),
-                                        f"{int(_free_mib)}MiB" if _free_mib is not None
-                                        else "n/a",
-                                    )
-                                    # PERF-TRACE (2026-10-30, user decision):
-                                    # one grep-able line per main request - the
-                                    # only passive source that separates cache
-                                    # loss (prompt_n high, cache_n ~0) from
-                                    # depth cost and side-call noise.
-                                    try:
-                                        from utils.perf_log import perf_line as _pl, \
-                                            perf_enabled as _perf_on
-                                        if _perf_on():
-                                            logger.info(_pl(
-                                                kind="main",
-                                                model=getattr(self.round_state, "exec_model", "?"),
-                                                port=getattr(self.round_state, "port", ""),
-                                                usage=_dr_usage_final,
-                                                timings={"prompt_n": _pre_n,
-                                                         "prompt_ms": (_dr_prompt_timings or {}).get("prompt_ms"),
-                                                         "predicted_n": _dr_usage_final.get("completion_tokens"),
-                                                         "predicted_per_second": getattr(self.round_state, "decode_tps", None)},
-                                            ))
-                                    except (ImportError, AttributeError, TypeError) as _perf_err:
-                                        logger.debug("[PERF] skipped: %s", _perf_err)
-                                    # DECODE-DROP-WATCH (2026-10-30): warn only,
-                                    # NEVER auto-restart (a restart would destroy
-                                    # the evidence). Triggers when the newest
-                                    # round is below 50 % of the median of the
-                                    # previous rounds after >= 5 rounds.
-                                    try:
-                                        from utils.perf_log import decode_warn_enabled as _ddw_on
-                                        _dt = float(getattr(self.round_state, "decode_tps", 0.0) or 0.0)
-                                        if _ddw_on() and _dt > 0:
-                                            _hist = getattr(self.round_state, "decode_hist", None)
-                                            if _hist is None:
-                                                _hist = []
-                                                self.round_state.decode_hist = _hist
-                                            _prev = _hist[-8:]
-                                            _hist.append(_dt)
-                                            if len(_prev) >= 5:
-                                                _sorted = sorted(_prev)
-                                                _med = _sorted[len(_sorted) // 2]
-                                                if _med > 0 and _dt < 0.5 * _med:
-                                                    logger.warning(
-                                                        "[DECODE-DROP] round decode %.2f t/s < 50%% of median %.2f t/s "
-                                                        "(last %d rounds) — warning only, no restart",
-                                                        _dt, _med, len(_prev),
-                                                    )
-                                    except (ImportError, TypeError, ValueError, IndexError):
-                                        pass
-                            except Exception:
-                                pass
+                            await self._log_usage_telemetry(_dr_usage_final, _dr_prompt_timings, _gen_t0)
                         _sse_choices = _sse_chunk.get("choices") or [{}]
-                        # Choice chunk ⇒ generation hit the max_tokens limit ⇒ tool-call-
                         _sse_fr = _sse_choices[0].get("finish_reason")
                         if _sse_fr:
                             _dr_finish_reason = _sse_fr
@@ -635,12 +857,6 @@ class AgenticToolLoop(ToolLoop):
                         if is_ctx_aborted(ctx):
                             _dr_aborted_mid = True
                             break
-                        # DENY-INTERRUPT (2026-09-18): the user denied the
-                        # staged card WHILE the call generates — break the
-                        # read loop NOW (closing the response stops
-                        # llama-server) instead of letting the content run
-                        # out. The partial call is dropped below and the
-                        # model gets the feedback to re-plan.
                         if _card_live and not _dr_denied_mid:
                             _pre_dec = _tr_stage._approval_pre_decisions.get(_appr_scope)
                             if _pre_dec is not None:
@@ -676,9 +892,6 @@ class AgenticToolLoop(ToolLoop):
                                 _drift_think_chk = len(_drift_think_buf) + 64
                             await self._emit({"type": "thinking_token", "content": _sse_think})
                             _dr_stream_partial = True
-                        # Staging + deny-interrupt work on the tool-name
-                        # deltas below (the name arrives BEFORE the
-                        # arguments — reliable, no JSON parsing).
                         _wtc = _sse_delta.get("tool_calls") or []
                         _had_tc_args = False
                         for _tc_d in _wtc:
@@ -692,7 +905,6 @@ class AgenticToolLoop(ToolLoop):
                                 if len(_drift_args_buf) > 32768:
                                     _drift_args_buf = _drift_args_buf[-16384:]
                                     _drift_args_chk = len(_drift_args_buf) + 64
-                                # CARD-ARG-FEED (2026-09-19): gated tools stream arg deltas for approval card preview.
                                 if _acc_fn in _gated_tool_names or _acc_fn.startswith("mcp_"):
                                     _emitted_tool_gen = True
                                     await self._emit({"type": "tool_gen",
@@ -717,45 +929,34 @@ class AgenticToolLoop(ToolLoop):
                                     _appr_scope, _acc_fn, self._emit, args=_stage_args)
                                 if _appr_scope:
                                     _card_live = True
-                        # drift check at SSE-delta level (throttled like think/content drift)
-                        if not _drift_cut and _had_tc_args and len(_drift_args_buf) >= _drift_args_chk:
-                            _drift_args_chk = len(_drift_args_buf) + 64
-                            if _arg_drift(_drift_args_buf):
-                                _drift_cut = True
+                        if not _drift_cut and _had_tc_args:
+                            _drift_cut, _drift_args_chk = await self._check_drift_cut(
+                                _drift_args_buf, _drift_args_chk, _arg_drift,
+                                status_msg="⚠ repetition drift in tool-call arguments — cutting generation early",
+                                appr_scope=_appr_scope, tr_stage=_tr_stage,
+                            )
+                            if _drift_cut:
                                 _dr_finish_reason = "drift"
-                                if _appr_scope:
-                                    _tr_stage._clear_staged_approval(_appr_scope)
-                                await self._emit({"type": "status",
-                                    "content": "⚠ repetition drift in tool-call arguments — cutting generation early"})
                                 break
-                        if not _drift_cut and len(_drift_think_buf) >= _drift_think_chk:
-                            _drift_think_chk = len(_drift_think_buf) + 64
-                            if _text_drift(_drift_think_buf):
-                                _drift_cut = True
+                        if not _drift_cut:
+                            _drift_cut, _drift_think_chk = await self._check_drift_cut(
+                                _drift_think_buf, _drift_think_chk, _text_drift,
+                                status_msg="⚠ repetition drift in thinking — cutting generation early",
+                                appr_scope=_appr_scope, tr_stage=_tr_stage,
+                            )
+                            if _drift_cut:
                                 _dr_finish_reason = "thinking_drift"
-                                if _appr_scope:
-                                    _tr_stage._clear_staged_approval(_appr_scope)
-                                await self._emit({
-                                    "type": "status",
-                                    "content": "⚠ repetition drift in thinking — cutting generation early",
-                                })
                                 break
-                        if not _drift_cut and len(_drift_cont_buf) >= _drift_cont_chk:
-                            _drift_cont_chk = len(_drift_cont_buf) + 64
-                            if _text_drift(_drift_cont_buf):
-                                _drift_cut = True
+                        if not _drift_cut:
+                            _drift_cut, _drift_cont_chk = await self._check_drift_cut(
+                                _drift_cont_buf, _drift_cont_chk, _text_drift,
+                                status_msg="⚠ repetition drift in output — cutting generation early",
+                                appr_scope=_appr_scope, tr_stage=_tr_stage,
+                            )
+                            if _drift_cut:
                                 _dr_finish_reason = "drift"
-                                if _appr_scope:
-                                    _tr_stage._clear_staged_approval(_appr_scope)
-                                await self._emit({
-                                    "type": "status",
-                                    "content": "⚠ repetition drift in output — cutting generation early",
-                                })
                                 break
 
-                    # STREAM-DIAG (2026-10-10): six runs lost usage — log the
-                    # exact end state of every stream: chunk count, usage
-                    # arrival, finish reason. One line, no behavior change.
                     logger.info("[STREAM-DIAG] ended chunks=%d usage=%s fr=%s",
                                 getattr(self, '_diag_chunk_n', -1),
                                 _dr_usage_final is not None, _dr_finish_reason)
@@ -770,281 +971,28 @@ class AgenticToolLoop(ToolLoop):
                             "reason": str(_dr_finish_reason),
                             "tool": _rst_tool,
                         })
-                    # send usage EXACTLY ONCE after the stream ends
                     if _dr_usage_final:
                         await self._emit({"type": "usage_meta", "phase": "coder", **_dr_usage_final})
                     result["dr_finish_reason"] = _dr_finish_reason
-                    # TRUNCATION-DIAG (2026-09-30): callers log reasoning_tokens
-                    # from usage to separate write-overrun from reasoning-overrun
                     result["dr_usage_final"] = _dr_usage_final
-                    # TELEMETRY (2026-10-09): one JSONL row per call - prefill
-                    # (server timings), decode, cache, waiting (ttfb), prefix
-                    # divergence (first_diff_idx). core/telemetry swallows its
-                    # own errors; no guard here on purpose.
-                    from core import telemetry as _tel
-                    try:
-                        _tel_msgs = payload.get("messages") or []
-                        # DEBUG-DUMP (task: dump instrumentation): round 1 of
-                        # the run, gated by Setting debug_dump_request.
-                        try:
-                            from core.state import settings as _dump_settings
-                            if (_tel.should_dump(_dump_settings)
-                                    and not getattr(self.round_state, "request_dump_done", False)):
-                                self.round_state.request_dump_done = True
-                                _tel.dump_request(
-                                    "coder", getattr(self.round_state, "chat_id", ""),
-                                    _tel_msgs, payload.get("tools"),
-                                    extra={"prompt_tokens": (_dr_usage_final or {}).get("prompt_tokens")})
-                        except (OSError, ValueError) as _diag_exc:
-                            logger.debug("[LONG-RUN-DIAG] slot log read: %s",
-                                         _diag_exc)
-                        _tel_hashes, _tel_fdi = _tel.message_hashes(_tel_msgs)
-                        # CPT-EMA (2026-10-14): real
-                        # chars/token per model from each real response —
-                        # Budgets.resolve uses this instead of a constant.
-                        try:
-                            _tel_chars = sum(
-                                len(str(_m.get("content", "") or ""))
-                                + len(str(_m.get("tool_calls", "") or ""))
-                                for _m in _tel_msgs
-                            )
-                            # CPT-EMA lives in core.budgets, not telemetry
-                            # (live 2026-10-31: AttributeError every round).
-                            from core.budgets import update_cpt_ema as _update_cpt_ema
-                            _update_cpt_ema(
-                                self.round_state.exec_model,
-                                _tel_chars,
-                                int((_dr_usage_final or {}).get("prompt_tokens") or 0),
-                            )
-                        except (OSError, ValueError) as _diag_exc:
-                            logger.debug("[LONG-RUN-DIAG] slot log read: %s",
-                                         _diag_exc)
-                        _tel_tools = []
-                        for _tk in sorted(result["dr_tool_calls_acc"].keys()):
-                            _tfn = str(((result["dr_tool_calls_acc"][_tk].get("function")) or {}).get("name", "") or "")
-                            if _tfn:
-                                _tel_tools.append(_tfn)
-                        # LONG-RUN-DIAG (2026-10-28): the fields the
-                        # hour-long-decode question needs next to the t/s -
-                        # the slot ubatch (constant per CMD), free system
-                        # RAM, and the draft acceptance the server logs only
-                        # on verbose slots (empty on regular slots).
-                        _diag_ub = None
-                        _diag_free_ram = None
-                        _diag_accept = None
-                        try:
-                            from backend.llama_config import (
-                                LLAMA_UBATCH as _lc_ub)
-                            _diag_ub = int(_lc_ub)
-                        except (ImportError, AttributeError, TypeError,
-                                ValueError):
-                            pass
-                        try:
-                            from backend.llama_manager_utils import _available_ram_gb as _avail_ram
-                            _ram_v = _avail_ram()
-                            if _ram_v is not None:
-                                _diag_free_ram = round(float(_ram_v), 2)
-                        except (ImportError, OSError, TypeError, ValueError):
-                            pass
-                        try:
-                            # TAIL-READ (2026-10-31, audit): read_text() pulled
-                            # the WHOLE slot log (hundreds of MB after a long
-                            # run) to keep 40 KB, every coder round. The newest
-                            # path itself is cached for 30 s (2026-11-07).
-                            _txt = await asyncio.to_thread(_diag_read_slot_log_tail)
-                            if _txt:
-
-
-
-
-
-
-                                _am = re.findall(
-                                    r"draft acceptance = ([\d.]+)", _txt)
-                                if _am:
-                                    _diag_accept = float(_am[-1])
-                        except (OSError, ValueError) as _diag_exc:
-                            logger.debug("[LONG-RUN-DIAG] slot log read: %s",
-                                         _diag_exc)
-                        _tls = payload.get("tools") or []
-                        _tls_sig = (
-                            len(_tls),
-                            tuple(
-                                ((_t.get("function") or {}).get("name", ""),
-                                 len(str((_t.get("function") or {}).get("description", "") or "")))
-                                for _t in _tls if isinstance(_t, dict)
-                            ),
-                        )
-                        _tsc = getattr(self.round_state, "_schema_chars_cache", None)
-                        if _tsc and _tsc[0] == _tls_sig:
-                            _tools_schema_chars = _tsc[1]
-                        else:
-                            _tools_schema_chars = sum(len(json.dumps(_t)) for _t in _tls) or None
-                            try:
-                                setattr(self.round_state, "_schema_chars_cache", (_tls_sig, _tools_schema_chars))
-                            except (AttributeError, TypeError):
-                                pass
-                        await asyncio.to_thread(_tel.append_round, {
-                            "phase": "coder",
-                            "model": getattr(self.round_state, "exec_model", None),
-                            "max_tokens": getattr(self.round_state, "max_tokens", None),
-                            "prompt_tokens": (_dr_usage_final or {}).get("prompt_tokens"),
-                            "cached_tokens": (_dr_usage_final or {}).get("cached_tokens"),
-                            # PERF-TELEMETRY (2026-10-14, phase 0): cache miss
-                            # flag + shipped tool-schema size per round.
-                            "cache_miss": (
-                                (_dr_usage_final or {}).get("cached_tokens") == 0
-                                and int((_dr_usage_final or {}).get("prompt_tokens") or 0) > 4000
-                            ) or None,
-                            "tools_schema_chars": _tools_schema_chars,
-                            "prompt_n": (_dr_prompt_timings or {}).get("prompt_n"),
-                            "prompt_ms": (_dr_prompt_timings or {}).get("prompt_ms"),
-                            "prompt_tps": (_dr_prompt_timings or {}).get("prompt_per_second"),
-                            "completion_tokens": (_dr_usage_final or {}).get("completion_tokens"),
-                            "gen_ms": (_dr_usage_final or {}).get("gen_ms"),
-                            "decode_tps": (_dr_usage_final or {}).get("decode_tps"),
-                            # LONG-RUN-DIAG fields (see block above)
-                            "ub": _diag_ub,
-                            "free_ram_gb": _diag_free_ram,
-                            "draft_acceptance": _diag_accept,
-                            "finish_reason": _dr_finish_reason,
-                            # SLOT-ATTRIBUTION (2026-10-15, task 3 addendum):
-                            # tok/s must never be averaged across models or
-                            # slots - every coder row carries the port that
-                            # served THIS request.
-                            "port": result.get("dport"),
-                            "ttfb_ms": _ttfb_ms,
-                            "t_last_ms": _t_last_ms,
-                            "tools": ",".join(_tel_tools) or None,
-                            "compression_id": _tel.compression_id(),
-                            "n_messages": len(_tel_msgs),
-                            "first_diff_idx": _tel_fdi,
-                            "msg_hash_first": _tel_hashes[0] if _tel_hashes else None,
-                            "msg_hash_last": _tel_hashes[-1] if _tel_hashes else None,
-                        })
-                    except Exception:
-                        # the append must never break the round, but a silent
-                        # failure hid it for six runs (2026-10-09/10) - log it.
-                        logger.exception("[TELEMETRY-APPEND-FAIL]")
-                    # duo_write_chars_per_token sammeln. Pro Request: completion_tokens
-                    try:
-                        _cal_chars = 0
-                        _cal_names = []
-                        for _ck in sorted(result["dr_tool_calls_acc"].keys()):
-                            _ctc = result["dr_tool_calls_acc"][_ck]
-                            _cfn = str((_ctc.get("function") or {}).get("name", "") or "")
-                            if _cfn in ("write_file", "write_file_append", "edit_file",
-                                        "patch_file", "replace_lines"):
-                                _cal_chars += len(str((_ctc.get("function") or {}).get("arguments", "") or ""))
-                                _cal_names.append(_cfn)
-                        if _cal_chars > 0 and _dr_usage_final:
-                            _cal_toks = max(1, int(_dr_usage_final.get("completion_tokens") or 0))
-                            logger.info(
-                                "[WRITE-CALIBRATION] completion_tokens=%d write_args_chars=%d "
-                                "ratio=%.2f chars/tok tools=%s finish=%s",
-                                _cal_toks, _cal_chars, _cal_chars / _cal_toks,
-                                ",".join(_cal_names) or "?", _dr_finish_reason or "?")
-                    except Exception:
-                        pass
+                    await self._record_round_telemetry(
+                        payload, result, _dr_usage_final, _dr_prompt_timings,
+                        _ttfb_ms, _t_last_ms, _dr_finish_reason,
+                    )
                     _dr_tcs = [result["dr_tool_calls_acc"][k] for k in sorted(result["dr_tool_calls_acc"].keys())]
-                    _tr_scope = str(_tr_stage._current_run_id.get() or "")
-                    _has_truncated_args = False
-                    for _ctc in _dr_tcs:
-                        _raw_cargs = (_ctc.get("function") or {}).get("arguments")
-                        if isinstance(_raw_cargs, str) and _raw_cargs.strip():
-                            try:
-                                _parsed_chk = json.loads(_raw_cargs)
-                                if not isinstance(_parsed_chk, dict):
-                                    _has_truncated_args = True
-                                    break
-                            except ValueError:
-                                _has_truncated_args = True
-                                break
-                    if _drift_cut or _dr_aborted_mid or _dr_finish_reason in ("drift", "length") or _has_truncated_args:
-                        if _tr_scope:
-                            _tr_stage._clear_staged_approval(_tr_scope)
-                    elif _tr_scope:
-                        # CARD-REFRESH + C5a/b canonical args binding:
-                        # Bind staged card / pending approval / unbound pre-decision
-                        # to the finalized call's canonical approval_key & args_hash,
-                        # and re-emit approval_request when the card carried "(generating...".
-                        try:
-                            _matched_gated = False
-                            for _ctc in _dr_tcs:
-                                _cfn = str((_ctc.get("function") or {}).get("name", "") or "")
-                                if _cfn in _tr_stage._APPROVAL_TOOLS or _tr_stage._approval_active_for(_cfn):
-                                    _matched_gated = True
-                                    _raw_cargs = (_ctc.get("function") or {}).get("arguments")
-                                    if isinstance(_raw_cargs, dict):
-                                        _cargs = _raw_cargs
-                                    elif isinstance(_raw_cargs, str) and _raw_cargs.strip():
-                                        _cargs = json.loads(_raw_cargs)
-                                    else:
-                                        _cargs = {}
-                                    _canon_key = _tr_stage._canonical_approval_key(_cfn, _cargs)
-                                    _args_hash = _tr_stage._canonical_args_hash(_cfn, _cargs)
-                                    _real_prev = _tr_stage._approval_preview(_cargs, tool=_cfn)
-                                    if _card_live or _tr_scope in _tr_stage._card_staged:
-                                        _tr_stage._card_staged[_tr_scope] = {
-                                            "tool": _cfn,
-                                            "approval_key": _canon_key,
-                                            "args_hash": _args_hash,
-                                        }
-                                    _pre_dec = _tr_stage._approval_pre_decisions.get(_tr_scope)
-                                    if isinstance(_pre_dec, dict) and _card_live:
-                                        _pre_tool = _pre_dec.get("tool")
-                                        if _pre_tool and _pre_tool != _cfn:
-                                            _tr_stage._clear_staged_approval(_tr_scope)
-                                        elif not _pre_dec.get("args_hash") and not _pre_dec.get("approval_key"):
-                                            _pre_kind = _tr_stage._parse_approval_answer(_pre_dec.get("answer", ""))
-                                            if _pre_kind in ("once", "repo"):
-                                                # Never retroactively bind an early approve to unseen final arguments.
-                                                _tr_stage._approval_pre_decisions.pop(_tr_scope, None)
-                                            else:
-                                                _pre_dec["tool"] = _pre_tool or _cfn
-                                                _pre_dec["approval_key"] = _canon_key
-                                                _pre_dec["args_hash"] = _args_hash
-                                        elif (
-                                            (_pre_dec.get("args_hash") and _pre_dec["args_hash"] != _args_hash)
-                                            or (_pre_dec.get("approval_key") and _pre_dec["approval_key"] != _canon_key)
-                                        ):
-                                            _tr_stage._approval_pre_decisions.pop(_tr_scope, None)
-                                    _pend = _tr_stage._pending_approvals.get(_tr_scope)
-                                    if isinstance(_pend, dict):
-                                        _was_generating = str(_pend.get("preview", "")).startswith("(generating")
-                                        _pend["approval_key"] = _canon_key
-                                        _pend["args_hash"] = _args_hash
-                                        if _was_generating:
-                                            _pend["preview"] = _real_prev
-                                            await self._emit({
-                                                "type": "approval_request",
-                                                "run_id": _tr_scope,
-                                                "tool": _cfn,
-                                                "preview": _real_prev,
-                                                "approval_key": _canon_key,
-                                            })
-                                    break
-                            if _card_live and not _matched_gated:
-                                _tr_stage._clear_staged_approval(_tr_scope)
-                        except (KeyError, AttributeError, TypeError, ValueError):
-                            pass
+                    await self._finalize_staged_approval(
+                        _dr_tcs, _tr_stage, str(_tr_stage._current_run_id.get() or ""),
+                        card_live=_card_live, drift_cut=_drift_cut,
+                        aborted_mid=_dr_aborted_mid, finish_reason=_dr_finish_reason,
+                    )
                     _dr_content_joined = "".join(result["dr_content_parts"]).strip()
                     if _dr_content_joined and "<think" in _dr_content_joined:
                         _dr_content_joined = _RE_THINK_CLEANUP.sub("", _dr_content_joined).strip()
-                    # AUDIT-R2 N3 (2026-08-25): Bei Abort akkumulierte Tool-Calls
                     result["dr_msg"] = {"role": "assistant", "content": _dr_content_joined or None,
                                         "tool_calls": [] if _dr_aborted_mid else _dr_tcs}
                     if _dr_aborted_mid and not _dr_finish_reason:
                         result["dr_finish_reason"] = "abort"
 
-                    # ── DENY-INTERRUPT (2026-09-18) ─────────────────────
-                    # The user denied the staged card WHILE the call was
-                    # generating (the deny-watch in the stream loop already
-                    # broke the stream and consumed the pre-decision). Drop
-                    # the partial call, inject the feedback and re-POST so
-                    # the model takes a different approach. Approve needs no
-                    # handling here: the stream runs to completion and the
-                    # execution gate consumes the pre-decision silently.
                     if _dr_denied_mid:
                         result["dr_msg"] = {"role": "assistant",
                                             "content": _dr_content_joined or None,
@@ -1062,9 +1010,9 @@ class AgenticToolLoop(ToolLoop):
                         if _post_attempt < self.cfg.max_post_attempts - 1:
                             await self._emit({"type": "status",
                                 "content": "Denied. Generation aborted, the model takes a different approach."})
-                            continue   # re-POST: the model re-plans
+                            continue
                         result["dr_stream_ok"] = True
-                        break          # no POST budget left: return empty-handed
+                        break
 
                     result["dr_stream_ok"] = True
                     break
