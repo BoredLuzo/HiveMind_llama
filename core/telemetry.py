@@ -43,10 +43,16 @@ def message_hashes(msgs) -> tuple:
     hs = []
     for m in msgs or []:
         try:
-            hs.append(hashlib.sha1(
-                (str(m.get("role", "")) + "\x00" + str(m.get("content", "")))
-                .encode("utf-8", "replace")).hexdigest()[:10])
-        except Exception:
+            parts = [str(m.get("role", "")), str(m.get("content", ""))]
+            if m.get("name"):
+                parts.append(f"name={m.get('name')}")
+            if m.get("tool_call_id"):
+                parts.append(f"tcid={m.get('tool_call_id')}")
+            tcs = m.get("tool_calls")
+            if tcs:
+                parts.append("tcs=" + json.dumps(tcs, sort_keys=True, ensure_ascii=False, default=str))
+            hs.append(hashlib.sha1("\x00".join(parts).encode("utf-8", "replace")).hexdigest()[:10])
+        except (TypeError, ValueError, AttributeError):
             hs.append("?")
     first_diff = -1
     if _last_hashes is not None:

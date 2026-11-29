@@ -467,6 +467,156 @@ def _run_all() -> None:
     n_upd = RFLAGS._broadcast_attr("NONEXISTENT_ATTR_W9_XYZ", 1, load_missing=False)
     check("Wave 9: _broadcast_attr(load_missing=False) updates 0 modules for unknown attr", n_upd == 0)
 
+    # ── Wave 10: lossless KV-cache stability, no-bloat guard, honest telemetry ─
+    from core.repomap_pin import build_repo_map_delta_block
+    import core.duo_compress_cycle as DCC
+    import core.telemetry as TEL
+    from deploy import analyze_cache_telemetry as ACT
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td10:
+        ws10 = Path(td10)
+        (ws10 / "mod_w10.py").write_text("def w10_api():\n    return 1\n", encoding="utf-8")
+        delta_blk = build_repo_map_delta_block(["mod_w10.py"], workspace=ws10)
+        check(
+            "Wave 10: build_repo_map_delta_block formats symbol-enriched delta without touching messages[0]",
+            "[REPO-MAP-DELTA" in delta_blk and "mod_w10.py [w10_api]" in delta_blk,
+            delta_blk,
+        )
+
+        # Verify _duo_compress_cycle keeps dtool_msgs[0] byte-identical and injects delta into dtool_msgs[1]
+        sys_pinned = "SYS PROMPT\n\n[REPO-MAP PINNED]\n## Static Repo-Map\n- old.py"
+        msgs_d = [
+            {"role": "system", "content": sys_pinned},
+            {"role": "user", "content": "TASK: update"},
+            *[{"role": "assistant" if i % 2 == 0 else "tool",
+               "content": ("x" * 1600) if i % 2 else f"step {i}",
+               **({"name": "read_file", "tool_call_id": f"c{i}"} if i % 2 else {})}
+              for i in range(14)],
+        ]
+        ctx10 = SimpleNamespace(
+            emit=lambda ev: asyncio.sleep(0, result=ev),
+            user_input="update",
+            settings={"duo_pin_static_map": True, "duo_compress_tail_tool_max_chars": 4000},
+            duo_config=SimpleNamespace(until_finished=False),
+            exec_ctrl=SimpleNamespace(sync_tool_rounds=lambda n: None),
+        )
+
+        async def _drain_gen(g):
+            out = []
+            async for item in g:
+                out.append(item)
+            return out
+
+        ps10 = DCC._DuoCompressCycleState(
+            _call_sigs=[], _coder_est_at_real=[6000], _coder_real_prompt_tokens=[6000],
+            _comp_llm_cfg="", _comp_llm_timeout_s=30, _compress_local_only=True,
+            _compress_threshold=3000, _di=0, _done_tasks=[], _dport=8081, _dtc=None,
+            _dtool_ctx=8192, _dtool_sys_eff=sys_pinned, _explore_ctx="", _goal_pin_msg=None,
+            _guard_decision=SimpleNamespace(reason="threshold"), _guard_tokens=6000.0,
+            _last_test_status="", _lifetime_tool_rounds=4, _max_tool_rounds=25, _n_items=1,
+            _partial_compression=False, _plan_result=None, _plan_tracker=None,
+            _read_counts={}, _seen_explore_paths=set(), _subtasks=[],
+            _tool_ctx_lru=SimpleNamespace(reset=lambda: None),
+            _written_files=["mod_w10.py"], _ws_str=str(ws10), _MAX_COMPRESSIONS=5,
+            _compress_fail_streak=0, _ctx_compressions=0, _ctx_critical_warned=False,
+            _ctx_full_skips=0, _ctx_pressure_warned=False, _dtool_msgs=list(msgs_d),
+            _est_tokens=6000, _explore_only_rounds=0, _force_compress_next=False,
+            _llm_compress_fails=0, _loop_detected=False, _no_write_nudged=False,
+            _no_write_rounds=0, _partial_escalated=False, _rule_compress_fails=0,
+            _rule_compress_used=False, _total_tool_rounds=4, carry={"exec_mdl": "demo:1b"},
+        )
+        asyncio.run(_drain_gen(DCC._duo_compress_cycle(ctx10, ps10)))
+        check(
+            "Wave 10: compression keeps dtool_msgs[0] byte-identical and attaches [REPO-MAP-DELTA] to dtool_msgs[1]",
+            ps10._dtool_msgs[0]["content"] == sys_pinned
+            and "[REPO-MAP-DELTA" in str(ps10._dtool_msgs[1].get("content", ""))
+            and "mod_w10.py [w10_api]" in str(ps10._dtool_msgs[1].get("content", "")),
+            f"m0_same={ps10._dtool_msgs[0]['content'] == sys_pinned}",
+        )
+
+        # Verify no-bloat guard discards non-shrinking non-forced compression and keeps original messages + counters
+        orig_bloat = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "a" * 900}]
+        ps_nb = DCC._DuoCompressCycleState(
+            _call_sigs=["s1"], _coder_est_at_real=[300], _coder_real_prompt_tokens=[300],
+            _comp_llm_cfg="", _comp_llm_timeout_s=30, _compress_local_only=True,
+            _compress_threshold=250, _di=0, _done_tasks=[], _dport=8081, _dtc=None,
+            _dtool_ctx=4096, _dtool_sys_eff="SYS", _explore_ctx="", _goal_pin_msg=None,
+            _guard_decision=SimpleNamespace(reason="threshold"), _guard_tokens=300.0,
+            _last_test_status="", _lifetime_tool_rounds=3, _max_tool_rounds=25, _n_items=1,
+            _partial_compression=False, _plan_result=None, _plan_tracker=None,
+            _read_counts={}, _seen_explore_paths=set(), _subtasks=[],
+            _tool_ctx_lru=SimpleNamespace(reset=lambda: None),
+            _written_files=[], _ws_str="", _MAX_COMPRESSIONS=5,
+            _compress_fail_streak=0, _ctx_compressions=1, _ctx_critical_warned=False,
+            _ctx_full_skips=0, _ctx_pressure_warned=False, _dtool_msgs=list(orig_bloat),
+            _est_tokens=300, _explore_only_rounds=0, _force_compress_next=False,
+            _llm_compress_fails=0, _loop_detected=False, _no_write_nudged=False,
+            _no_write_rounds=0, _partial_escalated=False, _rule_compress_fails=0,
+            _rule_compress_used=False, _total_tool_rounds=3, carry={"exec_mdl": "demo:1b"},
+        )
+
+        async def _bloating_compress(**kwargs):
+            return (
+                [{"role": "system", "content": "SYS"}, {"role": "user", "content": "b" * 1500}],
+                ["x.py"],
+                {},
+            )
+
+        with mock.patch.object(DCC, "_compress_tool_context", side_effect=_bloating_compress), \
+             mock.patch("context.compression._validate_compression_summary", return_value=True):
+            ev_nb = asyncio.run(_drain_gen(DCC._duo_compress_cycle(ctx10, ps_nb)))
+        check(
+            "Wave 10: no-bloat guard discards non-shrinking rewrite and preserves original messages & counters",
+            ps_nb._dtool_msgs == orig_bloat
+            and ps_nb._ctx_compressions == 1
+            and ps_nb._total_tool_rounds == 3
+            and ps_nb._coder_real_prompt_tokens[0] == 300
+            and any("no net reduction" in str(e.get("content", "")) for e in ev_nb),
+        )
+
+        # Verify telemetry.message_hashes catches tool_calls mutation (previously blind)
+        saved_last = TEL._last_hashes
+        try:
+            TEL._last_hashes = None
+            m_a = [
+                {"role": "system", "content": "sys"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "function": {"name": "read_file", "arguments": '{"path":"a.py"}'}}]},
+                {"role": "tool", "name": "read_file", "tool_call_id": "1", "content": "ok"},
+            ]
+            m_b = [
+                {"role": "system", "content": "sys"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "function": {"name": "read_file", "arguments": '{"path":"b.py"}'}}]},
+                {"role": "tool", "name": "read_file", "tool_call_id": "1", "content": "ok"},
+            ]
+            TEL.message_hashes(m_a)
+            _, fdi_tc = TEL.message_hashes(m_b)
+            check("Wave 10: telemetry.message_hashes detects tool_calls mutation at idx 1", fdi_tc == 1, f"fdi={fdi_tc}")
+        finally:
+            TEL._last_hashes = saved_last
+
+        # Verify cache telemetry analyzer CLI classifies buckets accurately
+        jl = ws10 / "20261129-demo.jsonl"
+        jl.write_text("\n".join(json.dumps(row) for row in [
+            {"ts": "2026-11-29 01:00:00", "phase": "coder", "model": "demo", "port": 8101,
+             "prompt_tokens": 5000, "cached_tokens": 0, "prompt_n": 5000, "prompt_ms": 1000,
+             "n_messages": 3, "first_diff_idx": -1, "compression_id": 0, "tools_schema_chars": 1000},
+            {"ts": "2026-11-29 01:00:05", "phase": "coder", "model": "demo", "port": 8101,
+             "prompt_tokens": 6000, "cached_tokens": 5000, "prompt_n": 1000, "prompt_ms": 200,
+             "n_messages": 5, "first_diff_idx": 3, "compression_id": 0, "tools_schema_chars": 1000},
+            {"ts": "2026-11-29 01:00:10", "phase": "coder", "model": "demo", "port": 8101,
+             "prompt_tokens": 7000, "cached_tokens": 0, "prompt_n": 7000, "prompt_ms": 1500,
+             "n_messages": 7, "first_diff_idx": 5, "compression_id": 0, "tools_schema_chars": 1000},
+        ]) + "\n", encoding="utf-8")
+        rep = ACT.analyze_files([jl])
+        check(
+            "Wave 10: analyze_cache_telemetry classifies healthy reuse and tail_append_cached_0 drops",
+            rep["new_runs"]["count"] == 1
+            and rep["buckets"]["healthy_cache_reuse"]["rounds"] == 1
+            and rep["buckets"]["tail_append_cached_0"]["rounds"] == 1
+            and len(rep["engine_drops"]) == 1,
+            str(rep["buckets"]),
+        )
+
 
 _run_all()
 sys.exit(h.finish("maintainability_wave6"))

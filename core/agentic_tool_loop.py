@@ -570,15 +570,47 @@ class AgenticToolLoop(ToolLoop):
                     setattr(self.round_state, "_schema_chars_cache", (_tls_sig, _tools_schema_chars))
                 except (AttributeError, TypeError):
                     pass
+            _cur_pt = int((usage_final or {}).get("prompt_tokens") or 0)
+            _cur_ct = int((usage_final or {}).get("cached_tokens") or 0)
+            _cur_cid = _tel.compression_id()
+            _cur_port = result.get("dport")
+            _prev_tel = getattr(self.round_state, "_prev_tel_cache", None)
+            _prev_pt_logged = None
+            if (
+                isinstance(_prev_tel, tuple)
+                and len(_prev_tel) == 4
+                and _cur_pt > 4000
+                and _prev_tel[0] > 4000
+                and _prev_tel[2] == _cur_cid
+                and _prev_tel[3] == _cur_port
+                and _tel_fdi >= _prev_tel[1]
+                and _cur_ct < int(_prev_tel[0] * 0.85)
+            ):
+                _prev_pt_logged = _prev_tel[0]
+                logger.warning(
+                    "[CACHE-DROP] unexpected tail-append cache drop: prev_pt=%d pt=%d "
+                    "cached=%d (%.0f%%) fdi=%d n=%d->%d model=%s port=%s",
+                    _prev_tel[0], _cur_pt, _cur_ct,
+                    (100.0 * _cur_ct / _cur_pt) if _cur_pt else 0.0,
+                    _tel_fdi, _prev_tel[1], len(_tel_msgs),
+                    getattr(self.round_state, "exec_model", "?"), _cur_port,
+                )
+            if _cur_pt > 0:
+                try:
+                    setattr(self.round_state, "_prev_tel_cache",
+                            (_cur_pt, len(_tel_msgs), _cur_cid, _cur_port))
+                except (AttributeError, TypeError):
+                    pass
             await asyncio.to_thread(_tel.append_round, {
                 "phase": "coder",
                 "model": getattr(self.round_state, "exec_model", None),
                 "max_tokens": getattr(self.round_state, "max_tokens", None),
                 "prompt_tokens": (usage_final or {}).get("prompt_tokens"),
+                "prev_prompt_tokens": _prev_pt_logged,
                 "cached_tokens": (usage_final or {}).get("cached_tokens"),
                 "cache_miss": (
                     (usage_final or {}).get("cached_tokens") == 0
-                    and int((usage_final or {}).get("prompt_tokens") or 0) > 4000
+                    and _cur_pt > 4000
                 ) or None,
                 "tools_schema_chars": _tools_schema_chars,
                 "prompt_n": (prompt_timings or {}).get("prompt_n"),
@@ -591,11 +623,11 @@ class AgenticToolLoop(ToolLoop):
                 "free_ram_gb": _diag_free_ram,
                 "draft_acceptance": _diag_accept,
                 "finish_reason": finish_reason,
-                "port": result.get("dport"),
+                "port": _cur_port,
                 "ttfb_ms": ttfb_ms,
                 "t_last_ms": t_last_ms,
                 "tools": ",".join(_tel_tools) or None,
-                "compression_id": _tel.compression_id(),
+                "compression_id": _cur_cid,
                 "n_messages": len(_tel_msgs),
                 "first_diff_idx": _tel_fdi,
                 "msg_hash_first": _tel_hashes[0] if _tel_hashes else None,

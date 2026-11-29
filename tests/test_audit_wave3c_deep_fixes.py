@@ -253,18 +253,27 @@ import tools.handlers.exec_tools as ET  # noqa: E402
 
 async def _test_stream_proc_cancel_reaps() -> None:
     _killed: list[bool] = []
+    spawned = asyncio.Event()
     import tools.sandbox as _SB
     _orig_ktr = _SB.kill_tree_and_reap
+    _orig_cse = asyncio.create_subprocess_exec
 
     async def _wrapped_ktr(proc, taskkill_timeout=5):
         _killed.append(True)
         await _orig_ktr(proc, taskkill_timeout=taskkill_timeout)
 
-    with mock.patch.object(_SB, "kill_tree_and_reap", new=_wrapped_ktr):
+    async def _wrapped_cse(*args, **kwargs):
+        proc = await _orig_cse(*args, **kwargs)
+        spawned.set()
+        return proc
+
+    with mock.patch.object(_SB, "kill_tree_and_reap", new=_wrapped_ktr), \
+         mock.patch.object(asyncio, "create_subprocess_exec", new=_wrapped_cse):
         task = asyncio.create_task(
             ET._stream_proc([sys.executable, "-c", "import time; time.sleep(30)"], 10, str(_ROOT), os.environ.copy())
         )
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(spawned.wait(), timeout=5.0)
+        await asyncio.sleep(0.05)
         task.cancel()
         got_cancel = False
         try:
