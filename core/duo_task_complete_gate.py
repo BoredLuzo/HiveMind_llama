@@ -188,8 +188,11 @@ async def _duo_task_complete_gate(ctx, ps: _DuoTaskCompleteGateState):
     _duo_deadline_at = ps.duo_deadline_at
     _grace_round_active = ps.grace_round_active
     try:
-        # Verify-Gate (Agentic-Mode): ensure run_bash ran after last write
-        if ctx.duo_config.agentic_mode:
+        # Verify-Gate (Agentic-Mode): ensure run_bash/tests ran after last write
+        # ONLY when Final Check (test_feedback_final) is enabled. When the user
+        # explicitly turned Final Check OFF, honor it without forcing tests or
+        # smoke checks.
+        if ctx.duo_config.agentic_mode and getattr(ctx.duo_config, "test_feedback_final", True):
             _verdict = completion_verdict(
                 mutation_serial=_verify_mutation_serial,
                 last_ok_serial=_verify_last_ok_serial,

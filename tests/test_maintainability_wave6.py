@@ -843,6 +843,122 @@ def _run_all() -> None:
         and ".files-summary .fs-del{" in css_src,
     )
 
+    # ── Pre-call reasoning expanded & styled; Final Check OFF skips smoke check ─
+    check(
+        "pre-call reasoning starts expanded, renders markdown, toggles on header, hides summary when open",
+        "pre-call-reasoning open" in sh_js
+        and "_mdRender(_preText)" in sh_js
+        and "_preHdr.addEventListener('click'" in sh_js
+        and ".pre-call-reasoning.open .pcr-summary { display: none; }" in css_src
+        and ".pre-call-reasoning .pcr-body code" in css_src,
+    )
+
+    import core.duo_task_complete_gate as _tcg_fc
+    from core.duo_finalgate import _duo_final_verify_gate, _DuoFinalGateState
+    from core.tool_executor import execute_tool_round as _exec_tr_fc, ToolRoundState as _TrsFc
+    from hive_functions.memory import ToolContextLRU as _LruFc
+    from core.agentic_duo_state import DuoRoundState as _DrsFc
+    import core.tool_executor as _te_mod_fc
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tdfc:
+        ws_fc = Path(tdfc)
+        (ws_fc / "mod.py").write_text("x = 1\n", encoding="utf-8")
+
+        _suite_called = {"n": 0}
+        _orig_rts = _tcg_fc._run_test_suite
+
+        async def _forbid_suite(**_kw):
+            _suite_called["n"] += 1
+            raise AssertionError("suite must not run when test_feedback_final=False")
+
+        _tcg_fc._run_test_suite = _forbid_suite
+        try:
+            async def _fake_emit_fc(ev):
+                return ev
+
+            _ctx_off = SimpleNamespace(
+                duo_config=SimpleNamespace(agentic_mode=True, test_feedback_final=False),
+                chat_id="fc-off",
+                emit=_fake_emit_fc,
+                is_aborted_chat=False,
+            )
+            _ex_off = SimpleNamespace(task_complete_called=True)
+            _st_off: dict = {}
+            _msgs_off: list = []
+            _ps_off = _tcg_fc._DuoTaskCompleteGateState(
+                exec_result=_ex_off, written_files=["mod.py"], dtool_msgs=_msgs_off,
+                ws_str=str(ws_fc), verify_mutation_serial=1, state=_st_off,
+                verify_warned=False, verify_last_ok_serial=0, verify_gate_blocks=0,
+                duo_deadline_at=1e18,
+            )
+
+            async def _drain_fc():
+                async for _ in _tcg_fc._duo_task_complete_gate(_ctx_off, _ps_off):
+                    pass
+
+            asyncio.run(_drain_fc())
+            check(
+                "Final Check OFF skips _duo_task_complete_gate suite & smoke check",
+                _ex_off.task_complete_called is True
+                and _suite_called["n"] == 0
+                and not _st_off.get("_smoke_check_nudged")
+                and not any("SMOKE CHECK REQUIRED" in str(m.get("content", "")) for m in _msgs_off),
+                f"called={_ex_off.task_complete_called} suite={_suite_called['n']} st={_st_off}",
+            )
+
+            _fg_state = _DuoFinalGateState(
+                _written_files=["mod.py"], _verify_mutation_serial=1,
+                _verify_last_ok_serial=0, _verify_warned=False, _ws_str=str(ws_fc),
+            )
+
+            async def _drain_fg():
+                async for _ in _duo_final_verify_gate(_ctx_off, _fg_state):
+                    pass
+
+            asyncio.run(_drain_fg())
+            check(
+                "Final Check OFF skips _duo_final_verify_gate unverified hard-stop",
+                _fg_state._duo_hard_stop is False and not _fg_state.final_verdict,
+                f"hard_stop={_fg_state._duo_hard_stop} verdict={_fg_state.final_verdict}",
+            )
+        finally:
+            _tcg_fc._run_test_suite = _orig_rts
+
+        # execute_tool_round with auto_test_before_complete=False accepts task_complete after edits
+        _trs_off = _TrsFc(tool_ctx_lru=_LruFc(default_ttl=3), duo_deadline_at=1e18)
+        _trs_off.verify_mutation_serial = 1
+        _msgs_te = [
+            {"role": "system", "content": "sys"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "e1", "function": {"name": "edit_file", "arguments": '{"path":"mod.py"}'}}
+            ]},
+            {"role": "tool", "tool_call_id": "e1", "name": "edit_file", "content": "[edit_file: 'mod.py' replaced (+1 lines)]"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "tc1", "function": {"name": "task_complete", "arguments": '{"summary":"done"}'}}
+            ]},
+        ]
+
+        async def _fake_tc_run(name, *_a, **_kw):
+            return "[task_complete] Build: passing\nCompleted: done"
+
+        from core.tool_executor import ToolExecHooks as _TehFc
+        _hooks_te = _TehFc(emit=lambda ev: asyncio.sleep(0), is_aborted=lambda _cid=None: False)
+        with mock.patch.object(_te_mod_fc, "_run_inline_tool", side_effect=_fake_tc_run):
+            _res_te = asyncio.run(_exec_tr_fc(
+                tool_calls=[{"id": "tc1", "function": {"name": "task_complete", "arguments": '{"summary":"done"}'}}],
+                dtool_msgs=_msgs_te, round_state=_DrsFc(), hooks=_hooks_te, trs=_trs_off,
+                tool_mode="duo_core", duo_ws=False, workspace_lock=str(ws_fc),
+                exec_model="m", exec_has_thinking=False, tool_think_auto_mode="",
+                run_id_global="r-off", chat_id="c-off", subtask_index=0,
+                auto_test_before_complete=False,
+            ))
+        check(
+            "Final Check OFF accepts task_complete after edits without [VERIFY REQUIRED]",
+            _res_te.task_complete_called is True
+            and not any("[VERIFY REQUIRED]" in str(m.get("content", "")) for m in _msgs_te),
+            f"tc_called={_res_te.task_complete_called}",
+        )
+
 
 _run_all()
 sys.exit(h.finish("maintainability_wave6"))

@@ -1304,6 +1304,17 @@ async def _execute_tool_round_impl(
                         if _gate == "allow_break":
                             break
 
+                elif (not auto_test_before_complete
+                        and not (_last_bash_idx > _last_edit_idx and _last_bash_failed)):
+                    if _chunk_incomplete_p():
+                        pass  # blocked with message; loop continues
+                    else:
+                        _logger.info(
+                            "[TASK-COMPLETE] accepted without final verification "
+                            "(final check disabled, tool=%s)", _dname)
+                        result.task_complete_called = True
+                        break
+
                 elif _last_bash_idx == -1:
                     # VERIFY-WRITES (audit 2026-11-03): mutations were made
                     # but nothing was ever executed. Accepting outright left

@@ -1361,36 +1361,65 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
 
 .tc-pruned-notice { font-size:9px;color:#6a8a98;opacity:.7;padding:2px 6px;margin:2px 0;font-style:italic; }
 
-/* Pre-Call Reasoning — collapsed interstitial text before a tool call */
+/* Pre-Call Reasoning — styled visible agent narration before a tool call (collapsible via header) */
 .pre-call-reasoning {
-  margin: 6px 0 10px 2px;
-  border: 1px solid rgba(32,176,160,.18);
-  border-radius: 4px;
-  background: rgba(32,176,160,.06);
-  cursor: pointer; user-select: none;
+  margin: 6px 0 8px 0;
+  border: 1px solid rgba(32,176,160,.20);
+  border-left: 2.5px solid rgba(40,212,192,.65);
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(16,44,46,.36), rgba(10,27,30,.28));
+  overflow: hidden;
 }
 .pre-call-reasoning .pcr-hdr {
   display: flex; align-items: center; gap: 6px;
-  padding: 3px 9px;
+  padding: 5px 10px;
+  cursor: pointer; user-select: none;
+  transition: background .12s ease;
 }
-.pre-call-reasoning .pcr-icon { flex-shrink: 0; font-size: 11px; }
-.pre-call-reasoning .pcr-toggle { flex-shrink: 0; font-size: 9px; opacity: .7; color: #20b0a0; }
+.pre-call-reasoning .pcr-hdr:hover { background: rgba(32,176,160,.09); }
+.pre-call-reasoning .pcr-icon { flex-shrink: 0; font-size: 11px; opacity: .9; }
+.pre-call-reasoning .pcr-toggle { flex-shrink: 0; font-size: 9px; opacity: .8; color: #28d4c0; }
 .pre-call-reasoning .pcr-label {
-  flex-shrink: 0; color: #20b0a0; font-weight: 600; font-size: 10px;
-  text-transform: uppercase; letter-spacing: .05em;
+  flex-shrink: 0; color: #36d4c0; font-weight: 600; font-size: 9.5px;
+  font-family: 'IBM Plex Mono', monospace;
+  text-transform: uppercase; letter-spacing: .07em;
 }
-.pre-call-reasoning .pcr-count { flex-shrink: 0; color: #5a8a86; font-size: 10px; }
+.pre-call-reasoning .pcr-count {
+  flex-shrink: 0; color: #64928e; font-size: 9.5px;
+  font-family: 'IBM Plex Mono', monospace;
+}
 .pre-call-reasoning .pcr-summary {
   flex: 1; min-width: 0; color: var(--tx2,#9fb0c0); font-size: 11px; font-style: italic;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.pre-call-reasoning.open .pcr-summary { display: none; }
 .pre-call-reasoning .pcr-body {
-  display: none; white-space: pre-wrap;
-  padding: 6px 9px 8px 26px;
-  border-top: 1px solid rgba(32,176,160,.12);
-  color: var(--tx,#c8d4e4); font-size: 11px; line-height: 1.55; opacity: .95;
+  display: none;
+  padding: 7px 12px 9px 12px;
+  border-top: 1px solid rgba(32,176,160,.14);
+  color: #cfe0ea; font-size: 12px; line-height: 1.58;
+  user-select: text; word-break: break-word;
 }
 .pre-call-reasoning.open .pcr-body { display: block; }
+.pre-call-reasoning .pcr-body p { margin: 0 0 6px; }
+.pre-call-reasoning .pcr-body p:last-child { margin-bottom: 0; }
+.pre-call-reasoning .pcr-body ul,
+.pre-call-reasoning .pcr-body ol { margin: 4px 0 6px 18px; padding: 0; }
+.pre-call-reasoning .pcr-body li { margin: 2px 0; }
+.pre-call-reasoning .pcr-body strong { color: #e4f2f8; }
+.pre-call-reasoning .pcr-body code {
+  font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+  background: rgba(32,176,160,.12); border: 1px solid rgba(32,176,160,.20);
+  color: #7ee8dc; padding: 0 4px; border-radius: 3px;
+}
+.pre-call-reasoning .pcr-body pre {
+  margin: 6px 0; padding: 7px 9px; border-radius: 4px;
+  background: rgba(6,14,18,.65); border: 1px solid rgba(32,176,160,.18);
+  overflow-x: auto; font-size: 10.5px; line-height: 1.45;
+}
+.pre-call-reasoning .pcr-body pre code {
+  background: transparent; border: 0; padding: 0; color: #cfe3ee;
+}
 
 /* Context-Compression-Cut — zwischen Tool-Calls in der Coder-Bubble */
 .ctx-cut {

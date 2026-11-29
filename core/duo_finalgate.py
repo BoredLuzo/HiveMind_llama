@@ -44,7 +44,8 @@ async def _duo_final_verify_gate(ctx, ps):
     # unverified writes -> block correctly (true-positive protection,
     # written_files=[]-true-positives) must not slip through.
     if (
-        ps._verify_mutation_serial > ps._verify_last_ok_serial
+        getattr(getattr(ctx, "duo_config", None), "test_feedback_final", True)
+        and ps._verify_mutation_serial > ps._verify_last_ok_serial
         and needs_test_verification(ps._written_files)
         and not is_ctx_aborted(ctx)
         and not ps._verify_warned
@@ -77,7 +78,8 @@ async def _duo_final_verify_gate(ctx, ps):
                 halt_reason="verification_required",
                 pending_send_files=list(ps._pending_send_files),
             )
-    elif (ps._verify_mutation_serial > ps._verify_last_ok_serial
+    elif (getattr(getattr(ctx, "duo_config", None), "test_feedback_final", True)
+          and ps._verify_mutation_serial > ps._verify_last_ok_serial
           and needs_test_verification(ps._written_files)
           and not is_ctx_aborted(ctx)):
         logger.warning(
