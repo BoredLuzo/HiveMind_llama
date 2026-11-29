@@ -588,6 +588,7 @@ async def _duo_planner_phase(
                     lambda: _lsm_plan_pre.ensure_loaded(
                         _planner_model, num_ctx=_pin_ctx, n_parallel=1,
                         vision=(_img_plan.get("planner") == "raw"),
+                        pin=True,
                         # DUO-PIN (2026-10-01): vision-prepro load must not LRU-evict duo slots
                         # GRACEFUL-PLANNER (2026-09-07): the planner may
                         # degrade to a smaller ctx (its prompts are small).
@@ -3049,6 +3050,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         _duo_deadline_at = time.monotonic() + (
             _uf_hours * 3600.0 if ctx.duo_config.until_finished else _duo_run_timeout_s
         )
+        _duo_timed_out = False
         ctx.phase_timer.start("coder_loop")
         logger.debug(
             "Coder deadline set: +%.0fs (until %s) | phases so far: %s",

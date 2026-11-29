@@ -728,6 +728,12 @@ async def _inline_tool_write_file_append(args: dict, workspace: Path, workspace_
     return f"[Appended: {p} (+{lines} lines, total {total} bytes)]{_boundary['note']}{_lint}"
 
 
+def _read_utf8_strict(p: Path) -> str:
+    """Read *p* strictly as UTF-8 bytes; raises UnicodeDecodeError on non-UTF-8
+    files so editors never silently corrupt Latin-1/CP1252 bytes into U+FFFD."""
+    return p.read_bytes().decode("utf-8")
+
+
 async def _inline_tool_patch_file(args: dict, workspace: Path, workspace_lock: str | None) -> str:
     p = _inline_resolve_path(workspace, args.get("path", ""))
     if err := _inline_check_workspace(p, workspace_lock, "patch_file"):
@@ -740,7 +746,13 @@ async def _inline_tool_patch_file(args: dict, workspace: Path, workspace_lock: s
             "patch_file requires non-empty old_str.",
             tool="patch_file" )
     try:
-        content = await asyncio.to_thread(p.read_text, encoding="utf-8", errors="replace", newline="")  # CRLF-PRESERVE (2026-09-13)
+        try:
+            content = await asyncio.to_thread(_read_utf8_strict, p)  # CRLF-PRESERVE (2026-09-13)
+        except UnicodeDecodeError:
+            return _tool_error_response(
+                "EDIT_FILE_NOT_UTF8",
+                f"'{p}' is not valid UTF-8; refusing to edit to avoid corrupting non-UTF-8 bytes.",
+                tool="patch_file")
         _has_crlf = "\r\n" in content
         _cnorm = content.replace("\r\n", "\n")
         _onorm = old_str.replace("\r\n", "\n")
@@ -1265,7 +1277,12 @@ async def _inline_tool_edit_file(args: dict, workspace: Path, workspace_lock: st
             tool="edit_file")
 
     try:
-        content = await asyncio.to_thread(p.read_text, encoding="utf-8", errors="replace", newline="")
+        content = await asyncio.to_thread(_read_utf8_strict, p)
+    except UnicodeDecodeError:
+        return _tool_error_response(
+            "EDIT_FILE_NOT_UTF8",
+            f"'{p}' is not valid UTF-8; refusing to edit to avoid corrupting non-UTF-8 bytes.",
+            tool="edit_file")
     except Exception as e:
         return _tool_error_response(
             "EDIT_FILE_READ_FAILED",
@@ -1437,8 +1454,12 @@ async def _inline_tool_edit_file_batch(args: dict, p: Path, workspace: Path,
             tool="edit_file")
     parsed = _batch_err
     try:
-        content = await asyncio.to_thread(
-            p.read_text, encoding="utf-8", errors="replace", newline="")
+        content = await asyncio.to_thread(_read_utf8_strict, p)
+    except UnicodeDecodeError:
+        return _tool_error_response(
+            "EDIT_FILE_NOT_UTF8",
+            f"'{p}' is not valid UTF-8; refusing to edit to avoid corrupting non-UTF-8 bytes.",
+            tool="edit_file")
     except OSError as e:
         return _tool_error_response(
             "EDIT_FILE_READ_FAILED",

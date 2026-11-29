@@ -228,6 +228,8 @@ class LlamaHealthMixin:
         _own_pids = []
         for _s in self._slots:
             _proc = getattr(_s, "process", None)
+            if _proc is not None and _proc.poll() is not None:
+                continue
             _pid = getattr(_proc, "pid", None)
             if _pid:
                 _own_pids.append(int(_pid))

@@ -60,6 +60,8 @@ async def _run_vision_prepro(images: list, user_input: str, _vision_model_name: 
     yield await emit({"type": "status", "content": "Vision model (" + _vision_model_name + ") describes images..."})
     _vp_t0 = time.monotonic()
     _vp_total_timeout = float(settings.get("vision_preprocess_timeout_seconds", 30.0) or 30.0)
+    _vp_load_timeout = float(settings.get("vision_preprocess_load_timeout_seconds", 45.0) or 45.0)
+    _vp_total_timeout = max(_vp_total_timeout, _vp_load_timeout)
     desc = ""
     try:
         desc = await asyncio.wait_for(

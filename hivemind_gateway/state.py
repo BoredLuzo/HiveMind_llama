@@ -126,6 +126,10 @@ class GatewayState:
                 pass
             self.data = self._empty()
             self._load_note = f"state file unreadable, started fresh ({exc})"
+            import logging as _st_log
+            _st_log.getLogger("hivemind_gateway").warning(
+                "[STATE] %s (corrupt backup: %s)", self._load_note, corrupt,
+            )
             return
         merged = self._empty()
         # FULL-RESTORE (audit 2026-11-03): the old whitelist merged only base

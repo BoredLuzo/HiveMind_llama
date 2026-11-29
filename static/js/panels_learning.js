@@ -598,9 +598,9 @@ function showEvalResult(msg, suggestions, model) {
       '</div>' +
       '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:#7a8fa8;margin-bottom:6px;line-height:1.5">' + esc(s.reason) + '</div>' +
       '<div style="display:flex;gap:8px;align-items:center;font-family:\'IBM Plex Mono\',monospace;font-size:12px;margin-bottom:6px">' +
-        '<span style="color:#7a8fa8">' + s.current + '</span>' +
+        '<span style="color:#7a8fa8">' + esc(String(s.current)) + '</span>' +
         '<span style="color:#7a8fa8">\u2192</span>' +
-        '<span style="color:#3a9960;font-weight:600">' + s.suggested + '</span>' +
+        '<span style="color:#3a9960;font-weight:600">' + esc(String(s.suggested)) + '</span>' +
       '</div>' +
       '<button type="button" class="eval-apply-btn" ' +
         'data-model="' + esc(model) + '" ' +

@@ -1743,7 +1743,7 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
         if _matched:
             _destructive = True
             _reason = f"run_python code matches a destructive pattern: '{_matched}'"
-            _details = _code[:200]
+            _details = _code[:1200] + (" … [truncated]" if len(_code) > 1200 else "")
     elif name in ("run_bash", "start_background"):
         # AUDIT 2026-10-17: start_background runs the same kind of shell command
         # as run_bash (and with the approval gate off it ran unchecked). Same
@@ -1753,7 +1753,7 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
         if _matched:
             _destructive = True
             _reason = f"{name} command matches a destructive pattern: '{_matched}'"
-            _details = _cmd[:200]
+            _details = _cmd[:1200] + (" … [truncated]" if len(_cmd) > 1200 else "")
     elif bool(name) and name.startswith("mcp_"):
         # I5 (2026-10-31 audit): MCP tool args reached the external server
         # unfiltered. Many MCP tools wrap a shell or a file API, so a string
@@ -1768,7 +1768,7 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
         if _matched:
             _destructive = True
             _reason = f"mcp tool arguments match a destructive pattern: '{_matched}'"
-            _details = _blob[:200]
+            _details = _blob[:1200] + (" … [truncated]" if len(_blob) > 1200 else "")
 
     if not _destructive:
         return None

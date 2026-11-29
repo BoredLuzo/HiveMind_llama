@@ -1452,6 +1452,9 @@ async def get_presets_active():
     }
 
 
+_presets_lock = asyncio.Lock()
+
+
 @router.get("/presets")
 async def get_presets():
     return load_presets()
@@ -1463,27 +1466,28 @@ async def save_preset_ep(name: str, req: Request):
         _validate_preset_name(name)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    presets = load_presets()
     try:
         _body = await req.json()
     except Exception:
         _body = {}
     if not isinstance(_body, dict):
         _body = {}
-    presets[name] = _preset_snapshot(extra=_body)
-    if _state.pipeline:
-        # PROMPT-CLOBBER-FIX (2026-10-28, preset audit): src_preset was always
-        # None, so every re-save of an existing preset overwrote its saved
-        # custom prompts with the built-in base prompts. Re-saving a preset
-        # must copy FROM itself; only a NEW preset starts from the base.
-        try:
-            copy_prompts_to_preset(
-                src_preset=name, dst_preset=name,
-                agent_keys=list(_state.pipeline.agents.keys()), base_prompts=PROMPTS
-            )
-        except ValueError as exc:
-            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    save_presets(presets)
+    async with _presets_lock:
+        presets = load_presets()
+        presets[name] = _preset_snapshot(extra=_body)
+        if _state.pipeline:
+            # PROMPT-CLOBBER-FIX (2026-10-28, preset audit): src_preset was always
+            # None, so every re-save of an existing preset overwrote its saved
+            # custom prompts with the built-in base prompts. Re-saving a preset
+            # must copy FROM itself; only a NEW preset starts from the base.
+            try:
+                copy_prompts_to_preset(
+                    src_preset=name, dst_preset=name,
+                    agent_keys=list(_state.pipeline.agents.keys()), base_prompts=PROMPTS
+                )
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        save_presets(presets)
     return {"ok": True, "name": name}
 
 
@@ -1527,21 +1531,22 @@ async def del_preset(name: str):
         _validate_preset_name(name)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    presets = load_presets()
-    if name in presets:
-        del presets[name]
-        try:
-            delete_custom_prompts_for_preset(name)
-        except ValueError as exc:
-            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-        save_presets(presets)
-        # PRESET-HOUSEKEEPING (2026-09-30): deleting the ACTIVE preset must
-        # clear active_preset (and persist), otherwise the UI shows it as
-        # loaded and the next startup auto-loads a preset that no longer
-        # exists.
-        if str(settings.get("active_preset") or "") == name:
-            settings["active_preset"] = None
-            await asyncio.to_thread(save_settings, copy.deepcopy(settings))
+    async with _presets_lock:
+        presets = load_presets()
+        if name in presets:
+            del presets[name]
+            try:
+                delete_custom_prompts_for_preset(name)
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+            save_presets(presets)
+            # PRESET-HOUSEKEEPING (2026-09-30): deleting the ACTIVE preset must
+            # clear active_preset (and persist), otherwise the UI shows it as
+            # loaded and the next startup auto-loads a preset that no longer
+            # exists.
+            if str(settings.get("active_preset") or "") == name:
+                settings["active_preset"] = None
+                await asyncio.to_thread(save_settings, copy.deepcopy(settings))
     return {"ok": True}
 
 

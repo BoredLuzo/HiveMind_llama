@@ -317,7 +317,15 @@ def _unregister_abort(run_id: str):
     _run_abort_registry.pop(run_id, None)
     _run_abort_registry_ts.pop(run_id, None)
     _steer_queue.pop(run_id, None)
+    _step_skip_registry.pop(run_id, None)
+    _user_answers.pop(run_id, None)
+    _user_questions.pop(run_id, None)
+    _pause_events.pop(run_id, None)
     _decision_ids.pop(run_id, None)
+    _graceful_stop_flags.pop(run_id, None)
+    _PAUSE_AFTER_CHUNK_FLAGS.pop(run_id, None)
+    _RESUME_SIGNALS.pop(run_id, None)
+    _ABORT_DURING_PAUSE_SIGNALS.pop(run_id, None)
     for _cid, _rid in list(_chat_active_run.items()):
         if _rid == run_id:
             _chat_active_run.pop(_cid, None)

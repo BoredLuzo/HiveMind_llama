@@ -65,7 +65,7 @@ class _BridgeRelayMixin:
                   "tool_relay_seen": {}, "answer_parts": [],
                   "tick_think": "", "planner_think": "",
                   "ctx_marks": set(), "ctx_compression_noted": False,
-                  "answer_sent_upto": 0})
+                  "answer_sent_upto": 0, "catchup_tool_lines": []})
         # A new mirror run may legitimately send the same filename again.
         self._sent_files.clear()
 

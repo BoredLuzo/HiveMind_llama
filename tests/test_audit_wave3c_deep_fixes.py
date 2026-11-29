@@ -246,7 +246,7 @@ async def _test_destructive_gate_order() -> None:
 asyncio.run(_test_destructive_gate_order())
 
 check("lsp.py uses open(..., newline='') not Path.read_text(newline=...)",
-      "with open(p, encoding=\"utf-8\", errors=\"replace\", newline=\"\")" in _read("tools/handlers/lsp.py"))
+      'with open(p, encoding="utf-8", errors="strict", newline="")' in _read("tools/handlers/lsp.py"))
 
 import tools.handlers.exec_tools as ET  # noqa: E402
 

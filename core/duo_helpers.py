@@ -980,6 +980,7 @@ async def _run_parallel_pre_explore(
     parallel_enabled=True, chat_id="", settings_dict=None, websearch_fn=None,
     thinking_override: bool | None = None,
     llm_read_timeout: float | None = None,
+    results_sink: list[dict] | None = None,
 ) -> tuple:
     from hive_functions.pre_explore import run_pre_explore
     if llm_read_timeout is None:
@@ -1001,6 +1002,7 @@ async def _run_parallel_pre_explore(
         aborted_fn=aborted_fn, emit_fn=emit_fn,
         thinking_override=thinking_override,
         llm_read_timeout=llm_read_timeout,
+        results_sink=results_sink,
     )
     if chat_id and explore_ctx:
         from context.resume import _clear_resume_block

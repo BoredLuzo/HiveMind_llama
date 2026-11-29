@@ -1356,10 +1356,16 @@ async def _run_direct_inner(ctx):
         if (ctx.settings.get("pin_direct_after_response", False)
                 and _direct_stop_reason == "completed"
                 and not _direct_had_err):
+            global _LAST_DIRECT_PINNED_MODEL
+            _prev_pinned = _LAST_DIRECT_PINNED_MODEL
+            _LAST_DIRECT_PINNED_MODEL = _direct_model
+
             async def _pin_direct_bg():
                 global _LAST_DIRECT_PINNED_MODEL
                 try:
-                    await unpin_previous_direct_model(_direct_model)
+                    if _prev_pinned and _prev_pinned != _direct_model:
+                        from backend.llama_client import manager as _unpin_mgr
+                        await _unpin_mgr.unpin(_prev_pinned)
                     # Reuse the slot's active ctx when already running (e.g.
                     # after PRE-FLIGHT-CTX-DOWN) so pinning flips the flag in
                     # place instead of triggering a doomed ctx-upgrade reload.
@@ -1374,8 +1380,9 @@ async def _run_direct_inner(ctx):
                     except (ImportError, AttributeError, TypeError, ValueError) as _ctx_err:
                         _direct_log.debug("[Direct] active-slot ctx lookup skipped for %r: %s", _direct_model, _ctx_err)
                     await _bk_pin(_direct_model, num_ctx=_pin_ctx)
-                    _LAST_DIRECT_PINNED_MODEL = _direct_model
                 except Exception as _pin_exc:
+                    if _LAST_DIRECT_PINNED_MODEL == _direct_model:
+                        _LAST_DIRECT_PINNED_MODEL = _prev_pinned
                     _direct_log.debug("[Direct] post-response pin failed for %r: %s", _direct_model, _pin_exc)
             spawn(_pin_direct_bg())
         run_count = ctx.increment_run_counter()

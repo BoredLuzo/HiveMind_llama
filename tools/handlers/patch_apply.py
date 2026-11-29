@@ -151,9 +151,12 @@ async def _inline_tool_apply_patch(args: dict, workspace: Path,
             disk_existed_before = exists
             if exists:
                 try:
-                    disk_original = await asyncio.to_thread(
-                        target.read_text, encoding="utf-8", errors="replace",
-                        newline="")
+                    from tools.handlers.file_ops import _read_utf8_strict as _read_strict
+                    disk_original = await asyncio.to_thread(_read_strict, target)
+                except UnicodeDecodeError:
+                    return _err(
+                        "EDIT_FILE_NOT_UTF8",
+                        f"'{rel}' is not valid UTF-8; refusing to patch to avoid corrupting non-UTF-8 bytes. NOTHING was written.")
                 except OSError as e:
                     return _err(
                         "APPLY_PATCH_READ_FAILED",

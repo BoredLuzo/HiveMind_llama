@@ -512,7 +512,6 @@ def preload(settings: dict | None = None) -> bool:
 
 def _synthesize_woof(text: str, voice: str, settings: dict) -> bytes:
     """Render raw 24 kHz mono PCM WAV through ConwayResearch/Underdog-Woof."""
-    tts_woof.maybe_idle_stop(resolve_idle_stop(settings))
     try:
         return tts_woof.synthesize_wav(text, voice=voice, auto_download=True)
     except RuntimeError as exc:
@@ -572,7 +571,6 @@ def synthesize(text: str, settings: dict | None = None, *,
         _cache_put(_key, result)
         return dict(result)
 
-    _maybe_idle_stop(settings)
     url = _start(settings, voice)
 
     try:

@@ -32,6 +32,7 @@ async def run_pre_explore(
     pctx:          int = 0,
     thinking_override: bool | None = None,
     llm_read_timeout: float = 300.0,
+    results_sink: list[dict] | None = None,
 ) -> tuple[str, list, list, list]:
 
 
@@ -77,7 +78,7 @@ async def run_pre_explore(
         if part is not None:
             await queue.put(part)
 
-    results: list[dict] = []
+    results: list[dict] = results_sink if results_sink is not None else []
 
     # Worker starten
     tasks = []

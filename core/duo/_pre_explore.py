@@ -1937,6 +1937,8 @@ async def _phase_pre_explore(ctx, state: dict):
                         "content": f"🔀 Parallel pre-explore: {len(_partitions)} partitions "
                                    f"({', '.join(p['label'] for p in _partitions)})"})
 
+                    _xpartial_results: list[dict] = []
+
                     async def _xparallel_task():
                         _task_ok = False
                         try:
@@ -1954,6 +1956,7 @@ async def _phase_pre_explore(ctx, state: dict):
                                     emit_fn           = _xemit_bridge,
                                     settings_dict     = ctx.settings,
                                     thinking_override = _x_thinking_override,
+                                    results_sink      = _xpartial_results,
                                 ),
                             timeout=_x_timeout_s,
                             )
@@ -2022,11 +2025,20 @@ async def _phase_pre_explore(ctx, state: dict):
                                 f"[Pre-Explore timeout guard after {_x_timeout_s}s — "
                                 "using partial context only]"
                             )
-                            # S2: Partial recovery — build minimal explore_ctx from partition metadata
-                            # when workers timed out before calling write_contract.
-                            if _partitions:
+                            # S2: Partial recovery — preserve real completed worker results
+                            # from _xpartial_results; fall back to partition metadata only
+                            # for partitions whose workers did not finish before timeout.
+                            if _xpartial_results:
+                                from hive_functions.pre_explore.contracts import build_explore_context as _bec_partial
+                                _partial_real_ctx, _ = _bec_partial(_xpartial_results)
+                                _xparallel_results = list(_xpartial_results)
+                                if _partial_real_ctx:
+                                    _explore_ctx = _explore_ctx + "\n\n" + _partial_real_ctx
+                            _done_labels = {str(_r.get("partition") or "") for _r in _xpartial_results}
+                            _missing_parts = [_p for _p in (_partitions or []) if _p.get("label", "?") not in _done_labels]
+                            if _missing_parts:
                                 _pctx_lines = ["## Codebase Architecture Map (partial — timeout recovery)\n"]
-                                for _p in _partitions:
+                                for _p in _missing_parts:
                                     _plabel = _p.get("label", "?")
                                     _ppaths = _p.get("paths", [])
                                     _pctx_lines.append(f"### [3] {_plabel} ⚡ TOUCHED")
@@ -2045,12 +2057,13 @@ async def _phase_pre_explore(ctx, state: dict):
                                     _pctx_lines.append("```")
                                     _pctx_lines.append("")
                                 _explore_ctx = _explore_ctx + "\n\n" + "\n".join(_pctx_lines)
+                            if _partitions:
                                 for _p in _partitions:
                                     for _fp in _p.get("paths", []):
                                         _touched_paths.add(str(_fp).replace("\\", "/").lower())
                                 logger.info(
-                                    "[PRE-EXPLORE] Timeout recovery: built partial explore_ctx from %d partition(s)",
-                                    len(_partitions),
+                                    "[PRE-EXPLORE] Timeout recovery: %d finished worker(s), %d timed-out partition(s)",
+                                    len(_xpartial_results), len(_missing_parts),
                                 )
                             yield await ctx.emit({
                                 "type": "status",
@@ -2108,6 +2121,18 @@ async def _phase_pre_explore(ctx, state: dict):
                                 logger.warning("[PRE-EXPLORE-FALLBACK] %s", _explore_error)
                                 _explore_ctx = ""
                                 yield await ctx.emit({"type": "status", "content": f"⛔ Pre-Explore: model {_fb_model.split(':')[0]} has no valid port — skipped."})
+                                state["_ws_str"] = _ws_str
+                                state["_explore_ctx"] = _explore_ctx
+                                state["_tree_ctx"] = _tree_ctx
+                                state["_resume_data"] = _resume_data
+                                state["_plan_tracker"] = _plan_tracker
+                                state["_contracts_raw"] = _contracts_raw
+                                state["_pre_explore_msgs"] = _pre_explore_msgs
+                                state["_use_parallel"] = _use_parallel
+                                state["_worker_slots"] = _worker_slots
+                                state["_workers_were_loaded"] = _workers_were_loaded
+                                state["_xexplore_mdl"] = _xexplore_mdl
+                                state["_touched_paths"] = _touched_paths
                                 return
                             _explore_ctx, _, _, _xmsgs = await run_pre_explore(
                                 model           = _fb_model,
