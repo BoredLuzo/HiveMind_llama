@@ -1016,11 +1016,59 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
 .tool-act-op.run{background:rgba(192,72,72,.15);color:#c05050;border:1px solid rgba(192,72,72,.22)}
 .tool-act-path{color:#8aaab4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 /* ── Files-Summary Panel (end of run) ─────────────────────────────────────── */
-.files-summary{font-family:'IBM Plex Mono',monospace;font-size:10px;
-  background:#0a1a0f;border:1px solid rgba(58,153,96,.3);border-radius:5px;
-  margin:4px 0 6px;padding:6px 12px;color:#3a9960;display:flex;gap:12px;flex-wrap:wrap;
-  align-items:center}
-.files-summary .fs-stat{color:#20b0a0;font-weight:600}
+.files-summary{font-family:'IBM Plex Mono',monospace;font-size:11px;
+  background:linear-gradient(180deg,rgba(10,19,22,.94),rgba(7,14,17,.90));
+  border:1px solid rgba(58,153,96,.30);border-radius:6px;
+  margin:6px 0 8px;color:#9cb8c4;overflow:hidden}
+.files-summary .fs-head{display:flex;align-items:center;justify-content:space-between;
+  gap:10px;padding:7px 11px;cursor:pointer;user-select:none;flex-wrap:wrap;
+  transition:background .12s ease}
+.files-summary .fs-head:hover{background:rgba(58,153,96,.07)}
+.files-summary .fs-head-left{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.files-summary .fs-caret{font-size:10px;color:#5a8478;transition:transform .14s ease;
+  display:inline-block;width:9px;text-align:center}
+.files-summary.expanded .fs-caret{transform:rotate(90deg)}
+.files-summary .fs-ico{color:#4cc38a;flex-shrink:0;opacity:.9}
+.files-summary .fs-title{color:#a8c0cc;font-size:11px;white-space:nowrap}
+.files-summary .fs-stat{color:#e2f0f5;font-weight:600;font-variant-numeric:tabular-nums}
+.files-summary .fs-cats{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.files-summary .fs-cat{font-size:9.5px;padding:1px 6px;border-radius:3px;
+  border:1px solid rgba(140,170,185,.18);background:rgba(255,255,255,.03);color:#8aa4b2;
+  white-space:nowrap}
+.files-summary .fs-cat-new{color:#4cc38a;border-color:rgba(76,195,138,.28);background:rgba(76,195,138,.09)}
+.files-summary .fs-cat-mod{color:#6ca0e6;border-color:rgba(108,160,230,.28);background:rgba(108,160,230,.09)}
+.files-summary .fs-cat-rew{color:#e0a44c;border-color:rgba(224,164,76,.28);background:rgba(224,164,76,.09)}
+.files-summary .fs-cat-add{color:#b08ae0;border-color:rgba(176,138,224,.28);background:rgba(176,138,224,.09)}
+.files-summary .fs-cat-del{color:#f06c64;border-color:rgba(240,108,100,.28);background:rgba(240,108,100,.09)}
+.files-summary .fs-totals{display:inline-flex;align-items:center;gap:6px;margin-left:auto;
+  font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.files-summary .fs-add{color:#3fb950}
+.files-summary .fs-del{color:#f85149}
+.files-summary .fs-neutral{color:#6b8290;font-weight:400;font-size:10px}
+.files-summary .fs-bar{display:inline-flex;align-items:center;gap:2px;margin-left:2px}
+.files-summary .fs-pip{display:inline-block;width:6px;height:6px;border-radius:1.5px}
+.files-summary .fs-pip.add{background:#3fb950}
+.files-summary .fs-pip.del{background:#f85149}
+.files-summary .fs-list{display:none;border-top:1px solid rgba(255,255,255,.06);padding:3px 0}
+.files-summary.expanded .fs-list{display:block}
+.files-summary .fs-row{display:flex;align-items:center;gap:8px;width:100%;
+  padding:4px 11px;border:0;background:transparent;color:inherit;text-align:left;
+  font-family:inherit;font-size:10.5px;line-height:1.35;cursor:pointer;
+  transition:background .1s ease}
+.files-summary .fs-row:hover{background:rgba(76,195,138,.08)}
+.files-summary .fs-op{display:inline-flex;align-items:center;justify-content:center;
+  min-width:30px;padding:1px 4px;border-radius:3px;font-size:8.5px;font-weight:700;
+  letter-spacing:.05em;flex-shrink:0}
+.files-summary .fs-op.new{background:rgba(63,185,80,.16);color:#4cc38a;border:1px solid rgba(63,185,80,.30)}
+.files-summary .fs-op.mod{background:rgba(72,120,192,.18);color:#6ca0e6;border:1px solid rgba(72,120,192,.32)}
+.files-summary .fs-op.rew{background:rgba(224,164,76,.16);color:#e0a44c;border:1px solid rgba(224,164,76,.30)}
+.files-summary .fs-op.add{background:rgba(140,100,180,.18);color:#b08ae0;border:1px solid rgba(140,100,180,.30)}
+.files-summary .fs-op.del{background:rgba(248,81,73,.16);color:#f06c64;border:1px solid rgba(248,81,73,.30)}
+.files-summary .fs-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.files-summary .fs-dir{color:#6a8494}
+.files-summary .fs-file{color:#d2e4ec;font-weight:500}
+.files-summary .fs-row-diff{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;
+  font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums}
 /* ── File-Content Preview (aufklappbar, Auto-Close: neuestes offen) ──────────── */
 .fc-preview{margin:1px 0 1px 14px;overflow:hidden}
 .fc-preview[open]{margin-bottom:4px}

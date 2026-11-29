@@ -691,6 +691,158 @@ def _run_all() -> None:
         and "LLAMA_LEFT" in stop_bat_src,
     )
 
+    # ── Files-summary tracking accuracy, accumulation & UI card ───────────
+    from core.tool_exec_helpers import (
+        _track_file_changes,
+        build_files_summary_payload,
+    )
+    from tools.workspace import WorkspaceTransaction
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tdfs:
+        ws_fs = Path(tdfs)
+        (ws_fs / "src").mkdir()
+        f_exist = ws_fs / "src" / "app.py"
+        f_exist.write_text("a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n", encoding="utf-8")
+        f_revert = ws_fs / "src" / "tmp.py"
+        f_revert.write_text("keep = True\n", encoding="utf-8")
+
+        tx = WorkspaceTransaction()
+        tx.begin()
+        fc_map: dict = {}
+        fc_ev: list[dict] = []
+        fc_res = SimpleNamespace(last_run_bash_failure=None, changed_since_failure=set())
+
+        class _HookSink:
+            async def emit(self, ev):
+                fc_ev.append(ev)
+
+        hooks_fs = _HookSink()
+
+        # 1) edit_file replacing 4 lines with 2 different lines: real +2/-4 (not 0/-2!)
+        tx.capture_before(f_exist)
+        f_exist.write_text("a = 1\nx = 20\ny = 30\n", encoding="utf-8")
+        asyncio.run(_track_file_changes(
+            "edit_file",
+            {
+                "path": "./src\\app.py",
+                "old_text": "b = 2\nc = 3\nd = 4\ne = 5",
+                "new_text": "x = 20\ny = 30",
+            },
+            "[edit_file: 'src/app.py' replaced (-2 lines)]",
+            fc_res, fc_map, [], hooks_fs, False, str(ws_fs),
+        ))
+        check(
+            "edit_file tracks real +added/-removed from old_text/new_text instead of net -2",
+            "src/app.py" in fc_map
+            and fc_map["src/app.py"]["lines_added"] == 2
+            and fc_map["src/app.py"]["lines_removed"] == 4,
+            f"fc_map={fc_map}",
+        )
+
+        # 2) Second edit to same normalized path accumulates instead of overwriting
+        tx.capture_before(f_exist)
+        f_exist.write_text("a = 1\nx = 20\ny = 30\nz = 40\n", encoding="utf-8")
+        asyncio.run(_track_file_changes(
+            "edit_file",
+            {"path": "src/app.py", "old_text": "y = 30", "new_text": "y = 30\nz = 40"},
+            "[edit_file: 'src/app.py' replaced (+1 lines)]",
+            fc_res, fc_map, [], hooks_fs, False, str(ws_fs),
+        ))
+        check(
+            "repeated edits to the same normalized path accumulate without duplicating keys",
+            list(fc_map.keys()) == ["src/app.py"]
+            and fc_map["src/app.py"]["lines_added"] == 3
+            and fc_map["src/app.py"]["lines_removed"] == 4,
+            f"fc_map={fc_map}",
+        )
+
+        # 3) write_file creating a new file + follow-up edit preserves op='created'
+        f_new = ws_fs / "src" / "helper.py"
+        tx.capture_before(f_new)
+        f_new.write_text("def h():\n    return 1\n", encoding="utf-8")
+        asyncio.run(_track_file_changes(
+            "write_file",
+            {"path": "src/helper.py", "content": "def h():\n    return 1\n"},
+            "[write_file: created 'src/helper.py' (+2 lines)]",
+            fc_res, fc_map, [], hooks_fs, False, str(ws_fs),
+        ))
+        tx.capture_before(f_new)
+        f_new.write_text("def h():\n    return 2\n    # note\n", encoding="utf-8")
+        asyncio.run(_track_file_changes(
+            "edit_file",
+            {"path": "src/helper.py", "old_text": "    return 1", "new_text": "    return 2\n    # note"},
+            "[edit_file: 'src/helper.py' replaced (+1 lines)]",
+            fc_res, fc_map, [], hooks_fs, False, str(ws_fs),
+        ))
+        check(
+            "write_file records op='created' + lines_added and follow-up edits preserve 'created'",
+            fc_map.get("src/helper.py", {}).get("op") == "created"
+            and fc_map.get("src/helper.py", {}).get("lines_added") == 4,
+            f"helper={fc_map.get('src/helper.py')}",
+        )
+
+        # 4) File edited then reverted back to exact original is omitted by build_files_summary_payload
+        tx.capture_before(f_revert)
+        f_revert.write_text("keep = False\n", encoding="utf-8")
+        asyncio.run(_track_file_changes(
+            "edit_file",
+            {"path": "src/tmp.py", "old_text": "keep = True", "new_text": "keep = False"},
+            "[edit_file: 'src/tmp.py' replaced (+0 lines)]",
+            fc_res, fc_map, [], hooks_fs, False, str(ws_fs),
+        ))
+        tx.capture_before(f_revert)
+        f_revert.write_text("keep = True\n", encoding="utf-8")
+
+        # 5) patch_file (+N/-M lines) format parses added & removed
+        fc_pf: dict = {}
+        asyncio.run(_track_file_changes(
+            "patch_file",
+            {"path": "src/p.py"},
+            "[patch_file: src/p.py patched (+7/-3 lines)]",
+            fc_res, fc_pf, [], hooks_fs, False, str(ws_fs),
+        ))
+        check(
+            "patch_file parses (+N/-M lines) result header accurately",
+            fc_pf.get("src/p.py", {}).get("lines_added") == 7
+            and fc_pf.get("src/p.py", {}).get("lines_removed") == 3,
+            f"fc_pf={fc_pf}",
+        )
+
+        # 6) Reconciled final payload matches exact pre-run -> post-run net diff
+        payload = build_files_summary_payload(fc_map, ws_fs, tx)
+        by_p = {item["path"]: item for item in (payload or {}).get("files", [])}
+        check(
+            "build_files_summary_payload reconciles exact net pre-run diff & drops reverted files",
+            payload is not None
+            and payload["n_files"] == 2
+            and "src/tmp.py" not in by_p
+            and by_p["src/app.py"]["op"] == "edited"
+            and by_p["src/app.py"]["lines_added"] == 3
+            and by_p["src/app.py"]["lines_removed"] == 4
+            and by_p["src/helper.py"]["op"] == "created"
+            and by_p["src/helper.py"]["lines_added"] == 3
+            and by_p["src/helper.py"]["lines_removed"] == 0
+            and payload["summary"]["created"] == 1
+            and payload["summary"]["edited"] == 1
+            and payload["summary"]["lines_added"] == 6
+            and payload["summary"]["lines_removed"] == 4,
+            f"payload={payload}",
+        )
+
+    sh_js = (ROOT / "static" / "js" / "stream_handlers.js").read_text(encoding="utf-8")
+    css_src = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+    check(
+        "files_summary UI renders per-file rows, color-coded +/- totals, and fixes flex-gap layout",
+        "fs-head" in sh_js
+        and "fs-row" in sh_js
+        and "fs-add" in sh_js
+        and "fs-del" in sh_js
+        and "_cpFindEntry" in sh_js
+        and ".files-summary .fs-head{" in css_src
+        and ".files-summary .fs-add{" in css_src
+        and ".files-summary .fs-del{" in css_src,
+    )
+
 
 _run_all()
 sys.exit(h.finish("maintainability_wave6"))

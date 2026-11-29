@@ -280,7 +280,9 @@ check("edit_file 2nd loop hard-aborts",
 # ── 11. File-change tracking (write_file) ───────────────────────────────
 _HANDLERS["write_file"] = "[write_file: created 'x.txt' (+3 lines)]"
 res, hooks, msgs, rs, seen, ltl = run_round([tc("write_file", {"path": "x.txt", "content": "a\nb\nc"})])
-check("file_changes write op", res.file_changes.get("x.txt", {}).get("op") == "write")
+check("file_changes write op",
+      res.file_changes.get("x.txt", {}).get("op") == "created"
+      and res.file_changes.get("x.txt", {}).get("lines_added") == 3)
 check("file_change event", any(e.get("type") == "file_change" for e in hooks.events))
 
 # ── 12. READ_REQUIRED 3x-Cap ────────────────────────────────────────────

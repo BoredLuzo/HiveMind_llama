@@ -5001,24 +5001,13 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             pass
 
                 if _file_changes:
-                    _created = sum(1 for v in _file_changes.values() if v.get("op") == "created")
-                    _rewrote = sum(1 for v in _file_changes.values() if v.get("op") == "rewrote")
-                    _edited = sum(1 for v in _file_changes.values() if v.get("op") in ("edited", "patched"))
-                    _appended = sum(1 for v in _file_changes.values() if v.get("op") == "append")
-                    _total_added = sum(v.get("lines_added", 0) for v in _file_changes.values())
-                    _total_removed = sum(v.get("lines_removed", 0) for v in _file_changes.values())
-                    yield await ctx.emit({"type": "files_summary",
-                                          "files": [{"path": p, **v}
-                                                    for p, v in _file_changes.items()],
-                                          "n_files": len(_file_changes),
-                                          "summary": {
-                                              "created": _created,
-                                              "edited": _edited,
-                                              "rewrote": _rewrote,
-                                              "appended": _appended,
-                                              "lines_added": _total_added,
-                                              "lines_removed": _total_removed,
-                                          }})
+                    from core.tool_exec_helpers import build_files_summary_payload as _build_fs_payload
+                    from tools.workspace import get_transaction as _get_tx
+                    _fs_payload = await asyncio.to_thread(
+                        _build_fs_payload, dict(_file_changes), _ws_str, _get_tx(),
+                    )
+                    if _fs_payload:
+                        yield await ctx.emit(_fs_payload)
             else:
                 for _coder_attempt in range(2):
                     _parts_attempt = []
