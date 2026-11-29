@@ -778,169 +778,25 @@ class LlamaLoadMixin:
     async def load(self, model: str, keep_alive_seconds: float = 600.0,
                    num_ctx: Optional[int] = None, pin: bool = False,
                    ctx_graceful: bool = True) -> ModelSlot:
-        _canonical_l = _strip_alias(model)
-        _base_l = _canonical_l.split(":")[0].lower()
-        if _base_l in _OLLAMA_ONLY_BASES:
-            raise RuntimeError(
-                f"Model '{model}' is Ollama-only (architecture not supported by the bundled llama-server)."
-            )
-        if _canonical_l in VRAM_OVERFLOW_MODELS:
-            raise RuntimeError(
-                f"Model '{model}' exceeds the VRAM budget ({_vram_of(_canonical_l):.1f}GB > {VRAM_BUDGET_GB}GB). "
-                f"Not loadable on this GPU (8GB)."
-            )
-        _need_start = False
-        _owned_gen: Optional[int] = None
-        slot = None
-        for _waiter_pass in range(3):
-            _need_start = False
-            _owned_gen = None
-            slot = None
-            while True:
-                cand = await self._find_loaded(model)
-                async with self._lock:
-                    slot = (
-                        cand
-                        if (
-                            cand is not None
-                            and any(s is cand for s in self._slots)
-                            and _nm(cand.model) == _nm(model)
-                            and (cand.is_running or getattr(cand, "_loading", False))
-                        )
-                        else self._active_slot_for(model)
-                    )
-                    _kill_reason_slot = None
-                    if slot is not None:
-                        if not slot._loading:
-                            _in_fl_load = (
-                                slot.in_flight_active()
-                                if hasattr(slot, "in_flight_active")
-                                else int(getattr(slot, "in_flight", 0) or 0) > 0
-                            )
-                            if (
-                                _wants_reasoning_on(self, model)
-                                and getattr(slot, "_reasoning_on", None) is False
-                                and not _in_fl_load
-                            ):
-                                logger.info(
-                                    f"load: {model} reasoning mismatch (--reasoning off -> on) — reload."
-                                )
-                                self._metric_inc("evictions_total")
-                                slot._lifecycle_gen = int(getattr(slot, "_lifecycle_gen", 0)) + 1
-                                slot._loading = True
-                                slot.model = None
-                                _kill_reason_slot = slot
-                            else:
-                                slot.touch()
-                                if pin:
-                                    slot.set_pinned(True)
-                                    slot._idle_timeout = None
-                                clear_reasoning_override(self, model)
-                                return slot
-                        if _kill_reason_slot is None:
-                            break
-                if _kill_reason_slot is not None:
-                    await self._kill_claimed_slot(_kill_reason_slot)
-                    continue
-                slot, _owned_gen = await self._claim_free_or_evict_slot(
-                    model, pin=pin, idle_timeout=keep_alive_seconds,
-                )
-                if slot is None:
-                    continue
-                _need_start = True
-                break
-
-            try:
-                if _need_start:
-                    _saved_ro_for_load = _get_reasoning_override(self, model)
-                    # H3 (deep audit 2026-10-06): no is_set() gate - a claimed
-                    # CRASHED slot carries a stale SET event from its previous
-                    # load; skipping _start_process handed callers a dead port.
-                    # On a fresh claim nobody else is starting this slot and
-                    # _start_process clears the event itself.
-                    try:
-                        await self._start_process(slot, model, num_ctx or CONTEXT_SIZE_DEFAULT,
-                                                  ctx_graceful=ctx_graceful)
-                    except RuntimeError as _load_exc:
-                        _has_running_peers = any(
-                            s.is_running for s in self._slots if s.slot_id != slot.slot_id
-                        )
-                        if "exit=-1" in str(_load_exc) and _has_running_peers:
-                            logger.warning(
-                                f"AMD Vulkan collision for '{model}' in load() (exit=-1) — "
-                                f"waiting 5s and retrying once ..."
-                            )
-                            await _kill_slot_async(slot)
-                            async with self._lock:
-                                if slot.model is not None or getattr(slot, "_loading", False):
-                                    raise SlotAbortedError(
-                                        f"Model load for '{model}' aborted (slot reclaimed by peer)."
-                                    )
-                                _owned_gen = int(getattr(slot, "_lifecycle_gen", 0)) + 1
-                                slot._lifecycle_gen = _owned_gen
-                                slot._loading = True
-                                slot.model    = model
-                                slot._idle_timeout = None if pin else keep_alive_seconds
-                                slot.set_pinned(pin)
-                                if hasattr(slot, "_ready_event"):
-                                    slot._ready_event.clear()
-                                if _saved_ro_for_load is not None:
-                                    set_reasoning_override(self, model, _saved_ro_for_load)
-                            await asyncio.sleep(5.0)
-                            try:
-                                await self._start_process(slot, model, num_ctx or CONTEXT_SIZE_DEFAULT,
-                                                          ctx_graceful=ctx_graceful)
-                            except Exception:
-                                await _kill_slot_async(slot)
-                                raise
-                        else:
-                            await _kill_slot_async(slot)
-                            raise
-                    except Exception:
-                        await _kill_slot_async(slot)
-                        raise
-
-                try:
-                    await asyncio.wait_for(slot._ready_event.wait(), timeout=240.0)
-                except asyncio.TimeoutError:
-                    raise RuntimeError(f"llama-server for '{model}' did not start in time (240s timeout)")
-                # A.2 (deep audit): a concurrent loader's kill swaps in a fresh
-                # event and wakes us with model=None - never return that slot.
-                if slot.model is None:
-                    raise RuntimeError(
-                        f"Shared slot for '{model}' died during startup - the "
-                        "underlying llama-server process failed to load.")
-
-                _owned_gen = None
-                if not _need_start:
-                    _retry_load_waiter = False
-                    async with self._lock:
-                        _same_loaded = _nm(slot.model) == _nm(model) and (
-                            getattr(slot, "is_running", False) or getattr(slot, "_loading", False)
-                        )
-                        if not _same_loaded:
-                            if _waiter_pass < 2:
-                                _retry_load_waiter = True
-                            else:
-                                raise RuntimeError(
-                                    f"Shared slot for '{model}' was reassigned during startup."
-                                )
-                        elif pin and not getattr(slot, "pinned", False):
-                            slot.set_pinned(True)
-                            slot._idle_timeout = None
-                    if _retry_load_waiter:
-                        continue
-                slot.touch()
-                return slot
-            except BaseException:
-                if (
-                    _owned_gen is not None
-                    and getattr(slot, "_lifecycle_gen", _owned_gen) == _owned_gen
-                    and (getattr(slot, "_loading", False) or getattr(slot, "model", None) is not None or getattr(slot, "process", None) is not None)
-                ):
-                    await _kill_slot_async(slot)
-                raise
-        raise RuntimeError(f"Failed to load '{model}' after 3 waiter retries.")
+        """Load *model* via ensure_loaded() and return its active ModelSlot."""
+        port = await self.ensure_loaded(
+            model,
+            num_ctx=num_ctx,
+            pin=pin,
+            ctx_graceful=ctx_graceful,
+            keep_alive_seconds=keep_alive_seconds,
+        )
+        async with self._lock:
+            for s in self._slots:
+                if s.port == port:
+                    return s
+            found = self._active_slot_for(model)
+            if found is not None:
+                return found
+        ext_slot = ModelSlot(-1)
+        ext_slot.port = port
+        ext_slot.model = model
+        return ext_slot
 
     async def prefetch_next(self, model: str, num_ctx: Optional[int] = None):
         _prefetch_ctx = int(num_ctx or CONTEXT_SIZE_DEFAULT)
@@ -1069,7 +925,9 @@ class LlamaLoadMixin:
     async def ensure_loaded(self, model: str, num_ctx: Optional[int] = None,
                             pin: bool = False, vision: bool = False,
                             n_parallel: int = 1,
-                            ctx_graceful: bool = True) -> int:
+                            ctx_graceful: bool = True,
+                            keep_alive_seconds: Optional[float] = None) -> int:
+        _idle_to = DEFAULT_IDLE_TIMEOUT_SECONDS if keep_alive_seconds is None else float(keep_alive_seconds)
 
 
         _canonical = _strip_alias(model)
@@ -1281,7 +1139,7 @@ class LlamaLoadMixin:
                 slot, _claim_gen = await self._claim_free_or_evict_slot(
                     model,
                     pin=pin,
-                    idle_timeout=DEFAULT_IDLE_TIMEOUT_SECONDS,
+                    idle_timeout=_idle_to,
                     load_seq=_my_load_seq,
                 )
                 if slot is None:
@@ -1314,7 +1172,7 @@ class LlamaLoadMixin:
                     active_slot._lifecycle_gen = new_gen
                     active_slot._loading = True
                     active_slot.model = model
-                    active_slot._idle_timeout = None if pin else DEFAULT_IDLE_TIMEOUT_SECONDS
+                    active_slot._idle_timeout = None if pin else _idle_to
                     active_slot.set_pinned(pin)
                     active_slot._entry_load_seq = _my_load_seq
                     if hasattr(active_slot, "_ready_event"):
@@ -1544,7 +1402,7 @@ class LlamaLoadMixin:
                     slot._lifecycle_gen = _upgrade_gen
                     slot._loading = True
                     slot.model = model
-                    slot._idle_timeout = None if pin else DEFAULT_IDLE_TIMEOUT_SECONDS
+                    slot._idle_timeout = None if pin else _idle_to
                     slot.set_pinned(pin)
                     slot._entry_load_seq = _my_load_seq   # B1: for the AMD commit wait
                     if hasattr(slot, "_ready_event"):

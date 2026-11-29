@@ -50,7 +50,7 @@ def repeat_guard():
 def _release_compacted_read_paths(paths_or_text: str | list[str]) -> None:
     """Drop compacted/evicted read_file path(s) from read-dedup and read-guard sets."""
     import re as _re_hdr
-    from utils.file import extract_read_header_paths, paths_match
+    from utils.file import extract_read_header_paths
     raw_paths: list[str] = []
     if isinstance(paths_or_text, list):
         raw_paths = [str(p or "").strip() for p in paths_or_text if str(p or "").strip()]
@@ -69,16 +69,9 @@ def _release_compacted_read_paths(paths_or_text: str | list[str]) -> None:
     if not raw_paths:
         return
     try:
-        from context.compression import _drop_read_guard_paths
-        _drop_read_guard_paths(raw_paths)
+        from context.compression import release_evicted_reads
+        release_evicted_reads(raw_paths)
     except (ImportError, OSError, RuntimeError, ValueError):
-        pass
-    try:
-        from tools.runner import _read_signatures as _rs_map
-        for raw_p in raw_paths:
-            for k in [k for k in list(_rs_map) if paths_match(k, raw_p)]:
-                _rs_map.pop(k, None)
-    except (ImportError, AttributeError, TypeError):
         pass
 
 

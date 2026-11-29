@@ -193,7 +193,7 @@ def test_skip_trap_and_ladder_hint():
     # functionally by tests/test_skip_trap.py.
     ok_all = ("SKIP-TRAP-FIX" in src_c
               and ("_drop_read_guard_paths([path])" in src_c or "_drop_read_guard_paths(_ev_paths)" in src_c)
-              and "_drop_read_guard_paths(_evicted_read_paths)" in src_c
+              and ("_drop_read_guard_paths(_evicted_read_paths)" in src_c or "release_evicted_reads(_evicted_read_paths)" in src_c)
               and 'if _dname not in ("patch_file", "edit_file"):' in src_h)
     if ok_all:
         ok("SKIP-Trap (read-guard drop nach Evict, beide Pfade) + patch-hint dname-Guard")

@@ -228,23 +228,23 @@ def _compress_usage_event(usage: dict | None) -> dict | None:
 
 
 def _evict_condensed_from_read_guard(condensed_files: Iterable | None, ws_str: str) -> None:
-    """Drop evicted read_file paths from the active read-guard set."""
+    """Drop evicted read_file paths from the active read-guard and read-signatures sets."""
     if not condensed_files:
         return
-    from tools.runner import _files_read_in_run as _fic_read_ctx
-    _read_set_c = _fic_read_ctx.get(None)
-    if not _read_set_c:
-        return
-    _removed_read = set()
+    from context.compression import release_evicted_reads
+    _cands: list[str] = []
     for _cfp in condensed_files:
-        _cfp_norm = _normalize_tool_path(_cfp, ws_str)
-        if _cfp_norm and _cfp_norm in _read_set_c:
-            _read_set_c.discard(_cfp_norm)
-            _removed_read.add(_cfp_norm)
-    if _removed_read:
+        _raw = str(_cfp or "").strip()
+        if _raw:
+            _cands.append(_raw)
+            _norm = _normalize_tool_path(_raw, ws_str)
+            if _norm and _norm not in _cands:
+                _cands.append(_norm)
+    _dropped = release_evicted_reads(_cands)
+    if _dropped:
         logger.warning(
             "[READ-GUARD] Compression: removed %d compacted read_file paths from the read guard (keep for tail remains)",
-            len(_removed_read),
+            _dropped,
         )
 
 
@@ -689,13 +689,7 @@ async def _duo_compress_cycle(ctx, ps):
                 _compress_fail_streak, True, 3,
             )
             try:
-                from tools.runner import _files_read_in_run as _fic_rule
-                _rset_rule = _fic_rule.get(None)
-                if _rset_rule is not None and _ws_str:
-                    for _cp in (_rule_evicted or []):
-                        _wpn = _normalize_tool_path(str(_cp), _ws_str)
-                        if _wpn:
-                            _rset_rule.discard(_wpn)
+                _evict_condensed_from_read_guard(_rule_evicted, _ws_str)
             except (OSError, RuntimeError, ValueError, TypeError, KeyError,
                     AttributeError, IndexError, ImportError) as _rg_err:
                 logger.debug("[COMPRESS-READ-GUARD] rule-evict read-guard update skipped: %s", _rg_err)

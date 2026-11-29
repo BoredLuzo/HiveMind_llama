@@ -202,16 +202,36 @@ def evict_stale_reads_for_path(
         # content is gone). Drop all paths carried by an in-place evicted entry
         # (or just `path` when only superseded across the cache horizon).
         _drop_read_guard_paths(_ev_paths)
-        try:
-            from tools.runner import _read_signatures as _rs_dup_map
-            for _dp in _ev_paths:
-                if exclude_idx is not None and _paths_match(_dp, path):
-                    continue
-                for _k in [k for k in list(_rs_dup_map) if _paths_match(k, _dp)]:
-                    _rs_dup_map.pop(_k, None)
-        except (ImportError, AttributeError, TypeError):
-            pass
+        _drop_read_signatures(_ev_paths, exclude_path=path if exclude_idx is not None else None)
     return evicted
+
+
+def _drop_read_signatures(paths, *, exclude_path: str | None = None) -> int:
+    """Remove evicted read_file paths from tools.runner._read_signatures."""
+    _wanted = [str(p).strip() for p in (paths or []) if str(p or "").strip()]
+    if not _wanted:
+        return 0
+    try:
+        from tools.runner import _read_signatures as _rs_map
+    except (ImportError, AttributeError):
+        return 0
+    if not isinstance(_rs_map, dict):
+        return 0
+    dropped = 0
+    for _dp in _wanted:
+        if exclude_path and _paths_match(_dp, exclude_path):
+            continue
+        for _k in [k for k in list(_rs_map) if _paths_match(k, _dp)]:
+            _rs_map.pop(_k, None)
+            dropped += 1
+    return dropped
+
+
+def release_evicted_reads(paths, *, exclude_path: str | None = None) -> int:
+    """Atomically release evicted/compacted paths from read-guard AND read-signatures."""
+    dropped = _drop_read_guard_paths(paths)
+    _drop_read_signatures(paths, exclude_path=exclude_path)
+    return dropped
 
 
 def _drop_read_guard_paths(paths) -> int:
@@ -343,24 +363,7 @@ def _evict_stale_tool_outputs(
     if _evicted_read_paths:
         if evicted_paths_out is not None:
             evicted_paths_out.extend(_evicted_read_paths)
-        _drop_read_guard_paths(_evicted_read_paths)
-        # READ-DEDUP CONSISTENCY (audit 2026-10-24): the re-read dedup in
-        # read_file answers "UNCHANGED — the content in your context above is
-        # still current" from the very content this pass just evicted. Drop
-        # the read signatures for evicted paths so the next read returns real
-        # content again, matching what the recall marker promises.
-        try:
-            from tools.runner import _read_signatures as _rs_map
-            for _p in _evicted_read_paths:
-                # keys are normalize_tool_path'd (absolute, forward-slash,
-                # lowercase); the LRU path may be relative or cased —
-                # compare normalized or the drop silently misses on Windows.
-                _p_norm = str(_p).replace("\\", "/").rstrip("/").lower()
-                for _key in [k for k in _rs_map
-                             if k.rstrip("/") == _p_norm or k.rstrip("/").endswith("/" + _p_norm)]:
-                    del _rs_map[_key]
-        except Exception:
-            pass
+        release_evicted_reads(_evicted_read_paths)
 
     return evicted
 

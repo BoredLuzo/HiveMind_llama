@@ -177,6 +177,123 @@ def _run_all() -> None:
         f"r3={r3}",
     )
 
+    # ── Wave 7: unified read-eviction, pre_explore fail-count reset, load() wrapper, auto-test serial ──
+    import asyncio
+    from types import SimpleNamespace
+    from unittest import mock
+    from context.compression import release_evicted_reads
+    from core.duo_compress_cycle import _evict_condensed_from_read_guard
+    from tools.runner import _files_read_in_run, _read_signatures
+
+    tok_w7 = _files_read_in_run.set({"c:/repo/src/alpha.py"})
+    _read_signatures["c:/repo/src/alpha.py"] = ("sig", 123.0)
+    try:
+        _evict_condensed_from_read_guard(["src/alpha.py"], "C:/repo")
+        check(
+            "Wave 7: _evict_condensed_from_read_guard clears BOTH _files_read_in_run and _read_signatures",
+            "c:/repo/src/alpha.py" not in _files_read_in_run.get()
+            and "c:/repo/src/alpha.py" not in _read_signatures,
+            f"read={_files_read_in_run.get()} sigs={list(_read_signatures)}",
+        )
+        _files_read_in_run.get().add("c:/repo/src/beta.py")
+        _read_signatures["c:/repo/src/beta.py"] = ("sig", 456.0)
+        release_evicted_reads(["src/beta.py"], exclude_path="src/beta.py")
+        check(
+            "Wave 7: release_evicted_reads honors exclude_path for _read_signatures",
+            "c:/repo/src/beta.py" in _read_signatures,
+        )
+        _read_signatures.pop("c:/repo/src/beta.py", None)
+    finally:
+        _files_read_in_run.reset(tok_w7)
+
+    from hive_functions.pre_explore import contracts as _pe_contracts
+    _pe_contracts.reset_contract_fail_count()
+    c1 = _pe_contracts.record_contract_fail()
+    c2 = _pe_contracts.record_contract_fail()
+    _pe_contracts.reset_contract_fail_count()
+    c3 = _pe_contracts.record_contract_fail()
+    check(
+        "Wave 7: pre_explore contract_fail_count resets cleanly across modules",
+        (c1, c2, c3) == (1, 2, 1),
+        f"counts={(c1, c2, c3)}",
+    )
+
+    # Verify manager_load.load() delegates directly to ensure_loaded()
+    from backend.manager_load import LlamaLoadMixin
+    from backend.llama_slots import ModelSlot
+
+    class _FakeMgr(LlamaLoadMixin):
+        def __init__(self):
+            self._lock = asyncio.Lock()
+            s0 = ModelSlot(0)
+            s0.port = 8199
+            s0.model = "demo:1b"
+            self._slots = [s0]
+            self.calls = []
+
+        async def ensure_loaded(self, model, **kw):
+            self.calls.append((model, kw))
+            return 8199
+
+    fm = _FakeMgr()
+    loaded_slot = asyncio.run(fm.load("demo:1b", keep_alive_seconds=120.0, num_ctx=16384, pin=True))
+    check(
+        "Wave 7: manager.load() delegates to ensure_loaded() and returns matching slot",
+        loaded_slot.port == 8199
+        and len(fm.calls) == 1
+        and fm.calls[0][1]["keep_alive_seconds"] == 120.0
+        and fm.calls[0][1]["pin"] is True,
+        f"calls={fm.calls}",
+    )
+
+    # Verify auto_test_before_complete green pass bumps verify_last_ok_serial (prevents Gate 2 double-run)
+    from core.tool_executor import execute_tool_round, ToolRoundState
+    from core.agentic_duo_state import DuoRoundState
+    from hive_functions.memory import ToolContextLRU
+
+    trs_tc = ToolRoundState(
+        tool_ctx_lru=ToolContextLRU(default_ttl=3),
+        verify_mutation_serial=2,
+        verify_last_ok_serial=0,
+        run_written_files={"app.py"},
+    )
+    hooks_tc = SimpleNamespace(
+        emit=lambda ev: asyncio.sleep(0),
+        is_aborted=lambda cid: False,
+        on_tool_result=lambda n, a, r: asyncio.sleep(0),
+        remember_insight=lambda *a, **k: asyncio.sleep(0),
+        evict_model=lambda m: asyncio.sleep(0),
+    )
+    tc_calls = [{"id": "tc1", "function": {"name": "task_complete", "arguments": '{"summary":"done"}'}}]
+    tc_msgs = [
+        {"role": "system", "content": "s"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "w1", "function": {"name": "write_file", "arguments": '{"path":"app.py"}'}}]},
+        {"role": "tool", "name": "write_file", "tool_call_id": "w1", "content": "[Written: app.py]"},
+        {"role": "assistant", "content": "", "tool_calls": tc_calls},
+    ]
+
+    async def _fake_inline(name, args, **kw):
+        if name == "task_complete":
+            return "[task_complete] Build: passing"
+        if name == "run_tests":
+            return "[TEST-RESULT] ✅ 5 passed"
+        return "ok"
+
+    with mock.patch("core.tool_executor._run_inline_tool", side_effect=_fake_inline):
+        res_tc = asyncio.run(execute_tool_round(
+            tool_calls=tc_calls, dtool_msgs=tc_msgs, round_state=DuoRoundState(),
+            hooks=hooks_tc, trs=trs_tc, tool_mode="duo_full", duo_ws=False,
+            workspace_lock=str(ROOT), exec_model="local:coder",
+            auto_test_before_complete=True, exec_has_thinking=False,
+            tool_think_auto_mode="off", run_id_global="w7", chat_id="w7", subtask_index=0,
+        ))
+    check(
+        "Wave 7: auto_test_before_complete green pass bumps verify_last_ok_serial to prevent double test run",
+        res_tc.task_complete_called is True
+        and res_tc.verify_last_ok_serial == res_tc.verify_mutation_serial == 2,
+        f"called={res_tc.task_complete_called} ok={res_tc.verify_last_ok_serial} mut={res_tc.verify_mutation_serial}",
+    )
+
 
 _run_all()
 sys.exit(h.finish("maintainability_wave6"))
