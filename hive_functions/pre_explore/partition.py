@@ -57,7 +57,6 @@ from .tooling import _SKIP_DIRS
 from .context import _SKIP_FILE_PREFIXES
 from .contracts import _build_contract_dict
 from .llm import _compress_msgs
-from .contracts import _contract_fail_count
 from .tooling import _exec_tool
 from .contracts import _extract_contract
 from .context import _extract_paths_from_tree
@@ -823,13 +822,13 @@ async def _explore_partition(
                 logger.info("[%s] %s contract OK: partition=%s exports=%s",
                             sid, wk, contract.get("partition", "?"), contract.get("exports", []))
             else:
-                global _contract_fail_count
-                _contract_fail_count += 1
-                _log_fn = logger.warning if _contract_fail_count <= 3 else logger.debug
+                from .contracts import record_contract_fail
+                _fc = record_contract_fail()
+                _log_fn = logger.warning if _fc <= 3 else logger.debug
                 _log_fn(
                     "[%s] %s contract NOT PARSED (fail #%d)%s",
-                    sid, wk, _contract_fail_count,
-                    "" if _contract_fail_count <= 3 else " — suppressed to debug",
+                    sid, wk, _fc,
+                    "" if _fc <= 3 else " — suppressed to debug",
                 )
         except Exception as e:
             logger.warning("[%s] %s parse_contract error: %s", sid, wk, e)

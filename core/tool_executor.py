@@ -1226,29 +1226,31 @@ async def _execute_tool_round_impl(
                             pass
                         if "[TEST-RESULT] ✅" in _at_res:
                             trs.last_test_outcome[0] = "green"
+                            result.verify_last_ok_serial = result.verify_mutation_serial
                             result.task_complete_called = True
                             _logger.info("[AUTO-TEST] Tests green - task_complete allowed through")
                             break
                         if _at_res.startswith("[TEST-RESULT] ⚠️"):
                             trs.last_test_outcome[0] = "nosuite"
-                            # SMOKE-NUDGE (2026-09-10): no test framework found —
-                            # nudge the coder ONCE to write a minimal smoke test
-                            # and run it, instead of silently passing.
+                            # SMOKE-NUDGE: no test framework found — nudge ONCE
+                            # to run a functional smoke check via run_bash
+                            # (aligned with duo_task_complete_gate: do NOT create
+                            # ad-hoc test files in a suite-less workspace).
                             if not trs.at_nosuite_nudged[0]:
                                 trs.at_nosuite_nudged[0] = True
-                                _logger.info("[AUTO-TEST] No test suite — nudging coder to write a minimal smoke test")
+                                _logger.info("[AUTO-TEST] No test suite — nudging coder for a functional smoke check")
                                 _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
                                     "[NO TEST SUITE] No test framework was detected. Before completing: "
-                                    "write a minimal smoke test that loads/executes the files you created and "
-                                    "fails on errors (e.g. tests/smoke_test.py, or a quick headless check for "
-                                    "HTML/JS projects). The test MUST contain at least one real assertion or "
-                                    "explicit output check — a file that cannot fail does not count as a test. "
-                                    "Run it via run_bash and ensure exit code 0, then call "
-                                    "task_complete again."
+                                    "run ONE functional smoke check via run_bash that exercises your real "
+                                    "entry point / changed behavior (do NOT create ad-hoc test files). "
+                                    "The check MUST contain at least one real assertion or explicit output "
+                                    "check — a check that cannot fail does not count as a test. "
+                                    "Ensure exit code 0, then call task_complete again."
                                 ))
                                 _auto_test_skips_gate = True
                                 continue
-                            _logger.info("[AUTO-TEST] No tests in the project - task_complete allowed through (smoke test nudge already given)")
+                            _logger.info("[AUTO-TEST] No tests in the project - task_complete allowed through (smoke check nudge already given)")
+                            result.verify_last_ok_serial = result.verify_mutation_serial
                             result.task_complete_called = True
                             break
                         if "[TEST-RESULT] ❌" in _at_res:

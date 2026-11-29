@@ -12,8 +12,7 @@ from .context import _merge_partition_messages
 from .llm import _reset_pre_explore_usage
 from .llm import _snapshot_pre_explore_usage
 from .partition import _worker_drain
-from .contracts import logger
-from .contracts import _contract_fail_count  # noqa: F401 -- module-global initial value for `global _contract_fail_count` (reset in run_pre_explore)
+from .contracts import logger, reset_contract_fail_count
 
 async def run_pre_explore(
     *,
@@ -36,8 +35,7 @@ async def run_pre_explore(
 ) -> tuple[str, list, list, list]:
 
 
-    global _contract_fail_count
-    _contract_fail_count = 0
+    reset_contract_fail_count()
     _reset_pre_explore_usage()
     if not partitions:
         partitions = await _make_fallback_partition(workspace, tree_ctx, user_input)

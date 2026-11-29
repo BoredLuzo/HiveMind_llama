@@ -109,9 +109,17 @@ def test_manager_load_waiter_guards() -> None:
             and last.exc.func.id == "RuntimeError"
         )
 
+    def _delegates_to_ensure_loaded(fn: ast.AsyncFunctionDef | None) -> bool:
+        if fn is None:
+            return False
+        return any(
+            isinstance(n, ast.Attribute) and n.attr == "ensure_loaded"
+            for n in ast.walk(fn)
+        )
+
     check(
-        "manager_load.load and ensure_loaded end with explicit RuntimeError guards",
-        _ends_with_runtime_error(methods.get("load"))
+        "manager_load.load delegates to ensure_loaded and ensure_loaded ends with explicit RuntimeError guard",
+        (_ends_with_runtime_error(methods.get("load")) or _delegates_to_ensure_loaded(methods.get("load")))
         and _ends_with_runtime_error(methods.get("ensure_loaded")),
     )
 

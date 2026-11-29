@@ -325,15 +325,27 @@ def _extract_contract(raw: str, partition_label: str) -> dict | None:
         if isinstance(_out, dict):
             _out["complexity_score"] = _sanitize_complexity_score(_out.get("complexity_score", 0.5))
         return _out
-    global _contract_fail_count
-    _contract_fail_count += 1
-    _log_fn = logger.warning if _contract_fail_count <= 3 else logger.debug
+    _fc = record_contract_fail()
+    _log_fn = logger.warning if _fc <= 3 else logger.debug
     _log_fn(
         "[CONTRACT] Both JSON and TOML parse failed for partition=%s (fail #%d)%s",
-        partition_label, _contract_fail_count,
-        "" if _contract_fail_count <= 3 else " — suppressed to debug",
+        partition_label, _fc,
+        "" if _fc <= 3 else " — suppressed to debug",
     )
     return None
+
+
+def reset_contract_fail_count() -> None:
+    """Reset the per-run contract parse failure counter across pre_explore."""
+    global _contract_fail_count
+    _contract_fail_count = 0
+
+
+def record_contract_fail() -> int:
+    """Increment and return the contract parse failure counter."""
+    global _contract_fail_count
+    _contract_fail_count += 1
+    return _contract_fail_count
 
 
 _COMPLEXITY_LABELS: dict[str, float] = {
