@@ -187,16 +187,11 @@ async def _run_fix_loop(*, path: str, handover: str, model: str,
     # Fresh guard scope (same hygiene as subagent_lite): the fix agent gets
     # its own read/seen/written sets so the read-before-write guard and the
     # stale-signature gate track ITS reads, not the coder's.
-    _tok_read = _tr._files_read_in_run.set(set())
-    _tok_seen = _tr._files_seen_in_run.set(set())
-    _tok_written = _tr._files_written_in_run.set(set())
-    _tok_inctx = _tr._files_in_context.set(set())
-
     messages = [
         {"role": "system", "content": _SYSTEM_PROMPT},
         {"role": "user", "content": handover},
     ]
-    try:
+    with _tr.isolated_file_state():
         final_text = ""
         for rnd in range(max_rounds + 1):
             live_port = await _resolve_port(model, num_ctx, port)
@@ -234,8 +229,3 @@ async def _run_fix_loop(*, path: str, handover: str, model: str,
                                  "content": result})
         changed = before is not None and _stat_sig(target) != before
         return result_from_verdict(final_text, changed)
-    finally:
-        _tr._files_read_in_run.reset(_tok_read)
-        _tr._files_seen_in_run.reset(_tok_seen)
-        _tr._files_written_in_run.reset(_tok_written)
-        _tr._files_in_context.reset(_tok_inctx)

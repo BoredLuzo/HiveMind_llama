@@ -303,10 +303,6 @@ async def _run_sub_loop(task: str, workspace_lock: str | None,
     )
 
     from tools import runner as _tr
-    _tok_read = _tr._files_read_in_run.set(set())
-    _tok_seen = _tr._files_seen_in_run.set(set())
-    _tok_written = _tr._files_written_in_run.set(set())
-    _tok_inctx = _tr._files_in_context.set(set())
 
     messages = [
         {"role": "system", "content": _SYSTEM_PROMPT},
@@ -316,85 +312,82 @@ async def _run_sub_loop(task: str, workspace_lock: str | None,
     summary = ""
     from tools.runner import _run_inline_tool
     try:
-        port = await manager.ensure_loaded(model, num_ctx=ctx, pin=True)
-        for _round in range(max_tools + 1):
-            sanitize_invalid_tool_call_history(messages)
-            _LAST_SUB_FINISH_REASON.set("")
-            msg = await _call_model(port, model, messages)
-            finish_reason = _LAST_SUB_FINISH_REASON.get("")
-            tcs = msg.get("tool_calls") or []
-            content = (msg.get("content") or "").strip()
-            _fr = finish_reason.strip().lower()
-            if _fr == "length":
-                if tcs:
-                    if _round >= max_tools:
-                        summary = content or "(delegate truncated before summary)"
-                        break
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            "[TRUNCATED] Your previous tool call was cut off by "
-                            "max_tokens and was not executed. Issue a shorter "
-                            "read-only tool call or return your summary now."
-                        ),
-                    })
-                    continue
-                summary = (
-                    f"{content}\n[truncated: max_tokens reached]"
-                    if content
-                    else "(delegate returned no content — truncated)"
-                )
-                break
-            if not tcs or _round >= max_tools:
-                summary = content or "(delegate returned no content)"
-                break
-            messages.append(msg)
-            for tc in tcs:
-                fn = tc.get("function", {})
-                name = fn.get("name", "")
-                raw_args = fn.get("arguments", "{}")
-                tc_id = tc.get("id") or f"call_{_round}_{len(messages)}"  # H-audit: unique per call
-                args_invalid = False
-                args: dict = {}
-                if isinstance(raw_args, dict):
-                    args = raw_args
-                elif isinstance(raw_args, str):
-                    stripped = raw_args.strip()
-                    if not stripped:
+        with _tr.isolated_file_state():
+            port = await manager.ensure_loaded(model, num_ctx=ctx, pin=True)
+            for _round in range(max_tools + 1):
+                sanitize_invalid_tool_call_history(messages)
+                _LAST_SUB_FINISH_REASON.set("")
+                msg = await _call_model(port, model, messages)
+                finish_reason = _LAST_SUB_FINISH_REASON.get("")
+                tcs = msg.get("tool_calls") or []
+                content = (msg.get("content") or "").strip()
+                _fr = finish_reason.strip().lower()
+                if _fr == "length":
+                    if tcs:
+                        if _round >= max_tools:
+                            summary = content or "(delegate truncated before summary)"
+                            break
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "[TRUNCATED] Your previous tool call was cut off by "
+                                "max_tokens and was not executed. Issue a shorter "
+                                "read-only tool call or return your summary now."
+                            ),
+                        })
+                        continue
+                    summary = (
+                        f"{content}\n[truncated: max_tokens reached]"
+                        if content
+                        else "(delegate returned no content — truncated)"
+                    )
+                    break
+                if not tcs or _round >= max_tools:
+                    summary = content or "(delegate returned no content)"
+                    break
+                messages.append(msg)
+                for tc in tcs:
+                    fn = tc.get("function", {})
+                    name = fn.get("name", "")
+                    raw_args = fn.get("arguments", "{}")
+                    tc_id = tc.get("id") or f"call_{_round}_{len(messages)}"  # H-audit: unique per call
+                    args_invalid = False
+                    args: dict = {}
+                    if isinstance(raw_args, dict):
+                        args = raw_args
+                    elif isinstance(raw_args, str):
+                        stripped = raw_args.strip()
+                        if not stripped:
+                            if isinstance(fn, dict):
+                                fn["arguments"] = "{}"
+                            args = {}
+                        else:
+                            try:
+                                parsed = json.loads(stripped)
+                                if isinstance(parsed, dict):
+                                    args = parsed
+                                else:
+                                    args_invalid = True
+                            except (ValueError, TypeError):
+                                args_invalid = True
+                    elif raw_args is None:
                         if isinstance(fn, dict):
                             fn["arguments"] = "{}"
                         args = {}
                     else:
-                        try:
-                            parsed = json.loads(stripped)
-                            if isinstance(parsed, dict):
-                                args = parsed
-                            else:
-                                args_invalid = True
-                        except (ValueError, TypeError):
-                            args_invalid = True
-                elif raw_args is None:
-                    if isinstance(fn, dict):
-                        fn["arguments"] = "{}"
-                    args = {}
-                else:
-                    args_invalid = True
+                        args_invalid = True
 
-                if args_invalid:
-                    result = "[TOOL_ERROR:INVALID_JSON] Tool arguments must be a valid JSON object."
-                elif name not in _ALLOWED_TOOLS:
-                    result = f"[blocked] '{name}' is not allowed in the subagent (read-only)."
-                else:
-                    result = await _run_inline_tool(
-                        name, dict(args), workspace_lock=workspace_lock)
-                    result = str(result)[:8000]
-                messages.append({"role": "tool", "tool_call_id": tc_id,
-                                 "content": result})
+                    if args_invalid:
+                        result = "[TOOL_ERROR:INVALID_JSON] Tool arguments must be a valid JSON object."
+                    elif name not in _ALLOWED_TOOLS:
+                        result = f"[blocked] '{name}' is not allowed in the subagent (read-only)."
+                    else:
+                        result = await _run_inline_tool(
+                            name, dict(args), workspace_lock=workspace_lock)
+                        result = str(result)[:8000]
+                    messages.append({"role": "tool", "tool_call_id": tc_id,
+                                     "content": result})
     finally:
-        _tr._files_read_in_run.reset(_tok_read)
-        _tr._files_seen_in_run.reset(_tok_seen)
-        _tr._files_written_in_run.reset(_tok_written)
-        _tr._files_in_context.reset(_tok_inctx)
         if not was_loaded_before:
             _evict_task = asyncio.ensure_future(manager.evict(model))
             _evict_task.add_done_callback(

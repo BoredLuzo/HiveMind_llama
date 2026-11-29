@@ -406,6 +406,67 @@ def _run_all() -> None:
         else:
             CS.settings["_w8_test_key"] = orig_k
 
+    # ── Wave 9: tools/runner lifecycle helpers + MCP budget init ─────────
+    import tools.runner as TR
+    outer_r = {"outer.py"}
+    tok_r = TR._files_read_in_run.set(outer_r)
+    try:
+        try:
+            with TR.isolated_file_state():
+                TR._files_read_in_run.get().add("inner.py")
+                check(
+                    "Wave 9: isolated_file_state isolates nested file sets",
+                    TR._files_read_in_run.get() == {"inner.py"} and outer_r == {"outer.py"},
+                )
+                raise ValueError("boom")
+        except ValueError:
+            pass
+        check(
+            "Wave 9: isolated_file_state restores outer ContextVars even on exception",
+            TR._files_read_in_run.get() is outer_r and outer_r == {"outer.py"},
+        )
+    finally:
+        TR._files_read_in_run.reset(tok_r)
+
+    TR.init_run_budgets(run_id="w9-run", pause_timeout_s=123)
+    check(
+        "Wave 9: init_run_budgets seeds run_id, pause_timeout_s, and all 4 budgets including _mcp_call_count",
+        TR._current_run_id.get() == "w9-run"
+        and TR._pause_timeout_s.get() == 123
+        and TR._web_search_count.get() == [0]
+        and TR._web_fetch_count.get() == [0]
+        and TR._install_count.get() == [0]
+        and TR._mcp_call_count.get() == [0],
+    )
+
+    # ── Wave 9: AgenticToolLoop decomposed helpers ───────────────────────
+    from core.agentic_tool_loop import AgenticToolLoop
+    from core.agentic_duo_state import DuoRoundState
+    from core.tool_loop import ToolLoopConfig
+    rs = DuoRoundState(think_runtime=True, parse_errors=2)
+    atl = AgenticToolLoop(ToolLoopConfig(model="demo:1b"), None, round_state=rs)  # type: ignore[arg-type]
+    msgs = [{"role": "system", "content": "sys"}]
+    out_p = atl._disable_thinking_for_retry({"messages": msgs, "enable_thinking": True}, msgs, reset_parse_errors=True)
+    check(
+        "Wave 9: AgenticToolLoop._disable_thinking_for_retry disables thinking, resets parse_errors, sets force_grammar",
+        rs.think_runtime is False
+        and rs.parse_errors == 0
+        and rs.inject_no_think is True
+        and rs.force_grammar is True
+        and any("[THINKING OFF]" in str(m.get("content", "")) for m in out_p["messages"]),
+    )
+
+    # ── Wave 9: runtime_sync delegates to runtime_flags._broadcast_attr ──
+    from backend import runtime_sync as RSYNC
+    from backend import runtime_flags as RFLAGS
+    rs_src = (ROOT / "backend" / "runtime_sync.py").read_text(encoding="utf-8")
+    check(
+        "Wave 9: runtime_sync uses runtime_flags._broadcast_attr(..., load_missing=False)",
+        "_broadcast_attr" in rs_src and "load_missing=False" in rs_src and not hasattr(RSYNC, "_sync_loaded_backend_attr"),
+    )
+    n_upd = RFLAGS._broadcast_attr("NONEXISTENT_ATTR_W9_XYZ", 1, load_missing=False)
+    check("Wave 9: _broadcast_attr(load_missing=False) updates 0 modules for unknown attr", n_upd == 0)
+
 
 _run_all()
 sys.exit(h.finish("maintainability_wave6"))
