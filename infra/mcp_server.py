@@ -232,16 +232,6 @@ def _cors_headers(origin: str) -> str:
         )
     return ""
 
-ROUTER_CANDIDATES = [
-    "smollm2:135m",
-    "smollm:135m",
-    "qwen2.5:0.5b",
-    "qwen2.5:1.5b",
-    "llama3.2:1b",
-]
-ROUTER_MODEL: str | None = None
-
-
 def _default_workspace() -> Path:
     env = os.environ.get("HIVEMIND_WORKSPACE", "").strip()
     if env and "\x00" not in env:
@@ -266,100 +256,6 @@ def _default_workspace() -> Path:
 
 
 WORKSPACE = _default_workspace()
-
-if IS_WINDOWS:
-    SAFE_SHELL_RE = re.compile(
-        r"^(dir|type|echo|where|findstr|find|git|python|pip|npm|node|py|powershell|ipconfig|netstat)\b",
-        re.IGNORECASE,
-    )
-else:
-    SAFE_SHELL_RE = re.compile(
-        r"^(ls|cat|echo|pwd|find|grep|rg|git|python3?|pip|npm|node|cargo|go|"
-        r"uname|which|type|file|wc|head|tail|diff|sort|uniq|cut|awk|sed)\b",
-        re.IGNORECASE,
-    )
-
-
-_REGEX_ROUTES: list[tuple[re.Pattern, str, Any]] = [
-    (re.compile(r"(?:read|open|cat|type)\s+['\"]?(.+?\.[a-z]{1,6})['\"]?", re.I),
-     "read_file", lambda m: {"path": m.group(1).strip()}),
-
-    (re.compile(r"(?:list|ls|dir)\s*['\"]?([./\\\w-]*)['\"]?", re.I),
-     "list_dir", lambda m: {"path": m.group(1).strip() or "."}),
-
-    # Git
-    (re.compile(r"git\s+(?:status|diff|log|show|blame)", re.I),
-     "git_status", lambda m: {"cmd": m.group(0).strip()}),
-
-    # Shell direkt
-    (re.compile(r"^(?:run|exec|execute)\s+(.+)$", re.I),
-     "shell", lambda m: {"cmd": m.group(1).strip()}),
-
-    # Read memory
-    (re.compile(r"(?:memory\s+get|get\s+from\s+memory)\s+['\"]?(\w+)['\"]?", re.I),
-     "memory_get", lambda m: {"key": m.group(1).strip()}),
-
-    # Code suchen
-    (re.compile(r"(?:search|grep|find)\s+(?:for\s+)?['\"](.+?)['\"]", re.I),
-     "search_code", lambda m: {"pattern": m.group(1)}),
-]
-
-
-def _regex_route(text: str) -> tuple[str, dict] | None:
-    for pattern, tool, extractor in _REGEX_ROUTES:
-        m = pattern.search(text.strip())
-        if m:
-            try:
-                return tool, extractor(m)
-            except Exception:
-                continue
-    return None
-
-
-_ROUTER_PROMPT = """You are an intent classifier. Answer ONLY with one of these words:
-query, shell, run_bash, read_file, write_file, write_file_append, patch_file, edit_file, replace_lines, list_dir, find_files, search_code, get_signatures, find_references, edit_ast, memory_get, memory_set, git_status, run_python, none
-
-Input: {input}
-Intent:"""
-
-_ROUTER_CACHE: dict[str, tuple[float, str]] = {}
-_ROUTER_CACHE_MAX = 256
-_ROUTER_CACHE_TTL = 300.0
-
-
-async def _router_model_classify(text: str) -> str | None:
-    if not ROUTER_MODEL:
-        return None
-    key = text[:80].lower().strip()
-    if key in _ROUTER_CACHE:
-        _ts, _intent = _ROUTER_CACHE[key]
-        if time.time() - _ts <= _ROUTER_CACHE_TTL:
-            return _intent
-    try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            r = await client.post(f"{OLLAMA_URL}/api/generate", json={
-                "model":   ROUTER_MODEL,
-                "prompt":  _ROUTER_PROMPT.format(input=text[:200]),
-                "stream":  False,
-                "options": {"temperature": 0, "num_predict": 8},
-            })
-            result = r.json().get("response", "").strip().lower().split()[0]
-            valid  = {
-                "query", "shell", "run_bash",
-                "read_file", "write_file", "write_file_append", "patch_file", "edit_file", "replace_lines",
-                "list_dir", "find_files", "search_code",
-                "get_signatures", "find_references", "edit_ast",
-                "memory_get", "memory_set", "git_status", "run_python", "none",
-            }
-            intent = result if result in valid else None
-            if intent and intent != "none":
-                if len(_ROUTER_CACHE) >= _ROUTER_CACHE_MAX:
-                    _oldest = min(_ROUTER_CACHE, key=lambda _k: _ROUTER_CACHE[_k][0])
-                    _ROUTER_CACHE.pop(_oldest, None)
-                _ROUTER_CACHE[key] = (time.time(), intent)
-            return intent
-    except Exception:
-        return None
 
 
 # ── Hilfsfunktionen ────────────────────────────────────────────────────────────
@@ -1000,56 +896,6 @@ async def _run_bounded_proc(
     return out, out_trunc, err, err_trunc, rc
 
 
-async def tool_shell(cmd: str, timeout: int = 30) -> str:
-    safe   = bool(SAFE_SHELL_RE.match(cmd.strip()))
-    prefix = "" if safe else "⚠ Unsafe command: "
-    _shell_env = _scrubbed_env()
-    proc: asyncio.subprocess.Process | None = None
-    try:
-        if IS_WINDOWS:
-            proc = await asyncio.create_subprocess_exec(
-                "cmd.exe", "/c", cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(WORKSPACE),
-                env=_shell_env,
-            )
-        else:
-            proc = await asyncio.create_subprocess_shell(
-                cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(WORKSPACE),
-                env=_shell_env,
-                # Linux audit 2026-11-03: own process group so a timeout can
-                # kill the whole tree instead of orphaning grandchildren.
-                start_new_session=True,
-            )
-        out, out_trunc, err, err_trunc, _rc = await _run_bounded_proc(proc, float(timeout))
-        result = _decode(out)
-        if out_trunc:
-            result += "\n... [output truncated]"
-        if err.strip():
-            result += f"\n[stderr]: {_decode(err)}"
-            if err_trunc:
-                result += "\n... [stderr truncated]"
-        return prefix + (result.strip() or "(no output)")
-    except asyncio.TimeoutError:
-        return _tool_error_response(
-            "RUN_BASH_TIMEOUT",
-            f"Command timed out after {timeout}s.",
-            tool="run_bash",
-            retryable=True,
-        )
-    except Exception as e:
-        return _tool_error_response(
-            "RUN_BASH_FAILED",
-            f"Shell execution failed: {type(e).__name__}: {str(e)[:220]}",
-            tool="run_bash",
-            retryable=True,
-        )
-
-
 async def tool_read_file(path: str, max_kb: int = 64,
                          start_line: int | None = None,
                          end_line: int | None = None) -> str:
@@ -1117,43 +963,6 @@ async def tool_write_file(path: str, content: str, mode: str = "write") -> str:
             "FILE_WRITE_FAILED",
             f"Failed to write file '{path}': {type(e).__name__}: {str(e)[:220]}",
             tool="write_file",
-            retryable=True,
-        )
-
-
-async def tool_list_dir(path: str = ".", depth: int = 2) -> str:
-    try:
-        p = _resolve_path(path)
-        if not p.exists():
-            return _tool_error_response(
-                "PATH_NOT_FOUND",
-                f"Path not found: {p}",
-                tool="list_dir",
-                retryable=True,
-            )
-        lines: list[str] = []
-
-        def _walk(d: Path, indent: int = 0):
-            if indent // 2 >= depth:
-                return
-            try:
-                items = sorted(d.iterdir())
-            except PermissionError:
-                return
-            for item in items:
-                if item.name.startswith(".") or item.name in {"__pycache__", "node_modules", ".venv", ".git"}:
-                    continue
-                lines.append("  " * indent + ("📁 " if item.is_dir() else "   ") + item.name)
-                if item.is_dir():
-                    _walk(item, indent + 2)
-
-        _walk(p)
-        return "\n".join(lines) or "(empty)"
-    except Exception as e:
-        return _tool_error_response(
-            "LIST_DIR_FAILED",
-            f"list_dir failed: {type(e).__name__}: {str(e)[:220]}",
-            tool="list_dir",
             retryable=True,
         )
 
@@ -1423,14 +1232,6 @@ async def tool_patch_file(path: str, old_str: str, new_str: str) -> str:
         )
 
 
-async def tool_write_file_append(path: str, content: str) -> str:
-    return await tool_write_file(path=path, content=content, mode="append")
-
-
-async def tool_run_bash(cmd: str, timeout: int = 30) -> str:
-    return await tool_shell(cmd=cmd, timeout=timeout)
-
-
 async def tool_memory_get(key: str) -> str:
     try:
         async with httpx.AsyncClient(timeout=5) as client:
@@ -1552,50 +1353,6 @@ def _safe_git_argv(cmd: str) -> list[str] | None:
 
 def _is_safe_git(cmd: str) -> bool:
     return _safe_git_argv(cmd) is not None
-
-
-async def tool_git_status(cmd: str = "git status") -> str:
-    argv = _safe_git_argv(cmd)
-    if argv is None:
-        return _tool_error_response(
-            "INVALID_ARGUMENT",
-            "Only read-only git commands are allowed for git_status "
-            "(status|diff|log|show|blame).",
-            tool="git_status",
-            retryable=True,
-        )
-    try:
-        rc, out, err = await _run_git(argv, WORKSPACE.resolve(), timeout=30.0)
-    except asyncio.TimeoutError:
-        return _tool_error_response(
-            "GIT_STATUS_TIMEOUT",
-            "git command timed out after 30s.",
-            tool="git_status",
-            retryable=True,
-        )
-    except (OSError, ValueError) as exc:
-        return _tool_error_response(
-            "GIT_STATUS_FAILED",
-            f"git command failed: {type(exc).__name__}: {str(exc)[:200]}",
-            tool="git_status",
-            retryable=True,
-        )
-    if argv[0] in ("diff", "show"):
-        out = _filter_diff_secrets(out)
-    else:
-        out = _filter_secret_rows(out)
-    text = out.strip()
-    if err.strip():
-        text = f"{text}\n[stderr]: {err.strip()}".strip() if text else f"[stderr]: {err.strip()}"
-    if rc != 0 and not text:
-        return _tool_error_response(
-            "GIT_STATUS_FAILED",
-            f"git {argv[0]} exited {rc}.",
-            tool="git_status",
-            retryable=True,
-            details={"exit_code": rc},
-        )
-    return text or "(no output)"
 
 
 async def tool_run_python(code: str, timeout: int = 15) -> str:
@@ -1992,40 +1749,38 @@ async def tool_model_status() -> str:
             lines.append("loaded models: (none resident)")
     except (httpx.HTTPError, OSError, ValueError):
         lines.append(f"loaded models: unknown (Ollama not reachable at {OLLAMA_URL})")
-    if ROUTER_MODEL:
-        lines.append(f"mcp router model: {ROUTER_MODEL}")
     return "\n".join(lines)
 
 
 # ── Tool-Dispatch ──────────────────────────────────────────────────────────────
 
 TOOL_FNS = {
-    "query":       lambda a: tool_query(**a),
-    "shell":       lambda a: _dispatch_tool("shell", a, lambda x: tool_shell(**x)),
-    "run_bash":    lambda a: _dispatch_tool("run_bash", a, lambda x: tool_run_bash(**x)),
-    "read_file":   lambda a: _dispatch_tool("read_file", a, lambda x: tool_read_file(**x)),
-    "write_file":  lambda a: _dispatch_tool("write_file", a, lambda x: tool_write_file(**x)),
-    "write_file_append": lambda a: _dispatch_tool("write_file_append", a, lambda x: tool_write_file_append(**x)),
-    "patch_file":  lambda a: _dispatch_tool("patch_file", a, lambda x: tool_patch_file(**x)),
-    "edit_file":   lambda a: _dispatch_tool("edit_file", a),
-    "replace_lines": lambda a: _dispatch_tool("replace_lines", a),
-    "list_dir":    lambda a: _dispatch_tool("list_dir", a, lambda x: tool_list_dir(**x)),
-    "find_files":  lambda a: _dispatch_tool("find_files", a, lambda x: tool_find_files(**x)),
-    "search_code": lambda a: _dispatch_tool("search_code", a, lambda x: tool_search_code(**x)),
-    "get_signatures": lambda a: _dispatch_tool("get_signatures", a, lambda x: tool_get_signatures(**x)),
-    "find_references": lambda a: _dispatch_tool("find_references", a, lambda x: tool_find_references(**x)),
-    "edit_ast":    lambda a: _dispatch_tool("edit_ast", a, lambda x: tool_edit_ast(**x)),
-    "memory_get":  lambda a: tool_memory_get(**a),
-    "memory_set":  lambda a: tool_memory_set(**a),
-    "git_status":  lambda a: _dispatch_tool("git_status", a, lambda x: tool_git_status(**x)),
-    "run_python":  lambda a: _dispatch_tool("run_python", a, lambda x: tool_run_python(**x)),
+    "query":       lambda a, _tr="stdio": tool_query(**a),
+    "shell":       lambda a, tr="stdio": _dispatch_tool("shell", a, transport=tr),
+    "run_bash":    lambda a, tr="stdio": _dispatch_tool("run_bash", a, transport=tr),
+    "read_file":   lambda a, tr="stdio": _dispatch_tool("read_file", a, lambda x: tool_read_file(**x), transport=tr),
+    "write_file":  lambda a, tr="stdio": _dispatch_tool("write_file", a, lambda x: tool_write_file(**x), transport=tr),
+    "write_file_append": lambda a, tr="stdio": _dispatch_tool("write_file_append", a, transport=tr),
+    "patch_file":  lambda a, tr="stdio": _dispatch_tool("patch_file", a, lambda x: tool_patch_file(**x), transport=tr),
+    "edit_file":   lambda a, tr="stdio": _dispatch_tool("edit_file", a, transport=tr),
+    "replace_lines": lambda a, tr="stdio": _dispatch_tool("replace_lines", a, transport=tr),
+    "list_dir":    lambda a, tr="stdio": _dispatch_tool("list_dir", a, transport=tr),
+    "find_files":  lambda a, tr="stdio": _dispatch_tool("find_files", a, lambda x: tool_find_files(**x), transport=tr),
+    "search_code": lambda a, tr="stdio": _dispatch_tool("search_code", a, lambda x: tool_search_code(**x), transport=tr),
+    "get_signatures": lambda a, tr="stdio": _dispatch_tool("get_signatures", a, lambda x: tool_get_signatures(**x), transport=tr),
+    "find_references": lambda a, tr="stdio": _dispatch_tool("find_references", a, lambda x: tool_find_references(**x), transport=tr),
+    "edit_ast":    lambda a, tr="stdio": _dispatch_tool("edit_ast", a, lambda x: tool_edit_ast(**x), transport=tr),
+    "memory_get":  lambda a, _tr="stdio": tool_memory_get(**a),
+    "memory_set":  lambda a, _tr="stdio": tool_memory_set(**a),
+    "git_status":  lambda a, tr="stdio": _dispatch_tool("git_status", a, transport=tr),
+    "run_python":  lambda a, tr="stdio": _dispatch_tool("run_python", a, lambda x: tool_run_python(**x), transport=tr),
     # Phase 2 (2026-10-31): local handlers only - these four are deliberately
     # NOT in _MCP_SHARED_TOOL_NAMES (no engine round-trip; git_commit must keep
     # its explicit-paths rule, the engine variant would sweep the index).
-    "git_diff":     lambda a: _dispatch_tool("git_diff", a, lambda x: tool_git_diff(**x)),
-    "git_commit":   lambda a: _dispatch_tool("git_commit", a, lambda x: tool_git_commit(**x)),
-    "run_tests":    lambda a: _dispatch_tool("run_tests", a, lambda x: tool_run_tests(**x)),
-    "model_status": lambda a: _dispatch_tool("model_status", a, lambda x: tool_model_status(**x)),
+    "git_diff":     lambda a, tr="stdio": _dispatch_tool("git_diff", a, lambda x: tool_git_diff(**x), transport=tr),
+    "git_commit":   lambda a, tr="stdio": _dispatch_tool("git_commit", a, lambda x: tool_git_commit(**x), transport=tr),
+    "run_tests":    lambda a, tr="stdio": _dispatch_tool("run_tests", a, lambda x: tool_run_tests(**x), transport=tr),
+    "model_status": lambda a, tr="stdio": _dispatch_tool("model_status", a, lambda x: tool_model_status(**x), transport=tr),
 }
 
 TOOL_SCHEMAS = [
@@ -2740,54 +2495,6 @@ def _build_prompt(name: str, args: dict) -> tuple[str, str]:
     raise _PromptError(f"Unknown prompt: {name}")
 
 
-# ── Router ─────────────────────────────────────────────────────────────────────
-
-def _args_from_input(tool: str, text: str) -> dict:
-    t = text.strip()
-    if tool in ("shell", "run_bash", "git_status"):
-        m = re.search(r"(?:run|exec|execute|git)\s+(.+)$", t, re.IGNORECASE)
-        return {"cmd": m.group(1).strip() if m else t}
-    if tool in ("read_file", "get_signatures"):
-        m = re.search(r"(\S+\.\w{1,6})\s*$", t)
-        return {"path": m.group(1) if m else t}
-    if tool == "list_dir":
-        m = re.search(r"([.\w/\\-]+)\s*$", t)
-        return {"path": m.group(1).strip() if m else "."}
-    if tool == "find_files":
-        m = re.search(r"""['\"](.*?)['\"]""", t)
-        return {"pattern": m.group(1) if m else "**/*"}
-    if tool == "search_code":
-        m = re.search(r"""['\"](.*?)['"]""", t)
-        return {"pattern": m.group(1) if m else t}
-    if tool == "find_references":
-        m = re.search(r"([A-Za-z_][A-Za-z0-9_.]*)\s*$", t)
-        return {"symbol": m.group(1) if m else t}
-    if tool == "memory_get":
-        m = re.search(r"(\w+)\s*$", t)
-        return {"key": m.group(1) if m else t}
-    if tool == "memory_set":
-        m = re.search(r"(\w+)\s*[=:]\s*(.+)$", t)
-        if m:
-            return {"key": m.group(1), "value": m.group(2)}
-    if tool == "run_python":
-        return {"code": t}
-    if tool in ("edit_file", "replace_lines"):
-        return {}
-    return {"query": t}
-
-
-async def route(user_input: str, explicit_tool: str | None = None) -> tuple[str, dict]:
-    if explicit_tool and explicit_tool in TOOL_FNS:
-        return explicit_tool, {}
-    match = _regex_route(user_input)
-    if match:
-        return match
-    intent = await _router_model_classify(user_input)
-    if intent and intent in TOOL_FNS:
-        return intent, ({"query": user_input} if intent == "query" else _args_from_input(intent, user_input))
-    return "query", {"query": user_input}
-
-
 # ── MCP Protocol Handler ───────────────────────────────────────────────────────
 
 async def handle_request(req: dict, transport: str = "stdio",
@@ -2928,7 +2635,7 @@ async def handle_request(req: dict, transport: str = "stdio",
                     notify=_notify,
                 )
             else:
-                result = await TOOL_FNS[tool_name](args)
+                result = await TOOL_FNS[tool_name](args, transport)
         except ToolPathError as e:
             is_error = True
             err_meta = {"code": "PATH_OUTSIDE_WORKSPACE",
@@ -3009,28 +2716,6 @@ async def handle_request(req: dict, transport: str = "stdio",
         return None
 
     return err(-32601, f"Unknown method: {method}")
-
-
-# ── Startup ────────────────────────────────────────────────────────────────────
-
-async def _find_router_model():
-    global ROUTER_MODEL
-    try:
-        async with httpx.AsyncClient(timeout=4) as client:
-            r = await client.get(f"{OLLAMA_URL}/api/tags")
-            available = {m["name"] for m in r.json().get("models", [])}
-            for candidate in ROUTER_CANDIDATES:
-                cand_base = candidate.split(":")[0]
-                cand_tag  = candidate.split(":")[1] if ":" in candidate else ""
-                for a in available:
-                    a_base = a.split(":")[0]
-                    if a_base == cand_base and (not cand_tag or cand_tag in a):
-                        ROUTER_MODEL = a
-                        print(f"[MCP] Router model: {ROUTER_MODEL}", file=sys.stderr)
-                        return
-    except Exception as e:
-        print(f"[MCP] Ollama unreachable, router disabled: {e}", file=sys.stderr)
-    print("[MCP] No router model - only regex routing active", file=sys.stderr)
 
 
 # ── stdio Transport (Windows-kompatibel) ───────────────────────────────────────
@@ -3563,8 +3248,6 @@ async def main():
     print(f"[MCP] Workspace : {WORKSPACE}",  file=sys.stderr)
     print(f"[MCP] Hivemind  : {HIVEMIND_URL}", file=sys.stderr)
     print(f"[MCP] Platform  : {'Windows' if IS_WINDOWS else 'Unix'}", file=sys.stderr)
-
-    await _find_router_model()
 
     if args.http and not args.both:
         print(f"[MCP] Modus: HTTP (Port {args.port})", file=sys.stderr)

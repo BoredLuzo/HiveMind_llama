@@ -109,6 +109,33 @@ def apply_settings_to_pipeline(s: dict):
         pipeline.agents["vision"].model = s["vision_agent_model"]
 
 
+async def persist_settings_update(mutator, *, save_fn=None) -> dict:
+    """Apply *mutator* to persisted settings under the write lock, then commit
+    the same mutation to in-memory ``settings`` only after disk save succeeds.
+    """
+    import asyncio
+    import copy
+    import settings as _settings_mod
+
+    if save_fn is not None and save_fn is not _settings_mod.save_settings:
+        candidate = copy.deepcopy(settings)
+        res = mutator(candidate)
+        if isinstance(res, dict):
+            candidate = res
+        await asyncio.to_thread(save_fn, candidate)
+        if candidate is not settings:
+            settings.clear()
+            settings.update(candidate)
+        return settings
+
+    await asyncio.to_thread(_settings_mod.mutate_settings, mutator)
+    res = mutator(settings)
+    if isinstance(res, dict) and res is not settings:
+        settings.clear()
+        settings.update(res)
+    return settings
+
+
 # ── Websearch ────────────────────────────────────────────────────────
 
 def _ws_configure(**kwargs):

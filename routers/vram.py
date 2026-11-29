@@ -303,14 +303,14 @@ async def set_vram_budget(req: Request):
         return {"ok": False, "error": f"Invalid value: {gb}"}
     if not (1.0 <= gb <= 96.0):
         return {"ok": False, "error": f"Value outside 1-96 GB: {gb}"}
-    settings["vram_budget_gb"] = gb
+    await _state.persist_settings_update(
+        lambda s: s.__setitem__("vram_budget_gb", gb), save_fn=save_settings
+    )
     try:
         from backend.runtime_sync import sync_loader_settings as _sync_vram_budget
         _sync_vram_budget(settings)
     except Exception:
         pass
-    import copy as _vram_copy
-    await asyncio.to_thread(save_settings, _vram_copy.deepcopy(settings))
     _invalidate_vram_status_cache()
     return {"ok": True, "vram_budget_gb": gb}
 

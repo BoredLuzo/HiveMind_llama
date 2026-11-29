@@ -294,6 +294,118 @@ def _run_all() -> None:
         f"called={res_tc.task_complete_called} ok={res_tc.verify_last_ok_serial} mut={res_tc.verify_mutation_serial}",
     )
 
+    # ── Wave 8: MCP dead router pruned & transport forwarding fixed ──────
+    from infra import mcp_server as MCP
+    check(
+        "Wave 8: dead Ollama NL-router & unreachable local handlers removed from mcp_server",
+        not any(hasattr(MCP, sym) for sym in (
+            "_REGEX_ROUTES", "_regex_route", "_router_model_classify",
+            "_find_router_model", "route", "tool_shell", "tool_list_dir",
+            "tool_write_file_append", "tool_run_bash", "tool_git_status",
+        )),
+    )
+
+    seen_transports: list[str] = []
+
+    async def _capture_dispatch(tool_name, args, local_handler=None, transport="stdio"):
+        seen_transports.append(f"{tool_name}:{transport}")
+        return "ok"
+
+    with mock.patch.object(MCP, "_dispatch_tool", side_effect=_capture_dispatch):
+        with mock.patch.object(MCP, "_tool_allowed", return_value=(True, "")):
+            resp = asyncio.run(MCP.handle_request(
+                {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                 "params": {"name": "read_file", "arguments": {"path": "x.py"}}},
+                transport="http",
+            ))
+    check(
+        "Wave 8: handle_request forwards transport='http' through TOOL_FNS into _dispatch_tool",
+        resp is not None and seen_transports == ["read_file:http"],
+        f"seen={seen_transports}",
+    )
+
+    # ── Wave 8: Router -> server circular imports removed ────────────────
+    gw_src = (ROOT / "routers" / "gateway.py").read_text(encoding="utf-8")
+    oac_src = (ROOT / "routers" / "openai_compat.py").read_text(encoding="utf-8")
+    check(
+        "Wave 8: routers/gateway.py and routers/openai_compat.py have no 'import server' cycles",
+        "import server" not in gw_src and "import server" not in oac_src,
+    )
+
+    # ── Wave 8: HiveClient HTTP errors surface as HiveUnreachable ────────
+    import httpx
+    from hivemind_gateway.hive_client import HiveClient, HiveUnreachable
+
+    async def _run_hc_checks():
+        client = HiveClient("http://127.0.0.1:1")
+        try:
+            async def _fake_get(path, params=None):
+                return httpx.Response(503, text="down", request=httpx.Request("GET", f"http://127.0.0.1:1{path}"))
+
+            async def _fake_post(path, body):
+                code = 409 if "clear" in path else 500
+                return httpx.Response(code, text="err", request=httpx.Request("POST", f"http://127.0.0.1:1{path}"))
+
+            client._get = _fake_get  # type: ignore[method-assign]
+            client._post_json = _fake_post  # type: ignore[method-assign]
+            results = {}
+            for label, coro in (
+                ("get_chats", client.get_chats()),
+                ("create_chat", client.create_chat("t")),
+                ("placeholder_status", client.placeholder_status()),
+                ("clear_placeholder", client.clear_placeholder()),
+                ("purge_models", client.purge_models()),
+            ):
+                try:
+                    await coro
+                    results[label] = None
+                except HiveUnreachable as exc:
+                    results[label] = exc.status_code
+            return results
+        finally:
+            await client.close()
+
+    hc_res = asyncio.run(_run_hc_checks())
+    check(
+        "Wave 8: HiveClient converts 4xx/5xx into HiveUnreachable with status_code",
+        hc_res == {
+            "get_chats": 503,
+            "create_chat": 500,
+            "placeholder_status": 503,
+            "clear_placeholder": 409,
+            "purge_models": 500,
+        },
+        f"hc_res={hc_res}",
+    )
+
+    # ── Wave 8: persist_settings_update leaves RAM untouched on save failure
+    import core.state as CS
+    orig_k = CS.settings.get("_w8_test_key", "__MISSING__")
+    try:
+        CS.settings["_w8_test_key"] = "before"
+
+        def _failing_save(_d):
+            raise OSError("disk full")
+
+        raised = False
+        try:
+            asyncio.run(CS.persist_settings_update(
+                lambda s: s.__setitem__("_w8_test_key", "after"),
+                save_fn=_failing_save,
+            ))
+        except OSError:
+            raised = True
+        check(
+            "Wave 8: persist_settings_update does not mutate RAM settings when disk save fails",
+            raised and CS.settings.get("_w8_test_key") == "before",
+            f"raised={raised} val={CS.settings.get('_w8_test_key')}",
+        )
+    finally:
+        if orig_k == "__MISSING__":
+            CS.settings.pop("_w8_test_key", None)
+        else:
+            CS.settings["_w8_test_key"] = orig_k
+
 
 _run_all()
 sys.exit(h.finish("maintainability_wave6"))
