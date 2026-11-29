@@ -577,7 +577,7 @@ function _updateVisionPreview() {
         flowCard.style.borderColor = 'rgba(224,144,48,.45)';
         flowCard.style.background = 'rgba(224,144,48,.07)';
         var _dsm = (S.visionModel || '').replace(':latest','').split('/').pop();
-        _flow = '<span style="color:#e0a050">&#9654; Agentic Describe first:</span> ' + (_dsm || 'pick a Vision Describer below')
+        _flow = '<span style="color:#e0a050">&#9654; Agentic Describe first:</span> ' + (_dsm ? esc(_dsm) : 'pick a Vision Describer below')
               + ' turns images into text once.<br>'
               + '<span style="color:var(--tx3)">Planner, Coder, and Critic stay text-only.</span>';
       } else {
@@ -610,7 +610,7 @@ function _updateVisionPreview() {
       if (!_pipeDir) {
         flowCard.style.borderColor = 'rgba(224,144,48,.45)';
         flowCard.style.background = 'rgba(224,144,48,.07)';
-        _flow = '<span style="color:#e0a050">&#9654; Pipeline Describe first:</span> Vision-Agent (' + (_vm || 'pick model below') + ') turns images into text once.<br>'
+        _flow = '<span style="color:#e0a050">&#9654; Pipeline Describe first:</span> Vision-Agent (' + (_vm ? esc(_vm) : 'pick model below') + ') turns images into text once.<br>'
               + '<span style="color:var(--tx3)">Pipeline stages stay text-only (no --mmproj loaded).</span>';
       } else {
         flowCard.style.borderColor = 'rgba(136,88,192,.45)';
@@ -621,7 +621,7 @@ function _updateVisionPreview() {
         });
         _flow = '<span style="color:#b090d0">&#9654; Pipeline Direct:</span> Raw image to ' + _pipeTargets.join(' + ') + '.'
               + '<br><span style="color:var(--tx3)">Projectors (--mmproj) load on demand per checked multimodal stage'
-              + (S.visionAgentEnabled && _vm ? ('; fallback: ' + _vm) : '') + '.</span>';
+              + (S.visionAgentEnabled && _vm ? ('; fallback: ' + esc(_vm)) : '') + '.</span>';
       }
       flowCard.innerHTML = _flow;
     }
@@ -648,22 +648,23 @@ function _updateVisionPreview() {
       flowCard.style.borderColor = 'rgba(224,144,48,.45)';
       flowCard.style.background = 'rgba(224,144,48,.07)';
       var _pm = (S.visionModel || '').replace(':latest','').split('/').pop();
-      _flow = '<span style="color:#e0a050">&#9654; Describe first:</span> ' + (_pm || 'no Vision Describer selected')
+      _flow = '<span style="color:#e0a050">&#9654; Describe first:</span> ' + (_pm ? esc(_pm) : 'no Vision Describer selected')
             + ' turns attached images into text.<br>'
             + '<span style="color:var(--tx3)">Direct chat stays text-only (no mmproj on chat slot).' + _autoNote + '</span>';
     } else {
       flowCard.style.borderColor = 'rgba(72,120,192,.45)';
       flowCard.style.background = 'rgba(72,120,192,.07)';
+      var _dDispEsc = esc(_dDisp);
       if (_dVision) {
-        _flow = '<span style="color:#80b0e0">&#9654; Direct:</span> ' + _dDisp
+        _flow = '<span style="color:#80b0e0">&#9654; Direct:</span> ' + _dDispEsc
               + ' is multimodal &mdash; raw images go straight to it.<br>'
               + '<span style="color:var(--tx3)">Vision projector loads on demand; no separate describer needed.' + _autoNote + '</span>';
       } else if (_anyInstalledVisionModel()) {
-        _flow = '<span style="color:#80b0e0">&#9654; Direct (auto-fallback):</span> ' + _dDisp
+        _flow = '<span style="color:#80b0e0">&#9654; Direct (auto-fallback):</span> ' + _dDispEsc
               + ' is text-only &mdash; image runs switch to an installed multimodal model.<br>'
               + '<span style="color:var(--tx3)">Or choose Describe first above.' + _autoNote + '</span>';
       } else {
-        _flow = '<span style="color:#d09090">&#9654; Direct:</span> ' + _dDisp
+        _flow = '<span style="color:#d09090">&#9654; Direct:</span> ' + _dDispEsc
               + ' is not multimodal and no vision model is installed.<br>'
               + '<span style="color:var(--tx3)">Download a multimodal model or pick a Vision Describer under Describe first.' + _autoNote + '</span>';
       }
