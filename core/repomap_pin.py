@@ -127,17 +127,49 @@ def pin_static_map(messages: list) -> bool:
     return True
 
 
+def build_repo_map_delta_block(
+    changed_paths,
+    *,
+    removed_paths=None,
+    workspace=None,
+    existing_text: str = "",
+) -> str:
+    """Format a deduplicated `[REPO-MAP DELTA]` block for changed/removed paths.
+
+    Pure helper so compression can attach the delta to the post-compression
+    state/summary message (index >= 1) instead of mutating `messages[0]` and
+    invalidating the KV prefix cache for system + tools.
+    """
+    raw_added = [str(p) for p in (changed_paths or []) if str(p).strip()]
+    removed = [str(p) for p in (removed_paths or []) if str(p).strip()]
+    if not raw_added and not removed:
+        return ""
+
+    scope = (
+        (existing_text.split(_DELTA_HEAD, 1)[1] if _DELTA_HEAD in existing_text else "")
+        if workspace
+        else existing_text
+    )
+    added = []
+    for p in dict.fromkeys(raw_added):
+        entry = _format_delta_entry(p, workspace)
+        if (entry if workspace else Path(p).name) not in scope:
+            added.append(entry)
+
+    if not added and not removed:
+        return ""
+
+    parts = []
+    if added:
+        parts.append("+ " + ", ".join(added[:MAX_DELTA_LINES]))
+    if removed:
+        parts.append("- " + ", ".join(p.replace("\\", "/") for p in removed[:MAX_DELTA_LINES]))
+    return _DELTA_HEAD + "\n" + "\n".join(parts)
+
+
 def append_repo_map_delta(messages: list, changed_paths, *,
                           removed_paths=None, workspace=None) -> bool:
-    """Append one delta line to the pinned block (called at compression only).
-
-    The repo map is frozen for the run so the prefix cache holds; files the
-    agent created or deleted are therefore invisible to it. Compression is the
-    one moment where the prefix is rewritten anyway, so the delta rides along
-    for free. When `workspace` is passed, also includes up to 5 extracted
-    top-level symbols for each changed/created file so renamed or newly added
-    APIs remain discoverable across compressions. Returns True when modified.
-    """
+    """Append one delta line to the pinned system block (legacy/direct helper)."""
     if not messages:
         return False
     sysm = messages[0]
@@ -146,27 +178,14 @@ def append_repo_map_delta(messages: list, changed_paths, *,
     content = str(sysm.get("content") or "")
     if _PIN_MARKER not in content:
         return False                      # nothing pinned - nothing to extend
-    raw_added = [str(p) for p in (changed_paths or []) if str(p).strip()]
-    removed = [str(p) for p in (removed_paths or []) if str(p).strip()]
-    if not raw_added and not removed:
+    line = build_repo_map_delta_block(
+        changed_paths,
+        removed_paths=removed_paths,
+        workspace=workspace,
+        existing_text=content,
+    )
+    if not line:
         return False
-
-    scope = (content.split(_DELTA_HEAD, 1)[1] if _DELTA_HEAD in content else "") if workspace else content
-    added = []
-    for p in dict.fromkeys(raw_added):
-        entry = _format_delta_entry(p, workspace)
-        if (entry if workspace else Path(p).name) not in scope:
-            added.append(entry)
-
-    if not added and not removed:
-        return False
-
-    parts = []
-    if added:
-        parts.append("+ " + ", ".join(added[:MAX_DELTA_LINES]))
-    if removed:
-        parts.append("- " + ", ".join(p.replace("\\", "/") for p in removed[:MAX_DELTA_LINES]))
-    line = _DELTA_HEAD + "\n" + "\n".join(parts)
 
     blocks = [b for b in content.split(_DELTA_HEAD) if b.strip()]
     head = content.split(_DELTA_HEAD)[0]

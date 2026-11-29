@@ -501,38 +501,24 @@ async def _duo_compress_cycle(ctx, ps):
         # threshold, drop the oldest whole tail turns.
         target_tokens=int(_compress_threshold),
     )
-    # REPO-MAP-DELTA (2026-11-02): the pinned map is
-    # frozen for the run, so files created or deleted
-    # since the pin are invisible to it. Compression
-    # rewrites the prefix anyway - the delta rides
-    # along for free at exactly that moment.
-    if ctx.settings.get("duo_pin_static_map", True):
+    # REPO-MAP-DELTA (KV-CACHE-SAFE, Wave 10): keep dtool_msgs[0] (system +
+    # tools + static repo-map) 100% byte-identical across compressions so the
+    # KV prefix cache survives at index 0. Format the delta here and inject it
+    # into the post-compression summary/state message (index >= 1) instead.
+    _repo_map_delta_block = ""
+    if ctx.settings.get("duo_pin_static_map", True) and "[REPO-MAP" in _sys_for_compress:
         try:
-            from core.repomap_pin import append_repo_map_delta as _rmd
-            if _rmd(_dtool_msgs, list(_written_files or []), workspace=_ws_str):
-                logger.info("[REPO-MAP-DELTA] appended %d changed path(s) at compression",
+            from core.repomap_pin import build_repo_map_delta_block as _build_rmd
+            _repo_map_delta_block = _build_rmd(
+                list(_written_files or []),
+                workspace=_ws_str,
+            )
+            if _repo_map_delta_block:
+                logger.info("[REPO-MAP-DELTA] prepared %d changed path(s) for post-compress state",
                             len(list(_written_files or [])))
         except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError,
                 IndexError, ImportError) as _rmd_err:   # never break a run for the map (logged)
             logger.debug("[REPO-MAP-DELTA] skipped: %s", _rmd_err)
-        # DELTA-BEFORE-COMPRESS (audit 2026-11-03):
-        # _sys_for_compress was captured before the
-        # delta was appended; compression then rebuilt
-        # the prefix from the stale string and threw
-        # the delta away. Re-capture after the append.
-        _delta_sys = (
-            _dtool_msgs[0].get("content", "")
-            if _dtool_msgs and isinstance(_dtool_msgs[0], dict)
-            and _dtool_msgs[0].get("role") == "system"
-            else ""
-        )
-        if _delta_sys:
-            _sys_for_compress = str(_delta_sys)
-    # KWARGS-CARRY-THE-SYSTEM (audit 2026-11-03):
-    # _comp_kwargs was built before the delta append;
-    # compression reads system_prompt from the kwargs,
-    # so updating only the local variable still threw
-    # the delta away.
     _comp_kwargs["system_prompt"] = _sys_for_compress
     if is_ctx_aborted(ctx):
         _sync_state()
@@ -626,7 +612,6 @@ async def _duo_compress_cycle(ctx, ps):
     _u_ev1 = _compress_usage_event(_compress_usage)
     if _u_ev1:
         yield await ctx.emit(_u_ev1)
-    _evict_condensed_from_read_guard(_condensed_files, _ws_str)
     if _duo_mode != "mask_only":
         # Validate compression summary quality
         _cs_summary = (_dtool_msgs[1].get("content", "") if len(_dtool_msgs) >= 2 else "")
@@ -647,6 +632,8 @@ async def _duo_compress_cycle(ctx, ps):
             _cs_valid = "COMPRESSION FAILED" not in (
                 _dtool_msgs[-1].get("content", "") or ""
             )
+    _prev_ctx_compressions = _ctx_compressions
+    _prev_total_tool_rounds = _total_tool_rounds
     _compression_rewrote_msgs = True
     if not _cs_valid:
         _llm_compress_fails += 1
@@ -821,6 +808,52 @@ async def _duo_compress_cycle(ctx, ps):
         logger.warning(
             "[CTX-COMPRESS] incompressible at round 0 — continuing with minimal output budget"
         )
+    # NO-BLOAT GUARD (Wave 10): if a non-forced compression did not actually
+    # shrink the prompt by >=5% (e.g. keep_recent_msgs kept every message and
+    # prepended a summary on top), discard the rewrite and keep the original
+    # history + intact KV cache instead of paying a full re-prefill for bloat.
+    if (
+        _compression_rewrote_msgs
+        and _compress_reason != "force"
+        and _est_tokens_before_compress > 0
+        and _est_tokens_after_compress >= _est_tokens_before_compress * 0.95
+    ):
+        logger.warning(
+            "[CTX-COMPRESS-SKIP-NOBLOAT] before=%d after=%d reason=%s — keeping original context & KV cache",
+            int(_est_tokens_before_compress), int(_est_tokens_after_compress), _compress_reason,
+        )
+        _dtool_msgs = _msgs_before_compress
+        _compression_rewrote_msgs = False
+        _est_tokens = _est_tokens_before_compress
+        _ctx_compressions = _prev_ctx_compressions
+        _total_tool_rounds = _prev_total_tool_rounds
+        ctx.exec_ctrl.sync_tool_rounds(_prev_total_tool_rounds)
+        yield await ctx.emit({
+            "type": "status",
+            "content": "ℹ Compression yielded no net reduction — keeping original context & KV cache",
+        })
+        yield await ctx.emit({
+            "type": "ctx_meter",
+            "est_tokens": int(_coder_real_prompt_tokens[0] or _est_tokens),
+            "real_tokens": int(_coder_real_prompt_tokens[0]),
+            "ctx_limit": int(_dtool_ctx),
+            "compressing": False,
+        })
+        _sync_state()
+        return
+    if _compression_rewrote_msgs and _condensed_files:
+        _evict_condensed_from_read_guard(_condensed_files, _ws_str)
+    if _compression_rewrote_msgs and _repo_map_delta_block and len(_dtool_msgs) >= 2:
+        _m1 = _dtool_msgs[1]
+        if isinstance(_m1, dict) and _m1.get("role") == "user":
+            _m1_c = _m1.get("content")
+            if isinstance(_m1_c, list):
+                _dtool_msgs[1] = {**_m1, "content": [*_m1_c, {"type": "text", "text": "\n\n" + _repo_map_delta_block}]}
+            else:
+                _m1_s = str(_m1_c or "").rstrip()
+                _dtool_msgs[1] = {**_m1, "content": (_m1_s + "\n\n" + _repo_map_delta_block) if _m1_s else _repo_map_delta_block}
+        else:
+            _append_or_merge_user_msg(_dtool_msgs, _repo_map_delta_block)
     _est_tokens = _est_tokens_after_compress
     # METER-FIX (2026-08-25): real prompt tokens are STALE
     # after the compression (pre-compress value). The reset

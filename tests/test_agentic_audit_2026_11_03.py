@@ -131,16 +131,15 @@ check("3e a healthy round resets the SHARED counter",
       "self.round_state.tail_guard_fires = 0" in ATL)
 
 
-# ── 4. repo-map delta survives the compression that follows it ──────────────
-# 4 (split 2.8): the compression cycle lives in duo_compress_cycle.py now
+# ── 4. repo-map delta survives the compression without mutating system[0] ───
+# 4 (split 2.8 / Wave 10): delta is attached to the post-compression state
+# message (index >= 1) so dtool_msgs[0] stays byte-identical for KV-cache reuse.
 CC4 = (ROOT / "core" / "duo_compress_cycle.py").read_text(encoding="utf-8")
-_i_append = CC4.find("append_repo_map_delta")
-_i_recap = CC4.find("_delta_sys", _i_append)
-check("4a the delta is appended before compression",
-      _i_append > 0 and "append_repo_map_delta" in CC4)
-check("4b the compression system prompt is re-captured after the append",
-      _i_recap > _i_append and "_sys_for_compress = str(_delta_sys)" in CC4)
-check("4c the compression KWARGS carry the updated system prompt",
+check("4a the delta block is built at compression",
+      "build_repo_map_delta_block" in CC4)
+check("4b the delta block is injected post-compression into message >= 1 (not system[0])",
+      "_repo_map_delta_block" in CC4 and "append_repo_map_delta(" not in CC4)
+check("4c the compression KWARGS carry the immutable system prompt",
       '_comp_kwargs["system_prompt"] = _sys_for_compress' in CC4)
 
 # ── 4d. skipped-planner runs still save the sidecar (UnboundLocal fix) ──────
