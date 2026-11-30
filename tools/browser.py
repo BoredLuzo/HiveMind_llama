@@ -24,10 +24,10 @@ _console_msgs: list[str] = []
 _pageerrors: list[str] = []
 
 # RUN-SCOPED blocked-navigation memory (2026-09-18): without this the model
-# retries blocked targets (loopback/private hosts, file:// outside the
-# workspace) with reshuffled paths until the round budget dies (live: 3
-# navigates to the same blocked preview server). The second attempt on the
-# same block escalates hard instead.
+# retries blocked targets (private LAN hosts, file:// outside the workspace)
+# with reshuffled paths until the round budget dies (live: 3 navigates to the
+# same blocked preview server). The second attempt on the same block escalates
+# hard instead.
 _blocked_navigations: contextvars.ContextVar[dict] = contextvars.ContextVar(
     "blocked_navigations", default=None)
 
@@ -72,22 +72,20 @@ def _check_blocked_ip(ipo, parts, *, resolved: bool = False) -> str | None:
         ipo = ipo.ipv4_mapped
     if ipo.version == 4 and ipo in _CGNAT_NETWORK:
         return "CGNAT range is not navigable"
+    # LOOPBACK (2026-11-30): local dev servers are the tool's purpose. Checked
+    # before the reserved rule because Python flags ::1 as "reserved".
+    if ipo.is_loopback:
+        return None
     if ipo.is_unspecified or ipo.is_link_local or ipo.is_reserved or ipo.is_multicast:
         return ("metadata/link-local/reserved/multicast IPs are not "
                 "navigable — use web_fetch targets instead")
-    # LOOPBACK-GUARD (2026-09-13): loopback/private ranges were reachable
-    # (llama-server :8101, SearXNG :8888, the HiveMind UI). The ONLY
-    # permitted loopback origin is the tool's own workspace file server.
-    if ipo.is_loopback or ipo.is_private:
-        _fs_port = _file_server.server_address[1] if _file_server is not None else None
-        _uport = parts.port or (443 if parts.scheme == "https" else 80)
-        if not (_fs_port is not None and parts.scheme == "http" and ipo.version == 4
-                and ipo == _ipa.ip_address("127.0.0.1") and _uport == _fs_port):
-            if resolved:
-                return ("hostname resolves to loopback/private - not "
-                        "navigable (only the tool's own file server)")
-            return ("loopback/private IPs are not navigable (only the tool's "
-                    "own file server origin)")
+    # Private LAN ranges (the old SSRF concern) stay blocked.
+    if ipo.is_private:
+        if resolved:
+            return ("hostname resolves to a private network - not navigable "
+                    "(loopback dev servers are allowed)")
+        return ("private network IPs are not navigable "
+                "(loopback dev servers are allowed)")
     return None
 
 
@@ -130,12 +128,8 @@ def _guard_browser_url(url: str) -> str | None:
     else:
         if _err := _check_blocked_ip(_ipo, _parts, resolved=False):
             return _err
-    # DNS-LOOPBACK (2026-09-13): explicit loopback names.
-    if _host.lower().strip(".") in ("localhost", "127.0.0.1", "::1", "ip6-localhost"):
-        _fs_port = _file_server.server_address[1] if _file_server is not None else None
-        _uport = _parts.port or (443 if _parts.scheme == "https" else 80)
-        if not (_fs_port is not None and _parts.scheme == "http" and _uport == _fs_port):
-            return ("localhost is not navigable (only the tool's own file server origin)")
+    # Loopback hostnames need no extra check: _check_blocked_ip allows
+    # loopback above (local dev servers). Private/LAN names are still refused.
     return None
 
 
@@ -195,6 +189,21 @@ def _browser_path_violation(raw_path: Path, root_raw: Path, root_resolved: Path)
 
 
 class _QuietFileHandler(SimpleHTTPRequestHandler):
+    # MIME-FIX (2026-11-30): Windows' registry maps .mjs to text/plain, so the
+    # auto-served page refused to load ES modules. Pin the web types instead
+    # of trusting the OS.
+    extensions_map = {
+        **getattr(SimpleHTTPRequestHandler, "extensions_map", {}),
+        ".js": "text/javascript",
+        ".mjs": "text/javascript",
+        ".json": "application/json",
+        ".map": "application/json",
+        ".css": "text/css",
+        ".wasm": "application/wasm",
+        ".svg": "image/svg+xml",
+        ".webmanifest": "application/manifest+json",
+    }
+
     def log_message(self, fmt, *args):
         logger.debug("[browser-fileserver] " + fmt, *args)
 

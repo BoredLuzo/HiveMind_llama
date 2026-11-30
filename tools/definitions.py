@@ -222,7 +222,9 @@ _INLINE_CODING_TOOLS = [
     {"type": "function", "function": {
         "name": "get_background_output",
         "description": (
-            "Read stdout/stderr + status of background handle (omit handle to list all running)."
+            "Read stdout/stderr + status of background handle (omit handle to list all running). "
+            "Polling is safe and never aborts the run, but each poll costs a model round: "
+            "do other work while the process runs and poll less often."
         ),
         "parameters": {"type": "object", "properties": {
             "handle": {"type": "string", "description": "Handle from start_background (optional)"}
@@ -266,7 +268,8 @@ _INLINE_CODING_TOOLS = [
         "name": "browser",
         "description": (
             "Headless browser (stays open). Actions: navigate, snapshot, screenshot, click, type, evaluate, console, close. "
-            "Workspace file:// URLs auto-serve over loopback HTTP; outside-workspace file:// is rejected."
+            "Workspace file:// URLs auto-serve over loopback HTTP; outside-workspace file:// is rejected. "
+            "Local dev servers (127.0.0.1/localhost, any port) are allowed."
         ),
         "parameters": {"type": "object", "properties": {
             "action":   {"type": "string", "enum": ["navigate", "snapshot", "screenshot", "click", "type", "evaluate", "console", "close"],

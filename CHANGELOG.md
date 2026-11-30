@@ -1,3 +1,17 @@
+## [Unreleased]
+
+### Fixed
+- **Until-finished completion governor & plan/doc re-injection (`core/duo_task_complete_gate.py`, `core/duo_runner.py`, `hive_functions/prompts.py`, `tests/test_until_finished_completion.py`):**
+  - With `until_finished` a `task_complete` that would end the run is now deferred while the plan still has open steps: the tracker is refreshed from the run's written files, the completion is rejected once with the remaining steps, and a bounded, progress-based nudge (max 3; a retry without new writes is accepted with a warning) keeps the model working instead of ending after a single step (e.g. a docs-only edit). Non-last chunks and honest `blocked`/`failing` reports are untouched, and `until_finished=false` keeps the old behavior.
+  - After every task-done checkpoint (`more_work_remaining=true`) and every deferred completion the plan/step list is re-injected as `[PLAN RE-ORIENTATION]` (goal, ✓/→/○ status, open steps) with an explicit instruction to re-read the plan and project documentation/spec.
+  - `DUO_CODER_UNTIL_FINISHED` now stops on "all plan steps done and verified" instead of "all tests pass" (vacuous without a suite), asks for one functional smoke check per affected step when no suite exists, and aligns the grace-round wording.
+- **Background polling no longer aborts the run (`core/tool_executor.py`, `core/tool_exec_helpers.py`, `core/duo_runner.py`, `tools/definitions.py`, `tests/test_bg_poll_loop.py`):**
+  - `get_background_output` carries identical arguments on every legitimate poll, so three polls used to trip the identical-call loop detector and end the run (`loop_detected (tool=get_background_output)` in two live runs). Polls are now excluded from `call_sigs`; a run-persistent streak only injects doubling spacing hints (5, 10, 20, 40, …) telling the model to do other work or poll less often, and a non-poll call resets the streak. Real identical-call loops still abort.
+- **Frontend smoke tests & completion honesty (`tools/browser.py`, `tools/handlers/misc.py`, `tools/definitions.py`, `tests/test_browser_local_and_honesty.py`):**
+  - The workspace file server pins web MIME types (`.mjs`/`.js` as JavaScript, `.json`, `.css`, `.wasm`, `.svg`, `.webmanifest`) instead of trusting the Windows registry, which maps `.mjs` to `text/plain` and made ES modules fail to load.
+  - Local dev servers (`127.0.0.1`/`localhost`/`::1`, any port) are now navigable for browser smoke tests; private LAN ranges, link-local/metadata IPs and non-HTTP schemes stay blocked (`::1` is checked before the reserved rule).
+  - `task_complete` no longer reports `Build: passing` when blockers are open: the badge becomes `tests_only` plus an explicit "Verification: tests only" line (checkpoint marker and `blocked`/`failing` reports unchanged).
+
 ## [1.6.8] - 2026-11-30
 
 Deep-audit reliability & correctness hardening (12 Tier-1 + 17 Tier-2 fixes),
