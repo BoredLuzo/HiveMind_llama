@@ -280,6 +280,51 @@ def _track_edit_noop(dname, dresult, path, round_state) -> str | None:
     )
 
 
+# ── BACKGROUND-POLL-LOOP (2026-11-30) ────────────────────────────────────
+# get_background_output is a legitimate polling tool: identical args every
+# call are the NORMAL usage. Feeding it into the identical-call loop detector
+# aborted whole runs after three polls (live: 19:52 and 20:02, both
+# "loop_detected gesetzt (tool=get_background_output)"). It is therefore kept
+# out of call_sigs; a run-persistent streak only triggers a spacing hint.
+BG_POLL_TOOLS = frozenset({"get_background_output"})
+BG_POLL_HINT_START = 5
+
+
+def track_background_poll(state: dict, tool_name: str, sig: str) -> int:
+    """Update the run-persistent consecutive-poll streak; return its count.
+
+    Non-poll tools reset the streak (they are real progress / a context
+    switch), a different handle resets it too. Poll tools must NOT be
+    appended to ``call_sigs`` - this helper is the only loop bookkeeping
+    they get.
+    """
+    if not isinstance(state, dict):
+        return 0
+    if tool_name not in BG_POLL_TOOLS:
+        state["sig"] = ""
+        state["n"] = 0
+        state["next_hint"] = BG_POLL_HINT_START
+        return 0
+    if state.get("sig") == sig:
+        state["n"] = int(state.get("n", 0)) + 1
+    else:
+        state["sig"] = sig
+        state["n"] = 1
+        state["next_hint"] = BG_POLL_HINT_START
+    return int(state["n"])
+
+
+def should_hint_background_poll(state: dict, count: int) -> bool:
+    """True once per doubling threshold (5, 10, 20, 40, ...) of the streak."""
+    if not isinstance(state, dict):
+        return False
+    next_hint = int(state.get("next_hint", BG_POLL_HINT_START) or BG_POLL_HINT_START)
+    if count < next_hint:
+        return False
+    state["next_hint"] = max(next_hint + 1, next_hint * 2)
+    return True
+
+
 def _track_same_file_read(
     trs,
     dname: str,
@@ -1679,6 +1724,9 @@ class ToolRoundState:
     wedge_state: dict | None = None
     tool_error_retries: dict = field(default_factory=dict)
     call_sigs: list = field(default_factory=list)
+    # BACKGROUND-POLL-LOOP (2026-11-30): run-persistent poll streak (see
+    # track_background_poll); passed in by the runner, never call_sigs.
+    poll_state: dict = field(default_factory=dict)
     recent_focus_paths: list = field(default_factory=list)
     file_changes: dict = field(default_factory=dict)
     # RUN-WIDE written files (2026-11-04): file_changes is reset per round;

@@ -115,10 +115,21 @@ async def _inline_tool_task_complete(args: dict, _workspace: Path, _workspace_lo
         or (isinstance(_more_raw, str) and _more_raw.strip().lower() in ("true", "1", "yes"))
         or (_more_raw is None and str(build_status or "").strip().lower() in ("in_progress", "partial"))
     )
+    # COMPLETION-HONESTY (2026-11-30): "passing" next to open blockers is not a
+    # full verification (live: browser smoke blocked -> UI never exercised).
+    # The badge must not claim more than what was verified.
+    _build_badge = build_status
+    if blockers and str(build_status or "").strip().lower() in (
+            "passing", "completed", "success"):
+        _build_badge = "tests_only"
     if _more_work:
-        lines = [f"[task_complete: CHECKPOINT - continuing run] Build: {build_status}"]
+        lines = [f"[task_complete: CHECKPOINT - continuing run] Build: {_build_badge}"]
     else:
-        lines = [f"[task_complete] Build: {build_status}"]
+        lines = [f"[task_complete] Build: {_build_badge}"]
+    if _build_badge != build_status:
+        lines.append(
+            "Verification: tests only \u2014 open blocker(s) prevent a full "
+            "verification.")
     if completed:
         lines.append("Completed:\n  - " + "\n  - ".join(completed))
     else:

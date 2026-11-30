@@ -166,6 +166,7 @@ from core.duo_coder_preloop import (
 )
 from core.duo_task_complete_gate import (
     _DuoTaskCompleteGateState, _duo_task_complete_gate,
+    build_plan_reorientation,
 )
 from core.duo_loop_guards import (
     _DuoLoopGuardsState, _duo_loop_guards,
@@ -1644,6 +1645,7 @@ async def _duo_exec_round_task(
             wedge_state=_wedge_state,
             tool_error_retries=_tool_error_retries,
             call_sigs=_call_sigs,
+            poll_state=state.setdefault("_bg_poll_state", {}),
             recent_focus_paths=_recent_focus_paths,
             file_changes=_file_changes,
             run_written_files=_written_files,
@@ -4827,6 +4829,10 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 completion_unverified=_completion_unverified,
                                 duo_deadline_at=_duo_deadline_at,
                                 grace_round_active=_grace_round_active,
+                                plan_tracker=_plan_tracker,
+                                di=_di,
+                                n_items=_n_items,
+                                user_input=ctx.user_input,
                             )
                             async for _ev in _duo_task_complete_gate(ctx, _tc_ps):
                                 yield _ev
@@ -4845,6 +4851,30 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                             break
                                 break
                             _gate_vetoed = not _exec_result.task_complete_called
+                        # DOC-REINJECT (2026-11-30): after a task-done checkpoint
+                        # (more_work_remaining=true) re-send the plan/step list so
+                        # the model re-orients against the docs instead of
+                        # drifting off the remaining work. Signature = content
+                        # prefix, so the doc is injected once per new checkpoint
+                        # (robust against compression dropping older messages).
+                        _cp_sig = ""
+                        for _cpm in reversed(_dtool_msgs):
+                            if (_cpm.get("role") == "tool"
+                                    and _cpm.get("name") == "task_complete"
+                                    and str(_cpm.get("content") or "").startswith(
+                                        "[task_complete: CHECKPOINT")):
+                                _cp_sig = str(_cpm.get("content") or "")[:240]
+                                break
+                        if _cp_sig and _cp_sig != state.get("_tc_checkpoint_doc_sig"):
+                            state["_tc_checkpoint_doc_sig"] = _cp_sig
+                            _cp_doc = build_plan_reorientation(
+                                ctx.user_input, _plan_tracker)
+                            if _cp_doc:
+                                _dtool_msgs.append(
+                                    {"role": "user", "content": _cp_doc})
+                                yield await ctx.emit({"type": "status", "content": (
+                                    "\U0001f4cb Plan re-injected after checkpoint"
+                                )})
                         _total_tool_rounds += 1
                         _lifetime_tool_rounds += 1
                         # Exploration-loop detection: track rounds with only explore tools

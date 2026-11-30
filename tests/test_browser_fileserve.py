@@ -53,12 +53,12 @@ def main() -> int:
         _check("missing file reported", err3.startswith("file not found:"))
 
         _check("guard still blocks javascript:", bool(_guard_browser_url("javascript:alert(1)")))
-        # LOOPBACK-GUARD (2026-09-13): only the tool's OWN file server origin
-        # is allowed; every other loopback port (llama-server, SearXNG, UI) is
-        # blocked, as are arbitrary ports on localhost by name.
+        # LOOPBACK (2026-11-30): local dev servers on any port (127.0.0.1 /
+        # localhost) are navigable for smoke tests; private LAN stays blocked.
         _check("guard allows own fileserver origin", _guard_browser_url(http_url) is None)
-        _check("guard blocks foreign loopback port", bool(_guard_browser_url("http://127.0.0.1:12345/x")))
-        _check("guard blocks localhost by name", bool(_guard_browser_url("http://localhost:12345/x")))
+        _check("guard allows loopback dev server", _guard_browser_url("http://127.0.0.1:12345/x") is None)
+        _check("guard allows localhost by name", _guard_browser_url("http://localhost:12345/x") is None)
+        _check("guard still blocks private LAN", bool(_guard_browser_url("http://192.168.1.10/x")))
 
     import asyncio, time
     import tools.browser as B

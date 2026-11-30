@@ -108,6 +108,11 @@ class _DuoTaskCompleteGateState:
     completion_unverified: bool = False
     duo_deadline_at: float = 0.0
     grace_round_active: bool = False
+    # UNTIL-FINISHED GOVERNOR (2026-11-30): plan/position context of the call.
+    plan_tracker: object = None
+    di: int = 0
+    n_items: int = 1
+    user_input: str = ""
     action: str = "proceed"   # "break" ends the tool-round loop
 
 
@@ -174,6 +179,165 @@ def _green_exec_depth(dtool_msgs: list | None) -> tuple[int, bool]:
     return len(green_sigs), suite_green
 
 
+# ── UNTIL-FINISHED COMPLETION GOVERNOR (2026-11-30) ───────────────────────
+# With until_finished the harness must keep the model working as long as the
+# plan still has open steps - the first task_complete used to end the run even
+# right after a single step (e.g. a docs-only edit). The governor defers such a
+# completion with the plan re-injected, bounded by progress (not a fixed count
+# alone) so a stale plan heuristic cannot keep the run open for the deadline.
+_TC_BUILD_RE = re.compile(r"\bBuild:\s*([A-Za-z_]+)")
+_TC_BLOCKERS_RE = re.compile(r"^Blockers:[ \t]*(.*)$", re.MULTILINE)
+_UF_MAX_NUDGES = 3
+_PLAN_DOC_MAX_STEPS = 14
+
+_UNTIL_FINISHED_DEFER_PROMPT = (
+    "[UNTIL-FINISHED] task_complete deferred \u2014 {n} plan step(s) are still "
+    "open.\n{plan_doc}\n"
+    "Re-read the plan above and the project documentation/spec for the open "
+    "steps, then continue with the next one NOW using tools. To log an "
+    "intermediate progress checkpoint without ending the run, pass "
+    "more_work_remaining=true. If you are truly blocked, call task_complete "
+    'with build_status="blocked" and the concrete blocker in blockers.'
+)
+
+
+def _last_task_complete_report(dtool_msgs: list | None) -> tuple[str, list[str]]:
+    """(build_status, blockers) reported by the latest task_complete result."""
+    content = ""
+    for msg in reversed(dtool_msgs or []):
+        if (isinstance(msg, dict) and msg.get("role") == "tool"
+                and msg.get("name") == "task_complete"):
+            content = str(msg.get("content") or "")
+            break
+    if not content:
+        return "", []
+    build_m = _TC_BUILD_RE.search(content)
+    build = (build_m.group(1) if build_m else "").strip().lower()
+    blockers: list[str] = []
+    blockers_m = _TC_BLOCKERS_RE.search(content)
+    if blockers_m:
+        first = (blockers_m.group(1) or "").strip()
+        if first and first.lower() not in ("none", "(none)"):
+            blockers.append(first)
+        for line in content[blockers_m.end():].splitlines():
+            stripped = line.strip()
+            if stripped.startswith("- "):
+                blockers.append(stripped[2:].strip())
+            elif stripped:
+                break
+    return build, blockers
+
+
+def _plan_parts(plan_tracker) -> tuple[list, list]:
+    """(steps, completed ids) of a tracker's plan, ([], []) when absent."""
+    try:
+        plan = getattr(plan_tracker, "_plan", None)
+        steps = list(getattr(plan, "steps", []) or [])
+        done = getattr(plan, "completed_step_ids", None)
+        if not isinstance(done, list):
+            done = list(done or [])
+    except (AttributeError, TypeError):
+        return [], []
+    return steps, done
+
+
+def _refresh_tracker_from_writes(plan_tracker, written_files: list | None) -> None:
+    """Mark steps whose expected_paths all exist in the run's written files.
+
+    The tracker normally advances only at the END of a tool round, but an
+    accepted task_complete breaks the loop first - without this refresh a
+    completion right after the final write always looks premature.
+    """
+    steps, done = _plan_parts(plan_tracker)
+    if not steps:
+        return
+    try:
+        from core.plan_tracker import _path_matches as _plan_path_matches
+    except (ImportError, AttributeError):
+        return
+    written = [str(w).replace("\\", "/") for w in (written_files or []) if w]
+    if not written:
+        return
+
+    def _hit(expected: str) -> bool:
+        exp = str(expected).replace("\\", "/").lstrip("./")
+        for w in written:
+            if _plan_path_matches(expected, w):
+                return True
+            # Absolute model paths ("C:/ws/src/a.py") vs plan "src/a.py".
+            if w == exp or w.endswith("/" + exp):
+                return True
+        return False
+
+    for step in steps:
+        if getattr(step, "id", "") in done:
+            continue
+        expected = [p for p in (getattr(step, "expected_paths", None) or []) if p]
+        if not expected:
+            continue
+        if all(_hit(p) for p in expected):
+            done.append(step.id)
+
+
+def _open_plan_steps(plan_tracker) -> list[str]:
+    """Titles of plan steps not yet completed ([] when no usable plan).
+
+    A single-step plan carries no coverage signal (contracts fallback).
+    """
+    steps, done = _plan_parts(plan_tracker)
+    if len(steps) <= 1:
+        return []
+    open_steps: list[str] = []
+    for step in steps:
+        if getattr(step, "id", "") in done:
+            continue
+        title = str(getattr(step, "intent", "") or getattr(step, "id", "") or "").strip()
+        open_steps.append((title or "?")[:110])
+    return open_steps
+
+
+def build_plan_reorientation(goal: str, plan_tracker) -> str:
+    """Compact plan/doc block re-injected after a task-done call.
+
+    Returns "" when the tracker carries no usable plan.
+    """
+    steps, done = _plan_parts(plan_tracker)
+    if len(steps) <= 1:
+        return ""
+    current_id = ""
+    try:
+        current_id = str(getattr(getattr(plan_tracker, "_plan", None),
+                                 "current_step_id", "") or "")
+    except (AttributeError, TypeError):
+        current_id = ""
+    lines = ["[PLAN RE-ORIENTATION] Re-read before continuing."]
+    goal_txt = str(goal or "").strip()
+    if goal_txt:
+        lines.append("OVERALL GOAL: " + goal_txt[:600])
+    lines.append("PLAN STATUS:")
+    open_steps = 0
+    for idx, step in enumerate(steps[:_PLAN_DOC_MAX_STEPS]):
+        sid = getattr(step, "id", "")
+        title = str(getattr(step, "intent", "") or sid or "?").strip()[:110]
+        if sid in done:
+            mark = "\u2713"
+        elif sid == current_id:
+            mark = "\u2192"
+            open_steps += 1
+        else:
+            mark = "\u25cb"
+            open_steps += 1
+        lines.append(f"  {idx + 1}. {mark} {title}")
+    if len(steps) > _PLAN_DOC_MAX_STEPS:
+        lines.append(f"  ... and {len(steps) - _PLAN_DOC_MAX_STEPS} more step(s)")
+    lines.append(
+        f"OPEN STEPS: {open_steps}. Re-check them against the project "
+        "documentation/spec; do not call task_complete until each is "
+        "implemented and verified."
+    )
+    return "\n".join(lines)
+
+
 async def _duo_task_complete_gate(ctx, ps: _DuoTaskCompleteGateState):
     _exec_result = ps.exec_result
     _written_files = ps.written_files
@@ -187,7 +351,59 @@ async def _duo_task_complete_gate(ctx, ps: _DuoTaskCompleteGateState):
     _completion_unverified = ps.completion_unverified
     _duo_deadline_at = ps.duo_deadline_at
     _grace_round_active = ps.grace_round_active
+    _di = ps.di
+    _n_items = ps.n_items
     try:
+        # UNTIL-FINISHED GOVERNOR: a completion that would END the whole run is
+        # deferred while the plan still has open steps. A non-last chunk simply
+        # advances to the next subtask, and an honest blocker report is always
+        # accepted. Bounded by progress: after a nudge without new writes (or
+        # after _UF_MAX_NUDGES) the completion is accepted with a warning.
+        if (getattr(ctx.duo_config, "until_finished", False)
+                and _di >= max(0, _n_items - 1)):
+            _refresh_tracker_from_writes(ps.plan_tracker, _written_files)
+            _open_steps = _open_plan_steps(ps.plan_tracker)
+            _tc_build, _tc_blockers = _last_task_complete_report(_dtool_msgs)
+            if (_open_steps and _tc_build not in ("blocked", "failing")
+                    and not _tc_blockers):
+                _uf_nudges = int(state.get("_uf_complete_nudges", 0) or 0)
+                _uf_serial = int(state.get("_uf_nudge_serial", -1) or -1)
+                _uf_progressed = _verify_mutation_serial > _uf_serial
+                if _uf_nudges < _UF_MAX_NUDGES and (
+                        _uf_nudges == 0 or _uf_progressed):
+                    state["_uf_complete_nudges"] = _uf_nudges + 1
+                    state["_uf_nudge_serial"] = _verify_mutation_serial
+                    _exec_result.task_complete_called = False
+                    _plan_doc = build_plan_reorientation(
+                        ps.user_input, ps.plan_tracker)
+                    _dtool_msgs.append({"role": "user", "content": (
+                        _UNTIL_FINISHED_DEFER_PROMPT.format(
+                            n=len(_open_steps), plan_doc=_plan_doc or "")
+                    )})
+                    logger.warning(
+                        "[UNTIL-FINISHED] completion deferred (%d/%d) - "
+                        "%d open step(s): %s",
+                        _uf_nudges + 1, _UF_MAX_NUDGES,
+                        len(_open_steps), _open_steps[:8],
+                    )
+                    yield await ctx.emit({"type": "status", "content": (
+                        f"\U0001f501 Until-finished: task_complete deferred \u2014 "
+                        f"{len(_open_steps)} plan step(s) still open"
+                    )})
+                    return
+                # No progress since the last nudge (or cap reached): accept the
+                # completion, but say plainly that steps are still open.
+                state["_uf_open_at_accept"] = list(_open_steps)
+                logger.warning(
+                    "[UNTIL-FINISHED] completion accepted with %d open "
+                    "step(s) after %d nudge(s): %s",
+                    len(_open_steps), _uf_nudges, _open_steps[:8],
+                )
+                yield await ctx.emit({"type": "status", "content": (
+                    f"\u26a0\ufe0f Until-finished: completion accepted with "
+                    f"{len(_open_steps)} open plan step(s) \u2014 no new "
+                    "progress since the last nudge"
+                )})
         # Verify-Gate (Agentic-Mode): ensure run_bash/tests ran after last write
         # ONLY when Final Check (test_feedback_final) is enabled. When the user
         # explicitly turned Final Check OFF, honor it without forcing tests or

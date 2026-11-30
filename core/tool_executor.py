@@ -45,6 +45,7 @@ from core.tool_exec_helpers import (
     _read_required_and_python_hints, _unknown_error_hint,
     _track_file_changes, _register_context_lru, _track_edit_noop,
     _recovery_saturated,
+    BG_POLL_TOOLS, track_background_poll, should_hint_background_poll,
 )
 
 if TYPE_CHECKING:
@@ -1714,13 +1715,31 @@ async def _execute_tool_round_impl(
         else:
             _args_str = _raw_s
         _new_sig = _dname + "|" + hashlib.md5(_args_str.encode("utf-8", errors="replace")).hexdigest()
-        if not str(_dresult or "").startswith("[SKIP:"):
+        # BACKGROUND-POLL-LOOP (2026-11-30): get_background_output carries the
+        # same args+sig on every legitimate poll, so it must never enter
+        # call_sigs (three polls used to abort the whole run). The poll streak
+        # only produces spacing hints below.
+        _is_bg_poll = _dname in BG_POLL_TOOLS
+        _bg_poll_n = track_background_poll(trs.poll_state, _dname, _new_sig)
+        if not _is_bg_poll and not str(_dresult or "").startswith("[SKIP:"):
             trs.call_sigs.append(_new_sig)
             trs.call_sigs[:] = trs.call_sigs[-6:]
         _last2_identical = (len(trs.call_sigs) >= 2 and len(set(trs.call_sigs[-2:])) == 1)
         _last3_identical = (len(trs.call_sigs) >= 3 and len(set(trs.call_sigs[-3:])) == 1)
         _period2_loop = (len(trs.call_sigs) >= 4 and trs.call_sigs[-4:-2] == trs.call_sigs[-2:])
         _period3_loop = (len(trs.call_sigs) >= 6 and trs.call_sigs[-6:-3] == trs.call_sigs[-3:])
+
+        if _is_bg_poll and should_hint_background_poll(trs.poll_state, _bg_poll_n):
+            _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
+                f"[BACKGROUND STILL RUNNING] You polled {_dname} {_bg_poll_n}x in "
+                f"a row without new information. Polling costs one full model "
+                f"round per call, so do useful work while the process runs, poll "
+                f"less often, or call stop_background once its output is no "
+                f"longer needed. Exited background processes stop on their own - "
+                f"do not poll a finished handle."
+            ))
+            await hooks.emit({"type": "status", "content": (
+                f"[background poll {_bg_poll_n}x — spacing hint injected]")})
 
         if _last3_identical or _period2_loop or _period3_loop:
             _loop_label = (

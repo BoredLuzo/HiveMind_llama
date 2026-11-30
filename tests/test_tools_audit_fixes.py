@@ -177,10 +177,11 @@ def test_misc_guards():
 
 def test_browser_loopback_guard():
     src = (ROOT / "tools" / "browser.py").read_text(encoding="utf-8")
-    if "LOOPBACK-GUARD" in src and "is_private" in src and "DNS-LOOPBACK" in src:
-        ok("Browser-Guard blockt loopback/private (fileserver-origin ausgenommen)")
+    if ("is_loopback" in src and "is_private" in src
+            and "LOOPBACK (2026-11-30)" in src):
+        ok("Browser-Guard erlaubt Loopback-Dev-Server, blockt private LANs")
     else:
-        fail("browser", "loopback guard fehlt")
+        fail("browser", "loopback/private guard fehlt")
 
 
 def test_skip_trap_and_ladder_hint():

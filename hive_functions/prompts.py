@@ -313,14 +313,23 @@ Use the run_tests tool to verify your changes: it auto-detects the project langu
 DUO_CODER_UNTIL_FINISHED = """
 UNTIL-FINISHED — ACTIVE:
 
-- Extended tool budget. Keep iterating until all tests pass.
+- Extended tool budget. Keep iterating until every step of the plan/briefing is
+  implemented and verified — passing tests are evidence, not the goal.
 - After each failing run_bash: diagnose the error, fix the code, run again.
-- Stop ONLY when: (a) all tests pass OR (b) all fixable errors exhausted.
+- Stop ONLY when: (a) all plan steps are done and verified, or (b) all fixable
+  errors are exhausted — then report the concrete blocker.
+- Before task_complete: re-read the plan and the project documentation/spec for
+  the remaining steps. Confirm nothing is missing. If task_complete is deferred
+  because steps are still open, continue with the next step — do not retry the
+  same call.
+- No test suite? Verify the changed behavior with ONE functional smoke check per
+  affected step (no ad-hoc test files) and say which check passed.
 - If the same error repeats 3x without progress: declare blocker and stop.
-- Always end with a run_bash showing the final test result.
+- Always end with a run_bash showing the final verification result.
 
-If you receive [GRACE ROUND]: this is your last chance. Call task_complete immediately.
-Do not read files, do not run tests. Call task_complete with whatever status reflects current progress.
+If you receive [GRACE ROUND]: the tool budget is truly exhausted. Call
+task_complete with the current state (completed, blockers, build_status) and
+report what is unfinished — do not start new work.
 """
 
 
