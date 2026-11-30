@@ -1,3 +1,35 @@
+## [1.6.8] - 2026-11-30
+
+Deep-audit reliability & correctness hardening (12 Tier-1 + 17 Tier-2 fixes),
+lossless KV-cache stability across compression, clean VRAM idle-unload defaults
+& `stop_llama.bat` sweep, Final Check OFF honoring without forced smoke checks,
+overhauled end-of-run `files_summary` diffstat card, styled expanded pre-call
+reasoning, and architecture cleanup waves (custom-engine abstraction, loop
+decomposition, router/gateway cycle removal).
+
+### Added
+- **Overhauled end-of-run `files_summary` diffstat card & pre-run net diff tracking (`tools/workspace.py`, `core/tool_exec_helpers.py`, `core/duo_runner.py`, `static/js/stream_handlers.js`, `static/style.css`):**
+  - Captures first-wins pre-run baselines in `WorkspaceTransaction` (`run_line_diff()`) and reconciles `files_summary` via `build_files_summary_payload()` for exact Git-accurate `+added/-removed` totals while omitting unchanged/reverted files.
+  - Accumulates repeated edits per normalized path, computes exact `SequenceMatcher` line diffs for `edit_file`, tracks `write_file`/`patch_file` accurately, and renders a collapsible dark diffstat card with op badges, color-coded `+X`/`−Y` totals, and clickable file rows opening in the Code Panel.
+- **Lossless KV-cache stability & telemetry analyzer (`core/duo_compress_cycle.py`, `core/repomap_pin.py`, `core/telemetry.py`, `deploy/analyze_cache_telemetry.py`):**
+  - Moves `[REPO-MAP-DELTA]` into `dtool_msgs[1]` so `dtool_msgs[0]` stays byte-identical across compressions, adds a lossless no-bloat guard discarding non-shrinking rewrites, enriches prefix hashes with `name`/`tool_call_id`/`tool_calls`, and adds `deploy/analyze_cache_telemetry.py`.
+- **Generic custom-engine module & image token calibrator (`backend/custom_engine.py`, `utils/file.py`, `utils/token.py`, `core/agentic_tool_loop.py`, `tools/runner.py`):**
+  - Centralizes custom-engine launch/probe handling, path/header helpers, `ImageTokenCalibrator`, `AgenticToolLoop.post_with_retry()` phase helpers, and `tools/runner.py` lifecycle/budget helpers (fixing missing `_mcp_call_count` init).
+
+### Changed
+- **VRAM idle-unload defaults & `stop_llama.bat` sweep (`backend/llama_manager_utils.py`, `backend/manager_health.py`, `routers/vram.py`, `settings_defaults.py`, `docs/settings.md`, `static/js/panels_vram_models.js`, `stop_llama.bat`):**
+  - Restores `_idle_timeout` from `default_keep_alive` (`10m`) on `clear_pin`/`unpin`/`unpin_all`/`ensure_loaded`, defaults `duo_coder_after_run` to `"evict"` and `/vram/load` `keep_alive` to `default_keep_alive`, routes UI Force Kill to `/vram/kill_all?all=true`, and sweeps all `llama.cpp` server processes in `stop_llama.bat`.
+- **Styled expanded Pre-Call Reasoning vs. collapsed Thinking (`static/js/stream_handlers.js`, `static/style.css`, `index.html`):**
+  - Keeps `.pre-call-reasoning` expanded by default with Markdown rendering (`_mdRender`), header-only toggle, and teal callout styling while internal `.think-block` stays collapsed once done.
+- **Final Check OFF skips forced smoke checks (`core/duo_task_complete_gate.py`, `core/tool_executor.py`, `core/duo_finalgate.py`, `core/duo_runner.py`):**
+  - Honors `duo_test_feedback_final = False` across `duo_task_complete_gate`, `tool_executor`, `duo_finalgate`, and critic verify overrides so turning Final test off no longer forces `[SMOKE CHECK REQUIRED]` or `[VERIFY REQUIRED]`.
+
+### Fixed
+- **v1.6.8 Deep-Audit Tier-1 & Tier-2 fixes (`tests/test_audit_v168_tier1_tier2.py`):**
+  - `L-01` (P0): Refuses edits/patches/formatting on non-UTF-8 files (`EDIT_FILE_NOT_UTF8`) at all 5 sites (`tools/handlers/{file_ops,patch_apply,lsp}.py`) so Latin-1/CP1252 bytes are never silently corrupted into `U+FFFD`.
+  - `L-02`–`L-12`: Central `_accept_task_complete()` pairing on all `task_complete` accept exits; abort clears `tool_calls` + sets `finish_reason="abort"` in `core/llm_transport.py`; pipeline abort checks before refiner/critic/synthesizer + skip empty persist; vision outer timeout `>=` load timeout; ignore `judge_cold` route verdicts; `results_sink` preserves completed workers on parallel pre-explore timeout; `in_flight_active()` guard on vision/jinja reload & `upgrade_port_to_vision`; cap non-`ConnectError` transient retries at 3; `_unregister_abort` clears all per-run maps + hide Pause in pipeline mode; gateway voice/image/document handlers run as background tasks; remove premature TTS idle-stop before `_start()`.
+  - Tier-2: Primary planner `pin=True`, `_duo_timed_out` reset on coder deadline rebase, `pending_send_files` in resume writers, Direct pin-handoff latch before spawn, `fix_agent` unpin in `finally`, `chat_tools_route` run-snapshot reads, `mask_only` `protect_paths`/`cache_horizon` + LRU rollback, `_pre_explore` bare-return state sync, `Memory.add_to_session` empty-content guard, `poll()` guard in `force_kill_all`, `resolve_default_idle_timeout()` on prefetch/adopt, 1200-char destructive-gate preview, locked preset save/delete, `bridge_relay` `catchup_tool_lines` reset, corrupt-state warning log, `watchdog_engine.bat` 10-restart cap, and `esc()` hardening in `panels_vram_models.js` & `panels_learning.js`.
+
 ## [1.6.7] - 2026-11-27
 
 Large-repo exploration (400+ files across Agentic & Direct modes), continuous
