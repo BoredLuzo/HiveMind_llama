@@ -1,6 +1,6 @@
 """Run control: abort/skip registries (extracted from server.py)."""
 from __future__ import annotations
-import asyncio, logging, threading, time, uuid
+import asyncio, logging, sys, threading, time, uuid
 
 logger = logging.getLogger("hivemind.run_control")
 
@@ -290,23 +290,7 @@ def _register_abort(run_id: str) -> asyncio.Event:
     now = time.time()
     stale = [rid for rid, ts in _run_abort_registry_ts.items() if now - ts > 7200]
     for rid in stale:
-        _run_abort_registry.pop(rid, None)
-        _run_abort_registry_ts.pop(rid, None)
-        # H-audit: sweep per-run maps the happy path can miss
-        # (disconnects; steers queued after the last boundary can
-        # carry 4 x 14 MB image payloads)
-        _steer_queue.pop(rid, None)
-        _step_skip_registry.pop(rid, None)
-        _user_answers.pop(rid, None)
-        _user_questions.pop(rid, None)
-        _pause_events.pop(rid, None)
-        _decision_ids.pop(rid, None)
-        # edge audit 2026-11-03: these maps grew for runs that never reached
-        # the cleanup path; is_pause_pending could stay true forever.
-        _graceful_stop_flags.pop(rid, None)
-        _PAUSE_AFTER_CHUNK_FLAGS.pop(rid, None)
-        _RESUME_SIGNALS.pop(rid, None)
-        _ABORT_DURING_PAUSE_SIGNALS.pop(rid, None)
+        _unregister_abort(rid)
     ev = asyncio.Event()
     _run_abort_registry[run_id] = ev
     _run_abort_registry_ts[run_id] = now
@@ -318,9 +302,11 @@ def _unregister_abort(run_id: str):
     _run_abort_registry_ts.pop(run_id, None)
     _steer_queue.pop(run_id, None)
     _step_skip_registry.pop(run_id, None)
+    _pev = _pause_events.pop(run_id, None)
+    if _pev is not None:
+        _pev.set()
     _user_answers.pop(run_id, None)
     _user_questions.pop(run_id, None)
-    _pause_events.pop(run_id, None)
     _decision_ids.pop(run_id, None)
     _graceful_stop_flags.pop(run_id, None)
     _PAUSE_AFTER_CHUNK_FLAGS.pop(run_id, None)
@@ -329,6 +315,14 @@ def _unregister_abort(run_id: str):
     for _cid, _rid in list(_chat_active_run.items()):
         if _rid == run_id:
             _chat_active_run.pop(_cid, None)
+    _gov_mod = sys.modules.get("infra.ask_user_governor")
+    _gov_cleanup = getattr(_gov_mod, "cleanup_governor", None)
+    if callable(_gov_cleanup):
+        _gov_cleanup(run_id)
+    _runner_mod = sys.modules.get("tools.runner")
+    _runner_clear = getattr(_runner_mod, "clear_run_state", None)
+    if callable(_runner_clear):
+        _runner_clear(run_id)
 
 
 def _abort_event(run_id: str) -> asyncio.Event | None:
@@ -429,6 +423,43 @@ def finish_manual_pause(run_id: str) -> None:
     _PAUSE_AFTER_CHUNK_FLAGS.pop(run_id, None)
     _RESUME_SIGNALS.pop(run_id, None)
     _ABORT_DURING_PAUSE_SIGNALS.pop(run_id, None)
+
+
+async def wait_manual_pause(run_id: str, chat_id: str | None = None) -> bool:
+    """Wait until manual pause is resumed or aborted; return True if aborted."""
+    resume_sig = get_resume_signal(run_id)
+    abort_pause_sig = get_abort_during_pause_signal(run_id)
+    chat_abort_ev = await _get_abort_event(chat_id) if chat_id else None
+    run_abort_ev = _abort_event(run_id) if run_id else None
+    wait_tasks = [
+        asyncio.create_task(resume_sig.wait()),
+        asyncio.create_task(abort_pause_sig.wait()),
+    ]
+    if chat_abort_ev is not None:
+        wait_tasks.append(asyncio.create_task(chat_abort_ev.wait()))
+    if run_abort_ev is not None:
+        wait_tasks.append(asyncio.create_task(run_abort_ev.wait()))
+    try:
+        _, pending = await asyncio.wait(
+            wait_tasks, return_when=asyncio.FIRST_COMPLETED,
+        )
+    except asyncio.CancelledError:
+        for t in wait_tasks:
+            t.cancel()
+        await asyncio.gather(*wait_tasks, return_exceptions=True)
+        finish_manual_pause(run_id)
+        raise
+    for t in pending:
+        t.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+    aborted = (
+        abort_pause_sig.is_set()
+        or (chat_abort_ev is not None and chat_abort_ev.is_set())
+        or (run_abort_ev is not None and run_abort_ev.is_set())
+    )
+    finish_manual_pause(run_id)
+    return aborted
 
 
 def cleanup_pause_state(run_id: str) -> None:

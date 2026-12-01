@@ -1339,8 +1339,6 @@ async function sendMsg() {
   document.getElementById('h-dot').className = 'busy';
   const stopBtn = document.getElementById('stop-btn');
   if (stopBtn) stopBtn.classList.add('visible');
-  const pauseBtn = document.getElementById('pause-btn');
-  if (pauseBtn) pauseBtn.classList.add('visible');
   setPauseBtnState('running');
   setStopBtnState('idle');
   const skipBtn = document.getElementById('skip-btn');

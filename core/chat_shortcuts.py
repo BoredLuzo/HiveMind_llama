@@ -16,7 +16,7 @@ from core import state as _state
 from core.state import registry_all
 from hive_functions.prompts import HIVEMIND_SOUL
 from hive_functions.soul_engine import build_soul_prompt_layer
-from infra.run_control import _unregister_abort, _unregister_step_skip
+from infra.run_control import _unregister_abort
 from model_configs import get_learned_config, read_learning_log
 
 logger = logging.getLogger("hivemind.chat_run")
@@ -66,7 +66,6 @@ async def _chat_memory_shortcuts(ps):
         yield await emit({"type": "agent_done", "elapsed": round(time.time() - t_total, 2)})
         yield await emit(_done_event(0, "memory_list"))
         _unregister_abort(run_id)
-        _unregister_step_skip(run_id)
         ps.handled = True
         return
 
@@ -82,7 +81,6 @@ async def _chat_memory_shortcuts(ps):
         yield await emit({"type": "agent_done", "elapsed": round(time.time() - t_total, 2)})
         yield await emit(_done_event(0, "memory_forget"))
         _unregister_abort(run_id)
-        _unregister_step_skip(run_id)
         ps.handled = True
         return
 
@@ -105,7 +103,6 @@ async def _chat_memory_shortcuts(ps):
             yield await emit({"type": "memory_saved"})
         yield await emit(_done_event(0, "memory_write"))
         _unregister_abort(run_id)
-        _unregister_step_skip(run_id)
         ps.handled = True
         return
 
@@ -183,6 +180,5 @@ async def _chat_memory_shortcuts(ps):
         _state.memory.add_to_session("assistant", "".join(parts))
         yield await emit(_done_event(round(time.time() - t_total, 1), "self_query_completed"))
         _unregister_abort(run_id)
-        _unregister_step_skip(run_id)
         ps.handled = True
         return
