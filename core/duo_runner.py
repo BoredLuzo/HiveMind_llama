@@ -31,11 +31,9 @@ from context.resume import _check_abort_and_maybe_save_resume, _write_resume_blo
 from infra.run_control import (
     is_graceful_stop_requested, clear_graceful_stop,
     is_pause_requested, clear_pause_request,
-    get_resume_signal, get_abort_during_pause_signal,
-    drain_steer_messages, finish_manual_pause as _finish_manual_pause,
+    drain_steer_messages,
     cleanup_pause_state as _cleanup_pause_state,
-    _abort_event,
-    _get_abort_event,
+    wait_manual_pause as _wait_manual_pause,
 )
 from context.pause_state import (
     persist_pause_state as _persist_pause_state,
@@ -3221,33 +3219,11 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     "chunks_remaining": _n_items - _di,
                     "last_completed_chunk": len(_done_tasks),
                 })
-                _resume_sig = get_resume_signal(ctx.run_id)
-                _abort_pause_sig = get_abort_during_pause_signal(ctx.run_id)
-                _chat_abort_ev = await _get_abort_event(ctx.chat_id) if ctx.chat_id else None
-                _run_abort_ev = _abort_event(ctx.run_id) if hasattr(ctx, "run_id") else None
-                _wait_tasks = [
-                    spawn(_resume_sig.wait()),
-                    spawn(_abort_pause_sig.wait()),
-                ]
-                if _chat_abort_ev is not None:
-                    _wait_tasks.append(asyncio.create_task(_chat_abort_ev.wait()))
-                if _run_abort_ev is not None:
-                    _wait_tasks.append(asyncio.create_task(_run_abort_ev.wait()))
-                _pending_wait = (await asyncio.wait(
-                    _wait_tasks, return_when=asyncio.FIRST_COMPLETED,
-                ))[1]
-                for _tw in _pending_wait:
-                    _tw.cancel()
-                if _pending_wait:
-                    await asyncio.gather(*_pending_wait, return_exceptions=True)
-                _aborted_during_pause = (
-                    _abort_pause_sig.is_set()
-                    or (_chat_abort_ev is not None and _chat_abort_ev.is_set())
-                    or (_run_abort_ev is not None and _run_abort_ev.is_set())
-                )
-                _finish_manual_pause(ctx.run_id)
-                if ctx.chat_id:
-                    _clear_pause_state(ctx.chat_id)
+                try:
+                    _aborted_during_pause = await _wait_manual_pause(ctx.run_id, ctx.chat_id)
+                finally:
+                    if ctx.chat_id:
+                        _clear_pause_state(ctx.chat_id)
                 if _aborted_during_pause:
                     _remaining_items_ap = [
                         {"title": str(t)} for t in _loop_items[_di:]
@@ -3310,13 +3286,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                                        commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
                     if _ac_out:
                         yield await ctx.emit({"type": "status", "content": _ac_out})
-                    _di += 1
-                    # CHUNK-PERSIST (2026-10-11): write the resume block after every
-                    # done chunk - a hard kill (power, crash, taskkill) previously lost
-                    # all in-memory chunk progress and the resumed run repeated chunks.
-                    _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items, "chunk_checkpoint")
-
-                    _cs.reset_test_retries()
+                    _advance_chunk()
                     if _subtask:
                         yield await ctx.emit({"type": "status",
                             "content": f"✅ Chunk {_di}/{_n_items} done — {len(_written_files)} files changed"})
@@ -5245,12 +5215,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 if _di < _n_items - 1:
                     yield await ctx.emit({"type": "status",
                         "content": f"⏭ Chunk {_di+1} ended (tool budget exhausted) — moving to chunk {_di+2}/{_n_items}"})
-                    _cs.reset_test_retries()
-                    _di += 1
-                    # CHUNK-PERSIST (2026-10-14): the containment decision is
-                    # final - the resume block must reflect it, or a hard kill
-                    # re-runs the deliberately skipped chunk.
-                    _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items, "chunk_checkpoint")
+                    _advance_chunk()
                     continue
                 yield await ctx.emit({"type": "status",
                     "content": "⏹ Tool budget exhausted — last chunk ended."})

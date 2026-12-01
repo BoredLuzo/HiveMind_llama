@@ -162,7 +162,6 @@ async def run_stream(
     """Serialize top-level runs so concurrent triggers do not thrash slot caches."""
     from infra.run_control import (
         _unregister_abort,
-        _unregister_step_skip,
         get_active_top_run_id,
         get_top_run_lock,
         set_active_top_run_id,
@@ -204,7 +203,6 @@ async def run_stream(
             _rid_cleanup = _run_id_seen or get_active_top_run_id()
             set_active_top_run_id("")
             if _rid_cleanup:
-                _unregister_step_skip(_rid_cleanup)
                 _unregister_abort(_rid_cleanup)
 
 

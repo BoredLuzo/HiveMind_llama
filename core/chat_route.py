@@ -55,7 +55,7 @@ class _ChatRoutePreState:
 
 
 async def _chat_route_pre(ps):
-    from infra.run_control import _unregister_abort, _unregister_step_skip
+    from infra.run_control import _unregister_abort
     from routing.agent_intent import (
         detect_agent_intent, get_question_from_intent,
     )
@@ -154,7 +154,6 @@ async def _chat_route_pre(ps):
         _intent_stop_reason = "aborted" if _aborted() else "completed"
         yield await emit(_done_event(round(time.time() - t_total, 1), _intent_stop_reason, **_collect_done_metrics()))
         _unregister_abort(run_id)
-        _unregister_step_skip(run_id)
         ps.handled = True
         return
 

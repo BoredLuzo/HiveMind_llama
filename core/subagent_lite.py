@@ -297,10 +297,12 @@ async def _run_sub_loop(task: str, workspace_lock: str | None,
 
     cfg = cfg if cfg is not None else _cfg()
     max_tools = int(_s("subagent_lite_max_tools", 12, cfg))
-    was_loaded_before = any(
-        _same_model(getattr(s, "model", ""), model) and getattr(s, "is_running", False)
-        for s in (getattr(manager, "_slots", []) or [])
-    )
+    _loaded_slots = [
+        s for s in (getattr(manager, "_slots", []) or [])
+        if _same_model(getattr(s, "model", ""), model) and getattr(s, "is_running", False)
+    ]
+    was_loaded_before = bool(_loaded_slots)
+    was_pinned_before = any(bool(getattr(s, "pinned", False)) for s in _loaded_slots)
 
     from tools import runner as _tr
 
@@ -398,5 +400,10 @@ async def _run_sub_loop(task: str, workspace_lock: str | None,
                 await asyncio.sleep(1.5)
             except Exception:
                 pass
+        elif not was_pinned_before and hasattr(manager, "unpin"):
+            try:
+                await manager.unpin(model)
+            except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as _ue:
+                logger.debug("[subagent_lite] unpin skipped for %s: %s", model, _ue)
 
     return f"[subagent summary | {model}]\n{summary}"

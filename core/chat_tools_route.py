@@ -16,7 +16,7 @@ import httpx
 from core import state as _state
 from core.state import _get_num_ctx, registry_get, settings
 from context.chat_util import _make_messages
-from infra.run_control import _unregister_abort, _unregister_step_skip
+from infra.run_control import _unregister_abort
 from tools.definitions import _get_inline_tools
 from utils.httpx_utils import make_httpx_timeout as _make_httpx_timeout
 
@@ -218,6 +218,5 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
     _state.memory.add_to_session("assistant", _tool_out)
     yield await emit(_done_event(round(time.time() - t_total, 1), _tool_stop_reason, **_collect_done_metrics()))
     _unregister_abort(run_id)
-    _unregister_step_skip(run_id)
     ps.stop = True
     return

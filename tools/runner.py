@@ -737,6 +737,23 @@ def _clear_staged_approval(run_id: str | None) -> None:
     _card_staged.pop(scope, None)
 
 
+def clear_run_state(run_id: str | None) -> None:
+    """Release all per-run approval and written-file state for *run_id*."""
+    scope = str(run_id or "")
+    if not scope:
+        return
+    _clear_staged_approval(scope)
+    _approval_expired.pop(scope, None)
+    _approval_resolved_ids.pop(scope, None)
+    _approval_free_pass.pop(scope, None)
+    _files_written_by_run.pop(scope, None)
+    _approval_once_paths.pop(scope, None)
+    _approval_memory.pop(scope, None)
+    _ev = _approval_auto_off_events.pop(scope, None)
+    if _ev is not None:
+        _ev.set()
+
+
 async def stage_approval_card(run_id, name: str, emit, args: dict | None = None) -> None:
     """Emit the approval card the moment a gated call's NAME is recognized
     in the generation stream (idempotent per run). The user decides WHILE

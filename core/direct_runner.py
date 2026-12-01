@@ -15,16 +15,12 @@ from core.duo_helpers import (
     count_image_parts as _count_image_parts,
 )
 from infra.run_control import (
-    _abort_event,
-    _get_abort_event,
     cleanup_pause_state as _cleanup_pause_state,
     clear_pause_request as _clear_pause_request,
     drain_steer_messages as _drain_steer_messages,
-    finish_manual_pause as _finish_manual_pause,
-    get_abort_during_pause_signal as _get_abort_during_pause_signal,
-    get_resume_signal as _get_resume_signal,
     is_pause_requested as _pause_requested,
     steer_queue_view as _steer_queue_view,
+    wait_manual_pause as _wait_manual_pause,
 )
 from core.run_context import is_ctx_aborted
 from learning.peer_ratings import run_peer_ratings
@@ -713,33 +709,11 @@ async def _direct_manual_pause_gate(ctx, outcome: _PauseGateResult,
         "type": "run_paused_manual", "run_id": ctx.run_id, "phase": phase,
         "chunks_done": 0, "chunks_remaining": 0,
     })
-    _resume_sig = _get_resume_signal(ctx.run_id)
-    _abort_sig = _get_abort_during_pause_signal(ctx.run_id)
-    _chat_ev = await _get_abort_event(ctx.chat_id) if ctx.chat_id else None
-    _run_ev = _abort_event(ctx.run_id) if hasattr(ctx, "run_id") else None
-    _wait_tasks = [
-        spawn(_resume_sig.wait()),
-        spawn(_abort_sig.wait()),
-    ]
-    if _chat_ev is not None:
-        _wait_tasks.append(asyncio.create_task(_chat_ev.wait()))
-    if _run_ev is not None:
-        _wait_tasks.append(asyncio.create_task(_run_ev.wait()))
-    _pending_wait = (await asyncio.wait(
-        _wait_tasks, return_when=asyncio.FIRST_COMPLETED,
-    ))[1]
-    for _tw in _pending_wait:
-        _tw.cancel()
-    if _pending_wait:
-        await asyncio.gather(*_pending_wait, return_exceptions=True)
-    _aborted_during_pause = (
-        _abort_sig.is_set()
-        or (_chat_ev is not None and _chat_ev.is_set())
-        or (_run_ev is not None and _run_ev.is_set())
-    )
-    _finish_manual_pause(ctx.run_id)
-    if ctx.chat_id:
-        _clear_pause_state(ctx.chat_id)
+    try:
+        _aborted_during_pause = await _wait_manual_pause(ctx.run_id, ctx.chat_id)
+    finally:
+        if ctx.chat_id:
+            _clear_pause_state(ctx.chat_id)
     if _aborted_during_pause:
         outcome.continue_run = False
         yield await ctx.emit({"type": "status",
