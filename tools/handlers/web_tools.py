@@ -9,7 +9,7 @@ from . import _shared
 
 
 async def _inline_tool_web_search(args: dict, _workspace: Path, _workspace_lock: str | None) -> str:
-    if not _shared._WEBSEARCH_AVAILABLE:
+    if not _shared._WEBSEARCH_AVAILABLE or _shared._safe_web_search is None:
         return _tool_error_response(
             "WEBSEARCH_UNAVAILABLE",
             "web_search is unavailable because websearch.py is missing.",
@@ -35,7 +35,7 @@ async def _inline_tool_web_search(args: dict, _workspace: Path, _workspace_lock:
 
 
 async def _inline_tool_web_fetch(args: dict, _workspace: Path, _workspace_lock: str | None) -> str:
-    if not _shared._WEBSEARCH_AVAILABLE:
+    if not _shared._WEBSEARCH_AVAILABLE or _shared._safe_web_fetch is None:
         return _tool_error_response(
             "WEBFETCH_UNAVAILABLE",
             "web_fetch is unavailable because websearch.py is missing.",

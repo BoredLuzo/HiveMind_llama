@@ -83,7 +83,7 @@ def canonical_workspace_path(path: str | Path,
     equivalent spellings of the same file compare equal - it enforces
     nothing by itself, callers keep their guards.
     """
-    text = _normalise_raw(path)
+    text = _normalise_raw(str(path))
     if not text:
         return ""
     try:

@@ -40,7 +40,7 @@ def _schedule_from(body: dict) -> dict | None:
             hm = str(sched.get("at_hm") or "")
             if spec.parse_schedule(f"daily {hm}") is None:
                 return None
-            out = {"kind": "daily", "at_hm": hm}
+            out: dict[str, object] = {"kind": "daily", "at_hm": hm}
             days = sched.get("days")
             if isinstance(days, list) and days:
                 try:

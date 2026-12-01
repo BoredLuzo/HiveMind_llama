@@ -110,9 +110,6 @@ def clear_placeholder_workspace(root: Path | None = None) -> int:
         raise ValueError(f"Placeholder path is not a directory: {base}")
 
     removed = len(list_placeholder_entries(base))
-    _rm_kw = ({"onexc": _remove_readonly_and_retry}
-              if sys.version_info >= (3, 12)
-              else {"onerror": _remove_readonly_and_retry})
     for child in list(base.iterdir()):
         if _is_reparse_or_link(child):
             try:
@@ -120,7 +117,10 @@ def clear_placeholder_workspace(root: Path | None = None) -> int:
             except OSError:
                 os.rmdir(child)
         elif child.is_dir():
-            shutil.rmtree(child, **_rm_kw)
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(child, onexc=_remove_readonly_and_retry)
+            else:
+                shutil.rmtree(child, onerror=_remove_readonly_and_retry)
         else:
             try:
                 child.unlink()

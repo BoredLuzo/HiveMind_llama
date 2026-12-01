@@ -95,10 +95,10 @@ async def automap_current():
 
 @router.get("/weights")
 async def get_automap_weights():
-    return get_routing_weights_summary(_BASE_FILE)
+    return get_routing_weights_summary(str(_BASE_FILE))
 
 
 @router.delete("/weights")
 async def reset_automap_weights():
-    save_routing_weights(_BASE_FILE, {})
+    save_routing_weights(str(_BASE_FILE), {})
     return {"ok": True}

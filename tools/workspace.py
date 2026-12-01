@@ -128,6 +128,8 @@ class WorkspaceTransaction:
             return (0, len(before_lines), "deleted")
         if raw_before == raw_after:
             return (0, 0, "unchanged")
+        if raw_before is None or raw_after is None:
+            return (0, 0, "unchanged")
         before_lines = raw_before.decode("utf-8", errors="replace").splitlines()
         after_lines = raw_after.decode("utf-8", errors="replace").splitlines()
         autojunk = (len(before_lines) + len(after_lines)) > 20000

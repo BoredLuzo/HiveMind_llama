@@ -189,6 +189,8 @@ class TelegramApi:
         # voice-note download failed with "no file_path in the result"
         # before a single byte was fetched (first real voice-in test).
         file_obj = meta.get("result") if isinstance(meta, dict) and isinstance(meta.get("result"), dict) else meta
+        if not isinstance(file_obj, dict):
+            raise TelegramApiError("getFile", "no file object in the result")
         path = file_obj.get("file_path")
         if not path:
             raise TelegramApiError("getFile", "no file_path in the result")

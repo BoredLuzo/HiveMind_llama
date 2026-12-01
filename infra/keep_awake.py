@@ -71,7 +71,8 @@ def release() -> int:
         stop, thread = _stop_event, _thread
         _stop_event, _thread = None, None
     try:
-        stop.set()
+        if stop is not None:
+            stop.set()
         thread.join(timeout=2)
     except Exception:
         pass

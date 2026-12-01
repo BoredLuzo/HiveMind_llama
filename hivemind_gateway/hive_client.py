@@ -79,7 +79,7 @@ class HiveClient:
         JOURNAL-AFTER (audit A2, 2026-10-23): `after` is the logical frame
         cursor the server already understands (frames[after-base:]) — the
         mirror used to re-download ALL frames on every 5 s tick."""
-        params = {"run_id": run_id} if run_id else None
+        params: dict[str, object] | None = {"run_id": run_id} if run_id else None
         if after:
             params = dict(params or {})
             params["after"] = int(after)

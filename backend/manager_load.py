@@ -15,7 +15,7 @@ from .llama_config import (
 )
 from .llama_manager_utils import (
     CanFitResult, _WIN_CNF, VRAM_BUDGET_GB,
-    _OLLAMA_ONLY_BASES, needs_vision_reload, VRAM_PRE_FLIGHT_MARGIN_MIB, SlotAbortedError, _kill_slot_async,
+    _OLLAMA_ONLY_BASES, needs_vision_reload, SlotAbortedError, _kill_slot_async,
     _needs_mmproj, _gguf_path_to_model_name,
     _nm, resolve_default_idle_timeout,
 )
@@ -510,7 +510,7 @@ class LlamaLoadMixin:
             _entry_load_seq: int | None
 
         def can_fit(self, model_name: str, num_ctx: int,
-                    safety_margin_mib: int = VRAM_PRE_FLIGHT_MARGIN_MIB,
+                    safety_margin_mib: Optional[int] = None,
                     exclude_slot_id: Optional[int] = None,
                     extra_needed_mib: float = 0.0) -> CanFitResult: ...
         def _metric_inc(self, key: str, amount: int = 1) -> None: ...
