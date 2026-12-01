@@ -822,14 +822,14 @@ class PlanTracker:
         ]
         # Preserve steps whose files still exist on disk
         _ws = getattr(self, "_workspace", "") or ""
-        _keep_completed: set = set()
+        _keep_completed: list[str] = []
         for _old_step_id in list(self._plan.completed_step_ids):
             _matching_step = next(
                 (s for s in (new_steps or []) if s.id == _old_step_id),
                 None,
             )
-            if _matching_step and self._step_files_exist(_matching_step, _ws):
-                _keep_completed.add(_old_step_id)
+            if _matching_step and self._step_files_exist(_matching_step, _ws) and _old_step_id not in _keep_completed:
+                _keep_completed.append(_old_step_id)
         self._plan.completed_step_ids = _keep_completed
         self._plan.deviation = DeviationState()
         self._stall_ticks = 0

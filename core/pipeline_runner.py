@@ -857,8 +857,8 @@ def _persist_pipeline_ctx_session(ctx) -> None:
     """Persist pipeline session turns to chat sidecar JSON (same contract as direct_runner)."""
     if not getattr(ctx, "chat_id", None):
         return
+    import logging as _logging
     try:
-        import logging as _logging
         from context.chat import _mutate_chat_context
 
         def _persist_pipeline_session(cdict):

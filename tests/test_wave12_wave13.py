@@ -40,8 +40,9 @@ def _test_wave12() -> None:
     check("W12: backend/runtime_sync.py is deleted",
           not (ROOT / "backend" / "runtime_sync.py").exists())
     ruff_toml = (ROOT / "ruff.toml").read_text(encoding="utf-8")
+    pfi_section = ruff_toml.split("[lint.per-file-ignores]", 1)[1] if "[lint.per-file-ignores]" in ruff_toml else ""
     check("W12: ruff.toml has no F401 per-file-ignores",
-          "per-file-ignores" not in ruff_toml)
+          '"F401"' not in pfi_section)
 
     expected_loader_keys = {
         "moe_cpu_experts",

@@ -11,10 +11,23 @@ line-length = 200
 [lint]
 select = [
     "E9",    # syntax / io errors
+    "E711",  # none-comparison (use `is None`)
+    "E712",  # true-false-comparison (use `is True` / truthiness)
+    "E721",  # type-comparison (use `isinstance`)
     "F401",  # unused-import
     "F821",  # undefined-name
     "F601",  # multi-value-repeated-key-literal
     "F811",  # redefined-while-unused
     "F841",  # unused-variable
     "W605",  # invalid-escape-sequence
+    "B006",  # mutable-argument-default
+    "B015",  # useless-comparison
+    "B018",  # useless-expression
+    "B025",  # duplicate-try-block-exception
+    "B033",  # duplicate-value in set literal
 ]
+
+[lint.per-file-ignores]
+# Intentional benchmark bug fixtures
+"bench/tasks/**" = ["B006"]
+"bench/tasks_polyglot/**" = ["B018"]

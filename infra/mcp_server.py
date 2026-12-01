@@ -1952,7 +1952,7 @@ def _read_resource(uri: str) -> dict:
         rel = resolved.relative_to(root).as_posix()
     except ValueError:
         raise _ResourceError("resource is outside the workspace", code=-32602) from None
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
         raise _ResourceError(f"cannot resolve resource path: {exc}", code=-32602)
     if _has_link_inside(p, WORKSPACE, root):
         raise _ResourceError("symlinks and junctions are not allowed", code=-32602)

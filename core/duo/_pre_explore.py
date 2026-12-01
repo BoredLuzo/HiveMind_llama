@@ -1878,10 +1878,7 @@ async def _phase_pre_explore(ctx, state: dict):
                     _n_workers_final = max(1, len(_worker_slots))
                     _parts_per_worker_final = max(1, _math.ceil(_n_parts_eff / _n_workers_final))
                     _queue_first_mode = _n_parts_eff > _n_workers_final
-                    try:
-                        _default_multi_worker_parallel
-                    except NameError:
-                        _default_multi_worker_parallel = 1
+                    _default_multi_worker_parallel = locals().get("_default_multi_worker_parallel", 1)
                     if not _queue_first_mode and _parts_per_worker_final != _default_multi_worker_parallel:
                         _default_multi_worker_parallel = _parts_per_worker_final
                         for _wsidx, _ws in enumerate(list(_worker_slots)):
