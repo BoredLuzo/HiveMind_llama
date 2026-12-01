@@ -218,7 +218,7 @@ def test_project_rules_loader() -> None:
           and 'not bool(getattr(ctx, "pipeline_sess_msgs", None))' in duo_src)
     check("3f3 direct_runner wires format_project_rules on first turn only without mutating sys_p",
           "from hive_functions.project_rules import format_project_rules" in direct_src
-          and "if _direct_ws and _direct_first_turn:" in direct_src
+          and 'if _direct_ws_mode == "workspace" and _direct_ws and _direct_first_turn:' in direct_src
           and 'direct_input = _direct_rules + "\\n\\n" + direct_input' in direct_src)
 
 

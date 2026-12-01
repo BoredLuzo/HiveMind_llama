@@ -91,9 +91,11 @@ load_src = ((ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
 evict_src = (ROOT / "backend" / "manager_evict.py").read_text(encoding="utf-8")
 srv_src = (ROOT / "server.py").read_text(encoding="utf-8")
 check("H1 load hook after slot-ready",
-      'log_snapshot as _mem_snap' in load_src and '_mem_snap(f"load:{model}")' in load_src)
+      'log_snapshot as _mem_snap' in load_src
+      and ('_mem_snap(f"load:{model}")' in load_src or 'asyncio.to_thread(_mem_snap, f"load:{model}")' in load_src))
 check("H2 evict hook after the kill",
-      '_mem_snap(_mem_label)' in evict_src and 'evict:{model}' in evict_src)
+      ('_mem_snap(_mem_label)' in evict_src or 'asyncio.to_thread(_mem_snap, _mem_label)' in evict_src)
+      and 'evict:{model}' in evict_src)
 check("H3 run-end hook after the RUN-TRACE line",
       '_mem_snap("run_end")' in srv_src)
 check("H4 startup baseline hook",

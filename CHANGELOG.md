@@ -35,7 +35,7 @@
   - `D2-03`: Offload Windows `mkdir`/`touch`/`rm` shims (`glob.glob`, `shutil.rmtree`, `Path.resolve`) from the asyncio event loop via `asyncio.to_thread`.
   - `C1-07`: Offload log-file open/write/archive/read and `subprocess.Popen` in `llama_start_phases.py` and `custom_engine.py` via `asyncio.to_thread` with cancellation orphan-process cleanup.
   - `C3-03`: Cache empty `MODELS_DIR` index (`{}`) and model name list (`[]`) using `is None` sentinels so empty model folders are not re-scanned on every lookup.
-- **Dead-code sweep (Wave 11):** Removed ~1,000 LOC of unreachable/dead code across `infra/mcp_server.py` (9 unreachable local shared-tool handlers), `tools/handlers/file_ops.py` (`_inline_tool_patch_file`), `core/repomap_pin.py`, `core/pipeline_runner.py` (unwired truncation retry + dead `exec_ctrl`/`prefetch_run_active` plumbing), `core/duo_runner.py`, `backend/` (`_SpawnPhase`, redundant shutdown PID sweep, `evict_all_unpinned`), and `hivemind_gateway/` (`approvals.py`, `CronManager`, unreachable `if cmd is None:` branch); legacy `approval_expiry_s` in `gateway.toml` is warned and ignored on load.
+- **Dead-code sweep (Wave 11):** Removed ~1,000 LOC of unreachable/dead code across `infra/mcp_server.py` (9 unreachable local shared-tool handlers), `tools/handlers/file_ops.py` (`_inline_tool_patch_file`), `core/repomap_pin.py`, `core/pipeline_runner.py` (unwired truncation retry + dead `exec_ctrl`/`prefetch_run_active` plumbing), `core/duo_runner.py`, `backend/` (`_SpawnPhase`, redundant shutdown PID sweep, `evict_all_unpinned`), and `hivemind_gateway/` (`approvals.py`, `CronManager`); legacy `approval_expiry_s` in `gateway.toml` is warned and ignored on load.
 
 ## [1.6.8] - 2026-11-30
 
