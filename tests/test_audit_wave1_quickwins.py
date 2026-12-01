@@ -269,7 +269,6 @@ def test_pipeline_runner_persists_session() -> None:
         exec_ctrl = None
         agent_elapsed = {}
         prefetch_state = {}
-        prefetch_run_active = False
         memory = _Mem()
 
         def model_profile(self, _m):
@@ -298,9 +297,6 @@ def test_pipeline_runner_persists_session() -> None:
 
         def clear_step_skip(self, r):
             pass
-
-        def is_truncated(self, o):
-            return False
 
         def schedule_prefetch(self, *a):
             pass

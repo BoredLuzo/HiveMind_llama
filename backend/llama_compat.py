@@ -79,11 +79,6 @@ async def force_kill_all(include_foreign: bool = False) -> dict:
     return await manager.force_kill_all(include_foreign=include_foreign)
 
 
-
-async def evict_all_unpinned():
-    await manager.evict_all_unpinned()
-
-
 # ── Prefetch ──────────────────────────────────────────────────────────────────
 
 async def model_prefetch(model: str, num_ctx: Optional[int] = None):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 from .llama_manager_utils import (
-    _WIN_CNF, VRAM_BUDGET_GB,
+    VRAM_BUDGET_GB,
     _kill_port_sync,
     _kill_slot_async,
     _nm,
@@ -117,26 +117,6 @@ class LlamaHealthMixin:
         self._pending_prefetch.clear()
         for slot in self._slots:
             await _kill_slot_async(slot)
-        # SHUTDOWN-PID-SCOPE (2026-11-02): the shutdown sweep killed EVERY
-        # llama-server by image name - LM Studio and a second HiveMind install
-        # died with it. Slots are killed above; only leftovers this manager
-        # still tracks are swept here, by PID.
-        if platform.system() == "Windows":
-            for _s in self._slots:
-                _proc = getattr(_s, "process", None)
-                _pid = getattr(_proc, "pid", None)
-                if not _pid:
-                    continue
-                try:
-                    await asyncio.to_thread(
-                        subprocess.run,
-                        ["taskkill", "/F", "/T", "/PID", str(_pid)],
-                        capture_output=True,
-                        timeout=5,
-                        creationflags=_WIN_CNF,
-                    )
-                except Exception as _e:      # already gone / no permission
-                    logger.debug("shutdown: pid %s not killed (%s)", _pid, _e)
         if self._shared_http_client is not None and not self._shared_http_client.is_closed:
             try:
                 await self._shared_http_client.aclose()

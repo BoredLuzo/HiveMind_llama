@@ -32,7 +32,6 @@ from tools.handlers import (
     _inline_tool_run_bash,
     _inline_tool_write_file,
     _inline_tool_write_file_append,
-    _inline_tool_patch_file,
     _inline_tool_edit_file,
     _inline_tool_apply_patch,
     _inline_tool_replace_lines,
@@ -184,10 +183,6 @@ _tool_loop_emit: _contextvars.ContextVar = _contextvars.ContextVar(
 # ask_user throttle: "open" | "throttled_retries" | "throttled_autonomous"
 _ask_user_gate: _contextvars.ContextVar[str] = _contextvars.ContextVar(
     "ask_user_gate", default="open"
-)
-# ask_user throttle counter: blocks after N throttled calls
-_ask_user_throttled_count: _contextvars.ContextVar[int] = _contextvars.ContextVar(
-    "ask_user_throttled_count", default=0
 )
 
 # A-P1-9: web-search call budget (governor analogous to ask_user). Mutable list [n]
@@ -408,14 +403,6 @@ def _canonical_approval_key(tool: str, args: dict | None) -> str:
             return "file:" + wpath
     raw = json.dumps(clean, sort_keys=True, ensure_ascii=False, default=str)
     return f"cmd:{tool}|" + hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()
-
-
-def _approval_call_key(name: str, args: dict) -> str:
-    """EXACT-MATCH memory (2026-09-18 user spec): a workspace approval covers
-    precisely this call — writes per FILE, commands per exact 1:1 arguments
-    (a new command with different content asks again). Legacy tool-level
-    entries are ignored."""
-    return _canonical_approval_key(name, args)
 
 
 def _repo_approval_granted(workspace, name: str, args: dict) -> bool:
@@ -1474,7 +1461,6 @@ _INLINE_TOOL_HANDLER_MAP = {
     "find_files": _inline_tool_find_files,
     "write_file": _inline_tool_write_file,
     "write_file_append": _inline_tool_write_file_append,
-    "patch_file": _inline_tool_patch_file,
     "edit_file": _inline_tool_edit_file,
     "apply_patch": _inline_tool_apply_patch,
     "replace_lines": _inline_tool_replace_lines,

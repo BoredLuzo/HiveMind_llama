@@ -7,10 +7,13 @@ Windows Credential Manager (see token.py).
 """
 from __future__ import annotations
 
+import logging
 import tomllib
 from dataclasses import dataclass, fields
 from pathlib import Path
 from urllib.parse import urlparse
+
+logger = logging.getLogger("hivemind_gateway.config")
 
 CONFIG_ENV_VAR = "HIVEMIND_GATEWAY_CONFIG"
 DEFAULT_CONFIG_NAME = "gateway.toml"
@@ -18,6 +21,7 @@ DEFAULT_CONFIG_NAME = "gateway.toml"
 # A token in the config file would end up in the repo, backups or zips.
 # Presence of these keys (top level or nested) is a startup error.
 _FORBIDDEN_KEYS = ("token", "bot_token", "secret", "api_key", "password")
+_DEPRECATED_KEYS = frozenset({"approval_expiry_s"})
 
 
 @dataclass(frozen=True)
@@ -36,7 +40,6 @@ class GatewayConfig:
     force_approval_gate: bool = True
     max_text_chars: int = 4000          # longest Telegram input we accept
     rate_limit_per_min: int = 20        # per user, in-memory sliding window
-    approval_expiry_s: int = 120        # gateway-owned deny expiry (WP4)
     status_min_interval_s: int = 3      # editMessageText throttle (WP2)
     update_max_age_s: int = 60          # replay window, message.date based
     long_poll_timeout_s: int = 25
@@ -81,7 +84,7 @@ class GatewayConfig:
                 "hive_base_url must be loopback — the gateway talks to "
                 f"HiveMind via 127.0.0.1 only (got {self.hive_base_url!r})")
         for name in ("max_text_chars", "rate_limit_per_min",
-                     "approval_expiry_s", "status_min_interval_s",
+                     "status_min_interval_s",
                      "update_max_age_s", "long_poll_timeout_s",
                      "document_limit_chars"):
             if getattr(self, name) <= 0:
@@ -89,9 +92,6 @@ class GatewayConfig:
         if self.max_text_chars > 4096:
             raise ValueError("max_text_chars must fit one Telegram message "
                              "(<= 4096)")
-        if self.approval_expiry_s > 3600:
-            raise ValueError("approval_expiry_s must stay well below the "
-                             "server's auto-approve horizon (<= 3600)")
 
 
 def _check_no_secrets(data: dict, where: str) -> None:
@@ -161,6 +161,9 @@ def load_gateway_config(path: str | Path) -> GatewayConfig:
     _check_no_secrets(data, p.name)
     # Flat namespace on purpose: one level, keys == field names. Typos in
     # the config must be startup errors, not silently ignored settings.
+    for dep_key in sorted(_DEPRECATED_KEYS & set(data)):
+        data.pop(dep_key, None)
+        logger.warning("%s: ignoring deprecated key '%s'", p.name, dep_key)
     known = {f.name for f in fields(GatewayConfig)}
     unknown = set(data) - known
     if unknown:

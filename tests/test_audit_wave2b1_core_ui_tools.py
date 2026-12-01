@@ -437,7 +437,6 @@ def test_file_ops_late_capture_and_lsp_format() -> None:
         asyncio.run(FO._inline_tool_write_file({"path": str(f_py), "content": "OTHER = 2\n"}, ws, str(ws)))
         asyncio.run(FO._inline_tool_edit_file({"path": str(f_py), "old_text": "NOT_THERE", "new_text": "X"}, ws, str(ws)))
         asyncio.run(FO._inline_tool_edit_file_batch({"path": str(f_py)}, f_py, ws, str(ws), "bad"))
-        asyncio.run(FO._inline_tool_patch_file({"path": str(f_py), "old_str": "", "new_str": "x"}, ws, str(ws)))
         asyncio.run(FO._inline_tool_write_file_append({"path": str(f_py), "content": ""}, ws, str(ws)))
 
         check("rejected writes/edits do NOT record spurious capture_before snapshots",

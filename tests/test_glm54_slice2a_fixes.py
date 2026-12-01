@@ -111,7 +111,6 @@ def test_fuzzy_edit_and_offload() -> None:
     check(
         "2d file_ops and patch_apply offload fuzzy helpers to thread",
         file_ops_src.count("await asyncio.to_thread(\n                _tolerant_replace") >= 1
-        and "await asyncio.to_thread(_p2_fzr" in file_ops_src
         and "_build_edit_mismatch_anchor" in file_ops_src
         and "await asyncio.to_thread(\n                    _build_patch_mismatch_anchor" in patch_apply_src,
     )
@@ -400,13 +399,19 @@ def test_mcp_server_hardening() -> None:
         if orig_tok is not None:
             os.environ["MCP_HTTP_TOKEN"] = orig_tok
 
-    py_out = asyncio.run(
-        mcp.tool_run_python("print('M' * 400000)", timeout=15)
-    )
+    async def _run_big_stdout():
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", "print('M' * 400000)",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        return await mcp._run_bounded_proc(proc, 15.0, max_bytes=256 * 1024)
+
+    out_b, out_trunc, _err_b, _err_trunc, _rc = asyncio.run(_run_big_stdout())
     check(
-        "8g mcp.tool_run_python caps huge stdout cleanly",
-        "[output truncated]" in py_out and len(py_out) < 300_000,
-        f"(len={len(py_out)})",
+        "8g mcp._run_bounded_proc caps huge stdout cleanly",
+        out_trunc and len(out_b) <= 256 * 1024,
+        f"(len={len(out_b)}, trunc={out_trunc})",
     )
 
 

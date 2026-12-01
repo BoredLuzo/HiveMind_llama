@@ -21,7 +21,7 @@ from .llama_compat import (
     model_prefetch     as _llama_prefetch,
 )
 from .llama_server_manager import manager as _llama_manager
-from .llama_client import LlamaClient as _ClientClass, OllamaError  # noqa: F401
+from .llama_client import LlamaClient as _ClientClass
 from .llama_config import BASE_PORT
 
 BACKEND      = "llama"

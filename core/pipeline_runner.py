@@ -406,29 +406,6 @@ async def run_pipeline(ctx):
                 ):
                     yield _ev
                 analyst_out = "".join(parts)
-                # Truncation check: retry with more tokens if output cut off
-                if ctx.is_truncated(analyst_out) and not ctx.aborted():
-                    _an_ctx = ctx.get_num_ctx(a.model, "analyst") or 8192
-                    retry_tokens = min(
-                        min(int(a.max_tokens * 2), 2000) + (_ag_budget if _ag_think and _ag_budget > 0 else 0),
-                        max(256, _an_ctx),
-                    )  # INFO-3 FIX: 1200→2000 + preserve thinking budget headroom
-                    yield await ctx.emit({"type": "status", "content": f"⚠ Analyst output truncated - retry with {retry_tokens} tokens"})
-                    yield await ctx.emit({"type": "clear_agent"})
-                    retry_msgs = ctx.make_messages(ctx.pipeline, sys_p, analyst_input + "\n\n[IMPORTANT: Full answer, do not truncate!]", imgs_for_analyst, True, True, cached_mem_ctx=ctx.pipeline_mem_ctx, cached_sess_msgs=ctx.pipeline_sess_msgs)
-                    retry_parts = []
-                    async for _ev in _stream_stage_once(
-                        ctx, a.model, retry_msgs, _ag_temp, retry_tokens,
-                        agent_role="analyst", think=_ag_think,
-                        thinking_budget=_ag_budget, sampler=_ag_smp,
-                        parts_out=retry_parts,
-                    ):
-                        yield _ev
-                    retry_out = "".join(retry_parts).strip()
-                    if retry_out and not ctx.is_truncated(retry_out):
-                        analyst_out = retry_out
-                    elif retry_out and len(retry_out) > len(analyst_out):
-                        analyst_out = retry_out  # take longer version even if still truncated
                 _elapsed_analyst = round(time.time() - t, 1)
                 ctx.agent_elapsed["analyst"] = _elapsed_analyst
                 ctx.update_prefetch_lead("analyst", _elapsed_analyst, state=ctx.prefetch_state)
@@ -502,27 +479,6 @@ async def run_pipeline(ctx):
                     yield _ev
 
                 refiner_out = "".join(parts).strip()
-                # Truncation check
-                if ctx.is_truncated(refiner_out) and not ctx.aborted():
-                    _rf_ctx = ctx.get_num_ctx(a.model, a.key) or 8192
-                    retry_tokens = min(
-                        min(int(a.max_tokens * 2), 2000) + (_ag_budget if _ag_think and _ag_budget > 0 else 0),
-                        max(256, _rf_ctx),
-                    )  # INFO-3 FIX: 1200→2000 + preserve thinking budget headroom
-                    yield await ctx.emit({"type": "status", "content": f"⚠ Refiner output truncated - retry with {retry_tokens} tokens"})
-                    yield await ctx.emit({"type": "clear_agent"})
-                    retry_msgs2 = ctx.make_messages(ctx.pipeline, sys_p, refiner_input + "\n\n[IMPORTANT: Full answer, do not truncate!]", imgs_for_refiner, False, True, cached_mem_ctx=ctx.pipeline_mem_ctx)
-                    retry_parts2 = []
-                    async for _ev in _stream_stage_once(
-                        ctx, a.model, retry_msgs2, _ag_temp, retry_tokens,
-                        agent_role=a.key, think=_ag_think,
-                        thinking_budget=_ag_budget, sampler=_ag_smp,
-                        parts_out=retry_parts2,
-                    ):
-                        yield _ev
-                    retry_out2 = "".join(retry_parts2).strip()
-                    if retry_out2 and len(retry_out2) > len(refiner_out):
-                        refiner_out = retry_out2
                 _elapsed_refiner = round(time.time() - t, 1)
                 ctx.agent_elapsed["refiner"] = _elapsed_refiner
                 ctx.update_prefetch_lead("refiner", _elapsed_refiner, state=ctx.prefetch_state)
@@ -770,32 +726,6 @@ async def run_pipeline(ctx):
                         pass
 
             synth_out = "".join(parts).strip()
-            if ctx.is_truncated(synth_out) and not ctx.aborted():
-                _sy_ctx = ctx.get_num_ctx(_synth_mdl, a.key) or 8192
-                retry_tokens_s = min(
-                    min(int(a.max_tokens * 2), 2000) + (_ag_budget if _ag_think and _ag_budget > 0 else 0),
-                    max(256, _sy_ctx),
-                )
-                yield await ctx.emit({"type": "status",
-                                      "content": f"⚠ Synthesizer output truncated - retry with {retry_tokens_s} tokens"})
-                yield await ctx.emit({"type": "clear_agent"})
-                _synth_retry_input = (
-                    f"Problem: {ctx.user_input}\n\n"
-                    f"Analysis: {analyst_out}\n\nRefinement: {refiner_out}\n\nCritique: {critic_out}"
-                    "\n\n[IMPORTANT: Full answer, do not truncate!]"
-                )
-                _synth_retry_msgs = ctx.make_messages(ctx.pipeline, sys_p, _synth_retry_input, [], False, True, cached_mem_ctx=ctx.pipeline_mem_ctx)
-                _synth_retry_parts: list[str] = []
-                async for _ev in _stream_stage_once(
-                    ctx, _synth_mdl, _synth_retry_msgs, _ag_temp, retry_tokens_s,
-                    agent_role=a.key, think=_ag_think,
-                    thinking_budget=_ag_budget, sampler=_ag_smp,
-                    parts_out=_synth_retry_parts,
-                ):
-                    yield _ev
-                _synth_retry_out = "".join(_synth_retry_parts).strip()
-                if _synth_retry_out and len(_synth_retry_out) > len(synth_out):
-                    synth_out = _synth_retry_out
             _elapsed_synth = round(time.time() - t, 1)
             ctx.agent_elapsed["synthesizer"] = _elapsed_synth
             ctx.update_prefetch_lead("synthesizer", _elapsed_synth, state=ctx.prefetch_state)
@@ -856,13 +786,7 @@ async def run_pipeline(ctx):
             ))
             spawn(ctx.maybe_trigger_soul_evolution(run_count))
 
-            if not ctx.aborted() and ctx.exec_ctrl and ctx.exec_ctrl.stop_reason:
-                yield await ctx.emit({"type": "token", "content": f"\n\n{ctx.exec_ctrl.get_summary()}\n"})
-
-            _final_stop_reason = "aborted" if ctx.aborted() else (
-                ctx.exec_ctrl.stop_reason.value
-                if (ctx.exec_ctrl and ctx.exec_ctrl.stop_reason) else "completed"
-            )
+            _final_stop_reason = "aborted" if ctx.aborted() else "completed"
             yield await ctx.emit(
                 ctx.done_event(
                     round(time.time() - ctx.t_total, 1),
@@ -875,7 +799,6 @@ async def run_pipeline(ctx):
     finally:
         if _va_parallel_task is not None and not _va_parallel_task.done():
             _va_parallel_task.cancel()
-        ctx.prefetch_run_active = False
         ctx.unregister_abort(ctx.run_id)
         ctx.unregister_step_skip(ctx.run_id)  # P7 FIX: was missing — ensure cleanup on finally path
         spawn(_unpin_pipeline_models(ctx, _pinned_models, _restore_keep_alive))

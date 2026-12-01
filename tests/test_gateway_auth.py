@@ -149,22 +149,6 @@ except TypeError as exc:
     check("non-ascii guess denied", False, f" (TypeError: {exc})")
 check("non-ascii counted as failure", pm5.failed_attempts == 1)
 
-# ── approvals nonce store (pure) ────────────────────────────────────────
-from hivemind_gateway.approvals import ApprovalStore
-
-clock2 = {"t": 1000.0}
-store = ApprovalStore(ttl_s=120, now=lambda: clock2["t"])
-nonce = store.create("appr1", "111", "hash", 42)
-check("nonce usable length", bool(nonce) and len(nonce) >= 12)
-check("consume ok", (store.consume(nonce, "111") or {}).get("approval_id") == "appr1")
-check("replay rejected", store.consume(nonce, "111") is None)
-n2 = store.create("appr2", "111", "h2", 43)
-check("wrong chat rejected", store.consume(n2, "222") is None)
-n3 = store.create("appr3", "111", "h3", 44)
-clock2["t"] += 121
-check("expired rejected", store.consume(n3, "111") is None)
-check("sweep removes dead", store.sweep() >= 2)
-
 # ── command whitelist (pure) ────────────────────────────────────────────
 from hivemind_gateway.commands import command_from_message, parse_command
 

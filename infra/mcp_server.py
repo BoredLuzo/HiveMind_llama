@@ -15,7 +15,6 @@ import secrets
 import shlex
 import sys
 import threading
-import tempfile
 import time
 from collections import deque
 from pathlib import Path
@@ -32,11 +31,6 @@ from infra.child_env import scrubbed_env as _scrubbed_env
 from utils.file import _is_junction
 
 import httpx
-from hive_functions.hivemind_feature.ast_tools import (
-    edit_ast_file,
-    find_references_report,
-    get_signatures_report,
-)
 
 # ── Platform ───────────────────────────────────────────────────────────────────
 IS_WINDOWS = sys.platform == "win32"
@@ -777,19 +771,6 @@ async def tool_query(query: str, mode: str = "auto", iterations: int = 2, notify
     return "".join(tokens).strip()
 
 
-_SCRUBBED_SHELL_ENV_KEYS = (
-    "HIVEMIND_INTERNAL_TOKEN",
-    "MCP_HTTP_TOKEN",
-    "HIVEMIND_TG_TOKEN",
-    "HF_TOKEN",
-    "HUGGING_FACE_HUB_TOKEN",
-)
-_SCRUBBED_SHELL_ENV_RE = re.compile(
-    r"(?:^|_)(?:TOKEN|SECRET|API_KEY|PASSWORD|PASSWD)(?:_|$)",
-    re.IGNORECASE,
-)
-
-
 async def _drain_pipe(
     stream,
     max_bytes: int = 256 * 1024,
@@ -894,342 +875,6 @@ async def _run_bounded_proc(
             _tr.close()
     rc = proc.returncode if proc.returncode is not None else -1
     return out, out_trunc, err, err_trunc, rc
-
-
-async def tool_read_file(path: str, max_kb: int = 64,
-                         start_line: int | None = None,
-                         end_line: int | None = None) -> str:
-    try:
-        p = _resolve_path(path)
-        if _guard := _secret_path_guard(p, "read_file"):
-            return _guard
-        if not p.exists():
-            return _tool_error_response(
-                "FILE_NOT_FOUND",
-                f"File not found: {p}",
-                tool="read_file",
-                retryable=True,
-            )
-        size = p.stat().st_size
-        if size > max_kb * 1024:
-            return _tool_error_response(
-                "FILE_TOO_LARGE",
-                f"File is too large: {size // 1024}KB > {max_kb}KB",
-                tool="read_file",
-                retryable=True,
-                details={"path": str(p), "size_kb": int(size // 1024), "max_kb": int(max_kb)},
-            )
-        content = p.read_text(encoding="utf-8", errors="replace")
-        # SCHEMA-DRIFT-FIX (2026-08-24, MCP-Audit 2.2): start_line/end_line —
-        if start_line is not None or end_line is not None:
-            lines = content.splitlines(keepends=True)
-            total = len(lines)
-            s = max(1, int(start_line or 1))
-            e = min(total, int(end_line or total))
-            if s > e:
-                return _tool_error_response(
-                    "INVALID_ARGUMENT",
-                    f"start_line ({s}) > end_line ({e}) bei {total} Zeilen.",
-                    tool="read_file",
-                    retryable=False,
-                )
-            header = f"[Zeilen {s}-{e} von {total}]\n"
-            return header + "".join(lines[s - 1:e])
-        return content
-    except Exception as e:
-        return _tool_error_response(
-            "FILE_READ_FAILED",
-            f"Failed to read file '{path}': {type(e).__name__}: {str(e)[:220]}",
-            tool="read_file",
-            retryable=True,
-        )
-
-
-async def tool_write_file(path: str, content: str, mode: str = "write") -> str:
-    try:
-        p = _resolve_path(path)
-        if _guard := _secret_path_guard(p, "write_file"):
-            return _guard
-        p.parent.mkdir(parents=True, exist_ok=True)
-        if mode == "append":
-            with p.open("a", encoding="utf-8") as f:
-                f.write(content)
-            return f"Appended: {p} (+{len(content)} chars)"
-        else:
-            p.write_text(content, encoding="utf-8")
-            return f"Geschrieben: {p} ({len(content)} Zeichen)"
-    except Exception as e:
-        return _tool_error_response(
-            "FILE_WRITE_FAILED",
-            f"Failed to write file '{path}': {type(e).__name__}: {str(e)[:220]}",
-            tool="write_file",
-            retryable=True,
-        )
-
-
-async def tool_search_code(pattern: str, path: str = ".", file_glob: str = "*") -> str:
-    """rg.exe → findstr (Windows) → grep (Unix) → Python-Fallback."""
-    p = _resolve_path(path)
-    if _guard := _secret_path_guard(p, "search_code"):
-        return _guard
-    # P2 (deep audit 2026-11-03): a single-file glob (findstr) prints
-    # "line:text" without a path, which the row filter cannot match.
-    if _is_blocked_secret(str(file_glob or "").replace("\\", "/")):
-        return _tool_error_response(
-            "SECRET_PATH_DENIED",
-            f"'{file_glob}' is a protected secret file.",
-            tool="search_code")
-
-    def _cap_rows(raw_out: str) -> str:
-        filtered = _filter_secret_rows(raw_out.strip())
-        if not filtered:
-            return "(no matches)"
-        rows = filtered.splitlines()
-        return "\n".join(rows[:50]) + (f"\n... ({len(rows) - 50} more)" if len(rows) > 50 else "")
-
-    # 1. ripgrep (Windows: rg.exe, Unix: rg)
-    rg_bin = "rg.exe" if IS_WINDOWS else "rg"
-    _sc_env = _scrubbed_env()
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            rg_bin, "--line-number", "--no-heading", "--color=never",
-            f"--glob={file_glob}", "--", pattern, str(p),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=_sc_env,
-            start_new_session=not IS_WINDOWS,
-        )
-        out, _t1, _err, _t2, rc = await _run_bounded_proc(proc, 15.0)
-        if rc in (0, 1):
-            result = _decode(out).strip()
-            return _cap_rows(result) if result else "(no matches)"
-    except FileNotFoundError:
-        pass
-    except Exception as e:
-        return f"[rg error: {e}]"
-
-    if IS_WINDOWS:
-        try:
-            glob_pat = file_glob if file_glob != "*" else "*.*"
-            fs_target = str(p) if p.is_file() else f"{p}\\{glob_pat}"
-            proc = await asyncio.create_subprocess_exec(
-                "findstr", "/s", "/n", "/i", "/L", f"/C:{pattern}", fs_target,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(p.parent if p.is_file() else p),
-                env=_sc_env,
-            )
-            out, _t1, _err, _t2, _rc = await _run_bounded_proc(proc, 15.0)
-            return _cap_rows(_decode(out))
-        except FileNotFoundError:
-            pass
-        except Exception as e:
-            return f"[findstr error: {e}]"
-    else:
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "grep", "-rn", "--", pattern, str(p),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=_sc_env,
-                start_new_session=True,
-            )
-            out, _t1, _err, _t2, _rc = await _run_bounded_proc(proc, 15.0)
-            return _cap_rows(out.decode("utf-8", errors="replace"))
-        except FileNotFoundError:
-            pass
-        except Exception as e:
-            return f"[grep error: {e}]"
-
-    # 4. Pruned Python fallback (no external grep/rg/findstr needed)
-    import fnmatch
-    skip = {".git", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".ruff_cache"}
-    hits: list[str] = []
-    targets: list[Path] = [p] if p.is_file() else []
-    if p.is_dir():
-        for dp, dns, fns in os.walk(p):
-            dns[:] = [d for d in sorted(dns) if d not in skip]
-            for fn in sorted(fns):
-                if file_glob != "*" and not fnmatch.fnmatch(fn, file_glob):
-                    continue
-                targets.append(Path(dp) / fn)
-                if len(targets) >= 2000:
-                    break
-            if len(targets) >= 2000:
-                break
-    for fp in targets:
-        try:
-            if fp.stat().st_size > 512_000:
-                continue
-            raw_b = fp.read_bytes()
-        except OSError:
-            continue
-        if b"\x00" in raw_b[:4096]:
-            continue
-        for ln, line in enumerate(raw_b.decode("utf-8", errors="replace").splitlines(), 1):
-            if pattern in line:
-                hits.append(f"{fp}:{ln}: {line.strip()[:200]}")
-                if len(hits) >= 200:
-                    break
-        if len(hits) >= 200:
-            break
-    return _cap_rows("\n".join(hits)) if hits else "(no matches)"
-
-
-async def tool_find_files(pattern: str = "**/*", path: str = ".", max_results: int = 150) -> str:
-    try:
-        base = _resolve_path(path)
-        if not base.exists():
-            return _tool_error_response(
-                "PATH_NOT_FOUND",
-                f"Path not found: {base}",
-                tool="find_files",
-                retryable=True,
-            )
-        if not base.is_dir():
-            return _tool_error_response(
-                "NOT_A_DIRECTORY",
-                f"Path is not a directory: {base}",
-                tool="find_files",
-                retryable=True,
-            )
-        max_results = max(1, min(2000, int(max_results or 150)))
-        ws_root = WORKSPACE.resolve()
-        files: list[Path] = []
-        for p in sorted(base.glob(pattern)):
-            if _has_link_inside(p, WORKSPACE, ws_root):
-                continue
-            try:
-                p_res = p.resolve()
-                rel_p = p_res.relative_to(ws_root).as_posix()
-            except (OSError, ValueError):
-                continue
-            if p_res.is_file() and not _is_blocked_secret(rel_p) and not _is_blocked_secret(p.as_posix()):
-                files.append(p)
-        if not files:
-            return f"(no matches for '{pattern}' in {base})"
-        lines = []
-        for p in files[:max_results]:
-            try:
-                lines.append(str(p.relative_to(base)))
-            except Exception:
-                lines.append(str(p))
-        if len(files) > max_results:
-            lines.append(f"... ({len(files) - max_results} more)")
-        return "\n".join(lines)
-    except Exception as e:
-        return _tool_error_response(
-            "FIND_FILES_FAILED",
-            f"find_files failed: {type(e).__name__}: {str(e)[:220]}",
-            tool="find_files",
-            retryable=True,
-        )
-
-
-async def tool_get_signatures(path: str, max_items: int = 400) -> str:
-    try:
-        p = _resolve_path(path)
-        if _guard := _secret_path_guard(p, "get_signatures"):
-            return _guard
-        max_items = max(20, min(1200, int(max_items or 400)))
-        return await asyncio.to_thread(get_signatures_report, p, max_items)
-    except Exception as e:
-        return _tool_error_response(
-            "GET_SIGNATURES_FAILED",
-            f"get_signatures failed: {type(e).__name__}: {str(e)[:220]}",
-            tool="get_signatures",
-            retryable=True,
-        )
-
-
-async def tool_find_references(symbol: str, path: str = ".", max_items: int = 160) -> str:
-    try:
-        base = _resolve_path(path)
-        if _guard := _secret_path_guard(base, "find_references"):
-            return _guard
-        if not str(symbol or "").strip():
-            return _tool_error_response(
-                "INVALID_ARGUMENT",
-                "find_references requires a non-empty symbol.",
-                tool="find_references",
-                retryable=True,
-            )
-        max_items = max(20, min(2000, int(max_items or 160)))
-        return await asyncio.to_thread(
-            find_references_report, base, str(symbol).strip(), max_items,
-            exclude_fn=lambda _p: _is_blocked_secret(_p.as_posix()))
-    except Exception as e:
-        return _tool_error_response(
-            "FIND_REFERENCES_FAILED",
-            f"find_references failed: {type(e).__name__}: {str(e)[:220]}",
-            tool="find_references",
-            retryable=True,
-        )
-
-
-async def tool_edit_ast(path: str, target_type: str, target_name: str, new_code: str) -> str:
-    try:
-        p = _resolve_path(path)
-        if _guard := _secret_path_guard(p, "edit_ast"):
-            return _guard
-        ok, msg = await asyncio.to_thread(edit_ast_file, p, target_type, target_name, new_code)
-        if ok:
-            return msg
-        return _tool_error_response(
-            "EDIT_AST_FAILED",
-            msg,
-            tool="edit_ast",
-            retryable=True,
-        )
-    except Exception as e:
-        return _tool_error_response(
-            "EDIT_AST_EXCEPTION",
-            f"edit_ast failed: {type(e).__name__}: {str(e)[:220]}",
-            tool="edit_ast",
-            retryable=True,
-        )
-
-
-async def tool_patch_file(path: str, old_str: str, new_str: str) -> str:
-    try:
-        p = _resolve_path(path)
-        if _guard := _secret_path_guard(p, "patch_file"):
-            return _guard
-        if not p.exists():
-            return _tool_error_response(
-                "FILE_NOT_FOUND",
-                f"File not found: {p}",
-                tool="patch_file",
-                retryable=True,
-            )
-        text = p.read_text(encoding="utf-8", errors="replace")
-        count = text.count(old_str)
-        if count == 0:
-            return _tool_error_response(
-                "PATCH_SEARCH_NOT_FOUND",
-                "old_str was not found in file.",
-                tool="patch_file",
-                retryable=True,
-                details={"path": str(p)},
-            )
-        if count > 1:
-            return _tool_error_response(
-                "PATCH_SEARCH_AMBIGUOUS",
-                f"old_str matched {count} locations; provide more unique context.",
-                tool="patch_file",
-                retryable=True,
-                details={"path": str(p), "matches": count},
-            )
-        patched = text.replace(old_str, new_str, 1)
-        p.write_text(patched, encoding="utf-8")
-        return f"Patched: {p}"
-    except Exception as e:
-        return _tool_error_response(
-            "PATCH_FILE_FAILED",
-            f"patch_file failed: {type(e).__name__}: {str(e)[:220]}",
-            tool="patch_file",
-            retryable=True,
-        )
 
 
 async def tool_memory_get(key: str) -> str:
@@ -1353,47 +998,6 @@ def _safe_git_argv(cmd: str) -> list[str] | None:
 
 def _is_safe_git(cmd: str) -> bool:
     return _safe_git_argv(cmd) is not None
-
-
-async def tool_run_python(code: str, timeout: int = 15) -> str:
-    with tempfile.NamedTemporaryFile(suffix=".py", mode="w", encoding="utf-8", delete=False) as f:
-        f.write(code)
-        tmp = f.name
-    proc = None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, tmp,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=str(WORKSPACE),
-            env=_scrubbed_env(),
-            start_new_session=not IS_WINDOWS,
-        )
-        out, out_trunc, err, err_trunc, _rc = await _run_bounded_proc(proc, float(timeout), max_bytes=256 * 1024)
-        result = _decode(out)
-        if out_trunc:
-            result += "\n... [output truncated]"
-        if err.strip():
-            result += f"\n[stderr]:\n{_decode(err)}"
-            if err_trunc:
-                result += "\n... [stderr truncated]"
-        return result.strip() or "(no output)"
-    except asyncio.TimeoutError:
-        return _tool_error_response(
-            "RUN_PYTHON_TIMEOUT",
-            f"Python snippet timed out after {timeout}s.",
-            tool="run_python",
-            retryable=True,
-        )
-    except Exception as e:
-        return _tool_error_response(
-            "RUN_PYTHON_FAILED",
-            f"run_python failed: {type(e).__name__}: {str(e)[:220]}",
-            tool="run_python",
-            retryable=True,
-        )
-    finally:
-        Path(tmp).unlink(missing_ok=True)
 
 
 # ── Phase 2 tools (2026-10-31): git_diff, git_commit, run_tests, model_status ─
@@ -1758,22 +1362,22 @@ TOOL_FNS = {
     "query":       lambda a, _tr="stdio": tool_query(**a),
     "shell":       lambda a, tr="stdio": _dispatch_tool("shell", a, transport=tr),
     "run_bash":    lambda a, tr="stdio": _dispatch_tool("run_bash", a, transport=tr),
-    "read_file":   lambda a, tr="stdio": _dispatch_tool("read_file", a, lambda x: tool_read_file(**x), transport=tr),
-    "write_file":  lambda a, tr="stdio": _dispatch_tool("write_file", a, lambda x: tool_write_file(**x), transport=tr),
+    "read_file":   lambda a, tr="stdio": _dispatch_tool("read_file", a, transport=tr),
+    "write_file":  lambda a, tr="stdio": _dispatch_tool("write_file", a, transport=tr),
     "write_file_append": lambda a, tr="stdio": _dispatch_tool("write_file_append", a, transport=tr),
-    "patch_file":  lambda a, tr="stdio": _dispatch_tool("patch_file", a, lambda x: tool_patch_file(**x), transport=tr),
+    "patch_file":  lambda a, tr="stdio": _dispatch_tool("patch_file", a, transport=tr),
     "edit_file":   lambda a, tr="stdio": _dispatch_tool("edit_file", a, transport=tr),
     "replace_lines": lambda a, tr="stdio": _dispatch_tool("replace_lines", a, transport=tr),
     "list_dir":    lambda a, tr="stdio": _dispatch_tool("list_dir", a, transport=tr),
-    "find_files":  lambda a, tr="stdio": _dispatch_tool("find_files", a, lambda x: tool_find_files(**x), transport=tr),
-    "search_code": lambda a, tr="stdio": _dispatch_tool("search_code", a, lambda x: tool_search_code(**x), transport=tr),
-    "get_signatures": lambda a, tr="stdio": _dispatch_tool("get_signatures", a, lambda x: tool_get_signatures(**x), transport=tr),
-    "find_references": lambda a, tr="stdio": _dispatch_tool("find_references", a, lambda x: tool_find_references(**x), transport=tr),
-    "edit_ast":    lambda a, tr="stdio": _dispatch_tool("edit_ast", a, lambda x: tool_edit_ast(**x), transport=tr),
+    "find_files":  lambda a, tr="stdio": _dispatch_tool("find_files", a, transport=tr),
+    "search_code": lambda a, tr="stdio": _dispatch_tool("search_code", a, transport=tr),
+    "get_signatures": lambda a, tr="stdio": _dispatch_tool("get_signatures", a, transport=tr),
+    "find_references": lambda a, tr="stdio": _dispatch_tool("find_references", a, transport=tr),
+    "edit_ast":    lambda a, tr="stdio": _dispatch_tool("edit_ast", a, transport=tr),
     "memory_get":  lambda a, _tr="stdio": tool_memory_get(**a),
     "memory_set":  lambda a, _tr="stdio": tool_memory_set(**a),
     "git_status":  lambda a, tr="stdio": _dispatch_tool("git_status", a, transport=tr),
-    "run_python":  lambda a, tr="stdio": _dispatch_tool("run_python", a, lambda x: tool_run_python(**x), transport=tr),
+    "run_python":  lambda a, tr="stdio": _dispatch_tool("run_python", a, transport=tr),
     # Phase 2 (2026-10-31): local handlers only - these four are deliberately
     # NOT in _MCP_SHARED_TOOL_NAMES (no engine round-trip; git_commit must keep
     # its explicit-paths rule, the engine variant would sweep the index).
@@ -2217,18 +1821,6 @@ def _secret_path_guard(p: Path, tool: str) -> str | None:
             "written through the MCP tool API.",
             tool=tool)
     return None
-
-
-def _filter_secret_rows(text: str) -> str:
-    """Drop search hits whose file part is a protected secret (B3)."""
-    kept = []
-    for line in (text or "").splitlines():
-        clean = _ANSI_ESC_RE.sub("", line)
-        m = re.match(r"^(.+):(?:\d+:|$)", clean)
-        if m and _is_blocked_secret(m.group(1).replace("\\", "/")):
-            continue
-        kept.append(line)
-    return "\n".join(kept)
 
 
 def _filter_diff_secrets(diff_text: str) -> str:

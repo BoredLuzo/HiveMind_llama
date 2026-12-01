@@ -55,11 +55,11 @@ check("the external exceptions are documented",
           for n in EXTERNAL))
 
 # ── 2. every handler is offered by at least one mode, or explicitly legacy ─
-LEGACY_HANDLERS = {"patch_file"}      # not offered anywhere, guard rejects it
+LEGACY_HANDLERS: set[str] = set()
 dead = sorted(MAP - OFFERED - LEGACY_HANDLERS)
 check("no handler is unreachable", not dead, f" (dead: {dead})")
-check("the legacy list stays explicit",
-      "patch_file" in LEGACY_HANDLERS and "patch_file" not in OFFERED)
+check("removed legacy patch_file handler stays absent",
+      "patch_file" not in MAP and "patch_file" not in OFFERED)
 
 # ── 3. write tools must be approval-gated or deliberately not ─────────────
 WRITE_TOOLS = {"write_file", "edit_file", "write_file_append", "patch_file",
@@ -141,7 +141,7 @@ check("the dispatcher enforces the mode allowlist",
 # machine-changing names (the policy _APPROVAL_TOOLS must cover; kept local
 # since _MODE_STRICT_NAMES was removed with its dead consumer)
 STRICT = {"write_file", "write_file_append", "edit_file", "edit_ast",
-          "replace_lines", "patch_file", "apply_patch", "run_bash",
+          "replace_lines", "apply_patch", "run_bash",
           "run_python", "install_package", "git_commit", "start_background",
           "undo_last", "stop_background"}
 # undo_last (reverts an approved change) and stop_background (kills a process the

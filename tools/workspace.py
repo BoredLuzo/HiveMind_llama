@@ -214,7 +214,3 @@ def new_transaction() -> WorkspaceTransaction:
     tx = WorkspaceTransaction()
     _tx_context.set(tx)
     return tx
-
-
-# Module-level alias for backward compat — resolves via ContextVar
-_transaction_manager = get_transaction()

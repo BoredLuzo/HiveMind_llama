@@ -74,7 +74,6 @@ from hive_functions.soul_engine import (
 )
 
 logger = logging.getLogger("hivemind.chat_run")
-_logger = logger
 
 
 def approval_gate_force(model_overrides: dict | None) -> bool:
@@ -715,7 +714,6 @@ async def _run_stream_locked(
 
     _exec_ctrl                = None  # duo_runner / pipeline_runner
     _resolve_resume_block     = None  # Runner bei Resume
-    _do_prefetch              = None  # _schedule_prefetch()
     _prefetch_judge_once: object = None  # bound as an inner coroutine when used
     run_peer_ratings          = None
 
@@ -752,7 +750,6 @@ async def _run_stream_locked(
     _ctx_evictions = 0
     _ctx_compressions = 0
     _tool_round_durations: list[float] = []
-    _prefetch_run_active = True
     _prefetch_state = {
         "prefetch_agent_avgs": dict(settings.get("prefetch_agent_avgs", {}) or {}),
         "prefetch_lead_seconds": float(settings.get("prefetch_lead_seconds", 8.0) or 8.0),
@@ -851,7 +848,7 @@ async def _run_stream_locked(
             _pf.inflight_max = max(_pf.inflight_max, _pf.inflight)
             try:
                 await asyncio.sleep(delay)
-                if not _prefetch_run_active or _abort_event(run_id) is None:
+                if _abort_event(run_id) is None:
                     return
                 # Refresh the cache before prefetching.
                 try:
@@ -1182,7 +1179,6 @@ async def _run_stream_locked(
             agent_elapsed=_agent_elapsed,
             tool_round_durations=_tool_round_durations,
             prefetch_state=_prefetch_state,
-            prefetch_run_active=_prefetch_run_active,
             this_file=THIS_FILE,
             simple_direct_models=_SIMPLE_DIRECT_MODELS,
             complex_direct_models=_COMPLEX_DIRECT_MODELS,
@@ -1219,7 +1215,6 @@ async def _run_stream_locked(
             register_abort=_register_abort,
             register_step_skip=_register_step_skip,
             prefetch_judge_once=_prefetch_judge_once,
-            do_prefetch=_do_prefetch,
             runtime_telemetry_snapshot=_runtime_telemetry_snapshot,
             runtime_delta=_runtime_delta,
             # VISION-PROMPT-PRESET (2026-11-01): the vision role is stored per

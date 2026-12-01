@@ -62,9 +62,6 @@ async def _phase_vram(ctx, state: dict):
     # could never fire. Same clock as duo_runner's own producer (2069).
     _duo_deadline_at = time.monotonic() + _duo_run_timeout_s
     _duo_timed_out = False
-    _ctx_peak_tokens = 0
-    _ctx_limit_seen = 0
-    _ctx_pressure_peak = 0.0
     _ctx_compressions = 0
     _ctx_evictions = 0
     _tool_round_durations: list[float] = (
@@ -413,9 +410,6 @@ async def _phase_vram(ctx, state: dict):
         "_duo_run_timeout_s": _duo_run_timeout_s,
         "_duo_deadline_at": _duo_deadline_at,
         "_duo_timed_out": _duo_timed_out,
-        "_ctx_peak_tokens": _ctx_peak_tokens,
-        "_ctx_limit_seen": _ctx_limit_seen,
-        "_ctx_pressure_peak": _ctx_pressure_peak,
         "_ctx_compressions": _ctx_compressions,
         "_tool_round_durations": _tool_round_durations,
         "_coder_tc": _coder_tc,
@@ -437,5 +431,4 @@ async def _phase_vram(ctx, state: dict):
         "_recent_focus_paths": _recent_focus_paths,
         "_MAX_TREE_DEPTH": _MAX_TREE_DEPTH,
         "_MAX_TREE_FILES": _MAX_TREE_FILES,
-        "_runtime_ctx_target": _runtime_ctx_target,
     })

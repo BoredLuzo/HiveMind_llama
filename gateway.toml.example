@@ -43,11 +43,6 @@ max_text_chars = 4000
 # Per-user command/message rate limit per minute.
 rate_limit_per_min = 20
 
-# Gateway-owned approval expiry in seconds (WP4). On expiry the gateway
-# itself sends DENY to HiveMind. Must stay well below HiveMind's
-# auto-approve timeout — never raise it above 3600.
-approval_expiry_s = 120
-
 # Minimum seconds between editMessageText status updates (WP2).
 status_min_interval_s = 3
 

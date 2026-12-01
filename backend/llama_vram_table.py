@@ -113,7 +113,6 @@ def reload_compat_views() -> None:
 
 
 reload_compat_views()
-_OVERFLOW_MODELS_BASE: frozenset[str] = frozenset(_OVERFLOW_MODELS_SET)
 
 
 def _read_profile(model_name: str) -> dict:

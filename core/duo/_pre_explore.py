@@ -644,7 +644,6 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
     else:
         _xmsg_n_parallel_est = 1
     _xctx_slot_eff = max(512, _xctx // max(1, _xmsg_n_parallel_est))
-    _XMSG_HARD_CAP    = max(_xctx * 8, _xctx_slot_eff * 8)
     #
     # Problem: Floor 28800 > echter KV-Budget bei kleinen ctx:
     #   → llama.cpp: "exceeds available context size" → Context-Limit-Recovery → 0 Reads
@@ -747,7 +746,6 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
         "_xopts": _xopts,
         "_xmax": _xmax,
         "_x_timeout_s": _x_timeout_s,
-        "_XMSG_HARD_CAP": _XMSG_HARD_CAP,
         "_XCTX_CHARS_LIMIT": _XCTX_CHARS_LIMIT,
         "_xmsgs": _xmsgs,
         "_xtools": _xtools,
@@ -1133,7 +1131,6 @@ async def _phase_pre_explore(ctx, state: dict):
         _xopts = state["_xopts"]
         _xmax = state["_xmax"]
         _x_timeout_s = state["_x_timeout_s"]
-        _XMSG_HARD_CAP = state["_XMSG_HARD_CAP"]
         _XCTX_CHARS_LIMIT = state["_XCTX_CHARS_LIMIT"]
         _xmsgs = state["_xmsgs"]
         _xtools = state["_xtools"]

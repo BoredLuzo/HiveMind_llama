@@ -1980,7 +1980,7 @@ class LlamaLoadMixin:
         _mmproj_resolved = _mf.mmproj_resolved
         # OUTSOURCED (split 4.6): pre-flight VRAM gate + spawn + wait-ready →
         # _phase_preflight_and_spawn().
-        _sp = await _phase_preflight_and_spawn(
+        await _phase_preflight_and_spawn(
             self, slot, cmd, model, gguf_path, num_ctx, vision, n_parallel,
             ctx_graceful, _model_base, _load_mode, _mmproj_resolved,
             _fit_extra_mib, _evicted_here,
@@ -1988,4 +1988,3 @@ class LlamaLoadMixin:
             ub_delta_mib=_ub_extra_delta_mib,
             load_mode_cfg=_load_mode_cfg,
         )
-        num_ctx = _sp.num_ctx

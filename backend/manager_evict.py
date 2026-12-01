@@ -40,15 +40,6 @@ class LlamaEvictMixin:
                 _loaded_names = [s.model for s in self._slots if s.model]
                 logger.warning(f"Evict: model '{model}' not found. Loaded slots: {_loaded_names}")
 
-    async def evict_all_unpinned(self):
-        async with self._lock:
-            for slot in self._slots:
-                if slot.is_running and not slot.pinned:
-                    logger.info(f"Evicting unpinned {slot.model}")
-                    self._metric_inc("evictions_total")
-                    self._metric_inc("evictions_manual")
-                    await _kill_slot_async(slot)
-
     def clear_pin(self, model: str) -> int:
         """Clear the pinned flag on every slot running `model` (2026-10-01).
 

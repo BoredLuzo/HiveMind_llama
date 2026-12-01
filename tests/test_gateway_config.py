@@ -41,7 +41,7 @@ try:
     cfg = load_gateway_config(ROOT / "gateway.toml.example")
     check("example file valid", True)
     check("example values sane", cfg.hive_base_url.startswith("http://127.0.0.1")
-          and cfg.approval_expiry_s == 120)
+          and cfg.status_min_interval_s == 3)
 except (ValueError, OSError) as e:
     check("example file valid", False, f" ({e})")
 
@@ -79,20 +79,21 @@ try:
 except ValueError:
     check("negative value refused", True)
 try:
-    load_gateway_config(_write("approval_expiry_s = 99999\n"))
-    check("oversized expiry refused", False)
+    load_gateway_config(_write("status_min_interval_s = 0\n"))
+    check("zero status interval refused", False)
 except ValueError:
-    check("oversized expiry refused", True)
+    check("zero status interval refused", True)
 try:
     load_gateway_config(_write("max_text_chars = 9001\n"))
     check(">4096 refused", False)
 except ValueError:
     check(">4096 refused", True)
 
-# ── valid custom file accepted ──────────────────────────────────────────
+# ── valid custom file accepted (+ deprecated key tolerated) ────────────
 cfg = load_gateway_config(_write(
-    'hive_base_url = "http://127.0.0.1:8001"\napproval_expiry_s = 90\n'))
-check("custom values accepted", cfg.approval_expiry_s == 90)
+    'hive_base_url = "http://127.0.0.1:8001"\nstatus_min_interval_s = 5\napproval_expiry_s = 120\n'))
+check("custom values accepted and deprecated approval_expiry_s tolerated",
+      cfg.status_min_interval_s == 5)
 
 # ── master switch (fail-closed) ─────────────────────────────────────────
 import os

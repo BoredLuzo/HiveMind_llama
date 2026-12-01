@@ -475,37 +475,6 @@ class Gateway:
             return
         cmd = gw_commands.command_from_message(p)
         if cmd is None:
-            if p.kind == "message" and p.voice_file_id:
-                # VOICE (1.4, opt-in): a voice note becomes the run prompt. The
-                # switch lives in the UI (engine setting) with gateway.toml as
-                # the fallback, so flipping it in the settings takes effect on
-                # the next voice note without a restart.
-                if await self._voice_in_enabled():
-                    await self.handle_voice_note(p)
-                    return
-                await self.reply(p.chat_id,
-                                 "Voice notes are off. Enable 'voice_in' in "
-                                 "the gateway config to dictate runs.",
-                                 reply_to_message_id=p.message_id)
-                return
-            if p.kind == "message" and p.image_file_id:
-                # IMAGES (2026-11-01): a photo or an image document becomes a
-                # normal run with the caption as prompt. Was rejected with
-                # "Text only in this build" - the engine's vision path already
-                # existed, only the gateway dropped the picture.
-                await self.handle_image(p)
-                return
-            if p.kind == "message" and p.document_file_id:
-                # DOCUMENTS (2026-11-01): a PDF/text file is extracted by the
-                # engine and becomes a normal run with the caption as question.
-                await self.handle_document(p)
-                return
-            if p.kind == "message" and not p.is_forwarded:
-                # non-text update (sticker, unsupported document): rejected
-                await self.reply(p.chat_id,
-                                 "Text, voice notes and images only "
-                                 "(stickers and other files are not run).",
-                                 reply_to_message_id=p.message_id)
             return
         name, arg = cmd
         if not arg and gw_commands.wants_arg_first(name):
