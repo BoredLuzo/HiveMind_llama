@@ -148,11 +148,42 @@ def _direct_tool_summary(tool_mode: str, ws_ok: bool = False,
             + (", git_status / git_commit" if git_ok else ""))
 
 
+def _resolve_direct_workspace(ctx) -> tuple[str, str | None, str]:
+    """Resolve (workspace_dir, workspace_lock, effective_mode) for Direct Chat Tools.
+
+    Modes:
+      - 'temp' (default): isolated default_workspace, locked to it.
+      - 'workspace': configured UI/chat workspace (fallback: default_workspace), locked.
+      - 'unlocked': configured/default cwd for relative paths, workspace_lock=None
+        (absolute paths outside cwd allowed; HiveMind internals & secrets stay blocked).
+    Telegram/phone runs never allow 'unlocked' and are clamped to 'temp'.
+    """
+    from utils.workspace_resolve import get_placeholder_workspace
+
+    cfg = getattr(ctx, "settings", None) or {}
+    raw_mode = str(cfg.get("direct_workspace_mode", "temp") or "temp").strip().lower()
+    mode = raw_mode if raw_mode in ("temp", "workspace", "unlocked") else "temp"
+    is_phone = (
+        str(cfg.get("source") or "").startswith("telegram")
+        or bool(cfg.get("phone_restricted", False))
+    )
+    if is_phone and mode == "unlocked":
+        mode = "temp"
+    if mode == "temp":
+        ws = str(get_placeholder_workspace())
+        return ws, ws, "temp"
+    ws = str(getattr(ctx, "workspace", "") or "").strip() or str(get_placeholder_workspace())
+    if mode == "unlocked":
+        return ws, None, "unlocked"
+    return ws, ws, "workspace"
+
+
 def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
                        git_ok: bool = False,
                        send_file_ok: bool = False,
                        concise_write_thinking: bool = False,
-                       workspace: str = "") -> str:
+                       workspace: str = "",
+                       workspace_unlocked: bool = False) -> str:
     """TIER-AWARE (2026-09-02): only advertise tools the selected direct tier
     actually provides. The old note always listed read_file + web, which was
     wrong for the Websearch-only tier (models then called read_file and hit
@@ -170,7 +201,20 @@ def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
     )
     _ws_clean = str(workspace or "").strip()
     if _ws_clean and tool_mode in ("direct_research", "direct_mcp", "direct_python", "direct_full"):
-        if tool_mode == "direct_full":
+        if workspace_unlocked:
+            if tool_mode == "direct_full":
+                note += (
+                    f"\nWorking directory: {_ws_clean} (workspace lock OFF — relative paths "
+                    "resolve here; absolute paths outside this folder are also accessible "
+                    "for read/write/exec, while HiveMind internal files and secrets remain protected)."
+                )
+            else:
+                note += (
+                    f"\nWorking directory: {_ws_clean} (workspace lock OFF — relative paths "
+                    "resolve here; absolute paths outside this folder are also readable, "
+                    "while HiveMind internal files and secrets remain protected)."
+                )
+        elif tool_mode == "direct_full":
             note += (
                 f"\nActive workspace: {_ws_clean} — you HAVE full read/write/exec access "
                 "inside this folder (relative paths resolve here; absolute paths inside it also work)."
@@ -431,6 +475,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             if not _pg.continue_run:
                 result.pause_aborted = True
 
+        _dt_ws, _dt_ws_lock, _ = _resolve_direct_workspace(ctx)
         _loop = ToolLoop(
             config=ToolLoopConfig(
                 stream=True, max_rounds=_rounds, max_post_attempts=3,
@@ -454,7 +499,8 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                 connect=10.0, read=_read_timeout + 30.0, write=10.0, pool=5.0,
             )),
             port=_port,
-            workspace=getattr(ctx, "workspace", "") or "",
+            workspace=_dt_ws,
+            workspace_lock=_dt_ws_lock,
             # RUN-ID PROPAGATION (2026-10-06, live): ToolLoop.run() sets the
             # _current_run_id ContextVar from self._run_id — without it every
             # inline tool saw run_id="" : ask_user could not register its
@@ -915,7 +961,7 @@ async def _run_direct_inner(ctx):
         _direct_tg = str((getattr(ctx, "settings", {}) or {}).get("source") or "").startswith("telegram")
         _direct_sf = _direct_tg and _direct_tool_mode in ("direct_full", "direct_mcp")
         if _direct_tools_active:
-            _direct_ws = str(getattr(ctx, "workspace", "") or "").strip()
+            _direct_ws, _direct_ws_lock, _direct_ws_mode = _resolve_direct_workspace(ctx)
             sys_p += _direct_tools_note(
                 _direct_tool_mode,
                 ws_ok=_direct_ws_enabled,
@@ -923,6 +969,7 @@ async def _run_direct_inner(ctx):
                 send_file_ok=_direct_sf,
                 concise_write_thinking=bool((getattr(ctx, "settings", None) or {}).get("duo_concise_write_thinking", False)),
                 workspace=_direct_ws,
+                workspace_unlocked=(_direct_ws_lock is None),
             )
             if _direct_sf:
                 _write_hint = (
@@ -936,7 +983,7 @@ async def _run_direct_inner(ctx):
                     "the chat. Only say it was sent after send_file returned [FILE_QUEUED]."
                 )
             _direct_first_turn = not bool(getattr(ctx, "pipeline_sess_msgs", None))
-            if _direct_ws and _direct_first_turn:
+            if _direct_ws_mode == "workspace" and _direct_ws and _direct_first_turn:
                 try:
                     from hive_functions.project_rules import format_project_rules
                     _direct_rules, _ = format_project_rules(_direct_ws, max_chars=4000)

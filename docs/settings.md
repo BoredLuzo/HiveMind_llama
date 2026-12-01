@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**313 settings keys.**
+**314 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -33,6 +33,7 @@ its comment) in either file, then re-run the generator.
 | `direct_tools_enabled` | bool | `True` | yes |  |
 | `direct_tools_max_rounds` | int | `12` | yes |  |
 | `direct_tools_tier` | str | `readonly` | yes | off \| readonly \| research \| python \| mcp \| full |
+| `direct_workspace_mode` | str | `temp` | yes | temp \| workspace \| unlocked |
 | `disable_thinking_in_planner` | bool | `False` | yes |  |
 | `document_max_chars` | int | `120000` | yes | PDF/text extraction limits (engine /documents/extract). The gateway sends bytes, the engine answers text or a DOC_* code. |
 | `document_max_pages` | int | `40` | yes |  |

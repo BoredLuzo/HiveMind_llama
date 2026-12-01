@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Added
+- **Direct workspace mode selector (`settings_defaults.py`, `core/direct_runner.py`, `core/tool_loop.py`, `tools/runner.py`, `server.py`, `index.html`, `static/js/settings_io.js`, `static/js/stream_transport.js`, `tests/test_direct_workspace_mode.py`):**
+  - Added a 3-way `Direct Workspace` selector (`Temp` | `UI Workspace` | `No Lock`, default `temp`) inside Direct Chat Tools when a file/exec tier (`research`..`full`) is active.
+  - `Temp` isolates Direct runs to `default_workspace`; `UI Workspace` surfaces the Workspace input directly in Direct Tools so you can set/edit the target path without leaving Direct mode; `No Lock` disables the workspace containment check (`workspace_lock=None`) while keeping HiveMind internal files, secret files, directory junctions, and Action Approval enforced (Telegram/phone runs clamp `unlocked` to `temp`).
+
 ### Fixed
 - **Until-finished completion governor & plan/doc re-injection (`core/duo_task_complete_gate.py`, `core/duo_runner.py`, `hive_functions/prompts.py`, `tests/test_until_finished_completion.py`):**
   - With `until_finished` a `task_complete` that would end the run is now deferred while the plan still has open steps: the tracker is refreshed from the run's written files, the completion is rejected once with the remaining steps, and a bounded, progress-based nudge (max 3; a retry without new writes is accepted with a warning) keeps the model working instead of ending after a single step (e.g. a docs-only edit). Non-last chunks and honest `blocked`/`failing` reports are untouched, and `until_finished=false` keeps the old behavior.

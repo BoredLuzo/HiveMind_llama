@@ -208,7 +208,55 @@ function updateWebsearchHint() {
 function updateDirectToolsHint() {
   var opts = document.getElementById('direct-tools-opts');
   if (opts) opts.style.display = S.directToolsEnabled ? 'block' : 'none';
+  updateDirectWorkspaceUI();
   updateDirectApprovalVisibility();
+}
+
+var _DIRECT_WS_HINTS = {
+  temp:      'Temp \u2014 isolated default_workspace (keeps your Code-Duo project untouched).',
+  workspace: 'UI Workspace \u2014 uses the path below (falls back to default_workspace when empty).',
+  unlocked:  'No Lock \u2014 allows absolute paths anywhere on disk (HiveMind internals & secret files stay blocked).',
+};
+
+function setDirectWorkspaceMode(v) {
+  var mode = (v === 'workspace' || v === 'unlocked') ? v : 'temp';
+  S.directWorkspaceMode = mode;
+  postSettings({direct_workspace_mode: mode});
+  updateDirectWorkspaceUI();
+}
+
+function updateDirectWorkspaceUI() {
+  var wrap = document.getElementById('direct-ws-wrap');
+  var hint = document.getElementById('direct-ws-hint');
+  var directWsSlot = document.getElementById('direct-workspace-slot');
+  var wsBlock = document.getElementById('workspace-settings-block');
+  var appMode = S.mode || 'auto';
+  var tier = (S.directToolsTier || 'readonly').toString();
+  var wsMode = (S.directWorkspaceMode === 'workspace' || S.directWorkspaceMode === 'unlocked')
+    ? S.directWorkspaceMode : 'temp';
+  var hasFileTier = (tier === 'research' || tier === 'mcp' || tier === 'python' || tier === 'full');
+  if (wrap) {
+    wrap.style.display = (!!S.directToolsEnabled && hasFileTier) ? 'block' : 'none';
+  }
+  var radio = document.getElementById('dt-ws-' + wsMode);
+  if (radio) radio.checked = true;
+  if (hint) {
+    hint.textContent = _DIRECT_WS_HINTS[wsMode] || '';
+    hint.style.color = (wsMode === 'unlocked') ? 'var(--amber)' : 'var(--tx3)';
+  }
+  if (wsBlock && directWsSlot) {
+    var showWsInDirect = (appMode === 'simple' || appMode === 'auto')
+      && !!S.directToolsEnabled
+      && hasFileTier
+      && wsMode === 'workspace';
+    if (showWsInDirect) {
+      _ctxMoveTo(wsBlock, directWsSlot);
+      directWsSlot.style.display = 'block';
+    } else {
+      _ctxRestore(wsBlock);
+      directWsSlot.style.display = 'none';
+    }
+  }
 }
 
 // DIRECT-ACTION-APPROVAL (2026-11-27): move the Action Approval + ask_user
@@ -267,6 +315,7 @@ function updateChatToolsSectionVisibility() {
     _ctxRestore(card);
     sec.style.display = 'none';
   }
+  updateDirectWorkspaceUI();
   updateDirectApprovalVisibility();
 }
 
@@ -339,6 +388,7 @@ function setDirectToolsTier(v) {
   S.directToolsTier = v;
   postSettings({direct_tools_tier: v});
   updateDirectToolsTierHint();
+  updateDirectWorkspaceUI();
   updateDirectApprovalVisibility();
   updateChatToolsBadge();
 }
@@ -1241,6 +1291,8 @@ async function loadSettings() {
     S.directToolsEnabled = s.direct_tools_enabled !== false;
     S.directToolsTier = (s.direct_tools_tier || 'readonly').toString();
     S.directToolsRounds = parseInt(s.direct_tools_max_rounds || 12) || 12;
+    S.directWorkspaceMode = (s.direct_workspace_mode === 'workspace' || s.direct_workspace_mode === 'unlocked')
+      ? s.direct_workspace_mode : 'temp';
     var _dtEl = document.getElementById('direct-tools-toggle');
     if (_dtEl) _dtEl.checked = S.directToolsEnabled;
     var _dtTierRadio = document.getElementById('dt-tier-' + ((S.directToolsTier === 'research' || S.directToolsTier === 'mcp' || S.directToolsTier === 'python' || S.directToolsTier === 'full' || S.directToolsTier === 'off') ? S.directToolsTier : 'readonly'));

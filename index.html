@@ -488,6 +488,22 @@
                 onchange="S.directToolsRounds=parseInt(this.value);postSettings({direct_tools_max_rounds:S.directToolsRounds})">
               <span id="direct-tools-rounds-v" style="font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:#60a0e0;min-width:20px;text-align:right">12</span>
             </div>
+            <!-- Direct Workspace Mode (Temp | UI Workspace | No Lock) -->
+            <div id="direct-ws-wrap" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.06)">
+              <div class="ctx-row" style="padding:0 0 4px">
+                <span class="ctx-label" title="Workspace scope for Direct Chat Tools">&#x1F4C1; Direct Workspace</span>
+              </div>
+              <div class="segmented-control tools-seg" style="align-self:stretch">
+                <input type="radio" name="direct_workspace_mode" id="dt-ws-temp" value="temp" onchange="setDirectWorkspaceMode(this.value)">
+                <label for="dt-ws-temp" title="Isolated default temp workspace (default_workspace)">Temp</label>
+                <input type="radio" name="direct_workspace_mode" id="dt-ws-workspace" value="workspace" onchange="setDirectWorkspaceMode(this.value)">
+                <label for="dt-ws-workspace" title="Use the workspace path set in the UI">UI Workspace</label>
+                <input type="radio" name="direct_workspace_mode" id="dt-ws-unlocked" value="unlocked" onchange="setDirectWorkspaceMode(this.value)">
+                <label for="dt-ws-unlocked" title="No workspace lock — absolute paths allowed (secrets &amp; HiveMind internals stay protected)">No Lock</label>
+              </div>
+              <div id="direct-ws-hint" class="ctx-hint" style="margin-top:4px;padding-bottom:0"></div>
+              <div id="direct-workspace-slot" style="display:none;margin-top:6px"></div>
+            </div>
             <!-- Action Approval slot (moved here in Direct/Auto when tier > MCP: python/full) -->
             <div id="direct-approval-slot" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.06)"></div>
           </div>
@@ -798,7 +814,7 @@
           </label>
         </div>
 
-        <div class="opt-sub">
+        <div id="workspace-settings-block" class="opt-sub">
           <div class="opt-row">
             <div class="opt-row-left">
               <span class="opt-name">Workspace</span>
