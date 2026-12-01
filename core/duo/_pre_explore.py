@@ -416,8 +416,8 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
                 _tree_ctx = ""
                 yield await ctx.emit({"type": "status",
                     "content": "📭 Empty workspace — pre-explore skipped"})
-        except Exception:
-            pass
+        except Exception as _exc_s:
+            logger.debug("[PRE-EXPLORE] suppressed error at L419: %s", _exc_s)
     if not ctx.duo_config.pre_explore and not _explore_ctx and not _resume_data and _tree_ctx and _ws_str:
         try:
             _wmax, _wdepth = _window_params(ctx)
@@ -627,8 +627,8 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
         _part_based_est = int(_n_parts_est * 150 / _n_workers_est + 60)
         _dynamic_timeout = max(_file_based_est, _part_based_est)
         _x_timeout_s = max(_x_timeout_s, _dynamic_timeout)
-    except Exception:
-        pass
+    except (TypeError, ValueError, ZeroDivisionError) as _exc_s:
+        logger.debug("[PRE-EXPLORE] dynamic timeout calc skipped: %s", _exc_s)
     _x_timeout_s = max(60, min(3600, _x_timeout_s))
     _xctx_chars_ratio = float(ctx.settings.get("duo_pre_explore_ctx_char_ratio", 3.0) or 3.0)
     _xctx_chars_ratio = min(8.0, max(1.8, _xctx_chars_ratio))
@@ -729,8 +729,8 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
             _tree_ctx = _p3_prior_block + "\n\n" + _tree_ctx
         elif _p3_prior_block:
             _tree_ctx = _p3_prior_block
-    except Exception:
-        pass
+    except Exception as _exc_s:
+        logger.debug("[PRE-EXPLORE] suppressed error at L732: %s", _exc_s)
 
     _exec_has_thinking = ctx.model_profile(exec_mdl
     ).get("thinking", False)
@@ -843,8 +843,8 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                         "type": "status",
                         "content": f"📊 Coverage: {_cov_read}/{_cov_total} files read ({_cov_pct}%)",
                     })
-            except Exception:
-                pass
+            except Exception as _exc_s:
+                logger.debug("[PRE-EXPLORE] suppressed error at L846: %s", _exc_s)
     yield await ctx.emit({"type": "agent_done", "elapsed": round(time.time() - _xexplore_t, 1)})
     _explore_ctx_str = _explore_ctx or ""
     _explore_is_timeout = _explore_ctx_str.startswith("[Pre-Explore timeout")
@@ -874,8 +874,8 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                 await _lsm_post_explore.evict(_pinned_mdl)
                 _duo_pinned.discard(_pinned_mdl)
                 _pe_evicted += 1
-            except Exception:
-                pass
+            except Exception as _exc_s:
+                logger.debug("[PRE-EXPLORE] suppressed error at L877: %s", _exc_s)
         _pe_loaded = await _lsm_post_explore.list_loaded()
         for _pe_slot in (_pe_loaded or []):
             _pe_name = str(_pe_slot.get("name") or _pe_slot.get("model") or "")
@@ -883,8 +883,8 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                 try:
                     await _lsm_post_explore.evict(_pe_name)
                     _pe_evicted += 1
-                except Exception:
-                    pass
+                except Exception as _exc_s:
+                    logger.debug("[PRE-EXPLORE] suppressed error at L886: %s", _exc_s)
         # Phase 3: Check immediately whether slots drained before settling VRAM.
         _pe_deadline = time.time() + 10.0
         _pe_still_loaded = await _lsm_post_explore.list_loaded()
@@ -965,8 +965,8 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                     _ws_str, ctx.chat_id, _SESSIONS_DIR,
                     _p3_contracts, (ctx.user_input or "")[:200],
                 )
-        except Exception:
-            pass
+        except Exception as _exc_s:
+            logger.debug("[PRE-EXPLORE] suppressed error at L968: %s", _exc_s)
         # Extract touched-file paths from contracts for context density filter
         if _p3_contracts:
             for _ct in _p3_contracts:
@@ -1058,8 +1058,8 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                     **_fresh_ctx,
                     "contracts": _merged,
                 })
-            except Exception:
-                pass
+            except Exception as _exc_s:
+                logger.debug("[PRE-EXPLORE] suppressed error at L1061: %s", _exc_s)
     if _plan_tracker is None and _explore_ctx and not _explore_ctx.startswith("["):
         try:
             from core.plan_tracker import PlanTracker
@@ -1188,8 +1188,8 @@ async def _phase_pre_explore(ctx, state: dict):
                                        f"after {int(_xexplore_load_timeout)}s — pre-explore skipped."})
                         try:
                             await _lsm2.evict(_xexplore_mdl)
-                        except Exception:
-                            pass
+                        except Exception as _exc_s:
+                            logger.debug("[PRE-EXPLORE] suppressed error at L1191: %s", _exc_s)
                         _explore_ctx = ""
                         _xport = None
                 else:
@@ -1242,8 +1242,8 @@ async def _phase_pre_explore(ctx, state: dict):
                     })
                     try:
                         await _lsm_workers.evict(_m)
-                    except Exception:
-                        pass
+                    except Exception as _exc_s:
+                        logger.debug("[PRE-EXPLORE] suppressed error at L1245: %s", _exc_s)
                 logger.info(
                     "[PRE-EXPLORE-VOREVICT] done — %d slot(s) evicted",
                     len(_evict_models),
@@ -1749,8 +1749,8 @@ async def _phase_pre_explore(ctx, state: dict):
                         _dynamic_timeout_real,
                     )
                     _x_timeout_s = max(60, min(3600, _x_timeout_s))
-                except Exception:
-                    pass
+                except (TypeError, ValueError, ZeroDivisionError) as _exc_s:
+                    logger.debug("[PRE-EXPLORE] real timeout calc skipped: %s", _exc_s)
                 if len(_partitions) > _n_parts_cfg:
                     _partitions = _merge_down(_partitions, _n_parts_cfg)
 
@@ -1960,8 +1960,8 @@ async def _phase_pre_explore(ctx, state: dict):
                             for _ws_unpin in _worker_slots:
                                 try:
                                     await _lsm_workers.unpin(_ws_unpin["model"])
-                                except Exception:
-                                    pass
+                                except Exception as _exc_s:
+                                    logger.debug("[PRE-EXPLORE] suppressed error at L1963: %s", _exc_s)
                             if not _task_ok:
                                 try:
                                     _exec_base_fin = exec_mdl.rsplit("#", 1)[0] if "#" in exec_mdl else exec_mdl
@@ -2169,16 +2169,16 @@ async def _phase_pre_explore(ctx, state: dict):
                             "content": f"⛔ Pre-Explore: {_xexplore_mdl} not responding — skipped."})
                         try:
                             await _lsm2.evict(_xexplore_mdl)
-                        except Exception:
-                            pass
+                        except Exception as _exc_s:
+                            logger.debug("[PRE-EXPLORE] suppressed error at L2172: %s", _exc_s)
                         _xport = None
                     except Exception as _lazy_err:
                         yield await ctx.emit({"type": "status",
                             "content": f"⚠️ Pre-Explore: model load failed ({str(_lazy_err)[:80]}) — skipped."})
                         try:
                             await _lsm2.evict(_xexplore_mdl)
-                        except Exception:
-                            pass
+                        except Exception as _exc_s:
+                            logger.debug("[PRE-EXPLORE] suppressed error at L2180: %s", _exc_s)
                         _xport = None
                 else:
                     if _duo_pre_explore_user_explicit and _exec_tc:
@@ -2363,8 +2363,8 @@ async def _phase_pre_explore(ctx, state: dict):
             logger.error("[PRE-EXPLORE-ERROR] Exception in try block: %s\n%s", _xe, _tb.format_exc())
             try:
                 ctx.phase_timer.end("pre_explore", status="error")
-            except Exception:
-                pass
+            except Exception as _exc_s:
+                logger.debug("[PRE-EXPLORE] suppressed error at L2366: %s", _exc_s)
             yield await ctx.emit({"type": "status", "content": f"⚠️ Pre-Explore error: {str(_xe)[:120]}"})
         finally:
             if "_lsm_workers" in locals() and locals().get("_worker_slots"):

@@ -210,8 +210,8 @@ async def _await_with_hb(
             _el = int(_elapsed)
             try:
                 await emit_fn({"type": "status", "content": f"⏳ {label} … ({_el}s)"})
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[preflight] progress status emit skipped: %s", exc)
             _rem = timeout - _elapsed
             if _rem <= 0:
                 raise asyncio.TimeoutError()
@@ -278,8 +278,8 @@ def _park_on_disconnect(
                 "Send a message to continue.",
                 dedup_sig=f"interrupt:{ctx.chat_id}",
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[DISCONNECT-PARK] notify skipped: %s", exc)
         logger.warning(
             "\n" + "=" * 62 + "\n"
             + "  BROWSER CLOSED — RUN PARKED\n"
@@ -391,8 +391,8 @@ def _resolve_fallback_model(preferred: str, exclude_mdl: str = "", num_ctx: int 
         try:
             if not _lsm_fb.can_fit(_m, num_ctx).ok:
                 continue
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[preflight] fallback can_fit skipped for %s: %s", _m, exc)
         return _m
     if _avail:
         try:
@@ -403,10 +403,10 @@ def _resolve_fallback_model(preferred: str, exclude_mdl: str = "", num_ctx: int 
                 try:
                     if _resolve_path(_m) and _lsm_fb.can_fit(_m, num_ctx).ok:
                         return _m
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:
+                    logger.debug("[preflight] fallback candidate %s skipped: %s", _m, exc)
+        except Exception as exc:
+            logger.debug("[preflight] fallback model scan skipped: %s", exc)
     return None
 
 
@@ -727,8 +727,8 @@ def loop_detect_file_snapshot(ws_str: str, explore_ctx, pre_explore_msgs, writte
             _cands.update(
                 (_explore_extract_files(explore_ctx, pre_explore_msgs) or {}).keys()
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[preflight] explore file extraction skipped: %s", exc)
         for _ct in (contracts_raw or []):
             if not isinstance(_ct, dict):
                 continue
@@ -851,8 +851,8 @@ async def keepalive_vision(vis_mdl: str) -> None:
     try:
         from backend.llama_server_manager import manager as _kvm
         await _kvm.touch_if_loaded(vis_mdl)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[preflight] vision keepalive touch skipped: %s", exc)
 
 
 async def emit_chunk_planner_heartbeat(ctx, hb_queue, hb_stop, planner_model: str) -> None:

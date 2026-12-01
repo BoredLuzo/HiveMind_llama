@@ -544,8 +544,8 @@ async def _duo_planner_phase(
                         label="Waiting for VRAM to free up",
                         interval=5.0,
                     )
-                except Exception:
-                    pass
+                except Exception as _exc_s:
+                    logger.debug("[DUO] suppressed error at L547: %s", _exc_s)
             _lsm_plan_pre._planner_critical_phase = True
             if _planner_effective_thinking:
                 from backend.manager_load import set_reasoning_override as _set_plan_ro
@@ -557,8 +557,8 @@ async def _duo_planner_phase(
             # crashed previous run must not block eviction for this one.
             try:
                 _lsm_plan_pre.unpin_all()
-            except Exception:
-                pass
+            except Exception as _exc_s:
+                logger.debug("[DUO] suppressed error at L560: %s", _exc_s)
             # fallback to the lighter coder model to keep Planner responsive.
             # P1-1 FIX: Capture port from first ensure_loaded — eliminates redundant
             # second ensure_loaded call (was wasting ~300-500ms on /health re-check).
@@ -773,8 +773,8 @@ async def _duo_planner_phase(
                 ctx.settings.get("duo_planner_ctx_target"),
                 _over,
             )
-        except Exception:
-            pass
+        except Exception as _exc_s:
+            logger.debug("[DUO] suppressed error at L776: %s", _exc_s)
         # CPU-CONTEXT-GUARD: on a CPU-only install the ctx setting
         # is a *time* setting - the first prompt alone can take many minutes
         # and every re-prefill repeats it. Say so once, with the number, so
@@ -965,8 +965,8 @@ async def _duo_planner_phase(
                         ctx.clear_step_skip()
                         try:
                             _plan_task.cancel()
-                        except Exception:
-                            pass
+                        except Exception as _exc_s:
+                            logger.debug("[DUO] suppressed error at L968: %s", _exc_s)
                         yield await ctx.emit({"type": "status",
                             "content": "⏭ Planner skipped — going straight to coder"})
                         yield await ctx.emit({"type": "planner_done", "summary": "⏭ skipped mid-plan"})
@@ -1070,8 +1070,8 @@ async def _duo_planner_phase(
                         "explore_ctx_len": len(_explore_ctx or ""),
                         "planner_mdl": str(_planner_model or ""),
                     })
-                except Exception:
-                    pass
+                except Exception as _exc_s:
+                    logger.debug("[DUO] suppressed error at L1073: %s", _exc_s)
 
                 if _project_state is not None and _plan_result.plan_content:
                     try:
@@ -1122,8 +1122,8 @@ async def _duo_planner_phase(
                         if not _plan_summary_set:
                             _project_state.plan_summary = ""
                         _project_state.plan_version += 1
-                    except Exception:
-                        pass
+                    except Exception as _exc_s:
+                        logger.debug("[DUO] suppressed error at L1125: %s", _exc_s)
 
                 # PATCH-1: Plan-Tracker aus Planner-Result anreichern.
                 if _plan_tracker is None or _plan_tracker.total <= 1:
@@ -2023,8 +2023,8 @@ async def _duo_final_cleanup(ctx, ps: _DuoFinalCleanupState):
             if _m:
                 _clr_unpin_ro(_lsm_unpin, _m)
                 _lsm_unpin.clear_pin(_m)
-    except Exception:
-        pass
+    except Exception as _exc_s:
+        logger.debug("[DUO] suppressed error at L2026: %s", _exc_s)
     # CODER LIFETIME: with
     # duo_coder_after_run = "evict" the coder slot is released here - the
     # next prompt can then load any model/mode without evicting something
@@ -3082,8 +3082,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             "coder_mdl": str(getattr(ctx.duo_config, "coder_mdl", "") or ""),
             "workspace": str(_ws_str),
         })
-    except Exception:
-        pass
+    except Exception as _exc_s:
+        logger.debug("[DUO] suppressed error at L3085: %s", _exc_s)
 
     # ── ProjectState: chat-bound project state ──
     _project_state = None
@@ -3864,8 +3864,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         chunking=bool(ctx.duo_config.chunking),
                         is_first_outer_round=_is_first_outer_round,
                     )
-                except Exception:
-                    pass
+                except Exception as _exc_s:
+                    logger.debug("[DUO] suppressed error at L3867: %s", _exc_s)
 
                 if _di == 0 and not critic_issues:
                     _test_hint = _build_test_hint(_ws_str)
@@ -5196,8 +5196,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     if _dtc_owned and _dtc is not None:
                         try:
                             await _dtc.aclose()
-                        except Exception:
-                            pass
+                        except Exception as _exc_s:
+                            logger.debug("[DUO] suppressed error at L5199: %s", _exc_s)
 
                 if _file_changes:
                     from core.tool_exec_helpers import build_files_summary_payload as _build_fs_payload

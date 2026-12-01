@@ -511,6 +511,7 @@ SUITES = [
     ("perf_batch_a", "tests/test_perf_batch_a.py", 45),
     ("direct_workspace_mode", "tests/test_direct_workspace_mode.py", 30),
     ("wave12_wave13", "tests/test_wave12_wave13.py", 30),
+    ("wave14_wave15_guardrails", "tests/test_wave14_wave15_guardrails.py", 30),
 
 ]
 
