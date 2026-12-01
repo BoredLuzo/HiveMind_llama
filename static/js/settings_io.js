@@ -213,9 +213,9 @@ function updateDirectToolsHint() {
 }
 
 var _DIRECT_WS_HINTS = {
-  temp:      'Temp \u2014 isolated default_workspace (keeps your Code-Duo project untouched).',
-  workspace: 'UI Workspace \u2014 uses the path below (falls back to default_workspace when empty).',
-  unlocked:  'No Lock \u2014 allows absolute paths anywhere on disk (HiveMind internals & secret files stay blocked).',
+  temp:      'Isolated default_workspace.',
+  workspace: 'Uses the workspace path below (falls back to default_workspace when empty).',
+  unlocked:  'Allows absolute paths anywhere on disk (HiveMind internals & secret files stay blocked).',
 };
 
 function setDirectWorkspaceMode(v) {
