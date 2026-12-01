@@ -508,6 +508,7 @@ SUITES = [
     ("glm54_v167_audit_fixes", "tests/test_glm54_v167_audit_fixes.py", 45),
     ("maintainability_wave6", "tests/test_maintainability_wave6.py", 45),
     ("audit_v168_tier1_tier2", "tests/test_audit_v168_tier1_tier2.py", 45),
+    ("perf_batch_a", "tests/test_perf_batch_a.py", 45),
 
 ]
 

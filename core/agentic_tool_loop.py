@@ -811,6 +811,7 @@ class AgenticToolLoop(ToolLoop):
                 _ttfb_ms = None
                 _t_last_ms = None
                 _dr_prompt_timings = None
+                _stream_loop_action = ""
                 async with _t_port_lock(result["dport"]), self._client.stream(
                     "POST", _t_chat_url(result["dport"]),
                     json=payload, timeout=_timeout,
@@ -864,15 +865,6 @@ class AgenticToolLoop(ToolLoop):
                         _parsed_timings = _t_parse_timings(_sse_timings)
                         if _parsed_timings is not None:
                             _dr_prompt_timings = _parsed_timings
-                            try:
-                                if _dr_prompt_timings["prompt_ms"] > 0 and _dr_prompt_timings["prompt_n"] > 0:
-                                    from core.budgets import update_prefill_ema as _upe
-                                    _upe(self.round_state.exec_model,
-                                         _dr_prompt_timings["prompt_n"]
-                                         / (_dr_prompt_timings["prompt_ms"] / 1000.0),
-                                         prompt_n=_dr_prompt_timings["prompt_n"])
-                            except Exception:
-                                pass
                         _parsed_usage = _t_parse_usage(
                             _sse_usage,
                             gen_ms=int((time.monotonic() - _gen_t0) * 1000),
@@ -1042,11 +1034,34 @@ class AgenticToolLoop(ToolLoop):
                         if _post_attempt < self.cfg.max_post_attempts - 1:
                             await self._emit({"type": "status",
                                 "content": "Denied. Generation aborted, the model takes a different approach."})
-                            continue
+                            _stream_loop_action = "continue"
+                        else:
+                            result["dr_stream_ok"] = True
+                            _stream_loop_action = "break"
+                    else:
                         result["dr_stream_ok"] = True
-                        break
+                        _stream_loop_action = "break"
 
-                    result["dr_stream_ok"] = True
+                if (
+                    _dr_prompt_timings is not None
+                    and _dr_prompt_timings.get("prompt_ms", 0) > 0
+                    and _dr_prompt_timings.get("prompt_n", 0) > 0
+                ):
+                    try:
+                        from core.budgets import update_prefill_ema as _upe
+                        await asyncio.to_thread(
+                            _upe,
+                            self.round_state.exec_model,
+                            _dr_prompt_timings["prompt_n"]
+                            / (_dr_prompt_timings["prompt_ms"] / 1000.0),
+                            prompt_n=_dr_prompt_timings["prompt_n"],
+                        )
+                    except (ImportError, OSError, ValueError, TypeError, ZeroDivisionError) as _ema_err:
+                        logger.debug("[PREFILL-EMA] update failed: %s", _ema_err)
+
+                if _stream_loop_action == "continue":
+                    continue
+                if _stream_loop_action == "break":
                     break
 
             except httpx.ConnectError:

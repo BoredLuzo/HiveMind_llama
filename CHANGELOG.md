@@ -13,6 +13,13 @@
   - `task_complete` no longer reports `Build: passing` when blockers are open: the badge becomes `tests_only` plus an explicit "Verification: tests only" line (checkpoint marker and `blocked`/`failing` reports unchanged).
 
 ### Changed
+- **Performance Batch A (`backend/manager_load.py`, `backend/manager_evict.py`, `backend/manager_health.py`, `backend/llama_start_phases.py`, `backend/custom_engine.py`, `backend/llama_models.py`, `core/agentic_tool_loop.py`, `tools/handlers/exec_tools.py`, `tests/test_perf_batch_a.py`):**
+  - `C1-04`: Only bump `_load_seq` when actually claiming a slot to spawn (eliminating 2–6 s false AMD Vulkan commit waits triggered by cache hits and same-model waiters) and gate the commit wait on the Vulkan backend.
+  - `B1-03`: Flush `prefill_ema.json` once per POST off-loop via `asyncio.to_thread` after releasing the port lock instead of writing synchronously inside the per-chunk SSE loop.
+  - `C2-05`: Release `self._lock` before `_kill_slot_async` in `evict` and `force_kill_all` using claim-for-kill state transitions.
+  - `D2-03`: Offload Windows `mkdir`/`touch`/`rm` shims (`glob.glob`, `shutil.rmtree`, `Path.resolve`) from the asyncio event loop via `asyncio.to_thread`.
+  - `C1-07`: Offload log-file open/write/archive/read and `subprocess.Popen` in `llama_start_phases.py` and `custom_engine.py` via `asyncio.to_thread` with cancellation orphan-process cleanup.
+  - `C3-03`: Cache empty `MODELS_DIR` index (`{}`) and model name list (`[]`) using `is None` sentinels so empty model folders are not re-scanned on every lookup.
 - **Dead-code sweep (Wave 11):** Removed ~1,000 LOC of unreachable/dead code across `infra/mcp_server.py` (9 unreachable local shared-tool handlers), `tools/handlers/file_ops.py` (`_inline_tool_patch_file`), `core/repomap_pin.py`, `core/pipeline_runner.py` (unwired truncation retry + dead `exec_ctrl`/`prefetch_run_active` plumbing), `core/duo_runner.py`, `backend/` (`_SpawnPhase`, redundant shutdown PID sweep, `evict_all_unpinned`), and `hivemind_gateway/` (`approvals.py`, `CronManager`, unreachable `if cmd is None:` branch); legacy `approval_expiry_s` in `gateway.toml` is warned and ignored on load.
 
 ## [1.6.8] - 2026-11-30

@@ -304,37 +304,54 @@ class LlamaHealthMixin:
                 t.cancel()
             await asyncio.gather(*_tasks, return_exceptions=True)
 
+        def _reset_slot_state(s) -> None:
+            s.process  = None
+            s.model    = None
+            s._loading = False
+            # EVENT-WAKE (audit 2026-11-03 + Wave2 C9): wake existing
+            # waiters on the old Event, then swap in a fresh unset Event so
+            # no future load can hit a stale set event.
+            s._ready_event.set()
+            s._ready_event = asyncio.Event()
+            s.pinned   = False
+            if hasattr(s, "pinned_at"):
+                s.pinned_at = 0.0
+            if hasattr(s, "_entry_load_seq"):
+                s._entry_load_seq = None
+            # A9d (audit 2026-11-03): a killed slot with in_flight > 0
+            # stayed non-evictable forever; the only producer has no
+            # finally, so the slot never came back.
+            s.in_flight = 0
+            s._orphan_port = None
+
+        to_kill = []
         async with self._lock:
             for s in self._slots:
-                if s.process is not None or getattr(s, "_orphan_port", None) is not None:
-                    try:
-                        await _kill_slot_async(s)
-                    except Exception:
-                        pass
                 if hasattr(s, "abort_wait"):
                     s.abort_wait()
                 else:
                     s._lifecycle_gen = int(getattr(s, "_lifecycle_gen", 0)) + 1
-                s.process  = None
-                s.model    = None
-                s._loading = False
-                # EVENT-WAKE (audit 2026-11-03 + Wave2 C9): wake existing
-                # waiters on the old Event, then swap in a fresh unset Event so
-                # no future load can hit a stale set event.
-                s._ready_event.set()
-                s._ready_event = asyncio.Event()
-                s.pinned   = False
-                if hasattr(s, "pinned_at"):
-                    s.pinned_at = 0.0
-                if hasattr(s, "_entry_load_seq"):
-                    s._entry_load_seq = None
-                # A9d (audit 2026-11-03): a killed slot with in_flight > 0
-                # stayed non-evictable forever; the only producer has no
-                # finally, so the slot never came back.
-                s.in_flight = 0
-                s._orphan_port = None
+                if s.process is not None or getattr(s, "_orphan_port", None) is not None:
+                    s._loading = True
+                    s.model = None
+                    to_kill.append(s)
+                else:
+                    _reset_slot_state(s)
             self._pending_prefetch = []
             self._prefetch_tasks.clear()
+
+        for s in to_kill:
+            try:
+                await _kill_slot_async(s)
+            except (OSError, RuntimeError, TimeoutError) as _ke:
+                logger.debug("force_kill_all: slot %s kill failed: %s", getattr(s, "slot_id", "?"), _ke)
+
+        if to_kill:
+            async with self._lock:
+                for s in to_kill:
+                    if s.model is not None:
+                        continue
+                    _reset_slot_state(s)
         logger.info(f"force_kill_all abgeschlossen. Actions: {killed}")
         return {"ok": True, "killed": killed}
 

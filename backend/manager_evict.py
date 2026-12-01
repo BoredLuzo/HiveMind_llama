@@ -23,22 +23,33 @@ logger = logging.getLogger("llama_manager")
 class LlamaEvictMixin:
 
     async def evict(self, model: str):
+        _mem_label = f"evict:{model}"
         async with self._lock:
             slot = await self._find_loaded(model, lock_held=True)
             if slot:
                 logger.info(f"Evicting {model} from slot {slot.slot_id}")
-                _mem_label = f"evict:{model}"
                 self._metric_inc("evictions_total")
                 self._metric_inc("evictions_manual")
-                await _kill_slot_async(slot)
-                try:
-                    from utils.mem_watch import log_snapshot as _mem_snap
-                    _mem_snap(_mem_label)
-                except Exception:
-                    pass
+                if hasattr(slot, "abort_wait"):
+                    slot.abort_wait()
+                else:
+                    slot._lifecycle_gen = int(getattr(slot, "_lifecycle_gen", 0)) + 1
+                slot._loading = True
+                slot.model = None
             else:
                 _loaded_names = [s.model for s in self._slots if s.model]
                 logger.warning(f"Evict: model '{model}' not found. Loaded slots: {_loaded_names}")
+        if slot is not None:
+            try:
+                await _kill_slot_async(slot)
+            finally:
+                if getattr(slot, "_loading", False) and not slot.is_running and slot.model is None:
+                    slot._loading = False
+            try:
+                from utils.mem_watch import log_snapshot as _mem_snap
+                await asyncio.to_thread(_mem_snap, _mem_label)
+            except (ImportError, OSError, RuntimeError, ValueError) as _mem_err:
+                logger.debug("evict mem snapshot failed: %s", _mem_err)
 
     def clear_pin(self, model: str) -> int:
         """Clear the pinned flag on every slot running `model` (2026-10-01).
@@ -103,6 +114,8 @@ class LlamaEvictMixin:
             slot._loading = True
             slot.model    = model
             slot._idle_timeout = resolve_default_idle_timeout()  # H-audit: prefetched models must age
+            self._load_seq = getattr(self, "_load_seq", 0) + 1
+            slot._entry_load_seq = self._load_seq
             self._metric_inc("prefetch_dequeued")
             self._schedule_prefetch_task(slot, model, num_ctx)
 

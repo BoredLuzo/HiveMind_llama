@@ -2504,18 +2504,22 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
     # log (the night-run qwen log died exactly this way on restart).
     _log_path = (Path(__file__).parent.parent / "logs" /
                  f"llama_server_{slot.port}_{time.strftime('%Y%m%d-%H%M%S')}.log")
-    _log_file = open(_log_path, "w", encoding="utf-8", errors="replace")
+
+    def _open_slot_log():
+        return open(_log_path, "w", encoding="utf-8", errors="replace")
+
+    _log_file = await asyncio.to_thread(_open_slot_log)
     # SLOT-LOG-CLEANUP (2026-10-10): keep the newest 10 datiert logs
     # per port (one file per start accumulates). 2026-10-29: older logs
     # are MOVED to logs/archive/ - no deletion without an archive copy.
     try:
-        _archive_old_slot_logs(_log_path.parent, slot.port)
+        await asyncio.to_thread(_archive_old_slot_logs, _log_path.parent, slot.port)
     except OSError as _cleanup_exc:
         logger.warning("SLOT-LOG-CLEANUP failed: %s", _cleanup_exc)
     _log_file_closed = False
     _entry_slot_gen = getattr(slot, "_lifecycle_gen", None)
     try:
-        _log_file.write(
+        _header_txt = (
             f"=== llama-server START ===\n"
             f"Modell  : {model}\n"
             f"GGUF    : {gguf_path}\n"
@@ -2524,23 +2528,33 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
             f"CMD     : {' '.join(cmd)}\n"
             f"========================\n\n"
         )
-        _log_file.flush()
+
+        def _write_log_header() -> None:
+            _log_file.write(_header_txt)
+            _log_file.flush()
+
+        await asyncio.to_thread(_write_log_header)
 
         await self._kill_port(slot.port)
 
         logger.info(f"Starting llama-server: model={model} port={slot.port} ctx={num_ctx}")
         logger.info(f"GGUF path: {gguf_path}")
         logger.info(f"CMD: {' '.join(cmd)}")
-        try:
-            import os as _os_diag
-            from pathlib import Path as _Path_diag
-            from backend.gguf_meta import _total_gguf_size_bytes as _tgsb
-            _gguf_gb = (
-                _tgsb(_Path_diag(gguf_path), _os_diag.path.getsize(gguf_path)) / (1024 ** 3)
-                if gguf_path and _os_diag.path.exists(gguf_path) else -1.0
-            )
-        except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError):
-            _gguf_gb = -1.0
+
+        def _collect_load_diag() -> tuple[float, float]:
+            try:
+                import os as _os_diag
+                from pathlib import Path as _Path_diag
+                from backend.gguf_meta import _total_gguf_size_bytes as _tgsb
+                _gb = (
+                    _tgsb(_Path_diag(gguf_path), _os_diag.path.getsize(gguf_path)) / (1024 ** 3)
+                    if gguf_path and _os_diag.path.exists(gguf_path) else -1.0
+                )
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError):
+                _gb = -1.0
+            return _gb, _available_ram_gb()
+
+        _gguf_gb, _ram_free_gb = await asyncio.to_thread(_collect_load_diag)
         # 2026-11-01: this logged the HiveMind MLOCK_MODEL setting, which
         # is NOT what the server does — the effective switch is the
         # resolved --load-mode (a profile "mmap+mlock" locks RAM even
@@ -2549,7 +2563,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
             "[LOAD-DIAG] load_mode=%s settings_mlock=%s ctx=%d gguf=%.1fGB "
             "ram_free=%.1fGB",
             _load_mode, bool(_llama_cfg.MLOCK_MODEL), num_ctx,
-            _gguf_gb, _available_ram_gb(),
+            _gguf_gb, _ram_free_gb,
         )
 
         if (
@@ -2580,15 +2594,37 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                     "Vulkan DEVICE_LOCAL pinning active (GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=%s)",
                     _spawn_env["GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM"],
                 )
-            slot.process   = subprocess.Popen(
-                cmd,
-                stdout=_log_file,
-                stderr=_log_file,
-                cwd=str(LLAMA_BIN.parent),  # WIN-FIX: DLLs (ggml-vulkan.dll etc.) relativ zur Binary finden
-                creationflags=_WIN_CNF,
-                env=_spawn_env,
-            )
-            _log_file.close()
+
+            def _spawn_proc():
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=_log_file,
+                    stderr=_log_file,
+                    cwd=str(LLAMA_BIN.parent),  # WIN-FIX: DLLs (ggml-vulkan.dll etc.) relativ zur Binary finden
+                    creationflags=_WIN_CNF,
+                    env=_spawn_env,
+                )
+                _log_file.close()
+                return proc
+
+            _spawn_task = asyncio.create_task(asyncio.to_thread(_spawn_proc))
+            try:
+                slot.process = await _spawn_task
+            except asyncio.CancelledError:
+                def _kill_orphan_spawn(t: asyncio.Task) -> None:
+                    if not t.cancelled() and t.exception() is None:
+                        _p = t.result()
+                        if _p is not None and _p.poll() is None:
+                            try:
+                                _p.terminate()
+                            except OSError:
+                                pass
+                    try:
+                        _log_file.close()
+                    except OSError:
+                        pass
+                _spawn_task.add_done_callback(_kill_orphan_spawn)
+                raise
             _log_file_closed = True
             _spawned_proc = slot.process
             _spawned_gen = getattr(slot, "_lifecycle_gen", None)
@@ -2641,7 +2677,11 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                 )
 
                 # AMD-VULKAN-COMMIT-FIX:
-                if ready and not _wait_aborted:
+                if (
+                    ready
+                    and not _wait_aborted
+                    and _live_cfg("GPU_BACKEND", GPU_BACKEND, _INIT_GPU_BACKEND) == "vulkan"
+                ):
                     _peers_active = [
                         s for s in self._slots
                         if s.slot_id != slot.slot_id and (s.is_running or s._loading)
@@ -2688,7 +2728,9 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
         if not ready:
             slot._loading = False
             _exit = slot.process.poll() if slot.process else -1
-            _log_content = _log_path.read_text(encoding="utf-8", errors="replace")[-8000:]
+            _log_content = (
+                await asyncio.to_thread(_log_path.read_text, encoding="utf-8", errors="replace")
+            )[-8000:]
             await _kill_slot_async(slot)
             if _exit is not None:
                 # ── Specific error diagnosis ────────────────────────────
@@ -2846,7 +2888,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
         logger.info(f"Slot {slot.slot_id}: {model} ready on port {slot.port}")
         try:
             from utils.mem_watch import log_snapshot as _mem_snap
-            _mem_snap(f"load:{model}")
+            await asyncio.to_thread(_mem_snap, f"load:{model}")
         except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError, ImportError) as _mem_err:
             logger.debug("[MEM-WATCH] load snapshot failed: %s", _mem_err)
     finally:
