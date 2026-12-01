@@ -247,6 +247,13 @@ TARGETS = [
     "utils/workspace_resolve.py",
     "vision/__init__.py",
     "vram/__init__.py",
+    # Wave 16 (2026-12-02): typed backend & gateway mixins.
+    "backend/manager_evict.py",
+    "backend/manager_health.py",
+    "backend/manager_process.py",
+    "hivemind_gateway/bridge_commands.py",
+    "hivemind_gateway/bridge_relay.py",
+    "hivemind_gateway/bridge_voice.py",
 ]
 
 

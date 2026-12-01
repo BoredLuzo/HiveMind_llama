@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any, TYPE_CHECKING
 
 from httpx import HTTPError
 
@@ -29,6 +30,52 @@ def _card_did_matches(expected_did: str, card_did: str) -> bool:
 
 
 class _BridgeRelayMixin:
+    if TYPE_CHECKING:
+        # Cross-mixin contract: bound on RunBridge or sibling mixins.
+        hive: Any
+        state: Any
+        cfg: Any
+        ms: Any
+        _handed_over: dict[str, str]
+        _late_relayed: set[str]
+        _sent_files: set[str]
+        _proc_start: float
+        _voice_sent: bool
+
+        async def _write_turn(self, chat_id: str, turn: dict) -> int: ...
+        async def _edit_status(self, message_id: Any, text: Any) -> None: ...
+        def _log_note(self, text: str) -> None: ...
+        async def _flush_thinking(self, text: str, *, label: str = "") -> None: ...
+        async def _flush_thinking_pair(
+            self, pair: list[str], *, swallow_errors: bool = False
+        ) -> None: ...
+        async def _deliver_send_file(self, ev: dict, fallback_ws: str = "") -> None: ...
+        @staticmethod
+        def _format_steer_note(ev: dict) -> str: ...
+        @staticmethod
+        def _format_file_change_line(ev: dict) -> str: ...
+        @staticmethod
+        def _compute_card_did(
+            rid: str, decision_id: str, preview: str, *, kind: str, ui_mirror: bool = False
+        ) -> str: ...
+        async def _send_approval_or_ask_card(
+            self,
+            rid: str,
+            decision_id: str,
+            tool: str,
+            preview: str,
+            *,
+            kind: str,
+            question: str = "",
+            ui_mirror: bool = False,
+            did_tok: str | None = None,
+        ) -> str: ...
+        @staticmethod
+        def _tool_line(ev: dict) -> str | None: ...
+        async def _preload_voice(self) -> None: ...
+        async def _result_mode(self) -> str: ...
+        async def _maybe_voice_answer(self, answer: str) -> None: ...
+
     # -- P10: run takeover - mirror a UI/engine run to the phone ---------
 
     async def _flush_mirror_thinking_pair(self, m: dict) -> None:

@@ -4,10 +4,14 @@ from __future__ import annotations
 import copy
 import dataclasses
 import datetime as _dt
+from typing import Any, TYPE_CHECKING
 
 from httpx import HTTPError
 
 from .hive_client import HiveUnreachable
+
+if TYPE_CHECKING:
+    import asyncio
 
 STALE_JOURNAL_S = 180.0
 # Run modes accepted via /mode (the /stream BODY field - the browser
@@ -28,6 +32,32 @@ _MODE_DESCRIPTIONS = {
 
 
 class _BridgeCommandsMixin:
+    if TYPE_CHECKING:
+        # Cross-mixin contract: bound on RunBridge or sibling mixins.
+        hive: Any
+        state: Any
+        ms: Any
+        _run_lock: asyncio.Lock
+        _stop_requested: bool
+        verbose: bool
+
+        def _tg_chat(self) -> dict | None: ...
+        def follow_ui_enabled(self) -> bool: ...
+        def _pinned_chat(self) -> dict | None: ...
+        async def _ui_chat_target_info(self) -> tuple[str, str]: ...
+        async def _ensure_chat(self) -> dict: ...
+        async def _placeholder_info(self) -> dict: ...
+        async def resolve_chat_workspace(self, chat_id: str) -> tuple[str, bool]: ...
+        def _format_workspace_label(
+            self, ws: str, is_placeholder: bool, *, short_name: bool = False
+        ) -> str: ...
+        def _busy_note(self) -> str: ...
+        @staticmethod
+        def _short_path(path: str) -> str: ...
+        def _clear_run(self) -> None: ...
+        def _mirror(self) -> dict: ...
+        def _mirror_reset(self, m: dict) -> None: ...
+
     # -- busy heuristic against the server journal ------------------------
 
     async def _journal_busy(self) -> str | None:

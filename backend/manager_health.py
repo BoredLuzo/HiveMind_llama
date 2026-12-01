@@ -2,7 +2,10 @@
 """LlamaHealthMixin — Methoden aus LlamaServerManager extrahiert (M3c)."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
+if TYPE_CHECKING:
+    import httpx
+    from .llama_slots import ModelSlot
 from .llama_manager_utils import (
     VRAM_BUDGET_GB,
     _kill_port_sync,
@@ -41,6 +44,23 @@ def _idle_evictable(slot, now: float) -> bool:
 
 
 class LlamaHealthMixin:
+
+    if TYPE_CHECKING:
+        # Cross-mixin contract: bound on LlamaServerManager or sibling mixins.
+        _slots: list[ModelSlot]
+        _lock: asyncio.Lock
+        _idle_task: Optional[asyncio.Task]
+        _pending_prefetch: list[tuple[str, int]]
+        _prefetch_tasks: set[asyncio.Task]
+        _shared_http_client: Optional[httpx.AsyncClient]
+
+        def _metric_inc(self, key: str, amount: int = 1) -> None: ...
+        def _prune_prefetch_tasks(self) -> None: ...
+        def _get_shared_http_client(self) -> httpx.AsyncClient: ...
+        def _find_loaded_sync(self, model: str) -> Optional[ModelSlot]: ...
+        async def _port_alive(self, port: int) -> bool: ...
+        async def _find_loaded(self, model: str, *, lock_held: bool = False) -> Optional[ModelSlot]: ...
+        async def _trigger_pending_prefetch(self) -> None: ...
 
     def start_idle_monitor(self):
         if self._idle_task is None or self._idle_task.done():

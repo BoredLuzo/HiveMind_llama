@@ -1,6 +1,8 @@
 """Voice, result-mode, and finish delivery mixin for RunBridge."""
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
 from httpx import HTTPError
 
 from . import render
@@ -30,6 +32,17 @@ FINAL_CHUNK_LIMIT = 3
 
 
 class _BridgeVoiceMixin:
+
+    if TYPE_CHECKING:
+        # Cross-mixin contract: bound on RunBridge or sibling mixins.
+        hive: Any
+        cfg: Any
+        ms: Any
+
+        async def _write_turn(self, chat_id: str, turn: dict) -> int: ...
+        async def _edit_status(self, message_id: Any, text: Any) -> None: ...
+        def _log_note(self, text: str) -> None: ...
+        async def _send_chunk(self, plain: str) -> None: ...
 
     async def _progress_ok(self) -> bool:
         """telegram_progress_msgs=false silences the info channel.
