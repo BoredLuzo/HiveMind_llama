@@ -2313,6 +2313,635 @@ async def _duo_coder_post_wait(
         ps.dr_tcs = _dr_tcs
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+#  Decomposed run_code_duo phase helpers (Wave 15)
+# ═══════════════════════════════════════════════════════════════════════════
+
+async def _duo_build_preloop_hints(
+    ctx,
+    _ws_str: str,
+    _is_first_chat_turn: bool,
+    out: dict,
+) -> AsyncIterator[dict]:
+    """Build repo-memory, symbol-ref, project-rules, and skill hints before the coder loop."""
+    _coder_dyn_hints = ""
+    _repo_mem_enabled = bool(ctx.settings.get("duo_repo_memory_enabled", True))
+    _repo_mem_top_k = max(1, min(4, int(ctx.settings.get("duo_repo_memory_top_k", 2) or 2)))
+    _repo_mem_hits: list[dict] = []
+    if _repo_mem_enabled:
+        yield await ctx.emit({"type": "status", "content": "🧠 Searching repository memory for insights…"})
+        try:
+            _repo_mem_hits = ctx.memory.query_repo_insights(
+                ctx.user_input,
+                trigger_path=_ws_str,
+                top_k=_repo_mem_top_k,
+                min_score=float(ctx.settings.get("duo_repo_memory_min_score", 0.12) or 0.12),
+            )
+        except Exception as _e:
+            if isinstance(_e, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+                raise
+            _repo_mem_hits = []
+    if _repo_mem_hits:
+        _hint_lines = [f'- {h.get("insight", "")}' for h in _repo_mem_hits if h.get("insight")]
+        if _hint_lines:
+            _coder_dyn_hints += (
+                "\n\n[Memory: Relevant learned repo insights]\n"
+                + "\n".join(_hint_lines[:_repo_mem_top_k])
+                + "\n[End ctx.memory]\n"
+            )
+            yield await ctx.emit({
+                "type": "status",
+                "content": f"🧠 Loaded {min(len(_hint_lines), _repo_mem_top_k)} learned repo insight(s) for this task.",
+            })
+
+    _symbol_hint_enabled = bool(ctx.settings.get("duo_symbol_ref_enabled", True))
+    _symbol_hint_top_k = max(1, min(4, int(ctx.settings.get("duo_symbol_ref_top_k", 2) or 2)))
+    _symbol_hint_max_items = max(40, min(400, int(ctx.settings.get("duo_symbol_ref_max_items", 120) or 120)))
+    _symbol_hints: list[dict] = []
+    if _symbol_hint_enabled and _ws_str:
+        yield await ctx.emit({"type": "status", "content": "🧭 Building symbol reference tree for upcoming modifications…"})
+        try:
+            _symbol_hints = await _build_symbol_reference_hints(
+                ctx.user_input,
+                _ws_str,
+                top_k=_symbol_hint_top_k,
+                max_items=_symbol_hint_max_items,
+            )
+        except Exception as _e:
+            if isinstance(_e, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+                raise
+            _symbol_hints = []
+    if _symbol_hints:
+        _symbol_lines: list[str] = []
+        for _h in _symbol_hints:
+            _symbol = str(_h.get("symbol", "")).strip()
+            _matches = [str(x).strip() for x in (_h.get("matches", []) or []) if str(x).strip()]
+            if _symbol and _matches:
+                _symbol_lines.append(f"- {_symbol}: " + " | ".join(_matches[:2]))
+        if _symbol_lines:
+            _coder_dyn_hints += (
+                "\n\n[Memory: Relevant symbol references]\n"
+                + "\n".join(_symbol_lines[:_symbol_hint_top_k])
+                + "\n[End symbol references]\n"
+            )
+            yield await ctx.emit({
+                "type": "status",
+                "content": f"🧭 Loaded {min(len(_symbol_lines), _symbol_hint_top_k)} symbol reference hint(s).",
+            })
+
+    _project_rules_block = ""
+    _project_rules_planner = ""
+    if _ws_str and _is_first_chat_turn:
+        try:
+            from hive_functions.project_rules import format_project_rules
+            _project_rules_block, _rules_names = format_project_rules(_ws_str, max_chars=6000)
+            if _project_rules_block:
+                _coder_dyn_hints = "\n\n" + _project_rules_block + "\n" + _coder_dyn_hints
+                _project_rules_planner, _ = format_project_rules(_ws_str, max_chars=3000)
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": f"📋 Loaded project rules: {', '.join(_rules_names)}",
+                })
+        except (ImportError, OSError, ValueError, RuntimeError) as _pr_err:
+            logger.debug("[PROJECT-RULES] Load failed: %s", _pr_err)
+
+    _matched_skills: list = []
+    try:
+        from hive_functions.skills import load_skills, match_skills, format_skill_coder, workspace_file_paths
+        _skills_loaded = await asyncio.to_thread(load_skills, _ws_str) if _ws_str else []
+        if _skills_loaded:
+            _ws_files = await asyncio.to_thread(workspace_file_paths, _ws_str)
+            _matched_skills = match_skills(_skills_loaded, ctx.user_input, _ws_files)
+            if _matched_skills:
+                _skills_lines = ["[Skills: relevant reusable patterns]"]
+                for _sk in _matched_skills[:3]:
+                    _skills_lines.append(format_skill_coder(_sk))
+                _coder_dyn_hints += "\n\n" + "\n\n".join(_skills_lines) + "\n[End skills]\n"
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": f"🧩 Loaded {min(len(_matched_skills), 3)} matched skill(s).",
+                })
+    except Exception as _sk_err:
+        if isinstance(_sk_err, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+            raise
+        logger.debug("[SKILLS] Load/match failed: %s", _sk_err)
+
+    out["coder_dyn_hints"] = _coder_dyn_hints
+    out["project_rules_block"] = _project_rules_block
+    out["project_rules_planner"] = _project_rules_planner
+    out["matched_skills"] = _matched_skills
+
+
+async def _duo_chunk_control_checks(
+    ctx,
+    *,
+    _ws_str: str,
+    _explore_ctx: str,
+    _done_tasks: list,
+    _written_files: list,
+    _di: int,
+    _loop_items: list,
+    _n_items: int,
+    _subtask: str,
+    _cs,
+    _pending_send_files: list,
+    _duo_deadline_at: float,
+    _duo_run_timeout_s: float,
+    ctrl: dict,
+) -> AsyncIterator[dict]:
+    """Run outer-loop abort/halt/timeout/graceful-stop/manual-pause/step-skip checks."""
+    ctrl["action"] = "proceed"
+    if ctx.aborted():
+        ctx.exec_ctrl.abort(StopReason.USER_ABORTED)
+        _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items, "aborted")
+        ctrl["action"] = "break"
+        return
+    if (ctx.exec_ctrl.state == AgentState.HALTED
+            and ctx.exec_ctrl.stop_reason != StopReason.USER_ABORTED):
+        _halt_fn(
+            ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items,
+            ctx.exec_ctrl.stop_reason.value if ctx.exec_ctrl.stop_reason else "halted",
+        )
+        ctrl["action"] = "break"
+        return
+    if time.monotonic() >= _duo_deadline_at:
+        ctrl["duo_timed_out"] = True
+        yield await ctx.emit({
+            "type": "status",
+            "content": (
+                f"⏱ Duo timeout reached ({int(_duo_run_timeout_s)}s). "
+                "Ending with the best intermediate result."
+            ),
+        })
+        _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items, "timeout_guard")
+        ctrl["action"] = "break"
+        return
+    if ctx.chat_id and ctx.is_aborted_chat(ctx.chat_id):
+        _remaining_items = [{"title": str(t)} for t in _loop_items[_di:]]
+        _did_abort, _abort_sse = await _check_abort_and_maybe_save_resume(
+            chat_id=ctx.chat_id,
+            workspace=_ws_str,
+            chunks_total=_n_items,
+            chunks_done=_done_tasks,
+            chunks_remaining=_remaining_items,
+            written_files=_written_files,
+            last_summary=" | ".join(_done_tasks),
+            plan_msgs=[],
+            explore_ctx=_explore_ctx,
+            emit_fn=ctx.emit,
+            pending_send_files=list(_pending_send_files),
+        )
+        for _abort_s in _abort_sse:
+            yield _abort_s
+        if _did_abort:
+            ctrl["action"] = "break"
+            return
+    if is_graceful_stop_requested(ctx.run_id):
+        _remaining_items_gs = [{"title": str(t)} for t in _loop_items[_di:]]
+        if ctx.chat_id and _remaining_items_gs:
+            _write_resume_block(
+                chat_id=ctx.chat_id,
+                workspace=_ws_str,
+                chunks_total=_n_items,
+                chunks_done=_done_tasks,
+                chunks_remaining=_remaining_items_gs,
+                written_files=_written_files,
+                last_summary=" | ".join(_done_tasks),
+                plan_msgs=[],
+                explore_ctx=_explore_ctx,
+                halt_reason="graceful_stop",
+                graceful_stop_chunk_index=_di - 1 if _di > 0 else None,
+                pending_send_files=list(_pending_send_files),
+            )
+        yield await ctx.emit({
+            "type": "run_halted_graceful",
+            "reason": "graceful_after_chunk",
+            "chunks_done": len(_done_tasks),
+            "chunks_remaining": len(_remaining_items_gs),
+            "last_chunk_committed": _di > 0,
+        })
+        yield await ctx.emit({
+            "type": "status",
+            "content": (
+                f"⏸ Graceful stop: {len(_done_tasks)}/{_n_items} chunks done. "
+                f"Resume saved — send a new message to continue."
+            ),
+        })
+        clear_graceful_stop(ctx.run_id)
+        ctrl["graceful_stopped"] = True
+        ctrl["action"] = "break"
+        return
+    if is_pause_requested(ctx.run_id):
+        clear_pause_request(ctx.run_id)
+        if ctx.chat_id:
+            _persist_pause_state(
+                chat_id=ctx.chat_id,
+                run_id=ctx.run_id,
+                chunks_done=len(_done_tasks),
+                chunks_remaining=_n_items - _di,
+                written_files=list(_written_files),
+            )
+        yield await ctx.emit({
+            "type": "run_paused_manual",
+            "run_id": ctx.run_id,
+            "chunks_done": len(_done_tasks),
+            "chunks_remaining": _n_items - _di,
+            "last_completed_chunk": len(_done_tasks),
+        })
+        try:
+            _aborted_during_pause = await _wait_manual_pause(ctx.run_id, ctx.chat_id)
+        finally:
+            if ctx.chat_id:
+                _clear_pause_state(ctx.chat_id)
+        if _aborted_during_pause:
+            _remaining_items_ap = [{"title": str(t)} for t in _loop_items[_di:]]
+            if ctx.chat_id and _remaining_items_ap:
+                _write_resume_block(
+                    chat_id=ctx.chat_id,
+                    workspace=_ws_str,
+                    chunks_total=_n_items,
+                    chunks_done=_done_tasks,
+                    chunks_remaining=_remaining_items_ap,
+                    written_files=_written_files,
+                    last_summary=" | ".join(_done_tasks),
+                    plan_msgs=[],
+                    explore_ctx=_explore_ctx,
+                    halt_reason="user_abort",
+                    pending_send_files=list(_pending_send_files),
+                )
+            yield await ctx.emit({
+                "type": "status",
+                "content": (
+                    f"⏹ Aborted during pause: {len(_done_tasks)}/{_n_items} chunks done. "
+                    f"Resume saved."
+                ),
+            })
+            ctrl["action"] = "break"
+            return
+        yield await ctx.emit({
+            "type": "run_resumed_manual",
+            "run_id": ctx.run_id,
+            "chunks_done": len(_done_tasks),
+            "chunks_remaining": _n_items - _di,
+        })
+
+    yield await ctx.emit({"type": "duo_round", "n": _di + 1, "total": _n_items, "subtask": _subtask or None})
+
+    if ctx.step_skipped() and not is_ctx_aborted(ctx):
+        ctx.clear_step_skip()
+        if not ctx.duo_config.chunking and not _subtask and _n_items <= 1:
+            logger.warning("[SKIP-GUARD] single-round skip ignored - starting coder (subtask=%s)", _subtask)
+            yield await ctx.emit({"type": "status", "content": "⏭ Skip ignored — starting the coder now."})
+        else:
+            if _subtask:
+                _cs.mark_chunk_done(_subtask)
+                yield await ctx.emit({"type": "status", "content": f"⏭ Chunk {_di+1} skipped: {_subtask[:50]}"})
+            else:
+                yield await ctx.emit({"type": "status", "content": f"⏭ Round {_di+1} skipped"})
+            _ac_out = await _auto_commit_chunk(
+                ctx.user_input, _subtask, _ws_str,
+                ctx.duo_config.git_autocommit,
+                files=list(_cs.written_files[-20:]),
+                commit_allowed=getattr(ctx, "workspace_commit_allowed", True),
+            )
+            if _ac_out:
+                yield await ctx.emit({"type": "status", "content": _ac_out})
+            ctrl["action"] = "skip_advance"
+
+
+async def _duo_prepare_coder_round_payload(
+    ctx,
+    *,
+    exec_mdl: str,
+    _duo_state,
+    _coder_no_think: bool,
+    _coder_tool_think: bool,
+    _guard_tokens: float,
+    _dtool_ctx: int,
+    _dtool_msgs: list,
+    _dtool_opts: dict,
+    _prev_msg_sig: list,
+    _dr: int,
+    _di: int,
+    _coder_real_prompt_tokens: list,
+    _coder_est_at_real: list,
+    _coder_img_tok_est: list,
+    _ctx_full_skips: int,
+    _can_compress: bool,
+    _total_tool_rounds: int,
+    _last_force_compress_round: int,
+    _ld_setter,
+    _sanitize_upto: int,
+    _active_tools: list,
+    _duo_coder_temp,
+    prep: dict,
+) -> AsyncIterator[dict]:
+    """Resolve thinking budget, clamp max_tokens, run budget gate, sanitize history, and build payload."""
+    from core.model_sampling import (
+        OPENROUTER_EFFORT_RATIOS as _OR_EFF_RATIOS,
+        normalize_reasoning_effort as _norm_re_cap,
+        resolve_effort_max_tokens as _resolve_eff_max_tok,
+    )
+    _coder_user_eff = _norm_re_cap((ctx.settings or {}).get("reasoning_effort"))
+    if _duo_state.think_runtime and not _coder_no_think:
+        _tool_thinking_budget = _calculate_thinking_tokens(
+            exec_mdl,
+            ctx.settings,
+            input_tokens=int(_guard_tokens),
+            available_ctx=_dtool_ctx,
+            agent_name="duo_coder",
+        )
+        try:
+            _think_cap = int(ctx.settings.get("duo_tool_thinking_budget_cap", 0) or 0)
+        except (TypeError, ValueError):
+            logger.warning(
+                "[TOOL-THINK-CAP] ignoring non-numeric duo_tool_thinking_budget_cap=%r",
+                ctx.settings.get("duo_tool_thinking_budget_cap"),
+            )
+            _think_cap = 0
+        if _coder_user_eff == "auto" and _think_cap > 0 and _tool_thinking_budget > _think_cap:
+            logger.info(
+                "[TOOL-THINK-CAP] %d -> %d tokens (duo_tool_thinking_budget_cap)",
+                _tool_thinking_budget, _think_cap,
+            )
+            _tool_thinking_budget = _think_cap
+        if _tool_thinking_budget == 0 and not _coder_tool_think and _coder_user_eff == "auto":
+            _duo_state.think_runtime = False
+    else:
+        _tool_thinking_budget = 0
+    _thinking = bool(_tool_thinking_budget > 0)
+    _profile = get_sampling_profile(
+        exec_mdl, _thinking, ctx.settings, mode="sampling_thinking_code",
+    )
+    if _dtool_msgs and _dtool_msgs[0].get("role") != "system":
+        _sys = next((m for m in _dtool_msgs if m.get("role") == "system"), None)
+        if _sys:
+            _dtool_msgs.remove(_sys)
+            _dtool_msgs.insert(0, _sys)
+    if logger.isEnabledFor(logging.DEBUG):
+        _log_msgsig_drift(_dtool_msgs, _prev_msg_sig, round_no=_dr, chunk_no=_di)
+    _est_now = _calib_tokens(
+        _coder_real_prompt_tokens,
+        _coder_est_at_real,
+        int(_estimate_ctx_tokens(_dtool_msgs, image_tokens=int(_coder_img_tok_est[0]))),
+    )
+    _round_base_output = int(_dtool_opts.get("num_predict", 1024) or 1024)
+    _round_reserve = max(
+        768,
+        int(ctx.settings.get("duo_compress_overflow_reserve", 1024) or 1024),
+    )
+    try:
+        _coder_slider_tb = int(
+            (((ctx.settings or {}).get("agents") or {}).get("duo_coder") or {}).get("thinking_budget") or 0
+        )
+    except (TypeError, ValueError):
+        _coder_slider_tb = 0
+    _round_eff_output = _resolve_eff_max_tok(
+        _round_base_output,
+        _coder_user_eff,
+        thinking=_thinking,
+        ctx_tokens=int(_dtool_ctx or 0),
+        input_tokens=int(_est_now),
+        explicit_thinking_budget=(
+            _tool_thinking_budget
+            if (_thinking and (_coder_slider_tb > 0 or _coder_user_eff not in _OR_EFF_RATIOS))
+            else 0
+        ),
+        reserve_tokens=_round_reserve,
+    )
+    _max_tokens_round = _clamp_request_max_tokens(
+        est_tokens=int(_est_now),
+        ctx_tokens=int(_dtool_ctx),
+        max_output=_round_eff_output,
+        factor=(1.05 if _coder_real_prompt_tokens[0] > 0 else 1.35),
+        reserve_tokens=_round_reserve,
+    )
+    if _dtool_ctx > 0 and _max_tokens_round > int(_dtool_ctx):
+        _max_tokens_round = int(_dtool_ctx)
+    _min_viable_budget = _min_viable_tool_budget(
+        _round_base_output, ctx_tokens=int(_dtool_ctx or 0),
+    )
+    _tbg = _tool_budget_gate(
+        max_tokens_round=_max_tokens_round,
+        min_viable_budget=_min_viable_budget,
+        ctx_full_skips=_ctx_full_skips,
+        est_now=_est_now,
+        dtool_ctx=_dtool_ctx,
+        guard_tokens=_guard_tokens,
+        can_compress=_can_compress,
+        total_tool_rounds=_total_tool_rounds,
+        dr=_dr,
+        last_force_compress_round=_last_force_compress_round,
+        ld_setter=_ld_setter,
+    )
+    prep["max_tokens_round"] = _tbg.max_tokens_round
+    prep["ctx_full_skips"] = _tbg.ctx_full_skips
+    prep["force_compress_next"] = _tbg.force_compress_next
+    prep["last_force_compress_round"] = _tbg.last_force_compress_round
+    prep["loop_detected"] = _tbg.loop_detected
+    prep["sanitize_upto"] = _sanitize_upto
+    prep["action"] = _tbg.action
+    for _tb_ev in _tbg.events:
+        yield await ctx.emit(_tb_ev)
+    if _tbg.action in ("break", "continue"):
+        return
+    _max_tokens_round = _tbg.max_tokens_round
+    try:
+        from core.toolcall_sanitize import sanitize_invalid_tool_call_history as _sanitize_tc
+        _sanitized_tc = _sanitize_tc(_dtool_msgs, start=_sanitize_upto)
+        _sanitize_upto = len(_dtool_msgs)
+        if _sanitized_tc:
+            logger.warning(
+                "[TOOLCALL-REPAIR] removed %d invalid tool-call entrie(s) from history before POST",
+                _sanitized_tc,
+            )
+    except Exception as _san_err:
+        logger.debug("[TOOLCALL-REPAIR] skipped: %s", _san_err)
+    if _tool_thinking_budget > 0 and _max_tokens_round > 0:
+        if _coder_user_eff in _OR_EFF_RATIOS:
+            _ans_floor = min(_round_base_output, max(1024, int(_max_tokens_round * 0.15)))
+            _budget_70_cap = max(1, int(_max_tokens_round) - _ans_floor)
+        else:
+            _budget_70_cap = max(1, int(_max_tokens_round * 0.70))
+        if _tool_thinking_budget > _budget_70_cap:
+            logger.info(
+                "[TOOL-THINK-CLAMP] %d -> %d tokens (cap of max_tokens=%d)",
+                _tool_thinking_budget, _budget_70_cap, _max_tokens_round,
+            )
+            _tool_thinking_budget = _budget_70_cap
+    _thinking = bool(_tool_thinking_budget > 0)
+    _tool_payload = {
+        "model": exec_mdl, "messages": _dtool_msgs,
+        "tools": _active_tools, "stream": True,
+        "stream_options": {"include_usage": True},
+        "tool_choice": "auto",
+        "temperature": _duo_coder_temp if _duo_coder_temp is not None else _profile.get("temperature", 0.6),
+        "top_p": _profile.get("top_p", 0.95),
+        "top_k": _profile.get("top_k", 20),
+        "presence_penalty": resolve_presence_penalty(
+            _profile, exec_mdl, _thinking, ctx.settings,
+            mode="sampling_thinking_code",
+        ),
+        "repeat_penalty": _profile.get("repeat_penalty", _profile.get("repetition_penalty", 1.0)),
+        "repetition_penalty": _profile.get("repetition_penalty", _profile.get("repeat_penalty", 1.0)),
+        "max_tokens": _max_tokens_round,
+        "thinking": _thinking,
+        "thinking_budget": max(0, _tool_thinking_budget),
+    }
+    if _profile.get("seed") is not None:
+        _tool_payload["seed"] = int(_profile["seed"])
+    if "min_p" in _profile:
+        _tool_payload["min_p"] = _profile["min_p"]
+    if _profile.get("cache_prompt"):
+        _tool_payload["cache_prompt"] = True
+    if _coder_no_think and not _thinking:
+        _tool_payload["chat_template_kwargs"] = {"enable_thinking": False}
+    _tool_payload = _apply_thinking_kwargs(
+        _tool_payload, _profile, _thinking,
+        _thinking, settings=(ctx.settings if _thinking else None),
+    )
+    prep["sanitize_upto"] = _sanitize_upto
+    prep["thinking"] = _thinking
+    prep["tool_thinking_budget"] = _tool_thinking_budget
+    prep["tool_payload"] = _tool_payload
+    prep["action"] = "proceed"
+
+
+async def _duo_plain_coder_round(
+    ctx,
+    *,
+    coder_mdl: str,
+    _coder_msgs: list,
+    _coder_tool_think: bool,
+    _exec_supports_thinking: bool,
+    _duo_coder_temp,
+    _duo_coder_tok: int,
+    _coder_ctx_eff: int,
+    _parts: list,
+) -> AsyncIterator[dict]:
+    """Run the non-tool plain streaming coder round with 1 retry on transient backend errors."""
+    for _coder_attempt in range(2):
+        _parts_attempt: list[str] = []
+        try:
+            _plain_think_on = bool(_coder_tool_think and _exec_supports_thinking)
+            _plain_coder_smp = get_sampling_profile(
+                coder_mdl, _plain_think_on, ctx.settings, mode="sampling_thinking_code",
+            )
+            from core.model_sampling import resolve_reasoning_effort as _res_re_plain
+            _plain_eff = _res_re_plain(
+                ctx.settings, _plain_coder_smp,
+                thinking=_plain_think_on, model_name=coder_mdl,
+            )
+            if _plain_eff:
+                _plain_coder_smp["reasoning_effort"] = _plain_eff
+            else:
+                _plain_coder_smp.pop("reasoning_effort", None)
+            _plain_coder_smp["presence_penalty"] = resolve_presence_penalty(
+                _plain_coder_smp, coder_mdl, _plain_think_on, ctx.settings,
+                mode="sampling_thinking_code",
+            )
+            _plain_coder_temp = (
+                _duo_coder_temp
+                if _duo_coder_temp is not None
+                else float(_plain_coder_smp.get("temperature", 0.6))
+            )
+            _plain_think_budget = (
+                _calculate_thinking_tokens(
+                    coder_mdl, ctx.settings, input_tokens=0,
+                    available_ctx=_coder_ctx_eff, agent_name="duo_coder",
+                )
+                if _plain_think_on
+                else 0
+            )
+            if _plain_think_on:
+                async for _chunk in ctx.pipeline_chat_stream(
+                    coder_mdl, _coder_msgs, _plain_coder_temp, _duo_coder_tok,
+                    agent_role="duo_coder",
+                    force_ctx=_coder_ctx_eff,
+                    think=True,
+                    thinking_budget=_plain_think_budget or None,
+                    split_thinking=True,
+                    sampler=_plain_coder_smp,
+                ):
+                    if is_ctx_aborted(ctx):
+                        break
+                    if isinstance(_chunk, tuple):
+                        _pc, _pth = _chunk
+                        if _pth:
+                            yield await ctx.emit({"type": "thinking_token", "content": _pth})
+                        if _pc:
+                            _parts_attempt.append(_pc)
+                            yield await ctx.emit({"type": "token", "content": _pc})
+                    elif _chunk:
+                        _parts_attempt.append(_chunk)
+                        yield await ctx.emit({"type": "token", "content": _chunk})
+            else:
+                async for _tok in ctx.pipeline_chat_stream(
+                    coder_mdl, _coder_msgs, _plain_coder_temp, _duo_coder_tok,
+                    agent_role="duo_coder",
+                    force_ctx=_coder_ctx_eff,
+                    think=False,
+                    sampler=_plain_coder_smp,
+                ):
+                    if is_ctx_aborted(ctx):
+                        break
+                    _parts_attempt.append(_tok)
+                    yield await ctx.emit({"type": "token", "content": _tok})
+            _parts.extend(_parts_attempt)
+            break
+        except Exception as _ce:
+            if _coder_attempt == 0 and _is_retryable_ollama_err(_ce):
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": f"⚠️ Coder error ({str(_ce)[:60]}), retrying in 3s…",
+                })
+                await asyncio.sleep(3.0)
+            else:
+                _err = f"[Coder error: {str(_ce)[:120]}]"
+                _parts.append(_err)
+                yield await ctx.emit({"type": "token", "content": _err})
+                break
+
+
+def _collect_written_files_for_critic(_parts_raw: str, _active_ws_critic: str) -> str | None:
+    """Read up to 3 recently written files (capped at 2000 chars each) for critic review."""
+    _written_now_write = _DUO_WRITTEN_COLON_RE.findall(_parts_raw)
+    _written_now_patch = _DUO_PATCHED_RE.findall(_parts_raw)
+    _written_now_edit = _DUO_EDIT_CREATE_RE.findall(_parts_raw)
+    _all_written_now = _written_now_write + _written_now_patch + _written_now_edit
+    if not _all_written_now:
+        return None
+    _file_parts_critic: list[str] = []
+    for _wp in _all_written_now[-3:]:
+        _wp = _wp.strip()
+        if not _wp:
+            continue
+        _contained_wp = _resolve_contained_written_path(_wp, _active_ws_critic)
+        if _contained_wp is None:
+            continue
+        try:
+            with _contained_wp.open("r", encoding="utf-8", errors="replace") as _fh:
+                _fc = _fh.read(2000)
+            if _fc:
+                _file_parts_critic.append(f"# {_wp}\n{_fc}")
+        except OSError as _err:
+            logger.debug("[DUO] Suppressed error at critic file-read: %s", _err, exc_info=True)
+    if _file_parts_critic:
+        return "\n\n".join(_file_parts_critic)
+    if _written_now_write:
+        _contained_fb = _resolve_contained_written_path(
+            _written_now_write[-1].strip(), _active_ws_critic,
+        )
+        if _contained_fb is not None:
+            try:
+                _file_content = _contained_fb.read_text(encoding="utf-8", errors="replace")
+                if _file_content:
+                    return _file_content
+            except OSError as _err:
+                logger.debug("[DUO] Suppressed error at critic file-read fallback: %s", _err, exc_info=True)
+    return None
+
+
 async def run_code_duo(ctx) -> AsyncIterator[dict]:
     """Code-duo handler: iterative coder+critic loop."""
     # PLANNER-OFF (2026-11-04): chunking is a planner feature ("Planner
@@ -2558,122 +3187,19 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             _duo_critic_sys += "\n\n[IMAGE DESCRIPTION - judge visual requirements against this]:\n" + ctx.image_description
         _critic_profile = get_sampling_profile(critic_mdl, _critic_thinking, ctx.settings)
 
-    # Phase 3: pre-prompt ctx.memory injection (repo-specific learned insights)
-    _coder_dyn_hints = ""  # separate accumulator for dynamic runtime hints
-    _repo_mem_enabled = bool(ctx.settings.get("duo_repo_memory_enabled", True))
-    _repo_mem_top_k = max(1, min(4, int(ctx.settings.get("duo_repo_memory_top_k", 2) or 2)))
-    _repo_mem_hits: list[dict] = []
-    if _repo_mem_enabled:
-        yield await ctx.emit({"type": "status", "content": "🧠 Searching repository memory for insights…"})
-        try:
-            _repo_mem_hits = ctx.memory.query_repo_insights(
-                ctx.user_input,
-                trigger_path=_ws_str,
-                top_k=_repo_mem_top_k,
-                min_score=float(ctx.settings.get("duo_repo_memory_min_score", 0.12) or 0.12),
-            )
-        except Exception as _e:
-            if isinstance(_e, (
-                GeneratorExit,
-                asyncio.CancelledError,
-                KeyboardInterrupt,
-                SystemExit,
-            )):
-                raise
-            _repo_mem_hits = []
-    if _repo_mem_hits:
-        _hint_lines = [f'- {h.get("insight", "")}' for h in _repo_mem_hits if h.get("insight")]
-        if _hint_lines:
-            _coder_dyn_hints += (
-                "\n\n[Memory: Relevant learned repo insights]\n"
-                + "\n".join(_hint_lines[:_repo_mem_top_k])
-                + "\n[End ctx.memory]\n"
-            )
-            yield await ctx.emit({
-                "type": "status",
-                "content": f"🧠 Loaded {min(len(_hint_lines), _repo_mem_top_k)} learned repo insight(s) for this task.",
-            })
-
-    # Phase D follow-up: symbol-level retrieval hints (lightweight LSP-like scan)
-    _symbol_hint_enabled = bool(ctx.settings.get("duo_symbol_ref_enabled", True))
-    _symbol_hint_top_k = max(1, min(4, int(ctx.settings.get("duo_symbol_ref_top_k", 2) or 2)))
-    _symbol_hint_max_items = max(40, min(400, int(ctx.settings.get("duo_symbol_ref_max_items", 120) or 120)))
-    _symbol_hints: list[dict] = []
-    if _symbol_hint_enabled and _ws_str:
-        yield await ctx.emit({"type": "status", "content": "🧭 Building symbol reference tree for upcoming modifications…"})
-        try:
-            _symbol_hints = await _build_symbol_reference_hints(
-                ctx.user_input,
-                _ws_str,
-                top_k=_symbol_hint_top_k,
-                max_items=_symbol_hint_max_items,
-            )
-        except Exception as _e:
-            if isinstance(_e, (
-                GeneratorExit,
-                asyncio.CancelledError,
-                KeyboardInterrupt,
-                SystemExit,
-            )):
-                raise
-            _symbol_hints = []
-    if _symbol_hints:
-        _symbol_lines: list[str] = []
-        for _h in _symbol_hints:
-            _symbol = str(_h.get("symbol", "")).strip()
-            _matches = [str(x).strip() for x in (_h.get("matches", []) or []) if str(x).strip()]
-            if _symbol and _matches:
-                _symbol_lines.append(f"- {_symbol}: " + " | ".join(_matches[:2]))
-        if _symbol_lines:
-            _coder_dyn_hints += (
-                "\n\n[Memory: Relevant symbol references]\n"
-                + "\n".join(_symbol_lines[:_symbol_hint_top_k])
-                + "\n[End symbol references]\n"
-            )
-            yield await ctx.emit({
-                "type": "status",
-                "content": f"🧭 Loaded {min(len(_symbol_lines), _symbol_hint_top_k)} symbol reference hint(s).",
-            })
-
-    _project_rules_block = ""
-    _project_rules_planner = ""
+    # Phase 3: pre-prompt dynamic hints (repo memory, symbol refs, project rules, skills)
     _is_first_chat_turn = (
         not bool(getattr(ctx, "pipeline_sess_msgs", None))
         and not bool(state.get("_follow_up_active"))
         and not bool(_resume_data)
     )
-    if _ws_str and _is_first_chat_turn:
-        try:
-            from hive_functions.project_rules import format_project_rules
-            _project_rules_block, _rules_names = format_project_rules(_ws_str, max_chars=6000)
-            if _project_rules_block:
-                _coder_dyn_hints = "\n\n" + _project_rules_block + "\n" + _coder_dyn_hints
-                _project_rules_planner, _ = format_project_rules(_ws_str, max_chars=3000)
-                yield await ctx.emit({
-                    "type": "status",
-                    "content": f"📋 Loaded project rules: {', '.join(_rules_names)}",
-                })
-        except (ImportError, OSError, ValueError, RuntimeError) as _pr_err:
-            logger.debug("[PROJECT-RULES] Load failed: %s", _pr_err)
-
-    _matched_skills: list = []
-    try:
-        from hive_functions.skills import load_skills, match_skills, format_skill_coder, workspace_file_paths
-        _skills_loaded = await asyncio.to_thread(load_skills, _ws_str) if _ws_str else []
-        if _skills_loaded:
-            _ws_files = await asyncio.to_thread(workspace_file_paths, _ws_str)
-            _matched_skills = match_skills(_skills_loaded, ctx.user_input, _ws_files)
-            if _matched_skills:
-                _skills_lines = ["[Skills: relevant reusable patterns]"]
-                for _sk in _matched_skills[:3]:
-                    _skills_lines.append(format_skill_coder(_sk))
-                _coder_dyn_hints += "\n\n" + "\n\n".join(_skills_lines) + "\n[End skills]\n"
-                yield await ctx.emit({"type": "status",
-                    "content": f"🧩 Loaded {min(len(_matched_skills), 3)} matched skill(s)."})
-    except Exception as _sk_err:
-        if isinstance(_sk_err, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
-            raise
-        logger.debug("[SKILLS] Load/match failed: %s", _sk_err)
+    _hints_out: dict = {}
+    async for _h_ev in _duo_build_preloop_hints(ctx, _ws_str, _is_first_chat_turn, _hints_out):
+        yield _h_ev
+    _coder_dyn_hints = _hints_out.get("coder_dyn_hints", "")
+    _project_rules_block = _hints_out.get("project_rules_block", "")
+    _project_rules_planner = _hints_out.get("project_rules_planner", "")
+    _matched_skills = _hints_out.get("matched_skills", [])
 
     # _coder_tc/_critic_tc: computed above (DUO-1 FIX)
 
@@ -3115,182 +3641,38 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 yield await ctx.emit({"type": "status", "content": _ck_out})
             # it is also used outside (cache invalidation, written_files tracking).
             _file_changes: dict = {}  # path → {"op": str, "lines": int}
-            if ctx.aborted():
-                ctx.exec_ctrl.abort(StopReason.USER_ABORTED)
-                _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items, "aborted")
-                break
-            # EXEC-CTRL-HALT-GUARD: ctx.exec_ctrl.abort() (e.g. MAX_TOOL_ROUNDS, STUCK_IN_LOOP)
-            if (ctx.exec_ctrl.state == AgentState.HALTED
-                    and ctx.exec_ctrl.stop_reason != StopReason.USER_ABORTED):
-                _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items, 
-                    ctx.exec_ctrl.stop_reason.value if ctx.exec_ctrl.stop_reason else "halted"
-                )
-                break
-
-            if time.monotonic() >= _duo_deadline_at:
+            _ctrl_out: dict = {}
+            async for _ctrl_ev in _duo_chunk_control_checks(
+                ctx,
+                _ws_str=_ws_str,
+                _explore_ctx=_explore_ctx,
+                _done_tasks=_done_tasks,
+                _written_files=_written_files,
+                _di=_di,
+                _loop_items=_loop_items,
+                _n_items=_n_items,
+                _subtask=_subtask,
+                _cs=_cs,
+                _pending_send_files=_pending_send_files,
+                _duo_deadline_at=_duo_deadline_at,
+                _duo_run_timeout_s=_duo_run_timeout_s,
+                ctrl=_ctrl_out,
+            ):
+                yield _ctrl_ev
+            if _ctrl_out.get("duo_timed_out"):
                 _duo_timed_out = True
-                yield await ctx.emit({
-                    "type": "status",
-                    "content": (
-                        f"⏱ Duo timeout reached ({int(_duo_run_timeout_s)}s). "
-                        "Ending with the best intermediate result."
-                    ),
-                })
-                _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items, "timeout_guard")
-                break
-
-            # ── Resume-abort check: stop button → save resume ─────────────────
-            if ctx.chat_id and ctx.is_aborted_chat(ctx.chat_id):
-                _remaining_items = [
-                    {"title": str(t)} for t in _loop_items[_di:]
-                ]
-                _did_abort, _abort_sse = await _check_abort_and_maybe_save_resume(
-                    chat_id          = ctx.chat_id,
-                    workspace        = _ws_str,
-                    chunks_total     = _n_items,
-                    chunks_done      = _done_tasks,
-                    chunks_remaining = _remaining_items,
-                    written_files    = _written_files,
-                    last_summary     = " | ".join(_done_tasks),
-                    plan_msgs        = [],
-                    explore_ctx      = _explore_ctx,
-                    emit_fn          = ctx.emit,
-                    pending_send_files = list(_pending_send_files),
-                )
-                for _abort_s in _abort_sse:
-                    yield _abort_s
-                if _did_abort:
-                    break
-
-            # ── Graceful-Stop-Check: previous chunk finished cleanly, halt before next ──
-            _gs_requested = is_graceful_stop_requested(ctx.run_id)
-            if _gs_requested:
-                _remaining_items_gs = [
-                    {"title": str(t)} for t in _loop_items[_di:]
-                ]
-                if ctx.chat_id and _remaining_items_gs:
-                    _write_resume_block(
-                        chat_id=ctx.chat_id,
-                        workspace=_ws_str,
-                        chunks_total=_n_items,
-                        chunks_done=_done_tasks,
-                        chunks_remaining=_remaining_items_gs,
-                        written_files=_written_files,
-                        last_summary=" | ".join(_done_tasks),
-                        plan_msgs=[],
-                        explore_ctx=_explore_ctx,
-                        halt_reason="graceful_stop",
-                        graceful_stop_chunk_index=_di - 1 if _di > 0 else None,
-                        pending_send_files=list(_pending_send_files),
-                    )
-                yield await ctx.emit({
-                    "type": "run_halted_graceful",
-                    "reason": "graceful_after_chunk",
-                    "chunks_done": len(_done_tasks),
-                    "chunks_remaining": len(_remaining_items_gs),
-                    "last_chunk_committed": _di > 0,
-                })
-                yield await ctx.emit({
-                    "type": "status",
-                    "content": (
-                        f"⏸ Graceful stop: {len(_done_tasks)}/{_n_items} chunks done. "
-                        f"Resume saved — send a new message to continue."
-                    ),
-                })
-                clear_graceful_stop(ctx.run_id)
+            if _ctrl_out.get("graceful_stopped"):
                 _graceful_stopped = True
+            if _ctrl_out.get("action") == "break":
                 break
-
-            # ── Manual-Pause-Check: suspend run, keep alive ──────────────────
-            if is_pause_requested(ctx.run_id):
-                clear_pause_request(ctx.run_id)
-                if ctx.chat_id:
-                    _persist_pause_state(
-                        chat_id=ctx.chat_id,
-                        run_id=ctx.run_id,
-                        chunks_done=len(_done_tasks),
-                        chunks_remaining=_n_items - _di,
-                        written_files=list(_written_files),
-                    )
-                yield await ctx.emit({
-                    "type": "run_paused_manual",
-                    "run_id": ctx.run_id,
-                    "chunks_done": len(_done_tasks),
-                    "chunks_remaining": _n_items - _di,
-                    "last_completed_chunk": len(_done_tasks),
-                })
-                try:
-                    _aborted_during_pause = await _wait_manual_pause(ctx.run_id, ctx.chat_id)
-                finally:
-                    if ctx.chat_id:
-                        _clear_pause_state(ctx.chat_id)
-                if _aborted_during_pause:
-                    _remaining_items_ap = [
-                        {"title": str(t)} for t in _loop_items[_di:]
-                    ]
-                    if ctx.chat_id and _remaining_items_ap:
-                        _write_resume_block(
-                            chat_id=ctx.chat_id,
-                            workspace=_ws_str,
-                            chunks_total=_n_items,
-                            chunks_done=_done_tasks,
-                            chunks_remaining=_remaining_items_ap,
-                            written_files=_written_files,
-                            last_summary=" | ".join(_done_tasks),
-                            plan_msgs=[],
-                            explore_ctx=_explore_ctx,
-                            halt_reason="user_abort",
-                            pending_send_files=list(_pending_send_files),
-                        )
+            if _ctrl_out.get("action") == "skip_advance":
+                _advance_chunk()
+                if _subtask:
                     yield await ctx.emit({
                         "type": "status",
-                        "content": (
-                            f"⏹ Aborted during pause: {len(_done_tasks)}/{_n_items} chunks done. "
-                            f"Resume saved."
-                        ),
+                        "content": f"✅ Chunk {_di}/{_n_items} done — {len(_written_files)} files changed",
                     })
-                    break
-                yield await ctx.emit({
-                    "type": "run_resumed_manual",
-                    "run_id": ctx.run_id,
-                    "chunks_done": len(_done_tasks),
-                    "chunks_remaining": _n_items - _di,
-                })
-
-            yield await ctx.emit({"type":"duo_round","n":_di+1,"total":_n_items,"subtask":_subtask or None})
-
-            # ── SKIP-CHECK: Skip button skips current phase (not the whole run) ──
-            # In the Duo-Loop, skip means "skip this chunk/round and move to next".
-            # Auto-consumed: ctx.clear_step_skip() resets so next skip requires another press.
-            if ctx.step_skipped() and not is_ctx_aborted(ctx):
-                ctx.clear_step_skip()
-                # SKIP-GUARD (2026-09-04): A single non-chunk round must not be
-                # silently skipped - that would end the run with "Coder 0s"
-                # (observed live: skip landed during the planner). Skip only
-                # applies in the chunking/multi-round case.
-                if not ctx.duo_config.chunking and not _subtask and _n_items <= 1:
-                    logger.warning("[SKIP-GUARD] single-round skip ignored - starting coder (subtask=%s)", _subtask)
-                    yield await ctx.emit({"type": "status",
-                        "content": "⏭ Skip ignored — starting the coder now."})
-                else:
-                    if _subtask:
-                        _cs.mark_chunk_done(_subtask)
-                        yield await ctx.emit({"type":"status",
-                            "content": f"⏭ Chunk {_di+1} skipped: {_subtask[:50]}"})
-                    else:
-                        yield await ctx.emit({"type":"status",
-                            "content": f"⏭ Round {_di+1} skipped"})
-                    _ac_out = await _auto_commit_chunk(ctx.user_input, _subtask, _ws_str,
-                                                       ctx.duo_config.git_autocommit,
-                                                       files=list(_cs.written_files[-20:]),
-                                                       commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
-                    if _ac_out:
-                        yield await ctx.emit({"type": "status", "content": _ac_out})
-                    _advance_chunk()
-                    if _subtask:
-                        yield await ctx.emit({"type": "status",
-                            "content": f"✅ Chunk {_di}/{_n_items} done — {len(_written_files)} files changed"})
-                    continue
+                continue
 
             # SPLIT 2.4 (2026-11-05): coder input build + steer drain + read-only
             # header + session budgeting + message assembly + vision attach moved to
@@ -4092,220 +4474,48 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _total_tool_rounds = _cc_ps._total_tool_rounds
                             if _cc_ps.stop:
                                 break
-                        from core.model_sampling import (
-                            OPENROUTER_EFFORT_RATIOS as _OR_EFF_RATIOS,
-                            normalize_reasoning_effort as _norm_re_cap,
-                            resolve_effort_max_tokens as _resolve_eff_max_tok,
-                        )
-                        _coder_user_eff = _norm_re_cap((ctx.settings or {}).get("reasoning_effort"))
-                        if _duo_state.think_runtime and not _coder_no_think:
-                            _tool_thinking_budget = _calculate_thinking_tokens(
-                                exec_mdl,
-                                ctx.settings,
-                                input_tokens=_guard_tokens,
-                                available_ctx=_dtool_ctx,
-                                agent_name="duo_coder"
-                            )
-                            # TOOL-THINKING BUDGET CAP (35B lever 7): an
-                            # explicit settings cap (0 = off) bounds the
-                            # per-round thinking budget in tool rounds — on a
-                            # 35B at ~14-20 tok/s every <think> block before a
-                            # tool call costs ~15-25 s. Opt-in only: the
-                            # default keeps the model's own budget so answer
-                            # quality never degrades silently.
-                            try:
-                                _think_cap = int(ctx.settings.get(
-                                    "duo_tool_thinking_budget_cap", 0) or 0)
-                            except (TypeError, ValueError):
-                                # A hand-edited settings.json / stale POST must
-                                # not crash an active run; 0 keeps the model
-                                # default and logs the ignored value once.
-                                logger.warning(
-                                    "[TOOL-THINK-CAP] ignoring non-numeric "
-                                    "duo_tool_thinking_budget_cap=%r",
-                                    ctx.settings.get("duo_tool_thinking_budget_cap"),
-                                )
-                                _think_cap = 0
-                            if _coder_user_eff == "auto" and _think_cap > 0 and _tool_thinking_budget > _think_cap:
-                                logger.info(
-                                    "[TOOL-THINK-CAP] %d -> %d tokens (duo_tool_thinking_budget_cap)",
-                                    _tool_thinking_budget, _think_cap,
-                                )
-                                _tool_thinking_budget = _think_cap
-                            # (e.g. context full), skip thinking for THIS round via _thinking=False;
-                            # only permanently turn off reactive think_runtime when explicit/composer thinking isn't requested.
-                            if _tool_thinking_budget == 0 and not _coder_tool_think and _coder_user_eff == "auto":
-                                _duo_state.think_runtime = False
-                        else:
-                            _tool_thinking_budget = 0
-                        _thinking = bool(_tool_thinking_budget > 0)
-                        _profile = get_sampling_profile(
-                            exec_mdl, _thinking, ctx.settings, mode="sampling_thinking_code",
-                        )
-                        # Guarantee system message at position 0 (Jinja template requires it)
-                        if _dtool_msgs and _dtool_msgs[0].get("role") != "system":
-                            _sys = next((m for m in _dtool_msgs if m.get("role") == "system"), None)
-                            if _sys:
-                                _dtool_msgs.remove(_sys)
-                                _dtool_msgs.insert(0, _sys)
-                        if logger.isEnabledFor(logging.DEBUG):
-                            _log_msgsig_drift(
-                                _dtool_msgs, _prev_msg_sig,
-                                round_no=_dr, chunk_no=_di,
-                            )
-                        # DYNAMIC OUTPUT RESERVE (2026-09-05): max_tokens per
-                        # tool round is clamped to the free space (est-based,
-                        # worst-case factor 1.35). Full budgets stay as long
-                        # as there is room; near the compression threshold
-                        # the output budget shrinks instead of overflowing.
-                        _est_now = _calib_tokens(
-                            _coder_real_prompt_tokens,
-                            _coder_est_at_real,
-                            _estimate_ctx_tokens(_dtool_msgs, image_tokens=int(_coder_img_tok_est[0])),
-                        )
-                        _round_base_output = int(_dtool_opts.get("num_predict", 1024) or 1024)
-                        _round_reserve = max(
-                            768,
-                            int(ctx.settings.get("duo_compress_overflow_reserve", 1024) or 1024),
-                        )
-                        try:
-                            _coder_slider_tb = int(
-                                (((ctx.settings or {}).get("agents") or {}).get("duo_coder") or {}).get("thinking_budget") or 0
-                            )
-                        except (TypeError, ValueError):
-                            _coder_slider_tb = 0
-                        _round_eff_output = _resolve_eff_max_tok(
-                            _round_base_output,
-                            _coder_user_eff,
-                            thinking=_thinking,
-                            ctx_tokens=int(_dtool_ctx or 0),
-                            input_tokens=int(_est_now),
-                            explicit_thinking_budget=(
-                                _tool_thinking_budget
-                                if (_thinking and (_coder_slider_tb > 0 or _coder_user_eff not in _OR_EFF_RATIOS))
-                                else 0
-                            ),
-                            reserve_tokens=_round_reserve,
-                        )
-                        _max_tokens_round = _clamp_request_max_tokens(
-                            est_tokens=int(_est_now),
-                            ctx_tokens=int(_dtool_ctx),
-                            max_output=_round_eff_output,
-                            factor=(1.05 if _coder_real_prompt_tokens[0] > 0 else 1.35),
-                            # CLAMP-RESERVE-FIX (2026-09-09): honor the same
-                            # reserve knobs the threshold math uses instead of
-                            # the hardwired 768 default.
-                            reserve_tokens=_round_reserve,
-                        )
-                        if _dtool_ctx > 0 and _max_tokens_round > int(_dtool_ctx):
-                            _max_tokens_round = int(_dtool_ctx)
-                        # MIN-VIABLE-GUARD (2026-09-06): with a sub-~1k budget a
-                        # tool call can never finish -> sending it truncates JSON
-                        # args mid-write and poisons history (llama 500 on the next
-                        # request). Compress first instead of generating garbage.
-                        # VIABLE-FLOOR (2026-10-31, live): the old fixed
-                        # 1024 let a 2404-token budget through for an
-                        # edit-heavy round; the edit was cut, dropped and
-                        # retried with the same budget. Scale the floor with
-                        # the round's own request instead.
-                        _min_viable_budget = _min_viable_tool_budget(
-                            _round_base_output,
-                            ctx_tokens=int(_dtool_ctx or 0))
-                        _tbg = _tool_budget_gate(
-                            max_tokens_round=_max_tokens_round,
-                            min_viable_budget=_min_viable_budget,
-                            ctx_full_skips=_ctx_full_skips,
-                            est_now=_est_now,
-                            dtool_ctx=_dtool_ctx,
-                            guard_tokens=_guard_tokens,
-                            can_compress=_can_compress,
-                            total_tool_rounds=_total_tool_rounds,
-                            dr=_dr,
-                            last_force_compress_round=_last_force_compress_round,
-                            ld_setter=_ld_setter,
-                        )
-                        _max_tokens_round = _tbg.max_tokens_round
-                        _ctx_full_skips = _tbg.ctx_full_skips
-                        _force_compress_next = _tbg.force_compress_next
-                        _last_force_compress_round = _tbg.last_force_compress_round
-                        _loop_detected = _tbg.loop_detected
-                        for _tb_ev in _tbg.events:
-                            yield await ctx.emit(_tb_ev)
-                        if _tbg.action == "break":
+                        _prep_out: dict = {}
+                        async for _prep_ev in _duo_prepare_coder_round_payload(
+                            ctx,
+                            exec_mdl=exec_mdl,
+                            _duo_state=_duo_state,
+                            _coder_no_think=_coder_no_think,
+                            _coder_tool_think=_coder_tool_think,
+                            _guard_tokens=_guard_tokens,
+                            _dtool_ctx=_dtool_ctx,
+                            _dtool_msgs=_dtool_msgs,
+                            _dtool_opts=_dtool_opts,
+                            _prev_msg_sig=_prev_msg_sig,
+                            _dr=_dr,
+                            _di=_di,
+                            _coder_real_prompt_tokens=_coder_real_prompt_tokens,
+                            _coder_est_at_real=_coder_est_at_real,
+                            _coder_img_tok_est=_coder_img_tok_est,
+                            _ctx_full_skips=_ctx_full_skips,
+                            _can_compress=_can_compress,
+                            _total_tool_rounds=_total_tool_rounds,
+                            _last_force_compress_round=_last_force_compress_round,
+                            _ld_setter=_ld_setter,
+                            _sanitize_upto=_sanitize_upto,
+                            _active_tools=_active_tools,
+                            _duo_coder_temp=_duo_coder_temp,
+                            prep=_prep_out,
+                        ):
+                            yield _prep_ev
+                        _max_tokens_round = _prep_out["max_tokens_round"]
+                        _ctx_full_skips = _prep_out["ctx_full_skips"]
+                        _force_compress_next = _prep_out["force_compress_next"]
+                        _last_force_compress_round = _prep_out["last_force_compress_round"]
+                        _loop_detected = _prep_out["loop_detected"]
+                        _sanitize_upto = _prep_out["sanitize_upto"]
+                        if _prep_out["action"] == "break":
                             break
-                        if _tbg.action == "continue":
+                        if _prep_out["action"] == "continue":
                             _dr -= 1
                             continue
-                        # TOOLCALL-SANITIZE (2026-09-06): never send assistant
-                        # tool_calls with malformed JSON args (llama 500 re-parse).
-                        try:
-                            from core.toolcall_sanitize import sanitize_invalid_tool_call_history as _sanitize_tc
-                            _sanitized_tc = _sanitize_tc(_dtool_msgs, start=_sanitize_upto)
-                            _sanitize_upto = len(_dtool_msgs)
-                            if _sanitized_tc:
-                                logger.warning(
-                                    "[TOOLCALL-REPAIR] removed %d invalid tool-call entrie(s) from history before POST",
-                                    _sanitized_tc,
-                                )
-                        except Exception as _san_err:
-                            logger.debug("[TOOLCALL-REPAIR] skipped: %s", _san_err)
-                        if _tool_thinking_budget > 0 and _max_tokens_round > 0:
-                            if _coder_user_eff in _OR_EFF_RATIOS:
-                                _ans_floor = min(_round_base_output, max(1024, int(_max_tokens_round * 0.15)))
-                                _budget_70_cap = max(1, int(_max_tokens_round) - _ans_floor)
-                            else:
-                                _budget_70_cap = max(1, int(_max_tokens_round * 0.70))
-                            if _tool_thinking_budget > _budget_70_cap:
-                                logger.info(
-                                    "[TOOL-THINK-CLAMP] %d -> %d tokens (cap of max_tokens=%d)",
-                                    _tool_thinking_budget, _budget_70_cap, _max_tokens_round,
-                                )
-                                _tool_thinking_budget = _budget_70_cap
-                        _thinking = bool(_tool_thinking_budget > 0)
-                        _tool_payload = {
-                            "model": exec_mdl, "messages": _dtool_msgs,
-                            "tools": _active_tools, "stream": True,
-                            # A-P2-7: real eval_counts from the llama.cpp server (usage
-                            "stream_options": {"include_usage": True},
-                            "tool_choice": "auto",
-                            # TEMP-PRIORITY (2026-09-01): the Agent-card temperature
-                            # (_duo_coder_temp) wins over the model sampling profile.
-                            "temperature": _duo_coder_temp if _duo_coder_temp is not None else _profile.get("temperature", 0.6),
-                            "top_p": _profile.get("top_p", 0.95),
-                            "top_k": _profile.get("top_k", 20),
-                            "presence_penalty": resolve_presence_penalty(
-                                _profile, exec_mdl, _thinking, ctx.settings,
-                                mode="sampling_thinking_code",
-                            ),
-                            "repeat_penalty": _profile.get("repeat_penalty", _profile.get("repetition_penalty", 1.0)),
-                            "repetition_penalty": _profile.get("repetition_penalty", _profile.get("repeat_penalty", 1.0)),
-                            # OUTPUT-LIMIT-POLICY (2026-08-12): max_tokens = visible
-                            "max_tokens": _max_tokens_round,
-                            "thinking": _thinking,
-                            "thinking_budget": max(0, _tool_thinking_budget),
-                        }
-                        if _profile.get("seed") is not None:
-                            _tool_payload["seed"] = int(_profile["seed"])
-                        # MIN-P-EXPLICIT (2026-09-20): min_p 0.0 must SHIP — the
-                        # llama-server API default is 0.05, and dropping a
-                        # declared 0.0 re-enables exactly the repetition filter
-                        # some model cards (MiniCPM5) warn against.
-                        if "min_p" in _profile:
-                            _tool_payload["min_p"] = _profile["min_p"]
-                        if _profile.get("cache_prompt"):
-                            _tool_payload["cache_prompt"] = True
-                        if _coder_no_think and not _thinking:
-                            # template-level thinking off (Spark/Qwen3-style
-                            # templates; unknown keys are ignored by others).
-                            # PHASE-3 CACHE (2026-10-14, audit): reactive-think
-                            # (think_runtime=True) overrides no-think so the
-                            # re-enable happens payload-side — mutating system
-                            # messages instead killed the whole prefix cache.
-                            _tool_payload["chat_template_kwargs"] = {"enable_thinking": False}
-                        _tool_payload = _apply_thinking_kwargs(
-                            _tool_payload, _profile, _thinking,
-                            _thinking, settings=(ctx.settings if _thinking else None),
-                        )
+                        _thinking = _prep_out["thinking"]
+                        _tool_thinking_budget = _prep_out["tool_thinking_budget"]
+                        _tool_payload = _prep_out["tool_payload"]
                         # delta.thinking/reasoning_content → ctx.emit as thinking_token + accumulate.
                         # AgenticToolLoop: POST+retry+SSE parse. Shares _duo_state in-place.
                         from core.agentic_tool_loop import AgenticToolLoop
@@ -4998,151 +5208,28 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     if _fs_payload:
                         yield await ctx.emit(_fs_payload)
             else:
-                for _coder_attempt in range(2):
-                    _parts_attempt = []
-                    try:
-                        _plain_think_on = bool(_coder_tool_think and _exec_supports_thinking)
-                        _plain_coder_smp = get_sampling_profile(
-                            coder_mdl, _plain_think_on, ctx.settings, mode="sampling_thinking_code",
-                        )
-                        from core.model_sampling import resolve_reasoning_effort as _res_re_plain
-                        _plain_eff = _res_re_plain(
-                            ctx.settings, _plain_coder_smp,
-                            thinking=_plain_think_on, model_name=coder_mdl,
-                        )
-                        if _plain_eff:
-                            _plain_coder_smp["reasoning_effort"] = _plain_eff
-                        else:
-                            _plain_coder_smp.pop("reasoning_effort", None)
-                        _plain_coder_smp["presence_penalty"] = resolve_presence_penalty(
-                            _plain_coder_smp, coder_mdl, _plain_think_on, ctx.settings,
-                            mode="sampling_thinking_code",
-                        )
-                        _plain_coder_temp = (
-                            _duo_coder_temp
-                            if _duo_coder_temp is not None
-                            else float(_plain_coder_smp.get("temperature", 0.6))
-                        )
-                        _plain_think_budget = (
-                            _calculate_thinking_tokens(
-                                coder_mdl, ctx.settings, input_tokens=0,
-                                available_ctx=_coder_ctx_eff, agent_name="duo_coder",
-                            )
-                            if _plain_think_on
-                            else 0
-                        )
-                        if _plain_think_on:
-                            async for _chunk in ctx.pipeline_chat_stream(
-                                coder_mdl, _coder_msgs, _plain_coder_temp, _duo_coder_tok,
-                                agent_role="duo_coder",
-                                force_ctx=_coder_ctx_eff,
-                                think=True,
-                                thinking_budget=_plain_think_budget or None,
-                                split_thinking=True,
-                                sampler=_plain_coder_smp,
-                            ):
-                                if is_ctx_aborted(ctx):
-                                    break
-                                if isinstance(_chunk, tuple):
-                                    _pc, _pth = _chunk
-                                    if _pth:
-                                        yield await ctx.emit({"type": "thinking_token", "content": _pth})
-                                    if _pc:
-                                        _parts_attempt.append(_pc)
-                                        yield await ctx.emit({"type": "token", "content": _pc})
-                                elif _chunk:
-                                    _parts_attempt.append(_chunk)
-                                    yield await ctx.emit({"type": "token", "content": _chunk})
-                        else:
-                            async for _tok in ctx.pipeline_chat_stream(
-                                coder_mdl, _coder_msgs, _plain_coder_temp, _duo_coder_tok,
-                                agent_role="duo_coder",
-                                force_ctx=_coder_ctx_eff,
-                                think=False,
-                                sampler=_plain_coder_smp,
-                            ):
-                                if is_ctx_aborted(ctx):
-                                    break
-                                _parts_attempt.append(_tok)
-                                yield await ctx.emit({"type": "token", "content": _tok})
-                        _parts.extend(_parts_attempt)
-                        break
-                    except Exception as _ce:
-                        if _coder_attempt == 0 and _is_retryable_ollama_err(_ce):
-                            yield await ctx.emit({"type": "status",
-                                              "content": f"⚠️ Coder error ({str(_ce)[:60]}), retrying in 3s…"})
-                            await asyncio.sleep(3.0)
-                        else:
-                            _err = f"[Coder error: {str(_ce)[:120]}]"
-                            _parts.append(_err)
-                            yield await ctx.emit({"type": "token", "content": _err})
-                            break
+                async for _plain_ev in _duo_plain_coder_round(
+                    ctx,
+                    coder_mdl=coder_mdl,
+                    _coder_msgs=_coder_msgs,
+                    _coder_tool_think=_coder_tool_think,
+                    _exec_supports_thinking=_exec_supports_thinking,
+                    _duo_coder_temp=_duo_coder_temp,
+                    _duo_coder_tok=_duo_coder_tok,
+                    _coder_ctx_eff=_coder_ctx_eff,
+                    _parts=_parts,
+                ):
+                    yield _plain_ev
 
             _parts_raw = "".join(_parts)
             coder_out = _parts_raw.strip()  # REMOVED: implicit _re.sub() — Thinking now explicitly controlled
             if _is_tool_round:
                 coder_out = _DUO_TOOL_ICON_RE.sub("\n", coder_out).strip()
                 coder_out = _DUO_TOOL_TAG_RE.sub("", coder_out).strip()
-            if _is_tool_round:
-                _written_now_write = _DUO_WRITTEN_COLON_RE.findall(_parts_raw)
-                _written_now_patch = _DUO_PATCHED_RE.findall(_parts_raw)
-                _written_now_edit = _DUO_EDIT_CREATE_RE.findall(_parts_raw)
-                _all_written_now = _written_now_write + _written_now_patch + _written_now_edit
-                if _all_written_now:
-                    _active_ws_critic = _eff_run_ws(getattr(ctx, "workspace", ""), _ws_str) or _ws_str
-                    _file_parts_critic = []
-                    for _wp in _all_written_now[-3:]:
-                        _wp = _wp.strip()
-                        if not _wp:
-                            continue
-                        _contained_wp = _resolve_contained_written_path(_wp, _active_ws_critic)
-                        if _contained_wp is None:
-                            continue
-                        try:
-                            # SIZE-CAP (2026-11-07 audit): the critic only
-                            # consumes the first 2000 chars; read_text() pulled
-                            # whole generated files every write round.
-                            with _contained_wp.open("r", encoding="utf-8",
-                                                    errors="replace") as _fh:
-                                _fc = _fh.read(2000)
-                            if _fc:
-                                _file_parts_critic.append(f"# {_wp}\n{_fc}")
-                        except Exception as _err:
-                            if isinstance(_err, (
-                                GeneratorExit,
-                                asyncio.CancelledError,
-                                KeyboardInterrupt,
-                                SystemExit,
-                            )):
-                                raise
-                            logger.debug(
-                                "[DUO] Suppressed error at critic file-read: %s",
-                                _err, exc_info=True
-                            )
-                    if _file_parts_critic:
-                        coder_out = "\n\n".join(_file_parts_critic)
-                    elif _written_now_write:
-                        _contained_fb = _resolve_contained_written_path(
-                            _written_now_write[-1].strip(), _active_ws_critic
-                        )
-                        if _contained_fb is not None:
-                            try:
-                                _file_content = _contained_fb.read_text(encoding="utf-8", errors="replace")
-                                if _file_content:
-                                    coder_out = _file_content
-                            except Exception as _err:
-                                if isinstance(_err, (
-                                    GeneratorExit,
-                                    asyncio.CancelledError,
-                                    KeyboardInterrupt,
-                                    SystemExit,
-                                )):
-                                    raise
-                                logger.debug(
-                                    "[DUO] Suppressed error at critic file-read fallback: %s",
-                                    _err, exc_info=True
-                                )
-                                pass
+                _active_ws_critic = _eff_run_ws(getattr(ctx, "workspace", ""), _ws_str) or _ws_str
+                _critic_files_out = _collect_written_files_for_critic(_parts_raw, _active_ws_critic)
+                if _critic_files_out:
+                    coder_out = _critic_files_out
             yield await ctx.emit({"type": "duo_coder_done", "elapsed": round(time.time() - _t, 1)})
             if _file_changes or _written_files:
                 try:
