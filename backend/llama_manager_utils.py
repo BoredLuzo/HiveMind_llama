@@ -350,8 +350,8 @@ def _gguf_path_to_model_name(gguf_path: str) -> str | None:
             p = resolve_model_path(name)
             if p and str(_P(p).resolve()).lower().replace("\\", "/") == gguf_norm:
                 return name
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("_gguf_path_to_model_name exact lookup skipped: %s", exc)
 
     stem = _P(gguf_path).stem.lower().replace(".", "-").replace("_", "-")
     best: str | None = None
@@ -364,8 +364,8 @@ def _gguf_path_to_model_name(gguf_path: str) -> str | None:
             if score > best_score:
                 best_score = score
                 best = name
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("_gguf_path_to_model_name fuzzy lookup skipped: %s", exc)
 
     return best if best_score > 0 else None
 
@@ -528,8 +528,8 @@ def _kill_port_via_proc(port: int) -> bool:
             os.kill(_pid, 9)
             _killed = True
             logger.info(f"Port-Cleanup: PID {_pid} on port {port} killed (proc-scan)")
-        except Exception:
-            pass
+        except OSError as exc:
+            logger.debug("Port-Cleanup: os.kill(%s) skipped: %s", _pid, exc)
     return _killed
 
 
@@ -611,8 +611,8 @@ def _kill_port_sync(port: int):
                     creationflags=_WIN_CNF,
                 )
                 logger.info(f"Port-Cleanup: PID {pid} on port {port} killed (incl. process tree)")
-            except Exception:
-                pass
+            except (OSError, subprocess.SubprocessError) as exc:
+                logger.debug("Port-Cleanup: taskkill(%s) skipped: %s", pid, exc)
     except Exception as e:
         logger.debug(f"Port-Cleanup failed for port {port}: {e}")
 

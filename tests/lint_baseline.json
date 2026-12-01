@@ -24,8 +24,8 @@
   "except_pass": 3
  },
  "backend/llama_manager_utils.py": {
-  "broad_except": 19,
-  "except_pass": 4
+  "broad_except": 17,
+  "except_pass": 0
  },
  "backend/llama_models.py": {
   "broad_except": 8,
@@ -496,8 +496,8 @@
   "except_pass": 0
  },
  "core/duo/_pre_explore.py": {
-  "broad_except": 45,
-  "except_pass": 15
+  "broad_except": 43,
+  "except_pass": 0
  },
  "core/duo/_utils.py": {
   "broad_except": 1,
@@ -508,8 +508,8 @@
   "except_pass": 2
  },
  "core/duo/preflight.py": {
-  "broad_except": 24,
-  "except_pass": 9
+  "broad_except": 23,
+  "except_pass": 0
  },
  "core/duo_coder_load.py": {
   "broad_except": 5,
@@ -584,8 +584,8 @@
   "except_pass": 0
  },
  "core/duo_runner.py": {
-  "broad_except": 36,
-  "except_pass": 10
+  "broad_except": 34,
+  "except_pass": 0
  },
  "core/duo_task_complete_gate.py": {
   "broad_except": 5,
@@ -663,12 +663,16 @@
   "broad_except": 3,
   "except_pass": 1
  },
+ "core/tool_arg_compact.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "core/tool_exec_helpers.py": {
   "broad_except": 8,
   "except_pass": 1
  },
  "core/tool_executor.py": {
-  "broad_except": 11,
+  "broad_except": 9,
   "except_pass": 3
  },
  "core/tool_guards.py": {
@@ -1097,7 +1101,7 @@
  },
  "routers/config.py": {
   "broad_except": 14,
-  "except_pass": 5
+  "except_pass": 0
  },
  "routers/context.py": {
   "broad_except": 0,
@@ -1216,8 +1220,8 @@
   "except_pass": 0
  },
  "server.py": {
-  "broad_except": 24,
-  "except_pass": 10
+  "broad_except": 19,
+  "except_pass": 0
  },
  "settings.py": {
   "broad_except": 3,
@@ -3019,6 +3023,14 @@
   "broad_except": 0,
   "except_pass": 0
  },
+ "tests/test_wave12_wave13.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_wave14_wave15_guardrails.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "tests/test_wave1_guards_and_tools.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -3108,8 +3120,8 @@
   "except_pass": 0
  },
  "tools/background.py": {
-  "broad_except": 8,
-  "except_pass": 6
+  "broad_except": 1,
+  "except_pass": 0
  },
  "tools/bench_container.py": {
   "broad_except": 0,

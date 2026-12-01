@@ -540,10 +540,10 @@ async def get_settings():
                 if _pv is not None:
                     _pins[_pk] = _pv
             s["moe_pins"] = _pins
-        except Exception:
-            pass
-    except Exception:
-        pass
+        except Exception as exc:
+            logger.debug("[settings] moe_pins population skipped: %s", exc)
+    except Exception as exc:
+        logger.debug("[settings] moe metadata skipped: %s", exc)
     # CTX-DEFAULTS (2026-08-27): effective num_ctx default per agent role from
     # num_ctx_config.get_num_ctx — so agent cards with Context "Auto" show the
     # real model default and can cap max_tokens on it.
@@ -570,8 +570,8 @@ async def get_settings():
             if _vctx:
                 _ctx_defs["vision"] = int(_vctx)
         s["ctx_defaults"] = _ctx_defs
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[settings] ctx_defaults population skipped: %s", exc)
     return s
 
 
@@ -1491,8 +1491,8 @@ async def load_preset_ep(name: str):
             if judge_agent:
                 _wm3_ctx = _get_num_ctx(judge_agent.model)
                 await _bk_load(judge_agent.model, keep_alive="10m", num_ctx=_wm3_ctx or None)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[preset] judge warmup skipped: %s", exc)
     return {
         "ok": True,
         "name": name,
@@ -1632,8 +1632,8 @@ async def clear_session(chat_id: str = Query(None, description="Optional: chat_i
         try:
             from context.project_state import ProjectStateManager
             ProjectStateManager().delete(chat_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[session] ProjectState delete failed for %s: %s", chat_id, exc)
     return {"ok": True}
 
 

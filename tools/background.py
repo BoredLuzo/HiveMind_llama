@@ -24,14 +24,13 @@ def _terminate(entry: dict):
     if _job is not None:
         try:
             _job.terminate()
-        except Exception:
-            pass
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("[bg] job.terminate failed: %s", exc)
         finally:
-            # never took effect (handle stayed open).
             try:
                 _job.close()
-            except Exception:
-                pass
+            except (OSError, ValueError, RuntimeError) as exc:
+                logger.debug("[bg] job.close failed: %s", exc)
     try:
         proc = entry.get("proc")
         if proc is not None and proc.poll() is None:
@@ -39,17 +38,17 @@ def _terminate(entry: dict):
             _kill_tree(proc)
             try:
                 proc.terminate()
-            except Exception:
-                pass
+            except (OSError, RuntimeError) as exc:
+                logger.debug("[bg] proc.terminate failed: %s", exc)
             try:
                 proc.wait(timeout=3)
-            except Exception:
+            except (OSError, subprocess.SubprocessError, RuntimeError):
                 try:
                     proc.kill()
-                except Exception:
-                    pass
-    except Exception:
-        pass
+                except (OSError, RuntimeError) as exc:
+                    logger.debug("[bg] proc.kill failed: %s", exc)
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        logger.debug("[bg] process cleanup failed: %s", exc)
 
 
 def _append_bg_line(handle: str, line: str) -> bool:
@@ -77,8 +76,8 @@ def _reader(handle: str, proc: subprocess.Popen):
             for _line in stream:
                 if _line and not _append_bg_line(handle, _line):
                     return
-    except Exception:
-        pass
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.debug("[bg] reader stopped for %s: %s", handle, exc)
 
 
 def start_background(cmd: str, cwd: str | Path | None = None) -> dict:

@@ -345,8 +345,8 @@ def _load_registry() -> dict:
             for k, v in stored.items():
                 if k not in base:   # adopt extra keys from runtime, never overwrite settings
                     base[k] = v
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, AttributeError) as _reg_err:
+            _logger.warning("Failed to load runtime registry %s: %s", REGISTRY_FILE, _reg_err)
     return base
 
 _registry: dict = _load_registry()
@@ -513,8 +513,8 @@ async def _shutdown():
             _fk = _force_kill_all()
             if asyncio.iscoroutine(_fk):
                 await _fk
-        except Exception:
-            pass
+        except Exception as _fk_err:
+            _logger.debug("Shutdown force_kill_all skipped: %s", _fk_err)
     if not bool(settings.get("image_uploads_persistent", False)):
         try:
             from context.chat import clear_all_image_context as _clear_imgs_all
@@ -574,8 +574,8 @@ async def _startup():
             try:
                 _p = os.environ.get("HIVEMIND_PORT") or settings.get("server_port") or 8001
                 webbrowser.open(f"http://localhost:{_p}")
-            except Exception:
-                pass
+            except OSError as _exc_s:
+                _logger.debug("Auto-open browser skipped: %s", _exc_s)
         _browser_timer = threading.Timer(1.5, _open_browser)
         _browser_timer.daemon = True   # never block interpreter exit
         _browser_timer.start()
@@ -585,8 +585,8 @@ async def _startup():
     try:
         from utils.mem_watch import log_snapshot as _mem_snap
         _mem_snap("startup")
-    except Exception:
-        pass
+    except Exception as _ms_err:
+        _logger.debug("Startup mem snapshot skipped: %s", _ms_err)
 
     # AUTOMATIONS (2026-11-05): engine-owned scheduler. Jobs live outside
     # settings/presets and fire as normal /stream runs into their own chat.
@@ -1006,8 +1006,8 @@ def _flush_prefetch_settings(run_prefetch_state: dict | None = None):
             try:
                 lead_val = float(run_prefetch_state.get("prefetch_lead_seconds", settings.get("prefetch_lead_seconds", 8.0)))
                 settings["prefetch_lead_seconds"] = max(2.0, min(20.0, lead_val))
-            except Exception:
-                pass
+            except (TypeError, ValueError) as _exc_s:
+                _logger.debug("Invalid prefetch_lead_seconds ignored: %s", _exc_s)
 
         if is_settings_file_corrupt():
             _logger.error(
@@ -1076,8 +1076,8 @@ def _run_journal_touch(run_id: str) -> dict:
                 _pool = _finished or list(_RUN_JOURNAL)
                 _oldest = min(_pool, key=lambda k: _RUN_JOURNAL[k]["ts"])
                 _RUN_JOURNAL.pop(_oldest, None)
-        except Exception:
-            pass
+        except (ValueError, KeyError, TypeError) as _exc_s:
+            _logger.debug("Run journal eviction skipped: %s", _exc_s)
     return reg
 
 
@@ -1156,11 +1156,8 @@ async def stream(req: Request):
     mode = body.get("mode", settings.get("mode", "auto"))
     iters = body.get("iterations", body.get("iters", 1))
     preset = ""  # prompts come from built-ins unless a preset was explicitly Loaded
-    try:
-        if settings.get("active_preset"):
-            preset = str(settings.get("active_preset"))
-    except Exception:
-        pass
+    if isinstance(settings, dict) and settings.get("active_preset"):
+        preset = str(settings.get("active_preset"))
     cmode = body.get("constraint_mode", body.get("cmode", False))
     force_complexity = body.get("force_complexity")
     skip_agents = body.get("skip_agents", [])
@@ -1448,8 +1445,8 @@ async def stream(req: Request):
                                             + len(_pend)
                                         )
                                         _state["jr_pending"] = []
-                        except Exception:
-                            pass
+                        except Exception as _jp_err:
+                            _logger.debug("Run journal pending flush skipped: %s", _jp_err)
                     if _state["jr_reg"] is not None:
                         _state["jr_reg"]["frames"].append(_chunk)
                         _state["jr_reg"]["bytes"] = int(
@@ -1471,8 +1468,8 @@ async def stream(req: Request):
                         _state["jr_pending"].append(_chunk)
                         if len(_state["jr_pending"]) > _RUN_JOURNAL_MAX_PENDING:
                             _state["jr_pending"] = _state["jr_pending"][-_RUN_JOURNAL_MAX_PENDING:]
-            except Exception:
-                pass
+            except Exception as _jr_err:
+                _logger.debug("Run journal record skipped: %s", _jr_err)
 
         async def _produce():
             # Keep system awake for the full lifetime of the producer (even when
@@ -1618,8 +1615,8 @@ async def stream(req: Request):
                 try:
                     from utils.mem_watch import log_snapshot as _mem_snap
                     _mem_snap("run_end")
-                except Exception:
-                    pass
+                except Exception as _ms_err:
+                    _logger.debug("Run-end mem snapshot skipped: %s", _ms_err)
             else:
                 logger.warning(
                     "[RUN-TRACE] /stream generator ended without done — %d events (runner early exit or detached)",
