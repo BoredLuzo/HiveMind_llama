@@ -9,7 +9,7 @@
   - `get_background_output` carries identical arguments on every legitimate poll, so three polls used to trip the identical-call loop detector and end the run (`loop_detected (tool=get_background_output)` in two live runs). Polls are now excluded from `call_sigs`; a run-persistent streak only injects doubling spacing hints (5, 10, 20, 40, …) telling the model to do other work or poll less often, and a non-poll call resets the streak. Real identical-call loops still abort.
 - **Frontend smoke tests & completion honesty (`tools/browser.py`, `tools/handlers/misc.py`, `tools/definitions.py`, `tests/test_browser_local_and_honesty.py`):**
   - The workspace file server pins web MIME types (`.mjs`/`.js` as JavaScript, `.json`, `.css`, `.wasm`, `.svg`, `.webmanifest`) instead of trusting the Windows registry, which maps `.mjs` to `text/plain` and made ES modules fail to load.
-  - Local dev servers (`127.0.0.1`/`localhost`/`::1`, any port) are now navigable for browser smoke tests; private LAN ranges, link-local/metadata IPs and non-HTTP schemes stay blocked (`::1` is checked before the reserved rule).
+  - Local dev servers (`127.0.0.1`/`localhost`/`::1`) are now navigable for browser smoke tests while HiveMind's own internal ports (`server_port`, `llama-server` slots, SearXNG, TTS), private LAN ranges, link-local/metadata IPs, and non-HTTP schemes stay blocked (`::1` is checked before the reserved rule).
   - `task_complete` no longer reports `Build: passing` when blockers are open: the badge becomes `tests_only` plus an explicit "Verification: tests only" line (checkpoint marker and `blocked`/`failing` reports unchanged).
 
 ## [1.6.8] - 2026-11-30

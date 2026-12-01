@@ -269,7 +269,7 @@ _INLINE_CODING_TOOLS = [
         "description": (
             "Headless browser (stays open). Actions: navigate, snapshot, screenshot, click, type, evaluate, console, close. "
             "Workspace file:// URLs auto-serve over loopback HTTP; outside-workspace file:// is rejected. "
-            "Local dev servers (127.0.0.1/localhost, any port) are allowed."
+            "Local dev servers (127.0.0.1/localhost, excluding HiveMind internal ports) are allowed."
         ),
         "parameters": {"type": "object", "properties": {
             "action":   {"type": "string", "enum": ["navigate", "snapshot", "screenshot", "click", "type", "evaluate", "console", "close"],
