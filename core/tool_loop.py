@@ -293,6 +293,9 @@ OnCompress = Callable[[list[dict], int], Awaitable[list[dict]]]
 
 # ── ToolLoop ────────────────────────────────────────────────────────────
 
+_UNSET_WS_LOCK = object()
+
+
 class ToolLoop:
     """Unified tool-calling loop for duo_runner, tool_agent, and openai_agent."""
 
@@ -303,6 +306,7 @@ class ToolLoop:
         port: int,
         *,
         workspace: str = "",
+        workspace_lock: str | None | object = _UNSET_WS_LOCK,
         run_id: str = "",
         on_tool_result: OnToolResult | None = None,
         on_before_post: OnBeforePost | None = None,
@@ -317,6 +321,11 @@ class ToolLoop:
         self._client = http_client
         self._port = port
         self._workspace = workspace
+        self._workspace_lock: str | None = (
+            workspace
+            if workspace_lock is _UNSET_WS_LOCK
+            else (str(workspace_lock) if workspace_lock is not None else None)
+        )
         self._run_id = run_id
         self._on_tool_result = on_tool_result
         self._on_before_post = on_before_post
@@ -872,7 +881,8 @@ class ToolLoop:
             return await self._custom_executor(name, args)
         return await _run_inline_tool(
             name, args,
-            workspace_lock=self._workspace,
+            workspace_lock=self._workspace_lock,
+            workspace_dir=self._workspace or None,
             tool_mode=self.cfg.tool_mode,
             include_websearch=self.cfg.include_websearch,
             include_git=self.cfg.include_git,

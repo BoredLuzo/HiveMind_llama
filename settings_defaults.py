@@ -602,6 +602,7 @@ DEFAULT_SETTINGS = {
     "run_bash_shell":          "auto",
     "direct_tools_tier":       "readonly",   # off | readonly | research | python | mcp | full
     "direct_tools_max_rounds": 12,
+    "direct_workspace_mode":   "temp",       # temp | workspace | unlocked
 
     # ════════════════════════════════════════════════════════════════════════
     # K) VISION
@@ -934,6 +935,7 @@ SETTINGS_UI_META = {
     "planner_reasoning_effort": {"group": "agentic", "apply_mode": "live", "choices": ["auto", "none", "on", "minimal", "low", "medium", "high", "max"]},
     "duo_coder_after_run": {"group": "agentic", "apply_mode": "live", "choices": ["keep", "evict"]},
     "direct_tools_tier": {"group": "agentic", "apply_mode": "live", "choices": ["off", "readonly", "research", "python", "mcp", "full"]},
+    "direct_workspace_mode": {"group": "agentic", "apply_mode": "live", "choices": ["temp", "workspace", "unlocked"]},
     "mode": {"group": "general", "apply_mode": "live", "choices": ["auto", "chat", "pipeline", "code_duo"]},
     "vision_mmproj_always": {"group": "vision", "apply_mode": "next_load"},
     "vision_agent_mode": {"group": "vision", "apply_mode": "live", "choices": ["sequential", "parallel"]},

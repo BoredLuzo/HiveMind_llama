@@ -897,6 +897,7 @@ async def _run_inline_tool(
     args: dict,
     workspace_lock: str | None = None,
     *,
+    workspace_dir: str | Path | None = None,
     tool_mode: str | None = None,
     include_websearch: bool = False,
     include_git: bool | None = None,
@@ -904,6 +905,7 @@ async def _run_inline_tool(
     """Delegates to tools.runner._run_inline_tool (single dispatch path)."""
     return await _run_inline_tool_runner(
         name, args, workspace_lock,
+        workspace_dir=workspace_dir,
         tool_mode=tool_mode, include_websearch=include_websearch,
         include_git=include_git,
     )
@@ -1252,6 +1254,11 @@ async def stream(req: Request):
             _model_overrides["direct_tools_tier"] = _dt_tier
         elif _dt_tier in ("websearch", "web"):
             _model_overrides["direct_tools_tier"] = "readonly"
+
+    if "direct_workspace_mode" in body:
+        _dw_mode = str(body.get("direct_workspace_mode") or "").strip().lower()
+        if _dw_mode in ("temp", "workspace", "unlocked"):
+            _model_overrides["direct_workspace_mode"] = _dw_mode
 
     if "duo_coder_tool_tier" in body:
         _dct_tier = str(body.get("duo_coder_tool_tier") or "").strip().lower()

@@ -2437,11 +2437,16 @@ async def _run_inline_tool(
     args: dict,
     workspace_lock: str | None = None,
     *,
+    workspace_dir: str | Path | None = None,
     tool_mode: str | None = None,
     include_websearch: bool = False,
     include_git: bool | None = None) -> str:
     """Primary inline-tool dispatch using the unified handler map."""
-    workspace = Path(workspace_lock) if workspace_lock else Path(os.environ.get("HIVEMIND_WORKSPACE", "."))
+    workspace = (
+        Path(workspace_dir)
+        if workspace_dir
+        else (Path(workspace_lock) if workspace_lock else Path(os.environ.get("HIVEMIND_WORKSPACE", ".")))
+    )
 
     # S3 (2026-10-31 audit): the endpoint never sets up a run context, so the
     # budget ContextVars below would be fresh per call = unlimited. Seed the

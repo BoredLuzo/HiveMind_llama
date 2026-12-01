@@ -1471,6 +1471,7 @@ async function sendMsg() {
         // a just-changed dropdown cannot race the async settings.json write.
         direct_tools_enabled: S.directToolsEnabled !== false,
         direct_tools_tier: S.directToolsTier || 'readonly',
+        direct_workspace_mode: S.directWorkspaceMode || 'temp',
         duo_coder_tool_tier: S.duoCoderToolTier || 'core',
         duo_websearch_enabled: !!S.duoWebsearch,
         subagent_lite_enabled: S.subagentLite !== false,

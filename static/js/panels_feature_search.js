@@ -105,7 +105,7 @@
     _push('agents', 'Coder Toolset (lean / core / full)', document.getElementById('duo-coder-tool-tier'), 'Tools & Optionals', null,
       'duo_coder_tool_tier coder toolset lean core full');
     _push('agents', 'Direct Chat Tools', document.getElementById('tools-direct-block'), 'Tools & Optionals', null,
-      'direct_tools_enabled direct_tools_tier direct_tools_max_rounds off readonly research python mcp full');
+      'direct_tools_enabled direct_tools_tier direct_tools_max_rounds direct_workspace_mode off readonly research python mcp full temp workspace unlocked');
     _push('agents', 'Websearch (SearXNG)', document.getElementById('duo-websearch-toggle'), 'Tools & Optionals', null,
       'duo_websearch_enabled duo_websearch_timeout_seconds searxng_host websearch check host');
     _push('agents', 'Git Tools', document.getElementById('git-tools-toggle'), 'Tools & Optionals', null,
