@@ -42,6 +42,26 @@ check("file server serves .wasm/.json/.css/.svg correctly",
 check("127.0.0.1 dev server allowed", _guard_browser_url("http://127.0.0.1:8080/") is None)
 check("localhost dev server allowed", _guard_browser_url("http://localhost:5173/") is None)
 check("IPv6 loopback dev server allowed", _guard_browser_url("http://[::1]:8080/") is None)
+check("HiveMind UI/API loopback port (8001) blocked",
+      _guard_browser_url("http://127.0.0.1:8001/settings") is not None)
+check("llama-server loopback port (8101) blocked",
+      _guard_browser_url("http://localhost:8101/v1/models") is not None)
+check("SearXNG loopback port (8888) blocked",
+      _guard_browser_url("http://[::1]:8888/search") is not None)
+
+import core.state as _cs_test  # noqa: E402
+_orig_srv_port = _cs_test.settings.get("server_port")
+try:
+    _cs_test.settings["server_port"] = 8011
+    check("dynamic server_port override (8011 and 8111) blocked",
+          _guard_browser_url("http://127.0.0.1:8011/") is not None
+          and _guard_browser_url("http://localhost:8111/v1/models") is not None)
+finally:
+    if _orig_srv_port is None:
+        _cs_test.settings.pop("server_port", None)
+    else:
+        _cs_test.settings["server_port"] = _orig_srv_port
+
 check("private LAN IP still blocked",
       _guard_browser_url("http://192.168.1.10/") is not None)
 check("10.x LAN IP still blocked",

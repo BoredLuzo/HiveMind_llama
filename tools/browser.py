@@ -66,6 +66,37 @@ _AFFINITY_MARKERS = ("Cannot switch to a different thread",)
 _CGNAT_NETWORK = _ipa.ip_network("100.64.0.0/10")
 
 
+def _internal_loopback_ports() -> frozenset[int]:
+    """Ports owned by HiveMind itself (UI/API, llama-server slots, SearXNG, TTS).
+    Blocked on loopback even though local dev servers are navigable."""
+    ports: set[int] = set()
+    srv_port = 8001
+    searx_host = "http://localhost:8888"
+    try:
+        from core.state import settings as _st
+        srv_port = int(_st.get("server_port") or 8001)
+        searx_host = str(_st.get("searxng_host") or searx_host)
+    except (ImportError, TypeError, ValueError):
+        pass
+    ports.add(srv_port)
+    ports.update(range(srv_port + 100, srv_port + 116))
+    try:
+        from urllib.parse import urlparse as _up
+        _sp = _up(searx_host).port
+        if _sp:
+            ports.add(int(_sp))
+    except ValueError:
+        pass
+    try:
+        from core.tts_engine import _state as _tts_st
+        _tp = _tts_st.get("port")
+        if _tp:
+            ports.add(int(_tp))
+    except (ImportError, AttributeError, TypeError, ValueError):
+        pass
+    return frozenset(ports)
+
+
 def _check_blocked_ip(ipo, parts, *, resolved: bool = False) -> str | None:
     """Shared IP block check for both IP literals and DNS-resolved addresses."""
     if isinstance(ipo, _ipa.IPv6Address) and ipo.ipv4_mapped:
@@ -74,7 +105,15 @@ def _check_blocked_ip(ipo, parts, *, resolved: bool = False) -> str | None:
         return "CGNAT range is not navigable"
     # LOOPBACK (2026-11-30): local dev servers are the tool's purpose. Checked
     # before the reserved rule because Python flags ::1 as "reserved".
+    # Own HiveMind / llama-server / SearXNG / TTS ports stay blocked.
     if ipo.is_loopback:
+        try:
+            _uport = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            return "invalid URL — bad port"
+        _fs_port = _file_server.server_address[1] if _file_server is not None else None
+        if _uport != _fs_port and _uport in _internal_loopback_ports():
+            return f"loopback port {_uport} is reserved by HiveMind internal services — not navigable"
         return None
     if ipo.is_unspecified or ipo.is_link_local or ipo.is_reserved or ipo.is_multicast:
         return ("metadata/link-local/reserved/multicast IPs are not "

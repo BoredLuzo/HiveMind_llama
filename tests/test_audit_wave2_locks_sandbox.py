@@ -651,8 +651,9 @@ def test_c7_browser() -> None:
     # 6a: _guard_browser_url IP literal + DNS resolution + unparseable IP fail-closed
     check("6a1 blocks CGNAT 100.64.0.1", bool(B._guard_browser_url("http://100.64.0.1/")))
     check("6a2 blocks 0.0.0.0", bool(B._guard_browser_url("http://0.0.0.0:8001/")))
-    check("6a3 allows ipv4-mapped loopback (local dev servers)",
-          not B._guard_browser_url("http://[::ffff:127.0.0.1]:8001/"))
+    check("6a3 allows ipv4-mapped loopback dev server and blocks HiveMind port 8001",
+          not B._guard_browser_url("http://[::ffff:127.0.0.1]:5173/")
+          and bool(B._guard_browser_url("http://[::ffff:127.0.0.1]:8001/")))
     with mock.patch.object(socket, "getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("100.64.1.2", 0))]):
         check("6a4 blocks DNS resolving to CGNAT", bool(B._guard_browser_url("http://rebind.example/")))
     with mock.patch.object(socket, "getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("not-an-ip", 0))]):
@@ -743,9 +744,14 @@ def test_c7_browser() -> None:
     check("6d2 _apply_route_guard aborts blocked private LAN URL", actions == ["abort"], str(actions))
 
     actions.clear()
-    B._apply_route_guard(_FakeRoute("http://127.0.0.1:8001/"))
+    B._apply_route_guard(_FakeRoute("http://127.0.0.1:5173/"))
     check("6d3 _apply_route_guard allows loopback dev servers",
           actions != ["abort"] and bool(actions), str(actions))
+
+    actions.clear()
+    B._apply_route_guard(_FakeRoute("http://127.0.0.1:8001/"))
+    check("6d4 _apply_route_guard aborts HiveMind internal port 8001",
+          actions == ["abort"], str(actions))
 
 
 # ── 7. C7/C8: infra/mcp_server.py hardening ──────────────────────────────────
