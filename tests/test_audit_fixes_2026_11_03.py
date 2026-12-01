@@ -70,7 +70,8 @@ check("3a git diff --output is refused",
 check("3b external diff drivers are refused",
       not _is_safe_git("git show --ext-diff HEAD"))
 check("3c plain git status stays allowed", _is_safe_git("git status --short"))
-check("3d rg gets a -- separator", '"--", pattern' in MCP)
+_CODE_INTEL = (ROOT / "tools" / "handlers" / "code_intel.py").read_text(encoding="utf-8", errors="replace")
+check("3d rg gets a -- separator", '"--", pattern' in _CODE_INTEL)
 
 # ── 4. served UI and transcripts are write-protected ────────────────────────
 check("4a index.html is protected", _is_protected_path(ROOT / "index.html"))

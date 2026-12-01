@@ -59,14 +59,28 @@ def get_shared_local_client() -> httpx.AsyncClient:
 
 def is_context_overflow_body(body: str) -> bool:
     """Return True when an error body looks like a context-window overflow."""
-    from backend.llama_client import _is_context_overflow_body as _impl
-    return bool(_impl(body))
+    try:
+        from backend.llama_client import _is_context_overflow_body as _impl
+        return bool(_impl(body))
+    except ImportError:
+        if not body:
+            return False
+        low = body.lower()
+        return any(
+            m in low
+            for m in ("exceed", "context", "too many tokens", "context window", "n_predict")
+        )
 
 
 def retry_backoff(attempt: int, status_code: int = 0) -> float:
     """Delegate retry delay calculation to backend.llama_client."""
-    from backend.llama_client import _retry_backoff as _impl
-    return float(_impl(attempt, status_code))
+    try:
+        from backend.llama_client import _retry_backoff as _impl
+        return float(_impl(attempt, status_code))
+    except ImportError:
+        if status_code == 503:
+            return min(2.5, 0.5 * (attempt + 1))
+        return min(1.5, 0.25 * (attempt + 1))
 
 
 def should_retry_http_status(
@@ -76,8 +90,19 @@ def should_retry_http_status(
     max_attempts: int = 45,
 ) -> bool:
     """Apply unified F3 HTTP retry policy (reusing backend.llama_client)."""
-    from backend.llama_client import _should_retry_http_status as _impl
-    return bool(_impl(status_code, body, attempt, max_attempts))
+    try:
+        from backend.llama_client import _should_retry_http_status as _impl
+        return bool(_impl(status_code, body, attempt, max_attempts))
+    except ImportError:
+        if status_code not in (408, 429, 500, 502, 503, 504):
+            return False
+        if attempt >= max_attempts - 1:
+            return False
+        if status_code in (500, 502, 504):
+            if is_context_overflow_body(body):
+                return False
+            return attempt < 2
+        return True
 
 
 def build_chat_url(port: int) -> str:
