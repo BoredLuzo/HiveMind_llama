@@ -12,6 +12,9 @@
   - Local dev servers (`127.0.0.1`/`localhost`/`::1`) are now navigable for browser smoke tests while HiveMind's own internal ports (`server_port`, `llama-server` slots, SearXNG, TTS), private LAN ranges, link-local/metadata IPs, and non-HTTP schemes stay blocked (`::1` is checked before the reserved rule).
   - `task_complete` no longer reports `Build: passing` when blockers are open: the badge becomes `tests_only` plus an explicit "Verification: tests only" line (checkpoint marker and `blocked`/`failing` reports unchanged).
 
+### Changed
+- **Dead-code sweep (Wave 11):** Removed ~1,000 LOC of unreachable/dead code across `infra/mcp_server.py` (9 unreachable local shared-tool handlers), `tools/handlers/file_ops.py` (`_inline_tool_patch_file`), `core/repomap_pin.py`, `core/pipeline_runner.py` (unwired truncation retry + dead `exec_ctrl`/`prefetch_run_active` plumbing), `core/duo_runner.py`, `backend/` (`_SpawnPhase`, redundant shutdown PID sweep, `evict_all_unpinned`), and `hivemind_gateway/` (`approvals.py`, `CronManager`, unreachable `if cmd is None:` branch); legacy `approval_expiry_s` in `gateway.toml` is warned and ignored on load.
+
 ## [1.6.8] - 2026-11-30
 
 Deep-audit reliability & correctness hardening (12 Tier-1 + 17 Tier-2 fixes),

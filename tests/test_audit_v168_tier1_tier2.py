@@ -36,8 +36,8 @@ check = h.check
 
 
 def _run_all() -> None:
-    # ── L-01: Non-UTF-8 (CP1252) edit/patch/apply_patch refusal ──────────
-    from tools.handlers.file_ops import _inline_tool_edit_file, _inline_tool_patch_file
+    # ── L-01: Non-UTF-8 (CP1252) edit/apply_patch refusal ────────────────
+    from tools.handlers.file_ops import _inline_tool_edit_file
     from tools.handlers.patch_apply import _inline_tool_apply_patch
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
@@ -54,20 +54,15 @@ def _run_all() -> None:
             {"path": "legacy.txt", "edits": [{"old_text": "other = 2", "new_text": "other = 3"}]},
             ws, str(ws),
         ))
-        r_patch = asyncio.run(_inline_tool_patch_file(
-            {"path": "legacy.txt", "old_str": "other = 2", "new_str": "other = 3"},
-            ws, str(ws),
-        ))
         diff_txt = "--- a/legacy.txt\n+++ b/legacy.txt\n@@ -1,2 +1,2 @@\n caf\n-other = 2\n+other = 3\n"
         r_ap = asyncio.run(_inline_tool_apply_patch({"patch": diff_txt}, ws, str(ws)))
         check(
-            "L-01: edit_file, batch edit, patch_file, apply_patch refuse non-UTF-8 & leave bytes untouched",
+            "L-01: edit_file, batch edit, apply_patch refuse non-UTF-8 & leave bytes untouched",
             "EDIT_FILE_NOT_UTF8" in r_edit
             and "EDIT_FILE_NOT_UTF8" in r_batch
-            and "EDIT_FILE_NOT_UTF8" in r_patch
             and "EDIT_FILE_NOT_UTF8" in r_ap
             and cp1252_file.read_bytes() == raw_bytes,
-            f"edit={r_edit[:60]} batch={r_batch[:60]} patch={r_patch[:60]} ap={r_ap[:60]}",
+            f"edit={r_edit[:60]} batch={r_batch[:60]} ap={r_ap[:60]}",
         )
 
     # ── L-02: task_complete accept pairs trailing unexecuted tool_calls ──

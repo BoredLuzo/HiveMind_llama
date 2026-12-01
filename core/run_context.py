@@ -85,7 +85,6 @@ class RunContext:
     agent_elapsed: dict = field(default_factory=dict)
     tool_round_durations: list = field(default_factory=list)
     prefetch_state: dict = field(default_factory=dict)
-    prefetch_run_active: bool = True
     phase_timer: Any = None
     this_file: Any = None
 
@@ -112,7 +111,6 @@ class RunContext:
     pipeline_chat_stream: Any = None
     refresh_judge_keepalive: Any = None
     model_profile: Callable = lambda *a: {}
-    is_truncated: Callable = lambda *a: False
 
     # ── Registry helpers ──
     increment_run_counter: Callable = lambda: 0
@@ -128,7 +126,6 @@ class RunContext:
 
     # ── Prefetch / runtime helpers ──
     prefetch_judge_once: Any = None
-    do_prefetch: Any = None
     runtime_telemetry_snapshot: Callable = lambda: {}
     runtime_delta: Callable = lambda *a: 0
     resolve_duo_runtime_profile: Callable = lambda *a, **kw: "balanced"

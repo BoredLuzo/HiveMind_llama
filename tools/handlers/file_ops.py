@@ -734,121 +734,6 @@ def _read_utf8_strict(p: Path) -> str:
     return p.read_bytes().decode("utf-8")
 
 
-async def _inline_tool_patch_file(args: dict, workspace: Path, workspace_lock: str | None) -> str:
-    p = _inline_resolve_path(workspace, args.get("path", ""))
-    if err := _inline_check_workspace(p, workspace_lock, "patch_file"):
-        return err
-    old_str = args.get("old_str", "")
-    new_str = args.get("new_str", "")
-    if not old_str:
-        return _tool_error_response(
-            "PATCH_FILE_EMPTY_OLD_STR",
-            "patch_file requires non-empty old_str.",
-            tool="patch_file" )
-    try:
-        try:
-            content = await asyncio.to_thread(_read_utf8_strict, p)  # CRLF-PRESERVE (2026-09-13)
-        except UnicodeDecodeError:
-            return _tool_error_response(
-                "EDIT_FILE_NOT_UTF8",
-                f"'{p}' is not valid UTF-8; refusing to edit to avoid corrupting non-UTF-8 bytes.",
-                tool="patch_file")
-        _has_crlf = "\r\n" in content
-        _cnorm = content.replace("\r\n", "\n")
-        _onorm = old_str.replace("\r\n", "\n")
-        _nnorm = new_str.replace("\r\n", "\n")
-        count = _cnorm.count(_onorm)
-
-        _fuzzy_applied = False
-        if count == 0:
-            def _strip_lines(s: str) -> str:
-                return "\n".join(l.rstrip() for l in s.splitlines())
-
-            _cnorm_stripped = _strip_lines(_cnorm)
-            _onorm_stripped = _strip_lines(_onorm)
-            _fuzzy_count = _cnorm_stripped.count(_onorm_stripped)
-
-            if _fuzzy_count == 1:
-                _first_line_stripped = _onorm.splitlines()[0].strip() if _onorm.strip() else ""
-                _fuzzy_start = -1
-                _old_line_count = _onorm.count("\n") + 1
-                _clines = _cnorm.splitlines()
-                for _li, _cl in enumerate(_clines):
-                    if _cl.strip() == _first_line_stripped:
-                        _old_lines_s = [l.strip() for l in _onorm.splitlines()]
-                        _file_slice = [_clines[_li + i].strip() if _li + i < len(_clines) else "" for i in range(_old_line_count)]
-                        if _old_lines_s == _file_slice:
-                            _fuzzy_start = _li
-                            break
-                if _fuzzy_start >= 0:
-                    _pre = "\n".join(_clines[:_fuzzy_start])
-                    _post = "\n".join(_clines[_fuzzy_start + _old_line_count:])
-                    _patched = (_pre + "\n" if _pre else "") + _nnorm + ("\n" + _post if _post else "")
-                    new_content = _patched.replace("\n", "\r\n") if _has_crlf else _patched
-
-                    _chk = await _checked_atomic_write(p, new_content, workspace_lock, "patch_file")
-                    if _chk:
-                        return _chk  # T6: containment re-check BEFORE any byte is written
-                    added = new_str.count("\n") + (1 if new_str else 0)
-                    removed = old_str.count("\n") + (1 if old_str else 0)
-                    _fuzzy_applied = True
-                    _lint = await _auto_lint_result(p, workspace)
-                    _snippet = _old_str_snippet(old_str)
-                    return f"[patch_file: {p} patched (+{added}/-{removed} lines, fuzzy-whitespace match)]{_snippet}{_lint}"
-            elif _fuzzy_count > 1:
-                return _tool_error_response(
-                    "PATCH_FILE_NON_UNIQUE_MATCH",
-                    (
-                        f"patch_file old_str not unique after stripped matching ({_fuzzy_count} matches). "
-                        "Add more context to old_str."
-                    ),
-                    tool="patch_file" )
-
-        if count == 0 and not _fuzzy_applied:
-            try:
-                from tools.patch_2_fuzzy_edit import fuzzy_replace as _p2_fzr
-                _p2_result = await asyncio.to_thread(_p2_fzr, _cnorm, _onorm, _nnorm)
-            except Exception:
-                _p2_result = None
-            if _p2_result is not None:
-                _nc_p2 = _p2_result.replace("\n", "\r\n") if _has_crlf else _p2_result
-                _chk = await _checked_atomic_write(p, _nc_p2, workspace_lock, "patch_file")
-                if _chk:
-                    return _chk  # T6: containment re-check BEFORE any byte is written
-                _lint = await _auto_lint_result(p, workspace)
-                _snippet = _old_str_snippet(old_str)
-                return f"[patch_file: {p} patched (fuzzy-jaccard match)]{_snippet}{_lint}"
-            _hint = old_str.splitlines()[0][:80] if old_str.strip() else "(empty)"
-            return _tool_error_response(
-                "PATCH_FILE_OLD_STR_NOT_FOUND",
-                f"patch_file old_str not found in '{p}'.",
-                tool="patch_file" ,
-                details={"hint": _hint})
-        if count > 1:
-            return _tool_error_response(
-                "PATCH_FILE_NON_UNIQUE_MATCH",
-                f"patch_file old_str appears {count} times; it must be unique.",
-                tool="patch_file" )
-
-        _patched = _cnorm.replace(_onorm, _nnorm, 1)
-        new_content = _patched.replace("\n", "\r\n") if _has_crlf else _patched
-
-        _chk = await _checked_atomic_write(p, new_content, workspace_lock, "patch_file")
-        if _chk:
-            return _chk  # T6: containment re-check BEFORE any byte is written
-
-        added = new_str.count("\n") + (1 if new_str else 0)
-        removed = old_str.count("\n") + (1 if old_str else 0)
-        _lint = await _auto_lint_result(p, workspace)
-        _snippet = _old_str_snippet(old_str)
-        return f"[patch_file: {p} patched (+{added}/-{removed} lines)]{_snippet}{_lint}"
-    except Exception as e:
-        return _tool_error_response(
-            "PATCH_FILE_FAILED",
-            f"patch_file failed for '{p}': {e}",
-            tool="patch_file" )
-
-
 _BIG_FILE_NOTE = ("\n"
     "NOTE: this file is now ~{_lines} lines (roughly above this run's read budget of "
     "{_abort} chars) - read_file will refuse a full read, so inspect it later with "
@@ -1608,16 +1493,6 @@ async def _inline_tool_undo_last(args: dict, workspace: Path, workspace_lock: st
         "UNDO_LAST_NO_CHANGES",
         "No file changes in the current round to undo.",
         tool="undo_last" )
-
-
-def _old_str_snippet(old_str: str) -> str:
-    """Extract first 5 lines of old_str for 'changed near' context snippet."""
-    if not old_str or not old_str.strip():
-        return ""
-    _lines = old_str.replace("\r\n", "\n").splitlines()
-    _show = _lines[:5]
-    _snippet = "\n".join(_l[:80] for _l in _show)
-    return f"\n[changed near:\n{_snippet}]"
 
 
 def _first_dict_value(e: dict, keys: tuple[str, ...]) -> str:

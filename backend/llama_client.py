@@ -23,8 +23,6 @@ def _port_lock(port: int):
 class LlamaError(Exception):
     pass
 
-OllamaError = LlamaError
-
 _TRANSIENT_HTTP_STATUSES = {408, 429, 500, 502, 503, 504}
 _TRANSIENT_HTTP_EXCEPTIONS = (
     httpx.ConnectError,

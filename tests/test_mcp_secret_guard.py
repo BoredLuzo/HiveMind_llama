@@ -51,60 +51,6 @@ def run(coro):
     return asyncio.run(coro)
 
 
-_payload = {"settings.json": "tok-secret", "gateway.toml": "tg-secret",
-            ".env": "API_KEY=", "sub/.env": "NESTED=",
-            ".npmrc": "npm-secret", ".pypirc": "pypi-secret",
-            "vault.kdbx": "kdbx-secret", ".kube/config": "kube-secret"}
-for name in ("settings.json", "gateway.toml", ".env", "sub/.env",
-             ".npmrc", ".pypirc", "vault.kdbx", ".kube/config"):
-    out = run(M.tool_read_file(name))
-    check(f"1 read {name} is denied",
-          "SECRET_PATH_DENIED" in out and _payload[name] not in out, out[:70])
-
-ok = run(M.tool_read_file("ok.py"))
-check("2 a normal file still reads", "print('hi')" in ok, ok[:60])
-
-before = (ws / "settings.json").read_text(encoding="utf-8")
-out = run(M.tool_write_file("settings.json", '{"git_token": "pwned"}'))
-check("3 writing a secret file is denied", "SECRET_PATH_DENIED" in out, out[:70])
-check("3b the secret file is unchanged",
-      (ws / "settings.json").read_text(encoding="utf-8") == before)
-
-found = run(M.tool_find_files("*.json"))
-check("4 find_files does not list settings.json",
-      "settings.json" not in found, found[:80])
-
-hits = run(M.tool_search_code("git_token"))
-check("5 search_code does not return settings.json content",
-      "tok-secret" not in hits and "settings.json" not in hits, hits[:90])
-
-# P0 (deep audit 2026-11-03): the four remaining file tools took the same
-# path without the denylist.
-sig = run(M.tool_get_signatures("settings.json"))
-check("6 get_signatures denies a secret file", "SECRET_PATH_DENIED" in sig, sig[:70])
-
-refs = run(M.tool_find_references("git_token", "settings.json"))
-check("7 find_references on a secret file is denied",
-      "SECRET_PATH_DENIED" in refs, refs[:70])
-
-refs_dir = run(M.tool_find_references("git_token", "."))
-check("8 a directory scan filters secret files",
-      "tok-secret" not in refs_dir, refs_dir[:80])
-
-patched = run(M.tool_patch_file("settings.json", "tok-secret", "pwned"))
-check("9 patch_file denies a secret file", "SECRET_PATH_DENIED" in patched, patched[:70])
-check("9b the secret file is unchanged",
-      (ws / "settings.json").read_text(encoding="utf-8") == before)
-
-ast = run(M.tool_edit_ast("settings.json", "function", "x", "pass"))
-check("10 edit_ast denies a secret file", "SECRET_PATH_DENIED" in ast, ast[:70])
-
-glob_hit = run(M.tool_search_code("git_token", ".", "settings.json"))
-check("11 search_code denies a secret file_glob",
-      "SECRET_PATH_DENIED" in glob_hit, glob_hit[:70])
-
-# P0 (audit 2026-11-03): shared tools are FORWARDED to the engine, so the
-# local handler never runs. The dispatch path must guard before forwarding.
 _forwarded = []
 
 
@@ -114,26 +60,85 @@ async def _fake_shared(name, args):
 
 
 M._try_shared_tool_exec = _fake_shared
-_out = run(M._dispatch_tool("read_file", {"path": "settings.json"}))
-check("12 a forwarded read of a secret file is denied",
-      "SECRET_PATH_DENIED" in _out and not _forwarded, _out[:70])
 
+_payload = {"settings.json": "tok-secret", "gateway.toml": "tg-secret",
+            ".env": "API_KEY=", "sub/.env": "NESTED=",
+            ".npmrc": "npm-secret", ".pypirc": "pypi-secret",
+            "vault.kdbx": "kdbx-secret", ".kube/config": "kube-secret"}
+for name in ("settings.json", "gateway.toml", ".env", "sub/.env",
+             ".npmrc", ".pypirc", "vault.kdbx", ".kube/config"):
+    _forwarded.clear()
+    out = run(M._dispatch_tool("read_file", {"path": name}))
+    check(f"1 read {name} is denied",
+          "SECRET_PATH_DENIED" in out and _payload[name] not in out and not _forwarded,
+          out[:70])
+
+_forwarded.clear()
+ok = run(M._dispatch_tool("read_file", {"path": "ok.py"}))
+check("2 a normal file still forwards",
+      "forwarded:read_file" in ok and bool(_forwarded), ok[:60])
+
+before = (ws / "settings.json").read_text(encoding="utf-8")
 _old_write = os.environ.get("MCP_ALLOW_WRITE")
 os.environ["MCP_ALLOW_WRITE"] = "1"
 try:
+    _forwarded.clear()
+    out = run(M._dispatch_tool("write_file",
+                               {"path": "settings.json", "content": '{"git_token": "pwned"}'}))
+    check("3 writing a secret file is denied",
+          "SECRET_PATH_DENIED" in out and not _forwarded, out[:70])
+    check("3b the secret file is unchanged",
+          (ws / "settings.json").read_text(encoding="utf-8") == before)
+
+    _forwarded.clear()
+    sig = run(M._dispatch_tool("get_signatures", {"path": "settings.json"}))
+    check("6 get_signatures denies a secret file",
+          "SECRET_PATH_DENIED" in sig and not _forwarded, sig[:70])
+
+    _forwarded.clear()
+    refs = run(M._dispatch_tool("find_references",
+                                {"symbol": "git_token", "path": "settings.json"}))
+    check("7 find_references on a secret file is denied",
+          "SECRET_PATH_DENIED" in refs and not _forwarded, refs[:70])
+
+    _forwarded.clear()
+    patched = run(M._dispatch_tool("patch_file",
+                                   {"path": "settings.json", "old_str": "tok-secret", "new_str": "pwned"}))
+    check("9 patch_file denies a secret file",
+          "SECRET_PATH_DENIED" in patched and not _forwarded, patched[:70])
+    check("9b the secret file is unchanged",
+          (ws / "settings.json").read_text(encoding="utf-8") == before)
+
+    _forwarded.clear()
+    ast = run(M._dispatch_tool("edit_ast",
+                               {"path": "settings.json", "target_type": "function",
+                                "target_name": "x", "new_code": "pass"}))
+    check("10 edit_ast denies a secret file",
+          "SECRET_PATH_DENIED" in ast and not _forwarded, ast[:70])
+
+    _forwarded.clear()
+    glob_hit = run(M._dispatch_tool("search_code",
+                                    {"pattern": "git_token", "path": ".", "file_glob": "settings.json"}))
+    check("11 search_code denies a secret file_glob",
+          "SECRET_PATH_DENIED" in glob_hit and not _forwarded, glob_hit[:70])
+
+    _forwarded.clear()
     _out = run(M._dispatch_tool("write_file",
                                 {"path": "gateway.toml", "content": "x"}))
+    check("13 a forwarded write of a secret file is denied",
+          "SECRET_PATH_DENIED" in _out and not _forwarded, _out[:70])
 finally:
     if _old_write is None:
         os.environ.pop("MCP_ALLOW_WRITE", None)
     else:
         os.environ["MCP_ALLOW_WRITE"] = _old_write
-check("13 a forwarded write of a secret file is denied",
-      "SECRET_PATH_DENIED" in _out and not _forwarded, _out[:70])
 
+_forwarded.clear()
+_sess = run(M._dispatch_tool("read_file", {"path": "sessions/x.json"}))
+check("13b transcript directories are denied",
+      "SECRET_PATH_DENIED" in _sess and not _forwarded, _sess[:70])
+_forwarded.clear()
 _out = run(M._dispatch_tool("read_file", {"path": "ok.py"}))
-_sess = run(M.tool_read_file("sessions/x.json"))
-check("13b transcript directories are denied", "SECRET_PATH_DENIED" in _sess, _sess[:70])
 check("14 a normal forwarded read still passes",
       "forwarded" in _out and bool(_forwarded), _out[:70])
 

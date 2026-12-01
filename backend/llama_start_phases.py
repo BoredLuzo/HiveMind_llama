@@ -1840,14 +1840,6 @@ async def _phase_model_flags(self, cmd, model: str, _model_base: str,
 
 
 
-@dataclasses.dataclass
-class _SpawnPhase:
-    """Phase-6 output (split 4.6): num_ctx may be downshifted by the
-    CTX-FLOOR guard inside the pre-flight; everything else lands on the
-    slot directly (as before)."""
-    num_ctx: int = 0
-
-
 _MOE_CACHE_VALUE_FLAGS = frozenset({"--moe-cache-mib", "--moe-cache-cpu-share"})
 
 
@@ -2085,7 +2077,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                                      ub_base: int = 0, ub_eff: int = 0,
                                      ub_src: str = "",
                                      ub_delta_mib: float = 0.0,
-                                     load_mode_cfg: dict | None = None) -> _SpawnPhase:
+                                     load_mode_cfg: dict | None = None) -> None:
     # `_moe_cache_used` is the pre-flight extra_needed_mib: the MoE expert
     # cache (MiB) PLUS the MoE-UBATCH-RAISE compute-buffer delta (see
     # manager_load._start_process) — both must gate the load together.
@@ -2869,5 +2861,3 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
             except (OSError, RuntimeError, ValueError, TypeError, KeyError,
                     AttributeError, IndexError) as _e:
                 logger.debug("[LOG] log-file close failed: %s", _e)
-
-    return _SpawnPhase(num_ctx=num_ctx)

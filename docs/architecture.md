@@ -140,9 +140,9 @@ already-pinned system is a no-op.
 
 The map stays cache-stable across normal rounds via `duo_pin_static_map`
 (default on). When compression runs and files were created/modified/deleted mid-run,
-`append_repo_map_delta` (`core/repomap_pin.py`, invoked from
-`core/duo_compress_cycle.py`) appends up to `MAX_DELTA_LINES=12` (`[REPO-MAP-DELTA]`)
-to the delta block.
+`build_repo_map_delta_block` (`core/repomap_pin.py`, invoked from
+`core/duo_compress_cycle.py`) formats up to `MAX_DELTA_LINES=12` (`[REPO-MAP-DELTA]`)
+for the post-compression summary message.
 
 The point of pinning is prefix stability: the stable prefix covers system +
 tool definitions + static map (~8k+ tokens). After a compression the

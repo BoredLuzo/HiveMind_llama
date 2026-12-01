@@ -89,7 +89,6 @@ class _FakeCtx:
         self.model_profile = None
         self.agent_elapsed = {}
         self.prefetch_state = {"prefetch_lead_seconds": 8.0}
-        self.prefetch_run_active = True
         self.memory = _Mem()
         self.exec_ctrl = _ExecCtrl()
         self.events = []
@@ -132,9 +131,6 @@ class _FakeCtx:
 
     def clear_step_skip(self, run_id):
         self.unregistered.append(("step_skip_clear", run_id))
-
-    def is_truncated(self, out):
-        return False
 
     def schedule_prefetch(self, model, agent, t):
         self.prefetch_scheduled.append((model, agent))
@@ -283,7 +279,6 @@ unpin_calls = [c for c in load_ab.await_args_list
 check("abort: status, done(reason=aborted) and full finally-cleanup",
       "Aborted." in statuses
       and done_ab.get("stop_reason") == "aborted"
-      and ctx_ab.prefetch_run_active is False
       and ("abort", "r1") in ctx_ab.unregistered
       and ("step_skip", "r1") in ctx_ab.unregistered
       and all(c.args and c.args[0] == "m_a" for c in unpin_calls)

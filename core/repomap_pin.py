@@ -8,10 +8,8 @@ byte-identical (plus tool definitions). Moving the deterministic
 that full compression rewrites.
 
 Deltas policy: repo-map deltas (files created/deleted during the run) are
-appended AFTER the pinned block, never inside it, and only at a compression
-(see append_repo_map_delta): compression rewrites the prefix anyway, so the
-addition costs no extra prefill. Between compressions the block stays
-byte-stable - that is the whole point of the pin.
+formatted via `build_repo_map_delta_block` and attached to the post-compression
+summary message (index >= 1) so `system[0]` stays byte-stable.
 The block is capped (MAX_DELTA_LINES) so it cannot grow without bound.
 """
 from __future__ import annotations
@@ -22,7 +20,6 @@ _PIN_MARKER = "[REPO-MAP — pinned, byte-stable]"
 _MAP_HEADING = "## Static Repo-Map"
 _DELTA_HEAD = "[REPO-MAP-DELTA — changed since the pin]"
 MAX_DELTA_LINES = 12        # paths per appended delta line
-MAX_DELTA_BLOCKS = 4        # older delta blocks are merged away
 _MAX_DELTA_SYMBOLS = 5      # top-level symbols rendered per delta path
 
 
@@ -165,32 +162,3 @@ def build_repo_map_delta_block(
     if removed:
         parts.append("- " + ", ".join(p.replace("\\", "/") for p in removed[:MAX_DELTA_LINES]))
     return _DELTA_HEAD + "\n" + "\n".join(parts)
-
-
-def append_repo_map_delta(messages: list, changed_paths, *,
-                          removed_paths=None, workspace=None) -> bool:
-    """Append one delta line to the pinned system block (legacy/direct helper)."""
-    if not messages:
-        return False
-    sysm = messages[0]
-    if not isinstance(sysm, dict) or sysm.get("role") != "system":
-        return False
-    content = str(sysm.get("content") or "")
-    if _PIN_MARKER not in content:
-        return False                      # nothing pinned - nothing to extend
-    line = build_repo_map_delta_block(
-        changed_paths,
-        removed_paths=removed_paths,
-        workspace=workspace,
-        existing_text=content,
-    )
-    if not line:
-        return False
-
-    blocks = [b for b in content.split(_DELTA_HEAD) if b.strip()]
-    head = content.split(_DELTA_HEAD)[0]
-    prev = [(_DELTA_HEAD + b).strip() for b in blocks[1:]]
-    prev.append(line)
-    prev = prev[-MAX_DELTA_BLOCKS:]
-    sysm["content"] = (head.rstrip() + "\n\n" + "\n\n".join(prev)).strip()
-    return True

@@ -81,7 +81,7 @@ from hive_functions.ctx_utils import (
 )
 from hive_functions.planner import (
     run_planner, PlannerResult,
-    make_thinking_planner_sys, make_planner_sys, fallback_planner_steps,
+    make_thinking_planner_sys, make_planner_sys,
     make_planner_analysis_sys,
 )
 from hive_functions.chunking import ChunkState, ChunkAction
@@ -98,7 +98,6 @@ from hive_functions.num_ctx_config import resolve_ctx
 # ── Planner aliases (from server.py) ──
 _make_duo_thinking_planner_sys = make_thinking_planner_sys
 _make_duo_planner_sys = make_planner_sys
-_fallback_planner_steps = fallback_planner_steps
 
 # ── Inline constants / functions (extracted from server.py) ──
 
@@ -2340,9 +2339,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         "_duo_run_timeout_s": 300,
         "_duo_deadline_at": 0.0,
         "_duo_timed_out": False,
-        "_ctx_peak_tokens": 0,
-        "_ctx_limit_seen": 0,
-        "_ctx_pressure_peak": 0.0,
         "_ctx_compressions": 0,
         "_tool_round_durations": (
             ctx.tool_round_durations if isinstance(getattr(ctx, "tool_round_durations", None), list) else []
@@ -2367,7 +2363,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         "_recent_focus_paths": [],
         "_MAX_TREE_DEPTH": 4,
         "_MAX_TREE_FILES": 200,
-        "_runtime_ctx_target": 10240,
     }
     async for _ev in _phase_vram(ctx, state):
         yield _ev
@@ -2405,9 +2400,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
     _duo_run_timeout_s = state["_duo_run_timeout_s"]
     _duo_deadline_at = state["_duo_deadline_at"]
     _duo_timed_out = state["_duo_timed_out"]
-    _ctx_peak_tokens = state["_ctx_peak_tokens"]
-    _ctx_limit_seen = state["_ctx_limit_seen"]
-    _ctx_pressure_peak = state["_ctx_pressure_peak"]
     _ctx_compressions = state["_ctx_compressions"]
     _tool_round_durations = state["_tool_round_durations"]
     _coder_tc = state["_coder_tc"]
@@ -2429,7 +2421,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
     _exec_has_thinking = state["_exec_has_thinking"]
     _coder_tool_think = state["_coder_tool_think"]
     _recent_focus_paths = state["_recent_focus_paths"]
-    _runtime_ctx_target = state["_runtime_ctx_target"]
 
 
     # WORKSPACE-FIX (2026-08-25 REWORK): Zentrale Aufloesung via
@@ -3916,16 +3907,14 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                     continue
                                 _dtool_msgs.append(
                                     _build_steer_user_message(_st["text"], _st["images"]))
-                        from tools.runner import _ask_user_gate, _ask_user_throttled_count
+                        from tools.runner import _ask_user_gate
                         if ctx.duo_config.until_finished:
                             if _cs.test_retries >= _cs.max_test_retries:
                                 _ask_user_gate.set("open")
-                                _ask_user_throttled_count.set(0)
                             else:
                                 _ask_user_gate.set("throttled_autonomous")
                         else:
                             _ask_user_gate.set("open")
-                            _ask_user_throttled_count.set(0)
                         # W4a (2026-11-07): health check + repo-map pin +
                         # calibrated guard tokens + GUARD C live in
                         # core/duo_loop_guards.
@@ -3957,8 +3946,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _slot_ctx_floor_stop = _lg_ps.slot_ctx_floor_stop
                         if _lg_ps.action == "break":
                             break
-                        _ctx_peak_tokens = max(_ctx_peak_tokens, int(_est_tokens))
-                        _ctx_limit_seen = max(_ctx_limit_seen, int(_dtool_ctx))
                         _cm = _ctx_meter_round(
                             dtool_ctx=_dtool_ctx,
                             dport=_dport,
@@ -3968,14 +3955,13 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             guard_tokens=_guard_tokens,
                             ctx_compressions=_ctx_compressions,
                             max_compressions=_MAX_COMPRESSIONS,
-                            ctx_pressure_peak=_ctx_pressure_peak,
+                            ctx_pressure_peak=0.0,
                             swa_triggered_compress=_swa_triggered_compress,
                             force_compress_next=_force_compress_next,
                             ctx_critical_warned=_ctx_critical_warned,
                             ctx_pressure_warned=_ctx_pressure_warned,
                             total_tool_rounds=_total_tool_rounds,
                         )
-                        _ctx_pressure_peak = _cm.ctx_pressure_peak
                         _swa_triggered_compress = _cm.swa_triggered_compress
                         _force_compress_next = _cm.force_compress_next
                         _ctx_critical_warned = _cm.ctx_critical_warned

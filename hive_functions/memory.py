@@ -119,21 +119,6 @@ def _fts_build_conn(docs_iter):
     return conn
 
 
-def _fts_rank(query: str, docs: list[tuple[int, str]], limit: int) -> list[tuple[int, float]]:
-    """BM25 ranking over (index, text) pairs. Returns [(index, score 0..1)]."""
-    match = _fts_query(query)
-    if not match or not docs:
-        return []
-    try:
-        conn = _fts_build_conn((i + 1, text) for i, (_idx, text) in enumerate(docs))
-        try:
-            return _fts_query_conn(conn, match, limit)
-        finally:
-            conn.close()
-    except Exception:                # FTS5 parse/IO error: caller falls back
-        return []
-
-
 def _cosine(a: list[float], b: list[float]) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0

@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from core.repomap_pin import append_repo_map_delta, pin_static_map
+from core.repomap_pin import build_repo_map_delta_block, pin_static_map
 import tempfile
 
 from tests._harness import Harness  # noqa: E402
@@ -115,13 +115,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
     (ws / "src").mkdir()
     (ws / "src" / "a.py").write_text("class Alpha:\n    pass\ndef helper():\n    return 1\n", encoding="utf-8")
     (ws / "src" / "new_mod.py").write_text("def fresh_api():\n    pass\n", encoding="utf-8")
-    delta_msgs = [{"role": "system", "content": s1}]
-    changed = append_repo_map_delta(delta_msgs, ["src/a.py", "src/new_mod.py"], workspace=ws)
-    delta_sys = delta_msgs[0]["content"]
-    check("D1: workspace-aware delta appends changed + new files with symbols",
-          changed is True and "src/a.py [Alpha, helper]" in delta_sys and "src/new_mod.py [fresh_api]" in delta_sys,
-          delta_sys)
+    delta_block = build_repo_map_delta_block(["src/a.py", "src/new_mod.py"], workspace=ws, existing_text=s1)
+    check("D1: workspace-aware delta formats changed + new files with symbols",
+          bool(delta_block) and "src/a.py [Alpha, helper]" in delta_block and "src/new_mod.py [fresh_api]" in delta_block,
+          delta_block)
     check("D2: identical snapshot is not duplicated on repeat",
-          append_repo_map_delta(delta_msgs, ["src/a.py", "src/new_mod.py"], workspace=ws) is False)
+          build_repo_map_delta_block(
+              ["src/a.py", "src/new_mod.py"], workspace=ws, existing_text=s1 + "\n\n" + delta_block
+          ) == "")
 
 sys.exit(h.finish("repomap_pin"))

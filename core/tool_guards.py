@@ -75,11 +75,6 @@ def _release_compacted_read_paths(paths_or_text: str | list[str]) -> None:
         pass
 
 
-def _release_compacted_read_path(head_line: str) -> None:
-    """Backward-compatible single-header wrapper around _release_compacted_read_paths."""
-    _release_compacted_read_paths(head_line)
-
-
 def make_tool_context_compactor(num_ctx: int = 8192, keep_recent_tools: int = 6):
     """Deterministic sliding tool-context compactor for ToolLoop (Direct / Tool-Agent).
 
