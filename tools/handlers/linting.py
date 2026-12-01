@@ -81,7 +81,7 @@ async def _pyright_lint_result(cmd_prefix: list[str], p: "Path", workspace: "Pat
         data = json.loads(raw)
     except Exception:
         combined = (raw + "\n" + err.decode(errors="replace")).strip()
-        if r.returncode == 0:
+        if r is not None and r.returncode == 0:
             return ""
         msg = combined[-800:] if len(combined) > 800 else (combined or "(no output)")
         return f"\n[lint/python ERROR — fix before continuing]:\n{msg}"

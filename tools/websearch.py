@@ -156,10 +156,10 @@ _WS_STOPWORDS = frozenset({
     "does", "for", "from", "how", "in", "is", "it", "its", "of", "on", "or",
     "that", "the", "these", "this", "those", "to", "was", "were", "what",
     "when", "where", "which", "who", "why", "with", "you", "your",
-    "aber", "am", "an", "auf", "aus", "bei", "das", "dem", "den", "der",
+    "aber", "am", "auf", "aus", "bei", "das", "dem", "den", "der",
     "des", "die", "ein", "eine", "einem", "einen", "einer", "eines", "für",
-    "fuer", "im", "in", "ist", "mit", "nach", "oder", "sind", "und", "von",
-    "vor", "wann", "war", "warum", "was", "welche", "welcher", "wer", "wie",
+    "fuer", "im", "ist", "mit", "nach", "oder", "sind", "und", "von",
+    "vor", "wann", "war", "warum", "welche", "welcher", "wer", "wie",
     "wird", "wo", "zu", "über", "ueber",
 })
 

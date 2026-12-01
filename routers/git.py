@@ -259,7 +259,7 @@ async def _github_repo_state(repo_url: str, token: str) -> tuple[str, str]:
     remedies applies. States map 1:1 to hints via _GH_STATE_HINTS."""
     import httpx as _hx
     _owner, _name = _gh_owner_name(repo_url)
-    if not _owner:
+    if not _owner or not _name:
         return "not_github", "remote is not a github.com URL"
     _headers = {"Accept": "application/vnd.github+json"}
     if token:

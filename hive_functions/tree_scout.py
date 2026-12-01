@@ -839,7 +839,7 @@ _STDLIB_MODULES: frozenset[str] = frozenset({
     "smtplib", "sndhdr", "spwd", "statistics", "sysconfig", "syslog",
     "telnetlib", "termios", "token", "tokenize", "trace", "tty", "turtle",
     "turtledemo", "unicodedata", "uu", "venv", "wave", "wsgiref",
-    "xdrlib", "xmlrpc",
+    "xdrlib",
 })
 
 _IMPORT_RE = re.compile(
