@@ -769,7 +769,10 @@ class LlamaLoadMixin:
             _free_cand.model         = model
             _free_cand._idle_timeout = None if pin else idle_timeout
             _free_cand.set_pinned(pin)
-            if load_seq is not None:
+            if load_seq is None:
+                self._load_seq = getattr(self, "_load_seq", 0) + 1
+                _free_cand._entry_load_seq = self._load_seq
+            else:
                 _free_cand._entry_load_seq = load_seq
             if hasattr(_free_cand, "_ready_event"):
                 _free_cand._ready_event.clear()
@@ -828,6 +831,8 @@ class LlamaLoadMixin:
                 slot._loading = True
                 slot.model    = model
                 slot._idle_timeout = resolve_default_idle_timeout()
+                self._load_seq = getattr(self, "_load_seq", 0) + 1
+                slot._entry_load_seq = self._load_seq
             else:
                 logger.info(f"Prefetch pending (VRAM full): {model} "
                             f"({current_vram:.1f}+{next_vram:.1f}>{VRAM_BUDGET_GB}GB)")
@@ -966,11 +971,9 @@ class LlamaLoadMixin:
         _owned_gen: Optional[int] = None
         _vision_upgrade_pending = False
         slot = None
-        # LOAD-SEQ (audit B1): bumped by every ensure_loaded entry. The AMD
-        # commit wait in _start_process uses it to see loads queued behind
-        # this lock — they are the "next slot" the wait protects.
-        self._load_seq = getattr(self, "_load_seq", 0) + 1
-        _my_load_seq = self._load_seq
+        # LOAD-SEQ (audit B1 / Perf C1-04): bumped only when actually claiming a
+        # slot to spawn (never on cache hits or same-model waiters).
+        _my_load_seq: Optional[int] = None
 
         _should_adopt_scan = False
         async with self._lock:
@@ -1155,6 +1158,7 @@ class LlamaLoadMixin:
                 )
                 if slot is None:
                     continue
+                _my_load_seq = getattr(slot, "_entry_load_seq", _my_load_seq)
                 _need_start = True
                 _owned_gen = _claim_gen
                 break
@@ -1415,6 +1419,8 @@ class LlamaLoadMixin:
                     slot.model = model
                     slot._idle_timeout = None if pin else _idle_to
                     slot.set_pinned(pin)
+                    self._load_seq = getattr(self, "_load_seq", 0) + 1
+                    _my_load_seq = self._load_seq
                     slot._entry_load_seq = _my_load_seq   # B1: for the AMD commit wait
                     if hasattr(slot, "_ready_event"):
                         slot._ready_event.clear()
@@ -1563,6 +1569,8 @@ class LlamaLoadMixin:
             _slot.model = _model
             _slot._idle_timeout = None if _was_pinned else resolve_default_idle_timeout()
             _slot.set_pinned(_was_pinned)
+            self._load_seq = getattr(self, "_load_seq", 0) + 1
+            _slot._entry_load_seq = self._load_seq
             if hasattr(_slot, "_ready_event"):
                 _slot._ready_event.clear()
         try:

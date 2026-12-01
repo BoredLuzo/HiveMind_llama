@@ -8,6 +8,7 @@ engine-specific branches in ``manager_load.py`` or maintaining live-only forks.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import subprocess
@@ -145,7 +146,7 @@ async def start_custom_engine_process(
 
     bin_raw = str(ce_prof.get("server_bin") or "").strip()
     bin_path = Path(bin_raw)
-    if not bin_path.is_file():
+    if not await asyncio.to_thread(bin_path.is_file):
         raise FileNotFoundError(
             f"Custom engine binary for '{model}' not found: {bin_path}"
         )
@@ -166,13 +167,17 @@ async def start_custom_engine_process(
         if vis_cap is False or _omit_mmproj_for(model, vision=bool(vision or vis_cap)):
             vis_args.append("--no-mmproj")
         elif mmp_fn:
-            mmp_cand = Path(gguf_path).resolve().parent / mmp_fn
-            if not mmp_cand.is_file():
-                from backend.llama_models import resolve_mmproj_path
-                _alt_mmp = resolve_mmproj_path(model)
-                if _alt_mmp and Path(_alt_mmp).is_file():
-                    mmp_cand = Path(_alt_mmp)
-            if mmp_cand.is_file():
+            def _resolve_custom_mmproj() -> Path | None:
+                cand = Path(gguf_path).resolve().parent / mmp_fn
+                if not cand.is_file():
+                    from backend.llama_models import resolve_mmproj_path
+                    alt = resolve_mmproj_path(model)
+                    if alt and Path(alt).is_file():
+                        cand = Path(alt)
+                return cand if cand.is_file() else None
+
+            mmp_cand = await asyncio.to_thread(_resolve_custom_mmproj)
+            if mmp_cand is not None:
                 vis_args.extend(["--mmproj", str(mmp_cand)])
 
     cmd = [
@@ -191,16 +196,20 @@ async def start_custom_engine_process(
         _REPO_ROOT / "logs"
         / f"llama_server_{slot.port}_{time.strftime('%Y%m%d-%H%M%S')}.log"
     )
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_file = open(log_path, "w", encoding="utf-8", errors="replace")
+
+    def _open_custom_log():
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        return open(log_path, "w", encoding="utf-8", errors="replace")
+
+    log_file = await asyncio.to_thread(_open_custom_log)
     try:
-        _archive_old_slot_logs(log_path.parent, slot.port)
+        await asyncio.to_thread(_archive_old_slot_logs, log_path.parent, slot.port)
     except OSError as cleanup_exc:
         logger.warning("SLOT-LOG-CLEANUP failed: %s", cleanup_exc)
     log_file_closed = False
     entry_slot_gen = getattr(slot, "_lifecycle_gen", None)
     try:
-        log_file.write(
+        header_txt = (
             f"=== {engine_label} START ===\n"
             f"Model   : {model}\n"
             f"Binary  : {bin_path}\n"
@@ -210,7 +219,12 @@ async def start_custom_engine_process(
             f"CMD     : {' '.join(cmd)}\n"
             f"========================\n\n"
         )
-        log_file.flush()
+
+        def _write_custom_header() -> None:
+            log_file.write(header_txt)
+            log_file.flush()
+
+        await asyncio.to_thread(_write_custom_header)
 
         await manager._kill_port(slot.port)
         logger.info("Starting %s: model=%s port=%d ctx=%d", engine_label, model, slot.port, num_ctx)
@@ -228,14 +242,36 @@ async def start_custom_engine_process(
                 raise SlotAbortedError(
                     f"Model load for '{model}' aborted while waiting for GPU-init semaphore."
                 )
-            slot.process = subprocess.Popen(
-                cmd,
-                stdout=log_file,
-                stderr=log_file,
-                cwd=str(bin_path.parent),
-                creationflags=_WIN_CNF,
-            )
-            log_file.close()
+
+            def _spawn_custom_proc():
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=log_file,
+                    stderr=log_file,
+                    cwd=str(bin_path.parent),
+                    creationflags=_WIN_CNF,
+                )
+                log_file.close()
+                return proc
+
+            spawn_task = asyncio.create_task(asyncio.to_thread(_spawn_custom_proc))
+            try:
+                slot.process = await spawn_task
+            except asyncio.CancelledError:
+                def _kill_orphan_custom(t: asyncio.Task) -> None:
+                    if not t.cancelled() and t.exception() is None:
+                        _p = t.result()
+                        if _p is not None and _p.poll() is None:
+                            try:
+                                _p.terminate()
+                            except OSError:
+                                pass
+                    try:
+                        log_file.close()
+                    except OSError:
+                        pass
+                spawn_task.add_done_callback(_kill_orphan_custom)
+                raise
             log_file_closed = True
             spawned_proc = slot.process
             spawned_gen = getattr(slot, "_lifecycle_gen", None)
@@ -284,7 +320,9 @@ async def start_custom_engine_process(
         if not ready:
             slot._loading = False
             exit_code = slot.process.poll() if slot.process else -1
-            log_content = log_path.read_text(encoding="utf-8", errors="replace")[-8000:]
+            log_content = (
+                await asyncio.to_thread(log_path.read_text, encoding="utf-8", errors="replace")
+            )[-8000:]
             await _kill_slot_async(slot)
             if exit_code is not None:
                 raise RuntimeError(

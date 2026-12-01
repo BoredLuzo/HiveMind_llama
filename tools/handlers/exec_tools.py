@@ -520,7 +520,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                 if not _mkdir_ops:
                     return "[mkdir error]: no directory specified"
                 _dirs = [_WPath(_d) for _d in _mkdir_ops]
-                return _do_mkdir(_dirs)
+                return await asyncio.to_thread(_do_mkdir, _dirs)
 
             _touch_match = _re_win.match(r'touch\s+(.*)', cmd.strip(), _re_win.DOTALL)
             if _touch_match and _HAS_SHELL_CHAIN:
@@ -544,25 +544,28 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                     for f in _touch_flags
                 )
                 # AUDIT-FIX M1 (2026-08-25): collect per-file exceptions
-                _touch_done, _touch_errs = [], []
-                for _tf in _touch_files:
-                    try:
-                        _tp = _WPath(_tf)
-                        if not _tp.is_absolute():
-                            _tp = workspace / _tp
-                        # S-SEC (2026-08-23): workspace lock check like mkdir.
-                        if (werr := _inline_check_workspace(_tp, _workspace_lock, "run_bash")) is not None:
-                            return werr
-                        if _touch_no_create and not _tp.exists():
-                            continue
-                        _tp.parent.mkdir(parents=True, exist_ok=True)
-                        _tp.touch(exist_ok=True)
-                        _touch_done.append(str(_tf))
-                    except Exception as _te:
-                        _touch_errs.append(f"{_tf}: {_te}")
-                if _touch_errs:
-                    return "[touch error]: " + "; ".join(_touch_errs)
-                return f"[exit 0 - touched {len(_touch_done)} file(s)]"
+                def _do_touch():
+                    _touch_done, _touch_errs = [], []
+                    for _tf in _touch_files:
+                        try:
+                            _tp = _WPath(_tf)
+                            if not _tp.is_absolute():
+                                _tp = workspace / _tp
+                            # S-SEC (2026-08-23): workspace lock check like mkdir.
+                            if (werr := _inline_check_workspace(_tp, _workspace_lock, "run_bash")) is not None:
+                                return werr
+                            if _touch_no_create and not _tp.exists():
+                                continue
+                            _tp.parent.mkdir(parents=True, exist_ok=True)
+                            _tp.touch(exist_ok=True)
+                            _touch_done.append(str(_tf))
+                        except Exception as _te:
+                            _touch_errs.append(f"{_tf}: {_te}")
+                    if _touch_errs:
+                        return "[touch error]: " + "; ".join(_touch_errs)
+                    return f"[exit 0 - touched {len(_touch_done)} file(s)]"
+
+                return await asyncio.to_thread(_do_touch)
 
             _rm_match = _re_win.match(r'rm\s+(.*)', cmd.strip(), _re_win.DOTALL)
             if _rm_match and cmd.strip().startswith("rm ") and _HAS_SHELL_CHAIN:
@@ -589,153 +592,156 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                     or (f.startswith("-") and not f.startswith("--") and "d" in f[1:].lower())
                     for f in _rm_flags
                 )
-                try:
-                    _ws_res = Path(workspace).resolve()
-                except OSError:
-                    _ws_res = Path(workspace)
-                _lock_res = None
-                if _workspace_lock is not None:
+                def _do_rm():
                     try:
-                        _lock_res = Path(_workspace_lock).resolve()
+                        _ws_res = Path(workspace).resolve()
                     except OSError:
-                        _lock_res = Path(_workspace_lock)
-                _rm_done, _rm_errs = [], []
-                _concrete_targets: list[tuple[str, Path]] = []
-                for _rt, _was_quoted in _rm_targets:
-                    if not _rt.strip():
-                        _rm_errs.append(f"{_rt!r}: refusing empty path")
-                        continue
-                    if not _was_quoted and glob.has_magic(_rt):
-                        _rt_path = _WPath(_rt)
-                        if ".." in _rt_path.parts:
-                            _rm_errs.append(f"{_rt}: refusing '..' in glob pattern (RUN_BASH_BLOCKED)")
-                            continue
-                        if _rt_path.is_absolute():
-                            _base_p = _rt_path
-                            while glob.has_magic(str(_base_p)) and _base_p.parent != _base_p:
-                                _base_p = _base_p.parent
-                            _pat_p = _rt
-                        else:
-                            _non_magic_parts: list[str] = []
-                            for _pt in _rt_path.parts:
-                                if glob.has_magic(_pt):
-                                    break
-                                _non_magic_parts.append(_pt)
-                            _base_p = workspace.joinpath(*_non_magic_parts) if _non_magic_parts else workspace
-                            _magic_tail = _rt_path.parts[len(_non_magic_parts):]
-                            _pat_p = str(_WPath(glob.escape(str(_base_p))).joinpath(*_magic_tail))
+                        _ws_res = Path(workspace)
+                    _lock_res = None
+                    if _workspace_lock is not None:
                         try:
-                            _base_res = _base_p.resolve()
+                            _lock_res = Path(_workspace_lock).resolve()
                         except OSError:
-                            _base_res = _base_p
-                        _checked_base = _inline_check_workspace(_base_res, _workspace_lock, "run_bash")
-                        if _checked_base is not None:
-                            _rm_errs.append(f"{_rt}: {_checked_base}")
+                            _lock_res = Path(_workspace_lock)
+                    _rm_done, _rm_errs = [], []
+                    _concrete_targets: list[tuple[str, Path]] = []
+                    for _rt, _was_quoted in _rm_targets:
+                        if not _rt.strip():
+                            _rm_errs.append(f"{_rt!r}: refusing empty path")
                             continue
-                        _matches = sorted(glob.glob(_pat_p, recursive="**" in _rt))
-                        if not _matches:
-                            if not _rm_force:
-                                _rm_errs.append(f"{_rt}: no matching files")
-                            continue
-                        for _m_str in _matches:
-                            _mp = _WPath(_m_str)
+                        if not _was_quoted and glob.has_magic(_rt):
+                            _rt_path = _WPath(_rt)
+                            if ".." in _rt_path.parts:
+                                _rm_errs.append(f"{_rt}: refusing '..' in glob pattern (RUN_BASH_BLOCKED)")
+                                continue
+                            if _rt_path.is_absolute():
+                                _base_p = _rt_path
+                                while glob.has_magic(str(_base_p)) and _base_p.parent != _base_p:
+                                    _base_p = _base_p.parent
+                                _pat_p = _rt
+                            else:
+                                _non_magic_parts: list[str] = []
+                                for _pt in _rt_path.parts:
+                                    if glob.has_magic(_pt):
+                                        break
+                                    _non_magic_parts.append(_pt)
+                                _base_p = workspace.joinpath(*_non_magic_parts) if _non_magic_parts else workspace
+                                _magic_tail = _rt_path.parts[len(_non_magic_parts):]
+                                _pat_p = str(_WPath(glob.escape(str(_base_p))).joinpath(*_magic_tail))
                             try:
-                                _disp = str(_mp.resolve().relative_to(_ws_res))
-                            except (ValueError, OSError):
-                                _disp = _m_str
-                            _concrete_targets.append((_disp, _mp))
-                    else:
-                        _rp = _WPath(_rt)
-                        if not _rp.is_absolute():
-                            _rp = workspace / _rp
-                        _concrete_targets.append((_rt, _rp))
+                                _base_res = _base_p.resolve()
+                            except OSError:
+                                _base_res = _base_p
+                            _checked_base = _inline_check_workspace(_base_res, _workspace_lock, "run_bash")
+                            if _checked_base is not None:
+                                _rm_errs.append(f"{_rt}: {_checked_base}")
+                                continue
+                            _matches = sorted(glob.glob(_pat_p, recursive="**" in _rt))
+                            if not _matches:
+                                if not _rm_force:
+                                    _rm_errs.append(f"{_rt}: no matching files")
+                                continue
+                            for _m_str in _matches:
+                                _mp = _WPath(_m_str)
+                                try:
+                                    _disp = str(_mp.resolve().relative_to(_ws_res))
+                                except (ValueError, OSError):
+                                    _disp = _m_str
+                                _concrete_targets.append((_disp, _mp))
+                        else:
+                            _rp = _WPath(_rt)
+                            if not _rp.is_absolute():
+                                _rp = workspace / _rp
+                            _concrete_targets.append((_rt, _rp))
 
-                def _rm_onexc(func, path, _exc):
-                    try:
-                        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-                    except OSError:
-                        pass
-                    func(path)
-
-                for _disp, _rp in _concrete_targets:
-                    _is_junc = _is_junction(_rp)
-                    if _is_junc:
+                    def _rm_onexc(func, path, _exc):
                         try:
-                            _junc_abs = Path(os.path.abspath(str(_rp)))
+                            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
                         except OSError:
-                            _junc_abs = _rp
+                            pass
+                        func(path)
+
+                    for _disp, _rp in _concrete_targets:
+                        _is_junc = _is_junction(_rp)
+                        if _is_junc:
+                            try:
+                                _junc_abs = Path(os.path.abspath(str(_rp)))
+                            except OSError:
+                                _junc_abs = _rp
+                            if (
+                                _junc_abs == _ws_res
+                                or (_lock_res is not None and _junc_abs == _lock_res)
+                                or _ws_res.is_relative_to(_junc_abs)
+                                or (_lock_res is not None and _lock_res.is_relative_to(_junc_abs))
+                            ):
+                                _rm_errs.append(f"{_disp}: refusing to delete workspace root (RUN_BASH_BLOCKED)")
+                                continue
+                            if _is_protected_path(_junc_abs) or is_secret_path(_junc_abs, _ws_res):
+                                _rm_errs.append(f"{_disp}: protected or secret path blocked (RUN_BASH_BLOCKED)")
+                                continue
+                            _checked_j = _inline_check_workspace(_rp.parent, _workspace_lock, "run_bash")
+                            if _checked_j is not None:
+                                _rm_errs.append(f"{_disp}: {_checked_j}")
+                                continue
+                            try:
+                                os.rmdir(_rp)
+                                _rm_done.append(_disp)
+                            except OSError as _rme:
+                                _rm_errs.append(f"{_disp}: {_rme}")
+                            continue
+
+                        _checked_pre = _inline_check_workspace(_rp, _workspace_lock, "run_bash")
+                        if _checked_pre is not None:
+                            _rm_errs.append(f"{_disp}: {_checked_pre}")
+                            continue
+                        try:
+                            _rp_res = _rp.resolve()
+                        except OSError:
+                            _rp_res = _rp
+                        # Guard against deleting the workspace root (e.g. `rm -r .` or resolved == root)
                         if (
-                            _junc_abs == _ws_res
-                            or (_lock_res is not None and _junc_abs == _lock_res)
-                            or _ws_res.is_relative_to(_junc_abs)
-                            or (_lock_res is not None and _lock_res.is_relative_to(_junc_abs))
+                            _rp_res == _ws_res
+                            or (_lock_res is not None and _rp_res == _lock_res)
+                            or _ws_res.is_relative_to(_rp_res)
+                            or (_lock_res is not None and _lock_res.is_relative_to(_rp_res))
                         ):
                             _rm_errs.append(f"{_disp}: refusing to delete workspace root (RUN_BASH_BLOCKED)")
                             continue
-                        if _is_protected_path(_junc_abs) or is_secret_path(_junc_abs, _ws_res):
-                            _rm_errs.append(f"{_disp}: protected or secret path blocked (RUN_BASH_BLOCKED)")
+                        # Validate path is within workspace
+                        _checked = _inline_check_workspace(_rp_res, _workspace_lock, "run_bash")
+                        if _checked is not None:
+                            _rm_errs.append(f"{_disp}: {_checked}")
                             continue
-                        _checked_j = _inline_check_workspace(_rp.parent, _workspace_lock, "run_bash")
-                        if _checked_j is not None:
-                            _rm_errs.append(f"{_disp}: {_checked_j}")
+                        if not _rp.is_symlink() and not _rp_res.exists():
+                            if not _rm_force:
+                                _rm_errs.append(f"{_disp}: no such file or directory")
                             continue
                         try:
-                            os.rmdir(_rp)
-                            _rm_done.append(_disp)
-                        except OSError as _rme:
-                            _rm_errs.append(f"{_disp}: {_rme}")
-                        continue
-
-                    _checked_pre = _inline_check_workspace(_rp, _workspace_lock, "run_bash")
-                    if _checked_pre is not None:
-                        _rm_errs.append(f"{_disp}: {_checked_pre}")
-                        continue
-                    try:
-                        _rp_res = _rp.resolve()
-                    except OSError:
-                        _rp_res = _rp
-                    # Guard against deleting the workspace root (e.g. `rm -r .` or resolved == root)
-                    if (
-                        _rp_res == _ws_res
-                        or (_lock_res is not None and _rp_res == _lock_res)
-                        or _ws_res.is_relative_to(_rp_res)
-                        or (_lock_res is not None and _lock_res.is_relative_to(_rp_res))
-                    ):
-                        _rm_errs.append(f"{_disp}: refusing to delete workspace root (RUN_BASH_BLOCKED)")
-                        continue
-                    # Validate path is within workspace
-                    _checked = _inline_check_workspace(_rp_res, _workspace_lock, "run_bash")
-                    if _checked is not None:
-                        _rm_errs.append(f"{_disp}: {_checked}")
-                        continue
-                    if not _rp.is_symlink() and not _rp_res.exists():
-                        if not _rm_force:
-                            _rm_errs.append(f"{_disp}: no such file or directory")
-                        continue
-                    try:
-                        if _rp.is_symlink():
-                            _rp.unlink()
-                        elif _rp_res.is_dir():
-                            if not (_rm_recursive or _rm_dir):
-                                _rm_errs.append(f"{_disp}: is a directory (use -r)")
-                                continue
-                            if _rm_recursive:
-                                if _rm_force:
-                                    shutil.rmtree(_rp_res, onexc=_rm_onexc)
+                            if _rp.is_symlink():
+                                _rp.unlink()
+                            elif _rp_res.is_dir():
+                                if not (_rm_recursive or _rm_dir):
+                                    _rm_errs.append(f"{_disp}: is a directory (use -r)")
+                                    continue
+                                if _rm_recursive:
+                                    if _rm_force:
+                                        shutil.rmtree(_rp_res, onexc=_rm_onexc)
+                                    else:
+                                        shutil.rmtree(_rp_res)
                                 else:
-                                    shutil.rmtree(_rp_res)
+                                    os.rmdir(_rp_res)
                             else:
-                                os.rmdir(_rp_res)
-                        else:
-                            _rp_res.unlink()
-                        _rm_done.append(_disp)
-                    except Exception as _rme:
-                        _rm_errs.append(f"{_disp}: {_rme}")
-                if _rm_errs:
-                    return "[rm error]: " + "; ".join(_rm_errs)
-                if not _rm_done:
-                    return "[exit 0 - nothing to remove]"
-                return f"[exit 0 - removed: {', '.join(_rm_done)}]"
+                                _rp_res.unlink()
+                            _rm_done.append(_disp)
+                        except Exception as _rme:
+                            _rm_errs.append(f"{_disp}: {_rme}")
+                    if _rm_errs:
+                        return "[rm error]: " + "; ".join(_rm_errs)
+                    if not _rm_done:
+                        return "[exit 0 - nothing to remove]"
+                    return f"[exit 0 - removed: {', '.join(_rm_done)}]"
+
+                return await asyncio.to_thread(_do_rm)
 
             # POSIX-DRIVE-FIX (2026-10-17, live): the model writes `/c/Users/...`
             # (what Git Bash shows on Windows). The old rewrite turned that into

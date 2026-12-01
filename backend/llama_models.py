@@ -19,7 +19,7 @@ _THIS_DIR = Path(__file__).parent.parent
 _MODELS_JSON = _THIS_DIR / "models.json"
 
 # ── Cache ──────────────────────────────────────────────────────────────────────
-_index_cache: dict[str, Path] | None = {}     # canonical_name → Path (None = invalidated)
+_index_cache: dict[str, Path] | None = None   # canonical_name → Path (None = invalidated)
 _index_norm_cache: dict[str, Path] = {}
 _index_ts: float = 0.0
 _index_stamp: tuple | None = None
@@ -29,7 +29,7 @@ _INDEX_TTL: float = 30.0
 # renamed/deleted model up to 30 s after the index had moved on.
 
 
-_names_cache: list[str] | None = []
+_names_cache: list[str] | None = None
 _names_cache_ts: float = 0.0
 _NAMES_TTL: float = min(60.0, _INDEX_TTL)
 _overrides_cache: dict[str, str] | None = None
@@ -450,9 +450,9 @@ def _rebuild_norm_cache(index: dict[str, Path]) -> dict[str, Path]:
 def _get_index() -> dict[str, Path]:
     global _index_cache, _index_norm_cache, _index_ts, _index_stamp
     now = _time_module.time()
-    if not _index_cache or (now - _index_ts) > _INDEX_TTL:
+    if _index_cache is None or (now - _index_ts) > _INDEX_TTL:
         stamp = _models_dir_stamp()
-        if _index_cache and _index_ts > 0.0 and stamp is not None and stamp == _index_stamp:
+        if _index_cache is not None and _index_ts > 0.0 and stamp is not None and stamp == _index_stamp:
             _index_ts = now
             return _index_cache
         if _index_ts <= 0.0:
@@ -793,7 +793,7 @@ def list_available_models(force_refresh: bool = False) -> list[str]:
         _index_cache = None
         _index_ts = 0.0
         _index_stamp = None
-    if not force_refresh and _names_cache and (now - _names_cache_ts) < _NAMES_TTL:
+    if not force_refresh and _names_cache is not None and (now - _names_cache_ts) < _NAMES_TTL:
         return _names_cache
 
     names: set[str] = set()
