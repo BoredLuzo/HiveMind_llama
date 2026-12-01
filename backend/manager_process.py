@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .llama_slots import ModelSlot
-from typing import Optional
+from typing import Any, Optional, TYPE_CHECKING
 from .llama_manager_utils import (
     _kill_slot_async,
     _tcp_alive, _kill_port_sync, _nm,
@@ -42,6 +42,13 @@ def _probe_snapshot(slot) -> tuple:
 
 
 class LlamaProcessMixin:
+
+    if TYPE_CHECKING:
+        # Cross-mixin contract: bound on LlamaServerManager or sibling mixins.
+        _slots: list[ModelSlot]
+        _lock: asyncio.Lock
+
+        def _metric_inc(self, key: str, amount: int = 1) -> None: ...
 
     async def _port_alive(self, port: int) -> bool:
         """Async-safe TCP-Check: laeuft im Threadpool, blockiert Event-Loop nicht."""
@@ -143,7 +150,7 @@ class LlamaProcessMixin:
         model: str,
         checked_orphan: set[int],
         checked_rehab: set[int],
-    ) -> tuple[str, object]:
+    ) -> tuple[str, Any]:
         """Select the next matching slot or probe candidate under the manager lock."""
         for slot in self._slots:
             if _nm(slot.model) != _nm(model):

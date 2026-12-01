@@ -10,7 +10,7 @@ from .llama_manager_utils import (
 )
 from .llama_slots import ModelSlot
 from .llama_config import ubatch_extra_mib
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 from .llama_models import _strip_alias
 from .llama_vram_table import (
     get_live_gpu_free_mib, slot_effective_vram_gb, slot_mmproj_vram_mib, vram_of as _vram_of, vram_of_moe,
@@ -21,6 +21,18 @@ import logging
 logger = logging.getLogger("llama_manager")
 
 class LlamaEvictMixin:
+
+    if TYPE_CHECKING:
+        # Cross-mixin contract: bound on LlamaServerManager or sibling mixins.
+        _slots: list[ModelSlot]
+        _lock: asyncio.Lock
+        _pending_prefetch: list[tuple[str, int]]
+
+        def _metric_inc(self, key: str, amount: int = 1) -> None: ...
+        def _has_active_prefetch(self, model: str, num_ctx: int) -> bool: ...
+        def _schedule_prefetch_task(self, slot: ModelSlot, model: str, num_ctx: int) -> None: ...
+        async def _find_loaded(self, model: str, *, lock_held: bool = False) -> Optional[ModelSlot]: ...
+        async def _find_free_slot(self) -> Optional[ModelSlot]: ...
 
     async def evict(self, model: str):
         _mem_label = f"evict:{model}"
