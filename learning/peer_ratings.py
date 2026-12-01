@@ -1,6 +1,6 @@
 """Peer ratings and auto-adapt (extracted from server.py)."""
 
-import json, logging, re, time
+import asyncio, json, logging, re, time
 from pathlib import Path
 
 from core.state import registry_get
@@ -20,7 +20,7 @@ logger = logging.getLogger("hivemind.peer_ratings")
 # P1-FIX (2026-08-11): extraction break — server.py names were completely missing.
 THIS_FILE = Path(__file__).resolve().parent.parent / "server.py"
 
-_bg_rating_sem = None
+_bg_rating_sem: asyncio.Semaphore | None = None
 
 def _safe_num(val, cast, default):
     try:

@@ -211,7 +211,7 @@ def _skills_dir(base_path: Path) -> Path:
     return base_path.parent / SKILLS_DIR_NAME
 
 
-def _write_skills(insights: list[dict], base_path: Path = None):
+def _write_skills(insights: list[dict], base_path: Path | None = None):
     """Write top-20 insights as .md skill files.
 
     Args:
@@ -321,7 +321,7 @@ def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None,
         if not _current_insights:
             with lock:
                 _current_insights = list(memory._insights)
-        if _current_insights:
+        if _current_insights and base_path is not None:
             try:
                 _write_skills(_current_insights, base_path=base_path)
                 _logger.info("[SkillWriting] Wrote skill files to %s", _skills_dir(base_path))

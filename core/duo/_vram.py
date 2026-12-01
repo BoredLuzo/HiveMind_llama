@@ -199,13 +199,15 @@ async def _phase_vram(ctx, state: dict):
                 _pre_pin_planner_mdl = _planner_override
             _pre_pin_planner_gb = ctx.vram_lookup_gb.get(_pre_pin_planner_mdl, 4.0)
             try:
-                _pre_pin_coder_gb = float(_vram_ctx_est(exec_mdl if exec_mdl != coder_mdl else coder_mdl, int(_coder_ctx)))
+                from backend.llama_vram_table import vram_of_with_ctx as _vram_ctx_pin
+                _pre_pin_coder_gb = float(_vram_ctx_pin(exec_mdl if exec_mdl != coder_mdl else coder_mdl, int(_coder_ctx)))
             except Exception:
                 _pre_pin_coder_gb = ctx.vram_lookup_gb.get(exec_mdl, 2.5) if exec_mdl != coder_mdl else ctx.vram_lookup_gb.get(coder_mdl, 2.5)
             _pre_pin_critic_gb = 0.0 if ctx.duo_config.agentic_mode else ctx.vram_lookup_gb.get(critic_mdl, 2.0)
             try:
                 if not ctx.duo_config.agentic_mode:
-                    _pre_pin_critic_gb = float(_vram_ctx_est(critic_mdl, int(_critic_ctx)))
+                    from backend.llama_vram_table import vram_of_with_ctx as _vram_ctx_pin
+                    _pre_pin_critic_gb = float(_vram_ctx_pin(critic_mdl, int(_critic_ctx)))
             except Exception:
                 _pre_pin_critic_gb = 0.0 if ctx.duo_config.agentic_mode else ctx.vram_lookup_gb.get(critic_mdl, 2.0)
             _raw_b = ctx.settings.get("vram_budget_gb")

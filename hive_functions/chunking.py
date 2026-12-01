@@ -686,7 +686,7 @@ class ChunkState:
             explore_cap=explore_cap,
             static_map_chars=static_map_chars,
             known_files=known_files,
-        )
+        ) or ""
 
     # ------------------------------------------------------------------ #
     #  File / output tracking

@@ -391,7 +391,7 @@ async def ollama_load(req: Request):
             _load_ctx = None
         if _load_ctx is not None:
             _ctx_src = "request"
-        if _load_ctx is None:
+        else:
             _load_ctx, _ctx_src = _get_num_ctx_with_source(model)
         if _load_ctx is None:
             # neither a caller value nor a profile/settings/table match: the

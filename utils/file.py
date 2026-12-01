@@ -247,7 +247,7 @@ def _is_protected_path(p: Path) -> bool:
     return False
 
 
-def write_json_atomic(path: Path, payload: dict):
+def write_json_atomic(path: Path, payload: dict | list):
     """Atomically persist JSON payload to avoid partial/corrupt files."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_name = None

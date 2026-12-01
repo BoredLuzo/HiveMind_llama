@@ -263,7 +263,8 @@ def context_block_for(workspace: str | None = None) -> str:
     """Fertiger Prompt-Block (leer, wenn im Workspace nichts anliegt)."""
     try:
         key = workspace if workspace is not None else _workspace_from_settings()
-        return format_block(store().get(key))
+        ctx = store().get(key)
+        return format_block(ctx) if ctx is not None else ""
     except (OSError, ValueError, TypeError, AttributeError):
         return ""
 

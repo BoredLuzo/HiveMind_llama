@@ -1917,8 +1917,11 @@ async def run_inloop_planner(
                 continue
             raise
 
-    if _plan_resp is None and _plan_err_last is not None:
-        raise _plan_err_last
+    if _plan_resp is None:
+        if _plan_err_last is not None:
+            raise _plan_err_last
+        _fb = fallback_planner_steps(task, max_steps=max(3, min(6, step_cap)))
+        return _fb, "", True
 
     if _plan_resp.status_code == 200:
         _plan_data = _plan_resp.json()
