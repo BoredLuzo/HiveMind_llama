@@ -30,7 +30,6 @@ from .llama_config import (
     GPU_BACKEND, GPU_DEVICE, GPU_LAYERS, KV_CACHE_TYPE,
     LLAMA_BIN, LLAMA_EXTRA_ARGS, MODELS_DIR, MTP_DRAFT_N_MAX, MTP_DRAFT_N_MIN,
     MTP_DRAFT_P_MIN, MTP_SPEC_TYPE, SPEC_DECODE_MODE, VULKAN_DEVICE,
-    VRAM_PREFLIGHT_GATE,
     _GPU_LAYERS_TABLE, _MTP_MODELS, _MOE_EXPERT_COUNTS, _ud_candidates,
     dense_kv_cache_type, llama_gpu_layers_auto, moe_kv_cache_types,
     resolve_gpu_layers, ubatch_extra_mib,
@@ -47,7 +46,7 @@ from .llama_manager_utils import (
 )
 from .llama_models import _strip_alias, resolve_model_path
 from .llama_vram_table import (
-    TOTAL_VRAM_MIB, _effective_total_vram_mib,
+    _effective_total_vram_mib,
     get_live_gpu_free_mib, mmproj_surcharge_mib, slot_effective_vram_gb,
     slot_mmproj_vram_mib, vram_of_moe, wait_for_vram_reclaim,
 )
@@ -1299,10 +1298,7 @@ async def _phase_moe(self, slot, cmd, model: str, num_ctx: int,
     _moe_explicit = False
     try:
         from . import llama_config as _lc_live
-        _moe_map = getattr(_lc_live, "MOE_CPU_EXPERTS", None)
-        if not _moe_map:
-            from . import llama_server_manager as _lsm_live
-            _moe_map = getattr(_lsm_live, "MOE_CPU_EXPERTS", {})
+        _moe_map = getattr(_lc_live, "MOE_CPU_EXPERTS", None) or {}
         if isinstance(_moe_map, dict):
             for _cand in _moe_cands:
                 if _cand in _moe_map:

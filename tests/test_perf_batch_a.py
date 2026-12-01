@@ -57,8 +57,7 @@ def test_c1_04_load_seq_only_on_claim() -> None:
 
     async def _run():
         # 1. Cache hit on already-loaded model must NOT bump _load_seq
-        with mock.patch("backend.manager_load.resolve_model_path", return_value=Path("fake.gguf")):
-            p_hit = await mgr.ensure_loaded("already:loaded", num_ctx=8192)
+        p_hit = await mgr.ensure_loaded("already:loaded", num_ctx=8192)
         seq_after_hit = mgr._load_seq
 
         # 2. Same-model waiter on currently loading slot must NOT bump _load_seq
@@ -76,8 +75,7 @@ def test_c1_04_load_seq_only_on_claim() -> None:
             s1._ready_event.set()
 
         t_fin = asyncio.create_task(_finish_s1())
-        with mock.patch("backend.manager_load.resolve_model_path", return_value=Path("fake.gguf")):
-            p_wait = await mgr.ensure_loaded("loading:now", num_ctx=8192)
+        p_wait = await mgr.ensure_loaded("loading:now", num_ctx=8192)
         await t_fin
         seq_after_wait = mgr._load_seq
 

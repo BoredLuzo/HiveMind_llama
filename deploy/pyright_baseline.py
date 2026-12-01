@@ -66,7 +66,6 @@ TARGETS = [
     "deploy/fetch_models.py",
     "routers/config.py",
     "backend/llama_slots.py",
-    "backend/runtime_sync.py",
     "infra/run_control.py",
     "infra/lsp_registry.py",
     "vision/preprocess.py",

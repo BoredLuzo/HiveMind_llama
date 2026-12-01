@@ -24,6 +24,7 @@ RUNTIME_FLAG_KEYS = frozenset({
     "llama_mlock",
     "vram_preflight_gate",
     "llama_kv_cache_type",
+    "kv_cache_type",
     "llama_max_slots",
     "llama_gpu_device",
     "llama_extra_args",
@@ -35,6 +36,12 @@ RUNTIME_FLAG_KEYS = frozenset({
     "vram_preflight_margin_mib",
     "duo_compress_mode",
     "default_unprofiled_sampling",
+    "moe_cpu_experts",
+    "moe_cache_mib",
+    "llama_fit",
+    "llama_fit_target_mib",
+    "llama_vk_disable_host_visible_vidmem",
+    "vram_budget_gb",
 })
 
 _TARGET_MODULES = (
@@ -130,8 +137,8 @@ def _broadcast_attr(attr_name: str, value, *, load_missing: bool = True) -> int:
     """Set `attr_name` to `value` on every target backend/core module that defines it.
 
     When *load_missing* is False, only already-imported modules in `sys.modules`
-    are updated (used by `runtime_sync.sync_loader_settings` so bare tests do
-    not pull in optional backend modules as a side effect).
+    are updated so bare tests or lightweight callers do not pull in optional
+    backend modules as a side effect.
     """
     updated = 0
     for mod_name in _TARGET_MODULES:
@@ -150,14 +157,12 @@ def _broadcast_attr(attr_name: str, value, *, load_missing: bool = True) -> int:
     return updated
 
 
-def apply_runtime_flags(settings: dict) -> None:
+def apply_runtime_flags(settings: dict, *, load_missing: bool = True) -> None:
     """Apply runtime settings into backend/core module globals."""
     if not isinstance(settings, dict):
         settings = {}
 
     from backend import llama_config as lc
-    from backend import llama_server_manager as lsm
-    from backend import manager_load as ml
 
     cache_reuse = max(0, _as_int(settings, "llama_cache_reuse", lc.CACHE_REUSE))
     cache_ram = max(0, _as_int(settings, "llama_cache_ram_mib", lc.CACHE_RAM_MIB))
@@ -165,14 +170,6 @@ def apply_runtime_flags(settings: dict) -> None:
     mlock = bool(settings.get("llama_mlock", getattr(lc, "MLOCK_MODEL", True)))
     ubatch, _ = lc.resolve_ubatch_sizes(settings)
 
-    # Set the five startup flags on all three core holders unconditionally:
-    # tests pin direct presence on lc, lsm, and ml.
-    for mod in (lc, lsm, ml):
-        mod.CACHE_REUSE = cache_reuse
-        mod.CACHE_RAM_MIB = cache_ram
-        mod.CTX_CHECKPOINTS = checkpoints
-        mod.MLOCK_MODEL = mlock
-        mod.LLAMA_UBATCH = ubatch
     for attr_name, value in (
         ("CACHE_REUSE", cache_reuse),
         ("CACHE_RAM_MIB", cache_ram),
@@ -180,57 +177,71 @@ def apply_runtime_flags(settings: dict) -> None:
         ("MLOCK_MODEL", mlock),
         ("LLAMA_UBATCH", ubatch),
     ):
-        _broadcast_attr(attr_name, value)
+        _broadcast_attr(attr_name, value, load_missing=load_missing)
 
     if "vram_preflight_gate" in settings:
-        _broadcast_attr("VRAM_PREFLIGHT_GATE", bool(settings.get("vram_preflight_gate", True)))
-
-    if "llama_kv_cache_type" in settings:
         _broadcast_attr(
-            "KV_CACHE_TYPE",
-            _as_choice(settings, "llama_kv_cache_type", _KV_CACHE_CHOICES, getattr(lc, "KV_CACHE_TYPE", "q4_0")),
+            "VRAM_PREFLIGHT_GATE",
+            bool(settings.get("vram_preflight_gate", True)),
+            load_missing=load_missing,
         )
+
+    if "llama_kv_cache_type" in settings or "kv_cache_type" in settings:
+        _kv_cur = getattr(lc, "KV_CACHE_TYPE", "q4_0")
+        if settings.get("llama_kv_cache_type") not in (None, ""):
+            _kv_val = _as_choice(settings, "llama_kv_cache_type", _KV_CACHE_CHOICES, _kv_cur)
+        elif "kv_cache_type" in settings and settings.get("kv_cache_type") not in (None, ""):
+            _kv_val = _as_choice(settings, "kv_cache_type", _KV_CACHE_CHOICES, _kv_cur)
+        else:
+            _kv_val = _kv_cur
+        _broadcast_attr("KV_CACHE_TYPE", _kv_val, load_missing=load_missing)
 
     if "llama_max_slots" in settings:
         _broadcast_attr(
             "MAX_SLOTS",
             max(1, min(16, _as_int(settings, "llama_max_slots", getattr(lc, "MAX_SLOTS", 3)))),
+            load_missing=load_missing,
         )
 
     if "llama_gpu_device" in settings:
         dev_cur = getattr(lc, "GPU_DEVICE", getattr(lc, "VULKAN_DEVICE", 0))
         dev = max(0, _as_int(settings, "llama_gpu_device", dev_cur))
-        _broadcast_attr("GPU_DEVICE", dev)
-        _broadcast_attr("VULKAN_DEVICE", dev)
+        _broadcast_attr("GPU_DEVICE", dev, load_missing=load_missing)
+        _broadcast_attr("VULKAN_DEVICE", dev, load_missing=load_missing)
 
     if "llama_extra_args" in settings:
         _broadcast_attr(
             "LLAMA_EXTRA_ARGS",
             _as_extra_args(settings, "llama_extra_args", getattr(lc, "LLAMA_EXTRA_ARGS", "")),
+            load_missing=load_missing,
         )
 
     if "spec_decode_mode" in settings:
         _broadcast_attr(
             "SPEC_DECODE_MODE",
             _as_choice(settings, "spec_decode_mode", _SPEC_MODE_CHOICES, getattr(lc, "SPEC_DECODE_MODE", "auto")),
+            load_missing=load_missing,
         )
 
     if "mtp_draft_n_max" in settings:
         _broadcast_attr(
             "MTP_DRAFT_N_MAX",
             max(1, min(4, _as_int(settings, "mtp_draft_n_max", getattr(lc, "MTP_DRAFT_N_MAX", 2)))),
+            load_missing=load_missing,
         )
 
     if "mtp_draft_p_min" in settings:
         _broadcast_attr(
             "MTP_DRAFT_P_MIN",
             max(0.0, min(0.95, _as_float(settings, "mtp_draft_p_min", getattr(lc, "MTP_DRAFT_P_MIN", 0.0)))),
+            load_missing=load_missing,
         )
 
     if "dflash_draft_p_min" in settings:
         _broadcast_attr(
             "DFLASH_DRAFT_P_MIN",
             max(0.0, min(0.95, _as_float(settings, "dflash_draft_p_min", getattr(lc, "DFLASH_DRAFT_P_MIN", 0.4)))),
+            load_missing=load_missing,
         )
 
     if "total_vram_mib_override" in settings:
@@ -238,6 +249,7 @@ def apply_runtime_flags(settings: dict) -> None:
         _broadcast_attr(
             "TOTAL_VRAM_MIB_OVERRIDE",
             max(0, _as_int(settings, "total_vram_mib_override", getattr(lvt, "TOTAL_VRAM_MIB_OVERRIDE", 0))),
+            load_missing=load_missing,
         )
 
     if "vram_preflight_margin_mib" in settings:
@@ -245,6 +257,7 @@ def apply_runtime_flags(settings: dict) -> None:
         _broadcast_attr(
             "VRAM_PRE_FLIGHT_MARGIN_MIB",
             max(0, _as_int(settings, "vram_preflight_margin_mib", getattr(lmu, "VRAM_PRE_FLIGHT_MARGIN_MIB", 768))),
+            load_missing=load_missing,
         )
 
     if "duo_compress_mode" in settings:
@@ -252,6 +265,7 @@ def apply_runtime_flags(settings: dict) -> None:
         _broadcast_attr(
             "DUO_COMPRESS_MODE",
             _as_choice(settings, "duo_compress_mode", _COMPRESS_MODE_CHOICES, getattr(dcc, "DUO_COMPRESS_MODE", "auto")),
+            load_missing=load_missing,
         )
 
     if "default_unprofiled_sampling" in settings:
@@ -261,7 +275,47 @@ def apply_runtime_flags(settings: dict) -> None:
             _as_sampling_dict(
                 settings, "default_unprofiled_sampling", getattr(ms, "DEFAULT_UNPROFILED_SAMPLING", {}),
             ),
+            load_missing=load_missing,
         )
+
+    if "moe_cpu_experts" in settings:
+        _moe_cfg = settings.get("moe_cpu_experts")
+        try:
+            _moe_map = (
+                {str(k): int(v or 0) for k, v in _moe_cfg.items()}
+                if isinstance(_moe_cfg, dict) else {}
+            )
+            lc.MOE_CPU_EXPERTS = dict(_moe_map)
+            _broadcast_attr("MOE_CPU_EXPERTS", _moe_map, load_missing=load_missing)
+        except (TypeError, ValueError):
+            logger.warning("[FLAGS] moe_cpu_experts ignored (bad value)")
+
+    if "moe_cache_mib" in settings:
+        _cache = max(0, _as_int(settings, "moe_cache_mib", getattr(lc, "MOE_CACHE_MIB", 0)))
+        _broadcast_attr("MOE_CACHE_MIB", _cache, load_missing=load_missing)
+
+    if "llama_fit" in settings:
+        _broadcast_attr(
+            "LLAMA_FIT",
+            bool(settings.get("llama_fit", True)),
+            load_missing=load_missing,
+        )
+
+    if "llama_fit_target_mib" in settings:
+        _fit_target = max(0, _as_int(settings, "llama_fit_target_mib", getattr(lc, "LLAMA_FIT_TARGET_MIB", 0)))
+        _broadcast_attr("LLAMA_FIT_TARGET_MIB", _fit_target, load_missing=load_missing)
+
+    if "llama_vk_disable_host_visible_vidmem" in settings:
+        _broadcast_attr(
+            "VK_DISABLE_HOST_VISIBLE_VIDMEM",
+            bool(settings.get("llama_vk_disable_host_visible_vidmem", True)),
+            load_missing=load_missing,
+        )
+
+    if "vram_budget_gb" in settings and settings.get("vram_budget_gb") is not None:
+        from backend import llama_manager_utils as lmu
+        _budget = _as_float(settings, "vram_budget_gb", getattr(lmu, "VRAM_BUDGET_GB", 16.0))
+        _broadcast_attr("VRAM_BUDGET_GB", _budget, load_missing=load_missing)
 
     logger.info(
         "[FLAGS] cache_reuse=%d cache_ram=%d checkpoints=%d mlock=%s ubatch=%d",

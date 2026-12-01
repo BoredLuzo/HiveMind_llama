@@ -1055,3 +1055,21 @@ def slot_effective_vram_gb(slot: object, *, vram_fn=None) -> float:
     est = float(vram_fn(model, ctx)) if vram_fn is not None else float(vram_of_moe(key, ctx))
     lifted = float(getattr(slot, "_moe_all_gpu_vram_gb", 0.0) or 0.0)
     return max(est, lifted)
+
+
+def estimate_vram_gb_for_model(model_name: str) -> float | None:
+    """Return calibrated VRAM table or GGUF file-size VRAM estimate (GB), or None."""
+    _low = model_name.strip().lower()
+    _base = _low.split(":")[0] if ":" in _low else _low
+    if moe_cfg_for(model_name) or _low in _VRAM_TABLE or any(
+        k.split(":")[0] == _base
+        and (_low.split(":")[1] if ":" in _low else "") in (k.split(":")[1] if ":" in k else "")
+        for k in _VRAM_TABLE
+    ):
+        return float(vram_of(model_name))
+    from .gguf_meta import read_gguf_metadata as _gguf_meta
+    _meta = _gguf_meta(model_name)
+    _fsize = float((_meta or {}).get("file_size_gb") or 0)
+    if _fsize > 0:
+        return round(_fsize * 1.08, 2)
+    return None

@@ -17,15 +17,6 @@ from utils.messages import normalize_system_messages
 
 _log = logging.getLogger("hivemind.llm_transport")
 
-OVERFLOW_ERROR_MARKERS = (
-    "exceed",
-    "context",
-    "too many tokens",
-    "context window",
-    "n_predict",
-)
-_TRANSIENT_HTTP_STATUSES = frozenset((408, 429, 500, 502, 503, 504))
-_HTTP_SHORT_CAP_STATUSES = frozenset((500, 502, 504))
 _ORIG_ASYNC_CLIENT = httpx.AsyncClient
 
 _port_locks: dict[int, asyncio.Lock] = {}
@@ -68,22 +59,14 @@ def get_shared_local_client() -> httpx.AsyncClient:
 
 def is_context_overflow_body(body: str) -> bool:
     """Return True when an error body looks like a context-window overflow."""
-    if not body:
-        return False
-    low = body.lower()
-    return any(marker in low for marker in OVERFLOW_ERROR_MARKERS)
+    from backend.llama_client import _is_context_overflow_body as _impl
+    return bool(_impl(body))
 
 
 def retry_backoff(attempt: int, status_code: int = 0) -> float:
-    """Delegate retry delay calculation to backend.llama_client when available."""
-    try:
-        from backend.llama_client import _retry_backoff as _impl
-        return float(_impl(attempt, status_code))
-    except ImportError as exc:
-        _log.debug("Fallback retry_backoff due to ImportError: %s", exc)
-        if status_code == 503:
-            return min(2.5, 0.5 * (attempt + 1))
-        return min(1.5, 0.25 * (attempt + 1))
+    """Delegate retry delay calculation to backend.llama_client."""
+    from backend.llama_client import _retry_backoff as _impl
+    return float(_impl(attempt, status_code))
 
 
 def should_retry_http_status(
@@ -93,20 +76,8 @@ def should_retry_http_status(
     max_attempts: int = 45,
 ) -> bool:
     """Apply unified F3 HTTP retry policy (reusing backend.llama_client)."""
-    try:
-        from backend.llama_client import _should_retry_http_status as _impl
-        return bool(_impl(status_code, body, attempt, max_attempts))
-    except ImportError as exc:
-        _log.debug("Fallback F3 status policy due to ImportError: %s", exc)
-        if status_code not in _TRANSIENT_HTTP_STATUSES:
-            return False
-        if attempt >= max_attempts - 1:
-            return False
-        if status_code in _HTTP_SHORT_CAP_STATUSES:
-            if is_context_overflow_body(body):
-                return False
-            return attempt < 2
-        return True
+    from backend.llama_client import _should_retry_http_status as _impl
+    return bool(_impl(status_code, body, attempt, max_attempts))
 
 
 def build_chat_url(port: int) -> str:

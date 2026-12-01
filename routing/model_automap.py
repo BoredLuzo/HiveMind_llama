@@ -96,19 +96,10 @@ def _estimate_vram_gb_for_model(model_name: str, quant: str = "q4") -> float:
     except Exception:
         pass
     try:
-        from backend import llama_vram_table as _vt
-        from backend.gguf_meta import read_gguf_metadata as _gguf_meta
-        _low = model_name.strip().lower()
-        _base = _low.split(":")[0] if ":" in _low else _low
-        if _vt.moe_cfg_for(model_name) or _low in _vt._VRAM_TABLE or any(
-            k.split(":")[0] == _base and (_low.split(":")[1] if ":" in _low else "") in (k.split(":")[1] if ":" in k else "")
-            for k in _vt._VRAM_TABLE
-        ):
-            return float(_vt.vram_of(model_name))
-        _meta = _gguf_meta(model_name)
-        _fsize = float((_meta or {}).get("file_size_gb") or 0)
-        if _fsize > 0:
-            return round(_fsize * 1.08, 2)
+        from backend.llama_vram_table import estimate_vram_gb_for_model as _backend_vram
+        _est = _backend_vram(model_name)
+        if _est is not None:
+            return _est
     except (ImportError, OSError, ValueError, TypeError, AttributeError) as _e:
         logger.debug("vram_table/gguf_meta skipped for %s: %s", model_name, _e)
     _pb = _estimate_param_b(model_name)

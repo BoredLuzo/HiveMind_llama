@@ -3,41 +3,23 @@
 from __future__ import annotations
 
 import os
-import platform
 
 from . import llama_config as _llama_cfg
 from .llama_config import (
-    LLAMA_BIN, BASE_PORT, MAX_SLOTS,
-    KV_CACHE_TYPE, GPU_LAYERS, CONTEXT_SIZE_DEFAULT,
-    DEFAULT_IDLE_TIMEOUT_SECONDS, VULKAN_DEVICE, GPU_BACKEND,
-    BINARY_MIN_BUILD, MODELS_DIR,
+    LLAMA_BIN, GPU_LAYERS, CONTEXT_SIZE_DEFAULT,
+    GPU_BACKEND,
     NO_MMAP_MIN_BUILD,
-    MOE_CPU_EXPERTS, _MOE_EXPERT_COUNTS,
-    dense_kv_cache_type,
-    moe_kv_cache_types, llama_gpu_layers_auto, resolve_gpu_layers,
     ubatch_extra_mib, resolve_model_ubatch,
-    CACHE_REUSE, CACHE_RAM_MIB, CTX_CHECKPOINTS, LLAMA_UBATCH, VRAM_PREFLIGHT_GATE,
-    MTP_SPEC_TYPE, MTP_DRAFT_N_MAX, MTP_DRAFT_N_MIN, MTP_DRAFT_P_MIN,
-    DSPARK_SPEC_TYPE, DSPARK_DRAFT_N_MAX, DSPARK_DRAFT_N_MIN, DSPARK_MIN_BUILD,
+    CACHE_REUSE, CACHE_RAM_MIB, CTX_CHECKPOINTS, LLAMA_UBATCH, DSPARK_MIN_BUILD,
     _MTP_MODELS,
-    _GPU_LAYERS_TABLE,
 )
 from .llama_manager_utils import (
     CanFitResult, _WIN_CNF, VRAM_BUDGET_GB,
-    LLAMA_STARTUP_READY_TIMEOUT_SECONDS,
-    _OLLAMA_ONLY_BASES, _MMPROJ_REQUIRED_BASES, _VISION_CAPABLE_BASES,
-    needs_vision_reload, pick_mmproj_fallback,
-    _VRAM_BASE_OVERHEAD_GB, _VRAM_PRE_FLIGHT_GRACE_S,
-    VRAM_PRE_FLIGHT_MARGIN_MIB, VRAM_PRE_FLIGHT_REDUCED_MARGIN_MIB,
-    CTX_DOWN_MIN, resolve_ctx_fit,
-    SlotAbortedError, VRAMPreFlightError, _available_ram_gb, _kill_slot_async,
+    _OLLAMA_ONLY_BASES, needs_vision_reload, VRAM_PRE_FLIGHT_MARGIN_MIB, SlotAbortedError, _kill_slot_async,
     _needs_mmproj, _gguf_path_to_model_name,
-    _probe_binary_build,
-    _probe_backend_devices, _probe_backend_dlls,
-    _prefetch_key, _tcp_alive, _kill_port_sync, _nm, resolve_default_idle_timeout,
+    _nm, resolve_default_idle_timeout,
 )
 from .llama_slots import ModelSlot
-from .manager_process import _slot_in_flight
 from .llama_start_phases import (
     _find_external_drafter_path,
     _phase_capabilities, _phase_claim, _phase_flags, _phase_moe,
@@ -45,8 +27,8 @@ from .llama_start_phases import (
 )
 from typing import TYPE_CHECKING, Optional
 from pathlib import Path
-from .llama_vram_table import vram_of as _vram_of, vram_of_with_ctx as _vram_of_ctx, vram_of_moe, moe_cfg_for, slot_effective_vram_gb, VRAM_OVERFLOW_MODELS, _MOE_TABLE, get_live_gpu_free_mib, wait_for_vram_reclaim, TOTAL_VRAM_MIB
-from .llama_models import resolve_model_path, list_available_models, resolve_mmproj_path, _strip_alias
+from .llama_vram_table import vram_of as _vram_of, vram_of_moe, moe_cfg_for, slot_effective_vram_gb, VRAM_OVERFLOW_MODELS, wait_for_vram_reclaim
+from .llama_models import _strip_alias
 import asyncio
 import contextlib
 import httpx

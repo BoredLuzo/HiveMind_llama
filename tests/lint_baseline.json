@@ -52,12 +52,12 @@
   "except_pass": 4
  },
  "backend/manager_evict.py": {
-  "broad_except": 2,
-  "except_pass": 1
+  "broad_except": 1,
+  "except_pass": 0
  },
  "backend/manager_health.py": {
-  "broad_except": 9,
-  "except_pass": 3
+  "broad_except": 8,
+  "except_pass": 2
  },
  "backend/manager_load.py": {
   "broad_except": 13,
@@ -72,10 +72,6 @@
   "except_pass": 1
  },
  "backend/runtime_flags.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "backend/runtime_sync.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -444,8 +440,8 @@
   "except_pass": 0
  },
  "core/agentic_tool_loop.py": {
-  "broad_except": 7,
-  "except_pass": 5
+  "broad_except": 6,
+  "except_pass": 4
  },
  "core/budgets.py": {
   "broad_except": 3,
@@ -1719,6 +1715,10 @@
   "broad_except": 0,
   "except_pass": 0
  },
+ "tests/test_direct_workspace_mode.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "tests/test_dispatch_smoke.py": {
   "broad_except": 1,
   "except_pass": 1
@@ -2388,6 +2388,10 @@
   "except_pass": 0
  },
  "tests/test_perf_and_cleanup_wave5.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_perf_batch_a.py": {
   "broad_except": 0,
   "except_pass": 0
  },

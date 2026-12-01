@@ -18,6 +18,7 @@
   - `task_complete` no longer reports `Build: passing` when blockers are open: the badge becomes `tests_only` plus an explicit "Verification: tests only" line (checkpoint marker and `blocked`/`failing` reports unchanged).
 
 ### Changed
+- **Backend runtime-flag unification & F401 cleanup (Wave 12):** Merged `backend/runtime_sync.py` into `backend/runtime_flags.py` (`apply_runtime_flags(..., load_missing=...)`, absorbing the 6 loader keys + legacy `kv_cache_type` alias), unified `sync_runtime_backend` via `_broadcast_attr`, pruned 112 dead by-value imports across `backend/` and removed all 3 `F401` per-file-ignores from `ruff.toml`, removed duplicate retry-policy fallback copies in `core/llm_transport.py`, and consolidated VRAM/GGUF model estimation into `backend.llama_vram_table.estimate_vram_gb_for_model`.
 - **Performance Batch A (`backend/manager_load.py`, `backend/manager_evict.py`, `backend/manager_health.py`, `backend/llama_start_phases.py`, `backend/custom_engine.py`, `backend/llama_models.py`, `core/agentic_tool_loop.py`, `tools/handlers/exec_tools.py`, `tests/test_perf_batch_a.py`):**
   - `C1-04`: Only bump `_load_seq` when actually claiming a slot to spawn (eliminating 2–6 s false AMD Vulkan commit waits triggered by cache hits and same-model waiters) and gate the commit wait on the Vulkan backend.
   - `B1-03`: Flush `prefill_ema.json` once per POST off-loop via `asyncio.to_thread` after releasing the port lock instead of writing synchronously inside the per-chunk SSE loop.

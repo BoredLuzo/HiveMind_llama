@@ -205,7 +205,6 @@ def _test_runtime_flags_and_config_sync() -> None:
     import backend.llama_server_manager as lsm
     import backend.llama_start_phases as lsp
     import backend.llama_vram_table as lvt
-    import backend.manager_load as ml
     import core.duo_compress_cycle as dcc
     import core.model_sampling as ms
     import routers.config as rc
@@ -239,19 +238,8 @@ def _test_runtime_flags_and_config_sync() -> None:
         (lsp, "MTP_DRAFT_N_MAX", lsp.MTP_DRAFT_N_MAX),
         (lsp, "MTP_DRAFT_P_MIN", lsp.MTP_DRAFT_P_MIN),
         (lsp, "DFLASH_DRAFT_P_MIN", lsp.DFLASH_DRAFT_P_MIN),
-        (lsp, "VRAM_PREFLIGHT_GATE", lsp.VRAM_PREFLIGHT_GATE),
         (lsp, "VRAM_PRE_FLIGHT_MARGIN_MIB", lsp.VRAM_PRE_FLIGHT_MARGIN_MIB),
-        (ml, "KV_CACHE_TYPE", ml.KV_CACHE_TYPE),
-        (ml, "MAX_SLOTS", ml.MAX_SLOTS),
-        (ml, "VULKAN_DEVICE", ml.VULKAN_DEVICE),
-        (ml, "MTP_DRAFT_N_MAX", ml.MTP_DRAFT_N_MAX),
-        (ml, "MTP_DRAFT_P_MIN", ml.MTP_DRAFT_P_MIN),
-        (ml, "VRAM_PREFLIGHT_GATE", ml.VRAM_PREFLIGHT_GATE),
-        (ml, "VRAM_PRE_FLIGHT_MARGIN_MIB", ml.VRAM_PRE_FLIGHT_MARGIN_MIB),
         (lsm, "MAX_SLOTS", lsm.MAX_SLOTS),
-        (lsm, "VULKAN_DEVICE", lsm.VULKAN_DEVICE),
-        (lsm, "MTP_DRAFT_N_MAX", lsm.MTP_DRAFT_N_MAX),
-        (lsm, "VRAM_PREFLIGHT_GATE", lsm.VRAM_PREFLIGHT_GATE),
         (lmu, "VRAM_PRE_FLIGHT_MARGIN_MIB", lmu.VRAM_PRE_FLIGHT_MARGIN_MIB),
         (dcc, "DUO_COMPRESS_MODE", dcc.DUO_COMPRESS_MODE),
         (ms, "DEFAULT_UNPROFILED_SAMPLING", copy.deepcopy(ms.DEFAULT_UNPROFILED_SAMPLING)),
@@ -288,14 +276,13 @@ def _test_runtime_flags_and_config_sync() -> None:
             "default_unprofiled_sampling": {"temperature": 0.5, "top_p": 0.85},
         })
 
-        check("3c KV_CACHE_TYPE broadcast across lc/ml/lsp",
-              lc.KV_CACHE_TYPE == "q8_0" and ml.KV_CACHE_TYPE == "q8_0"
-              and lsp.KV_CACHE_TYPE == "q8_0")
-        check("3d MAX_SLOTS broadcast across lc/lsm/ml",
-              lc.MAX_SLOTS == 4 and lsm.MAX_SLOTS == 4 and ml.MAX_SLOTS == 4)
+        check("3c KV_CACHE_TYPE broadcast across lc/lsp",
+              lc.KV_CACHE_TYPE == "q8_0" and lsp.KV_CACHE_TYPE == "q8_0")
+        check("3d MAX_SLOTS broadcast across lc/lsm",
+              lc.MAX_SLOTS == 4 and lsm.MAX_SLOTS == 4)
         check("3e GPU_DEVICE & VULKAN_DEVICE broadcast",
               getattr(lc, "GPU_DEVICE") == 1 and lc.VULKAN_DEVICE == 1
-              and lsp.VULKAN_DEVICE == 1 and ml.VULKAN_DEVICE == 1)
+              and lsp.VULKAN_DEVICE == 1)
         check("3f LLAMA_EXTRA_ARGS & SPEC_DECODE_MODE & TOTAL_VRAM_MIB_OVERRIDE broadcast",
               getattr(lc, "LLAMA_EXTRA_ARGS") == "--flash-attn on --no-mmap"
               and getattr(lc, "SPEC_DECODE_MODE") == "off"
@@ -306,7 +293,7 @@ def _test_runtime_flags_and_config_sync() -> None:
               and lc.DFLASH_DRAFT_P_MIN == 0.55 and lsp.DFLASH_DRAFT_P_MIN == 0.55
               and lmu.VRAM_PRE_FLIGHT_MARGIN_MIB == 512 and lsp.VRAM_PRE_FLIGHT_MARGIN_MIB == 512)
         check("3h VRAM_PREFLIGHT_GATE, DUO_COMPRESS_MODE, DEFAULT_UNPROFILED_SAMPLING broadcast",
-              lc.VRAM_PREFLIGHT_GATE is False and lsp.VRAM_PREFLIGHT_GATE is False
+              lc.VRAM_PREFLIGHT_GATE is False
               and dcc.DUO_COMPRESS_MODE == "partial"
               and ms.DEFAULT_UNPROFILED_SAMPLING == {"temperature": 0.5, "top_p": 0.85})
 
@@ -339,7 +326,7 @@ def _test_runtime_flags_and_config_sync() -> None:
         })))
         check("3k POST /settings applies runtime flags live",
               res.get("ok") is True and lc.VRAM_PREFLIGHT_GATE is True
-              and lsp.VRAM_PREFLIGHT_GATE is True and lc.KV_CACHE_TYPE == "f16"
+              and lc.KV_CACHE_TYPE == "f16" and lsp.KV_CACHE_TYPE == "f16"
               and dcc.DUO_COMPRESS_MODE == "full")
     finally:
         for mod, attr in created_c1:

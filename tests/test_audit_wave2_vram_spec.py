@@ -22,7 +22,7 @@ import backend.llama_config as LC  # noqa: E402
 import backend.llama_start_phases as lsp  # noqa: E402
 import backend.llama_vram_table as lvt  # noqa: E402
 import backend.manager_load as ML  # noqa: E402
-from backend.llama_server_manager import CanFitResult  # noqa: E402
+from backend.llama_manager_utils import CanFitResult  # noqa: E402
 
 
 h = Harness()
