@@ -86,11 +86,10 @@ check("duo_ubatch triggers the preset flag sync", '"duo_ubatch"' in cfg)
 # and land on all three flag holders (manager_load's by-value LLAMA_UBATCH
 # is what the loader CMD actually reads).
 import backend.llama_config as _lc        # noqa: E402
-import backend.llama_server_manager as _lsm  # noqa: E402
 import backend.manager_load as _ml        # noqa: E402
 from backend.runtime_flags import apply_runtime_flags  # noqa: E402
 
-_HOLDERS = (_lc, _lsm, _ml)
+_HOLDERS = (_lc, _ml)
 _KEYS = ("CACHE_REUSE", "CACHE_RAM_MIB", "CTX_CHECKPOINTS",
          "MLOCK_MODEL", "LLAMA_UBATCH")
 _saved = {k: tuple(getattr(m, k, None) for m in _HOLDERS) for k in _KEYS}
@@ -98,14 +97,14 @@ try:
     apply_runtime_flags({"duo_ubatch": 512, "llama_ubatch_size": 1024,
                          "llama_cache_reuse": 100, "llama_cache_ram_mib": 200,
                          "llama_ctx_checkpoints": 3, "llama_mlock": False})
-    check("runtime-flag helper: duo_ubatch 512 wins and reaches all 3 holders",
+    check("runtime-flag helper: duo_ubatch 512 wins and reaches live holders",
           all(getattr(m, "LLAMA_UBATCH") == 512 for m in _HOLDERS),
           f" ({[getattr(m, 'LLAMA_UBATCH', None) for m in _HOLDERS]})")
     check("runtime-flag helper: cache/checkpoint/mlock flags pushed too",
-          _lc.CACHE_REUSE == 100 and _lsm.CACHE_RAM_MIB == 200
-          and _ml.CTX_CHECKPOINTS == 3
-          and _lsm.MLOCK_MODEL is False and _lc.MLOCK_MODEL is False,
-          f" ({_lc.CACHE_REUSE}/{_lsm.CACHE_RAM_MIB}/{_ml.CTX_CHECKPOINTS})")
+          _lc.CACHE_REUSE == 100 and _lc.CACHE_RAM_MIB == 200
+          and _ml.CACHE_RAM_MIB == 200 and _ml.CTX_CHECKPOINTS == 3
+          and _lc.MLOCK_MODEL is False,
+          f" ({_lc.CACHE_REUSE}/{_ml.CACHE_RAM_MIB}/{_ml.CTX_CHECKPOINTS})")
     apply_runtime_flags({"llama_ubatch_size": 384})
     check("runtime-flag helper: alias resolves when duo_ubatch is unset",
           _ml.LLAMA_UBATCH == 384, f" ({_ml.LLAMA_UBATCH})")

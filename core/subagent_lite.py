@@ -58,7 +58,7 @@ class GateBlocked(Exception):
 
 def _available_ram_gb() -> float | None:
     try:
-        from backend.llama_server_manager import _available_ram_gb as f
+        from backend.llama_manager_utils import _available_ram_gb as f
         return float(f())
     except Exception:
         return None
@@ -66,7 +66,7 @@ def _available_ram_gb() -> float | None:
 
 def _gguf_size_gb(model: str) -> float | None:
     try:
-        from backend.llama_server_manager import resolve_model_path
+        from backend.llama_models import resolve_model_path
         p = resolve_model_path(model)
         if p and Path(p).exists():
             from backend.gguf_meta import _total_gguf_size_bytes

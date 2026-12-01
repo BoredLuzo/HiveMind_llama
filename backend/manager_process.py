@@ -5,7 +5,6 @@ from __future__ import annotations
 from .llama_slots import ModelSlot
 from typing import Optional
 from .llama_manager_utils import (
-    VRAM_BUDGET_GB,  # noqa: F401 -- runtime_sync live-syncs this attr (hasattr-gated)
     _kill_slot_async,
     _tcp_alive, _kill_port_sync, _nm,
 )

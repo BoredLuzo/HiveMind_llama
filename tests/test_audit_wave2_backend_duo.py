@@ -445,7 +445,7 @@ def test_written_path_containment():
 
 def test_vram_preflight_cascade_hard_stop():
     import backend.llama_server_manager as LSM
-    from backend.llama_server_manager import VRAMPreFlightError
+    from backend.llama_manager_utils import VRAMPreFlightError
     import core.duo_coder_preloop as DCP
     from settings import DEFAULT_SETTINGS
 

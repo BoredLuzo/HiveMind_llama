@@ -607,8 +607,8 @@ async def _test_wave_1_to_3_fixes():
           and 'model_overrides=_direct_overrides or None' in srv_src)
 
     vram_router_src = (ROOT / "routers" / "vram.py").read_text(encoding="utf-8")
-    check("POST /vram/budget calls sync_loader_settings",
-          "from backend.runtime_sync import sync_loader_settings" in vram_router_src
+    check("POST /vram/budget calls apply_runtime_flags",
+          "from backend.runtime_flags import apply_runtime_flags" in vram_router_src
           and "def llama_kill_all" not in vram_router_src)
 
     from context.compression import _compress_tool_context

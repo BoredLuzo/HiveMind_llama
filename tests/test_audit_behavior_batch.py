@@ -191,8 +191,6 @@ check("model_sampling: repeat_penalty override syncs to repetition_penalty",
 
 # ── 3. llama_config: is_moe_model normalization & sync_runtime_backend ─────────
 import backend.llama_config as _lc               # noqa: E402
-import backend.llama_server_manager as _lsm       # noqa: E402
-import backend.manager_load as _ml                # noqa: E402
 import backend.llama_start_phases as _lsp         # noqa: E402
 
 with mock.patch.dict(_lc._MOE_EXPERT_COUNTS, {"foomodel": 8}, clear=False), \
@@ -204,13 +202,12 @@ _orig_gb, _orig_bin = _lc.GPU_BACKEND, _lc.LLAMA_BIN
 try:
     _dummy_bin = Path("C:/nonexistent/bin/llama-server")
     _lc.sync_runtime_backend("cuda", _dummy_bin)
-    check("sync_runtime_backend updates GPU_BACKEND and LLAMA_BIN across modules",
+    check("sync_runtime_backend updates GPU_BACKEND and LLAMA_BIN across live modules",
           _lc.GPU_BACKEND == "cuda"
-          and _lsm.GPU_BACKEND == "cuda"
-          and _ml.GPU_BACKEND == "cuda"
           and _lsp.GPU_BACKEND == "cuda"
-          and Path(_lsp.LLAMA_BIN) == _dummy_bin,
-          f" ({_lc.GPU_BACKEND}/{_lsm.GPU_BACKEND}/{_ml.GPU_BACKEND}/{_lsp.GPU_BACKEND})")
+          and Path(_lsp.LLAMA_BIN) == _dummy_bin
+          and Path(_lc.LLAMA_BIN) == _dummy_bin,
+          f" ({_lc.GPU_BACKEND}/{_lsp.GPU_BACKEND})")
 finally:
     _lc.sync_runtime_backend(_orig_gb, _orig_bin)
 

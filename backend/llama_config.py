@@ -99,8 +99,7 @@ LLAMA_BIN = _find_llama_server()
 
 def sync_runtime_backend(gpu_backend: str = "", llama_bin: Path | None = None) -> tuple[str, Path]:
     """Update GPU_BACKEND and LLAMA_BIN across llama_config and value-importing modules."""
-    import importlib
-    import sys
+    from backend.runtime_flags import _broadcast_attr
 
     global GPU_BACKEND, LLAMA_BIN
     gb = str(gpu_backend or "").strip().lower()
@@ -108,19 +107,8 @@ def sync_runtime_backend(gpu_backend: str = "", llama_bin: Path | None = None) -
         GPU_BACKEND = gb
     LLAMA_BIN = Path(llama_bin) if llama_bin is not None else _find_llama_server()
 
-    for mod_name in (
-        "backend.llama_server_manager",
-        "backend.manager_load",
-        "backend.llama_start_phases",
-    ):
-        mod = sys.modules.get(mod_name)
-        if mod is None:
-            try:
-                mod = importlib.import_module(mod_name)
-            except ImportError:
-                continue
-        setattr(mod, "GPU_BACKEND", GPU_BACKEND)
-        setattr(mod, "LLAMA_BIN", LLAMA_BIN)
+    _broadcast_attr("GPU_BACKEND", GPU_BACKEND)
+    _broadcast_attr("LLAMA_BIN", LLAMA_BIN)
 
     return GPU_BACKEND, LLAMA_BIN
 
@@ -333,7 +321,7 @@ def ubatch_extra_mib(ubatch: int) -> float:
 # Per-model CPU-experts override: {model_key: n_cpu_moe}. 0/missing = from _MOE_EXPERT_COUNTS.
 MOE_CPU_EXPERTS = {}
 # Opt-in llama.cpp expert cache (--moe-cache-mib, PR #29887). 0 = off.
-# Read live by the loader; pushed from settings by runtime_sync.
+# Read live by the loader; pushed from settings by runtime_flags.
 MOE_CACHE_MIB = 0
 
 #   Override (moe_cpu_experts) > _MOE_EXPERT_COUNTS (kalibriert) > Autodetect.

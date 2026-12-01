@@ -94,9 +94,10 @@ with mock.patch.dict(MR._user_cache, {"demo-model": {"moe_cpu_experts": 12}}, cl
 with mock.patch.dict(MR._user_cache, {}, clear=True):
     check("has_user_profile_key False when user layer empty", MR.has_user_profile_key("demo-model", "moe_cpu_experts") is False)
 
-_rs_src = _read("backend/runtime_sync.py")
-check("runtime_sync prefers canonical llama_kv_cache_type", 'settings.get("llama_kv_cache_type") or settings.get("kv_cache_type")' in _rs_src)
-check("runtime_sync broadcasts to llama_vram_table", '"llama_vram_table"' in _rs_src)
+_rf_src = _read("backend/runtime_flags.py")
+check("runtime_flags prefers canonical llama_kv_cache_type over legacy kv_cache_type",
+      'settings.get("llama_kv_cache_type")' in _rf_src and '"kv_cache_type"' in _rf_src)
+check("runtime_flags broadcasts to llama_vram_table", '"backend.llama_vram_table"' in _rf_src)
 
 _ml_src = _read("backend/manager_load.py")
 check("manager_load emits --cache-ram 0 when CACHE_RAM_MIB >= 0", "if CACHE_RAM_MIB >= 0:" in _ml_src)

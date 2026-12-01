@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from backend import llama_config as lc
-from backend import llama_server_manager as lsm
 from backend import manager_load as ml
 from backend.runtime_flags import apply_runtime_flags
 
@@ -26,7 +25,7 @@ check = h.check
 _FIELDS = ("CACHE_REUSE", "CACHE_RAM_MIB", "CTX_CHECKPOINTS", "MLOCK_MODEL",
            "LLAMA_UBATCH", "LLAMA_BATCH")
 _saved = {m: {f: getattr(m, f) for f in _FIELDS if hasattr(m, f)}
-          for m in (lc, lsm, ml)}
+          for m in (lc, ml)}
 try:
     apply_runtime_flags({
         "llama_cache_reuse": "not-an-int",
@@ -45,8 +44,6 @@ try:
           lc.LLAMA_UBATCH == 1024 and lc.MLOCK_MODEL is False)
     check("values land in manager_load",
           hasattr(ml, "LLAMA_UBATCH") and ml.LLAMA_UBATCH == 1024)
-    check("values land in llama_server_manager",
-          hasattr(lsm, "LLAMA_UBATCH") and lsm.LLAMA_UBATCH == 1024)
 finally:
     for _m, _vals in _saved.items():
         for _f, _v in _vals.items():

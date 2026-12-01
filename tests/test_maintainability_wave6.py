@@ -456,13 +456,14 @@ def _run_all() -> None:
         and any("[THINKING OFF]" in str(m.get("content", "")) for m in out_p["messages"]),
     )
 
-    # ── Wave 9: runtime_sync delegates to runtime_flags._broadcast_attr ──
-    from backend import runtime_sync as RSYNC
+    # ── Wave 9/12: runtime_flags absorbs runtime_sync and uses _broadcast_attr(load_missing=...) ──
     from backend import runtime_flags as RFLAGS
-    rs_src = (ROOT / "backend" / "runtime_sync.py").read_text(encoding="utf-8")
+    rf_src = (ROOT / "backend" / "runtime_flags.py").read_text(encoding="utf-8")
     check(
-        "Wave 9: runtime_sync uses runtime_flags._broadcast_attr(..., load_missing=False)",
-        "_broadcast_attr" in rs_src and "load_missing=False" in rs_src and not hasattr(RSYNC, "_sync_loaded_backend_attr"),
+        "Wave 9/12: runtime_flags uses _broadcast_attr(..., load_missing=...) and runtime_sync is merged",
+        "_broadcast_attr" in rf_src
+        and "load_missing=load_missing" in rf_src
+        and not (ROOT / "backend" / "runtime_sync.py").exists(),
     )
     n_upd = RFLAGS._broadcast_attr("NONEXISTENT_ATTR_W9_XYZ", 1, load_missing=False)
     check("Wave 9: _broadcast_attr(load_missing=False) updates 0 modules for unknown attr", n_upd == 0)

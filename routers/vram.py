@@ -307,8 +307,8 @@ async def set_vram_budget(req: Request):
         lambda s: s.__setitem__("vram_budget_gb", gb), save_fn=save_settings
     )
     try:
-        from backend.runtime_sync import sync_loader_settings as _sync_vram_budget
-        _sync_vram_budget(settings)
+        from backend.runtime_flags import apply_runtime_flags as _sync_vram_budget
+        _sync_vram_budget(settings, load_missing=False)
     except Exception:
         pass
     _invalidate_vram_status_cache()
@@ -330,8 +330,8 @@ async def vram_budget_debug():
     except Exception as e:
         _result["reloaded_error"] = str(e)
     try:
-        import backend.llama_server_manager as _lsm_dbg
-        _result["lsm_VRAM_BUDGET_GB"] = getattr(_lsm_dbg, "VRAM_BUDGET_GB", "NOT_SET")
+        import backend.llama_manager_utils as _lmu_dbg
+        _result["lsm_VRAM_BUDGET_GB"] = getattr(_lmu_dbg, "VRAM_BUDGET_GB", "NOT_SET")
     except Exception as e:
         _result["lsm_error"] = str(e)
     try:

@@ -30,7 +30,6 @@ import core.state as cs              # noqa: E402
 import settings as S                 # noqa: E402
 import backend.llama_config as LC    # noqa: E402
 import backend.manager_load as ML    # noqa: E402
-import backend.llama_server_manager as LSM  # noqa: E402
 from hive_functions.prompts import PROMPTS  # noqa: E402
 
 
@@ -66,9 +65,7 @@ class _FakePipeline:
 _tmp = tempfile.TemporaryDirectory(prefix="hm_preset_refix_")
 _tdp = Path(_tmp.name)
 saved = (S.PRESETS_FILE, S.CUSTOM_PROMPTS_DIR, cs.REGISTRY_FILE,
-         cs.pipeline, rc._settings_rev, LC.VRAM_PREFLIGHT_GATE,
-         ML.VRAM_PREFLIGHT_GATE,
-         getattr(LSM, "VRAM_PREFLIGHT_GATE", None))
+         cs.pipeline, rc._settings_rev, LC.VRAM_PREFLIGHT_GATE)
 try:
     S.PRESETS_FILE = _tdp / "presets.json"
     S.CUSTOM_PROMPTS_DIR = _tdp / "custom_prompts"
@@ -102,10 +99,6 @@ try:
     check("apply reports success", ok is True)
     check("apply live-syncs vram_preflight_gate into llama_config",
           LC.VRAM_PREFLIGHT_GATE is False)
-    check("apply live-syncs vram_preflight_gate into manager_load",
-          ML.VRAM_PREFLIGHT_GATE is False)
-    check("apply syncs vram_preflight_gate into server_manager (dynamic attr)",
-          getattr(LSM, "VRAM_PREFLIGHT_GATE", None) is False)
     check("apply bumps the settings revision (stale-tab guard)",
           rc._settings_rev > rev_before, f"({rev_before} -> {rc._settings_rev})")
 
@@ -120,14 +113,14 @@ try:
     }), encoding="utf-8")
     _ram0, _cp0 = LC.CACHE_RAM_MIB, LC.CTX_CHECKPOINTS
     ok = asyncio.run(rc._apply_preset_internal("PF2", persist=False))
-    check("apply syncs llama_cache_ram_mib into both modules",
+    check("apply syncs llama_cache_ram_mib into llama_config and manager_load",
           ok is True and LC.CACHE_RAM_MIB == 2048
-          and LSM.CACHE_RAM_MIB == 2048,
-          f"(config={LC.CACHE_RAM_MIB}, manager={LSM.CACHE_RAM_MIB})")
-    check("apply syncs llama_ctx_checkpoints into both modules",
-          LC.CTX_CHECKPOINTS == 6 and LSM.CTX_CHECKPOINTS == 6)
-    LC.CACHE_RAM_MIB, LSM.CACHE_RAM_MIB, LC.CTX_CHECKPOINTS, LSM.CTX_CHECKPOINTS = (
-        _ram0, _ram0 if isinstance(_ram0, int) else _cp0, _cp0, _cp0)
+          and ML.CACHE_RAM_MIB == 2048,
+          f"(config={LC.CACHE_RAM_MIB}, manager_load={ML.CACHE_RAM_MIB})")
+    check("apply syncs llama_ctx_checkpoints into llama_config and manager_load",
+          LC.CTX_CHECKPOINTS == 6 and ML.CTX_CHECKPOINTS == 6)
+    LC.CACHE_RAM_MIB, ML.CACHE_RAM_MIB, LC.CTX_CHECKPOINTS, ML.CTX_CHECKPOINTS = (
+        _ram0, _ram0, _cp0, _cp0)
 
     # 5. PRESET-MODEL-CHECK: a missing model surfaces as a warning
     S.PRESETS_FILE.write_text(json.dumps({
@@ -153,13 +146,7 @@ try:
           rc.preset_autoload_stale("not-a-date", "also-not") is False)
 finally:
     (S.PRESETS_FILE, S.CUSTOM_PROMPTS_DIR, cs.REGISTRY_FILE,
-     cs.pipeline, rc._settings_rev, LC.VRAM_PREFLIGHT_GATE,
-     ML.VRAM_PREFLIGHT_GATE, LSM.VRAM_PREFLIGHT_GATE) = saved
-    # llama_server_manager declares no VRAM_PREFLIGHT_GATE attribute (the
-    # "triple sync" writes it dynamically, no reader) - only restore if the
-    # apply created it
-    if getattr(LSM, "VRAM_PREFLIGHT_GATE", "missing") is False:
-        del LSM.VRAM_PREFLIGHT_GATE
+     cs.pipeline, rc._settings_rev, LC.VRAM_PREFLIGHT_GATE) = saved
     _tmp.cleanup()
 
 sys.exit(h.finish("preset_prompts_refix"))

@@ -373,7 +373,7 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
         except (NameError, UnboundLocalError):
             _scp = False
         from backend.llama_server_manager import manager as _lsm2
-        from backend.llama_server_manager import VRAMPreFlightError as _VRAMPreFlightError
+        from backend.llama_manager_utils import VRAMPreFlightError as _VRAMPreFlightError
         _coder_load_ok = False
         # VRAM-FALLBACK-CTX (2026-09-07): when the coder is pushed to a smaller
         # model at a reduced ctx (_fb_ctx), this override pins _coder_ctx_eff

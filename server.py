@@ -269,7 +269,6 @@ _logger.info("[VRAM-BUDGET] Startup: settings['vram_budget_gb'] = %s (type=%s)",
 def _sync_backend_runtime_config(cfg: dict | None = None) -> None:
     """Sync settings -> backend runtime globals across llama backend modules."""
     try:
-        from backend.runtime_sync import sync_loader_settings as _sync_ls
         from backend.runtime_flags import apply_runtime_flags as _apply_rf
         import backend.llama_config as _lc_init
 
@@ -287,7 +286,6 @@ def _sync_backend_runtime_config(cfg: dict | None = None) -> None:
         ):
             if _canon_k not in _boot_settings and _boot_settings.get(_legacy_k) is not None:
                 _boot_settings[_canon_k] = _boot_settings[_legacy_k]
-        _sync_ls(_boot_settings)
         _apply_rf(_boot_settings)
 
         _gb = str(_src_settings.get("gpu_backend", "") or "").strip().lower()

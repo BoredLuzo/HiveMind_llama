@@ -4,16 +4,9 @@
 from __future__ import annotations
 
 import asyncio
-import platform
-import random
-import socket
-import subprocess
-import time
 import httpx
 import logging
-from pathlib import Path
 from typing import Optional
-from collections import namedtuple
 
 
 # ── Cross-Platform: CREATE_NO_WINDOW only exists on Windows ──
@@ -21,39 +14,10 @@ from collections import namedtuple
 # Use 0 (no flags) as fallback so the same code runs everywhere.
 
 from .llama_config import (
-    LLAMA_BIN, BASE_PORT, MAX_SLOTS,
-    GPU_LAYERS, CONTEXT_SIZE_DEFAULT,
-    DEFAULT_IDLE_TIMEOUT_SECONDS, VULKAN_DEVICE, GPU_BACKEND,
-    BINARY_MIN_BUILD, MODELS_DIR,
-    NO_MMAP_MIN_BUILD,
-    MOE_CPU_EXPERTS, _MOE_EXPERT_COUNTS,
-    MLOCK_MODEL, CACHE_REUSE,
-    # Runtime-synced knobs (server.py assigns the live settings values to
-    # this module at boot; importing the defaults declares the attributes
-    # for type checkers instead of creating them dynamically).
-    MOE_CACHE_MIB, LLAMA_FIT, LLAMA_FIT_TARGET_MIB,
-    VK_DISABLE_HOST_VISIBLE_VIDMEM,
-    CACHE_RAM_MIB, CTX_CHECKPOINTS, VRAM_PREFLIGHT_GATE, LLAMA_UBATCH,
-    KV_CACHE_TYPE,
-    MTP_SPEC_TYPE, MTP_DRAFT_N_MAX, MTP_DRAFT_N_MIN,
-    _MTP_MODELS,
-    _GPU_LAYERS_TABLE,
+    MAX_SLOTS,
 )
-from .llama_models import resolve_model_path, list_available_models, resolve_mmproj_path, _strip_alias
-from .llama_vram_table import vram_of_moe, get_live_gpu_free_mib, wait_for_vram_reclaim, TOTAL_VRAM_MIB
 
 logger = logging.getLogger("llama_manager")
-from .llama_manager_utils import (
-    CanFitResult, _WIN_CNF, VRAM_BUDGET_GB,
-    LLAMA_STARTUP_READY_TIMEOUT_SECONDS,
-    _OLLAMA_ONLY_BASES, _MMPROJ_REQUIRED_BASES, _VISION_CAPABLE_BASES,
-    _VRAM_BASE_OVERHEAD_GB, _VRAM_PRE_FLIGHT_GRACE_S,
-    VRAMPreFlightError, _available_ram_gb, _kill_slot_async,
-    _needs_mmproj, _gguf_path_to_model_name,
-    _probe_binary_build,
-    _probe_backend_devices, _probe_backend_dlls,
-    _prefetch_key, _tcp_alive, _kill_port_sync, _nm,
-)
 from .manager_load import LlamaLoadMixin
 from .manager_evict import LlamaEvictMixin
 from .manager_process import LlamaProcessMixin
