@@ -48,7 +48,8 @@ def _parse_toml_safe(raw: str) -> dict | None:
         pass
     # tomli (fallback)
     try:
-        import tomli
+        import importlib
+        tomli = importlib.import_module("tomli")
         return tomli.loads(raw)
     except Exception:
         pass

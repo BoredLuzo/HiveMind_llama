@@ -7,7 +7,7 @@ from utils.file import write_json_atomic as _write_json_atomic
 
 logger = logging.getLogger("hivemind.run_counter")
 _run_counter_cache: int | None = None
-_run_counter_lock: threading.RLock | None = None
+_run_counter_lock: threading.RLock = threading.RLock()
 _pipeline_run_counter_file: Path | None = None
 
 def init_run_counter(counter_file=None, lock=None):
@@ -23,7 +23,7 @@ def _load_run_counter() -> int:
     with _run_counter_lock:
         if _run_counter_cache is not None:
             return _run_counter_cache
-        if _pipeline_run_counter_file.exists():
+        if _pipeline_run_counter_file is not None and _pipeline_run_counter_file.exists():
             try:
                 _data = json.loads(_pipeline_run_counter_file.read_text())
                 _run_counter_cache = int(_data.get("count", 0))
@@ -46,7 +46,8 @@ def _increment_run_counter() -> int:
         # P2 (edge audit 2026-11-03): persisting from a daemon thread outside
         # the lock let two increments land out of order or vanish at exit.
         try:
-            _write_json_atomic(_pipeline_run_counter_file, {"count": int(count)})
+            if _pipeline_run_counter_file is not None:
+                _write_json_atomic(_pipeline_run_counter_file, {"count": int(count)})
             logger.debug(f"[RUN-COUNTER] persisted to disk: count={count}")
         except Exception as e:
             logger.error(f"[RUN-COUNTER] persist failed: {e}")

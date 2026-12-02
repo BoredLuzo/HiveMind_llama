@@ -520,7 +520,8 @@ def _build_plan_anchor_text(subtasks: list, plan_tracker, plan_content: str = ""
         _base = ", ".join(str(t) for t in subtasks)
     elif plan_tracker is not None and getattr(plan_tracker, "total", 0) > 0:
         _anchor_steps = []
-        for _aps in getattr(plan_tracker, "_plan", None).steps:
+        _pt_plan = getattr(plan_tracker, "_plan", None)
+        for _aps in (getattr(_pt_plan, "steps", None) or []):
             _aps_paths = ", ".join(getattr(_aps, "expected_paths", []) or []) or "?"
             _anchor_steps.append(
                 f"step {getattr(_aps, 'id', '?')}: {getattr(_aps, 'intent', '') or ''} → {_aps_paths}"
@@ -710,8 +711,10 @@ async def _git_checkpoint_at_chunk_start(ctx, _ws_str: str, _di: int,
 
 def _ld_setter(src_line: int = 0) -> None:
     import inspect as _insp
+    _cf = _insp.currentframe()
+    _caller_ln = _cf.f_back.f_lineno if (_cf is not None and _cf.f_back is not None) else 0
     logger.warning("[LD-SET] _loop_detected set at line %d (caller %d)",
-                   src_line, _insp.currentframe().f_back.f_lineno)
+                   src_line, _caller_ln)
 
 
 def loop_detect_file_snapshot(ws_str: str, explore_ctx, pre_explore_msgs, written_files, contracts_raw) -> dict | None:
@@ -808,10 +811,10 @@ async def unpin_duo_models(ctx, pinned: list, ka: str) -> None:
         and hasattr(_lsm_unpin, "get_port_for")
         and _parse_keep_alive is not None
     )
-    _ka_secs = _parse_keep_alive(ka) if _use_in_place else 0.0
+    _ka_secs = _parse_keep_alive(ka) if (_use_in_place and _parse_keep_alive is not None) else 0.0
     for _um in pinned:
         try:
-            if _use_in_place:
+            if _use_in_place and _lsm_unpin is not None:
                 if _lsm_unpin.get_port_for(_um) is None:
                     logger.debug(
                         "[DUO] unpin skipped for %s - not loaded anymore "

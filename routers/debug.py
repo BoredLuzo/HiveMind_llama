@@ -31,7 +31,7 @@ async def debug_tasks():
         coro_desc = ""
         if coro is not None:
             try:
-                cr_frame = coro.cr_frame
+                cr_frame = getattr(coro, "cr_frame", None)
                 if cr_frame is not None:
                     coro_desc = (
                         f"{cr_frame.f_code.co_filename}:{cr_frame.f_lineno} "

@@ -2,19 +2,20 @@
 from __future__ import annotations
 import logging
 import time
+from typing import Any
 
 logger = logging.getLogger("hivemind.vram_loader")
 
-_api_gen_load = None
-_bk_ps = None
-_settings = None
-_registry = None
-_get_num_ctx_fn = None
+_api_gen_load: Any = None
+_bk_ps: Any = None
+_settings: dict[str, Any] | None = None
+_registry: dict[str, Any] | None = None
+_get_num_ctx_fn: Any = None
 
 def _get_num_ctx(model):
     return _get_num_ctx_fn(model) if _get_num_ctx_fn else None
 
-_VRAM_LOOKUP_GB = None
+_VRAM_LOOKUP_GB: dict[str, float] | None = None
 _loaded_models_cache = (0.0, set())
 _VRAM_BUDGET_DEFAULT = 7.5  # overridable via init
 
@@ -64,6 +65,8 @@ async def _get_loaded_models_set(max_age: float = 15.0) -> set:
     now = time.time()
     if now - _loaded_models_cache[0] < max_age:
         return _loaded_models_cache[1]
+    if _bk_ps is None:
+        return set()
     try:
         result = {m["name"] for m in await _bk_ps()}
         _loaded_models_cache = (now, result)
@@ -78,7 +81,7 @@ async def smart_preload_if_needed(model: str, loaded_set: set) -> tuple[bool, se
     def _base(m: str) -> str:
         return m[:-7] if m.endswith(":latest") else m
 
-    _judge_model = _registry.get("judge", "")
+    _judge_model = (_registry or {}).get("judge", "")
     if _judge_model and (model == _judge_model or _base(model) == _base(_judge_model)):
         return False, loaded_set
 
@@ -86,7 +89,7 @@ async def smart_preload_if_needed(model: str, loaded_set: set) -> tuple[bool, se
         return False, loaded_set
 
     # Grober VRAM-Filter vor Preload (ctx-aware).
-    budget_gb    = float(_settings.get("vram_budget_gb") or _VRAM_BUDGET_DEFAULT)
+    budget_gb    = float((_settings or {}).get("vram_budget_gb") or _VRAM_BUDGET_DEFAULT)
     _BUFFER      = 0.6   # AMD HIP/ROCm overhead ~0.5GB
     try:
         from backend.llama_vram_table import vram_of_with_ctx as _vram_ctx
@@ -98,8 +101,9 @@ async def smart_preload_if_needed(model: str, loaded_set: set) -> tuple[bool, se
         _target_ctx = _get_num_ctx(model) or 4096
         model_gb = float(_vram_ctx(model, int(_target_ctx)))
     except Exception:
-        already_used = sum(_VRAM_LOOKUP_GB.get(m, 4.0) for m in loaded_set)
-        model_gb     = _VRAM_LOOKUP_GB.get(model, 4.0)
+        _lookup = _VRAM_LOOKUP_GB or {}
+        already_used = sum(_lookup.get(m, 4.0) for m in loaded_set)
+        model_gb     = _lookup.get(model, 4.0)
     if already_used + model_gb + _BUFFER > budget_gb:
         return False, loaded_set
 
@@ -115,19 +119,20 @@ async def smart_preload_if_needed(model: str, loaded_set: set) -> tuple[bool, se
 async def _refresh_judge_keepalive():
     if _settings is None:
         return
-    if not _settings.get("judge_keepalive_enabled", False):
+    if not (_settings or {}).get("judge_keepalive_enabled", False):
         return
-    _judge = _registry.get("judge", "")
+    _judge = (_registry or {}).get("judge", "")
     if not _judge:
         return
 
-    budget_eff = float(_settings.get("vram_budget_gb") or _VRAM_BUDGET_DEFAULT)
-    judge_gb   = _VRAM_LOOKUP_GB.get(_judge, 2.1)
+    budget_eff = float((_settings or {}).get("vram_budget_gb") or _VRAM_BUDGET_DEFAULT)
+    _lookup = _VRAM_LOOKUP_GB or {}
+    judge_gb   = _lookup.get(_judge, 2.1)
     try:
         currently_loaded = await _get_loaded_models_set(max_age=5.0)
         judge_base = _judge.split(":")[0]
         other_gb = sum(
-            _VRAM_LOOKUP_GB.get(m, 4.0) for m in currently_loaded
+            _lookup.get(m, 4.0) for m in currently_loaded
             if m.split(":")[0] != judge_base
         )
         if other_gb + judge_gb > budget_eff:

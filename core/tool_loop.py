@@ -8,7 +8,7 @@ import json as _json_tc
 import logging
 import re as _re_tc
 from dataclasses import dataclass, field
-from typing import AsyncGenerator, AsyncIterator, Callable, Awaitable
+from typing import AsyncGenerator, Callable, Awaitable
 
 import httpx
 
@@ -344,7 +344,7 @@ class ToolLoop:
         self._last_compressed_messages: list[dict] | None = None
         self._last_finish_reason: str = ""
 
-    async def run(self, messages: list[dict]) -> AsyncIterator[dict]:
+    async def run(self, messages: list[dict]) -> AsyncGenerator[dict, None]:
         """Run the tool-calling loop, yielding events."""
         state = ToolLoopState()
         # Publish the partial state immediately: a retry-exhausted POST raises

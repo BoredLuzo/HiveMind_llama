@@ -111,7 +111,8 @@ def resolve_custom_model_from_props(
     if live_vision is not None:
         for mk in matches:
             prof = custom_engine_profile(mk)
-            caps = prof.get("capabilities") if isinstance(prof.get("capabilities"), dict) else {}
+            _caps_raw = prof.get("capabilities")
+            caps: dict = _caps_raw if isinstance(_caps_raw, dict) else {}
             if "vision" in caps and bool(caps.get("vision")) == live_vision:
                 return mk
     return matches[0]
@@ -160,7 +161,8 @@ async def start_custom_engine_process(
 
     ea_low = {a.lower() for a in extra_args}
     vis_args: list[str] = []
-    caps = ce_prof.get("capabilities") if isinstance(ce_prof.get("capabilities"), dict) else {}
+    _ce_caps_raw = ce_prof.get("capabilities")
+    caps: dict = _ce_caps_raw if isinstance(_ce_caps_raw, dict) else {}
     vis_cap = caps.get("vision")
     mmp_fn = str(ce_prof.get("mmproj_filename") or "").strip()
     if not ({"--mmproj", "--no-mmproj", "--no-vision"} & ea_low):
