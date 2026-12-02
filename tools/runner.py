@@ -925,17 +925,24 @@ async def _safe_emit(ev) -> None:
 
 
 _REDACT_SECRET_RE = re.compile(
-    r"(?i)((?:authorization\s*[=:]?\s*)?\bbearer\s+|"
-    r"(?:token|api[_-]?key|password|passwd|secret)\s*[=:]\s*)([^\s'\";]+)")
+    r"""(?i)("""
+    r"""(?:["']?authorization["']?\s*[=:]?\s*["']?)?\bbearer\s+|"""
+    r"""["']?(?:token|api[_-]?key|password|passwd|secret)["']?\s*[=:]\s*"""
+    r""")(?:(['"])([^'"\r\n]+)\2|([^\s'"`;,}\]]+))"""
+)
 
 
 def _redact_secret_text(text: str) -> str:
     """B8 (audit 2026-11-03): the destructive gate logged the full command.
 
-    Mask credential-shaped values before they reach the log or the card; the
-    command stays readable, the secret does not.
+    Mask credential-shaped values (unquoted, quoted, and JSON key/value forms)
+    before they reach the log or the card; the command stays readable, the
+    secret does not.
     """
-    return _REDACT_SECRET_RE.sub(lambda m: m.group(1) + "***", text or "")
+    def _mask(m: re.Match[str]) -> str:
+        q = m.group(2)
+        return f"{m.group(1)}{q}***{q}" if q else f"{m.group(1)}***"
+    return _REDACT_SECRET_RE.sub(_mask, text or "")
 
 
 def _pre_decision_matches(
@@ -1165,52 +1172,70 @@ async def _check_action_approval(name: str, args: dict, workspace,
         _approval_auto_off_events[str(run_id)] = _auto_off_ev  # re-arm for this wait
     _pause_ev = _rc._pause_events.get(run_id)
     _abort_ev = _rc._run_abort_registry.get(run_id)
-    if _pause_ev is not None and _abort_ev is not None:
-        _appr_manual = False
-        while True:
-            _wait_t = _appr_asyncio.ensure_future(_pause_ev.wait())
-            _abort_t = _appr_asyncio.ensure_future(_abort_ev.wait())
-            _waitset: set[_appr_asyncio.Future] = {_wait_t, _abort_t}
-            _timer_t = _off_t = None
-            # _auto_off_ev was armed above whenever _appr_to_s > 0; the explicit
-            # None-guard documents that invariant for the static checker.
-            if _appr_to_s > 0 and not _appr_manual and _auto_off_ev is not None:
-                _timer_t = _appr_asyncio.ensure_future(_appr_asyncio.sleep(_appr_wait_s))
-                _off_t = _appr_asyncio.ensure_future(_auto_off_ev.wait())
-                _waitset.add(_timer_t)
-                _waitset.add(_off_t)
-            _done, _still = await _appr_asyncio.wait(
-                _waitset, return_when=_appr_asyncio.FIRST_COMPLETED)
-            for _t in _still:
-                _t.cancel()
-            if _off_t is not None and _off_t in _done:
-                # the card's checkbox cancelled the countdown for this card:
-                # keep waiting (abort-aware), no auto-approve
-                _appr_manual = True
-                _lg.warning("[APPROVAL] card disabled the auto-approve countdown run=%s tool=%s",
-                            run_id, name)
-                continue
-            if _timer_t is not None and _timer_t in _done:
-                answer = ""  # countdown expired -> fail-closed DENY below (2026-10-03)
+    _completed_wait = False
+    _active_waitset: set[_appr_asyncio.Future] = set()
+    try:
+        if _pause_ev is not None and _abort_ev is not None:
+            _appr_manual = False
+            while True:
+                _wait_t = _appr_asyncio.ensure_future(_pause_ev.wait())
+                _abort_t = _appr_asyncio.ensure_future(_abort_ev.wait())
+                _waitset: set[_appr_asyncio.Future] = {_wait_t, _abort_t}
+                _timer_t = _off_t = None
+                # _auto_off_ev was armed above whenever _appr_to_s > 0; the explicit
+                # None-guard documents that invariant for the static checker.
+                if _appr_to_s > 0 and not _appr_manual and _auto_off_ev is not None:
+                    _timer_t = _appr_asyncio.ensure_future(_appr_asyncio.sleep(_appr_wait_s))
+                    _off_t = _appr_asyncio.ensure_future(_auto_off_ev.wait())
+                    _waitset.add(_timer_t)
+                    _waitset.add(_off_t)
+                _active_waitset = _waitset
+                _done, _still = await _appr_asyncio.wait(
+                    _waitset, return_when=_appr_asyncio.FIRST_COMPLETED)
+                _active_waitset = set()
+                for _t in _still:
+                    _t.cancel()
+                if _still:
+                    await _appr_asyncio.gather(*_still, return_exceptions=True)
+                if _off_t is not None and _off_t in _done:
+                    # the card's checkbox cancelled the countdown for this card:
+                    # keep waiting (abort-aware), no auto-approve
+                    _appr_manual = True
+                    _lg.warning("[APPROVAL] card disabled the auto-approve countdown run=%s tool=%s",
+                                run_id, name)
+                    continue
+                if _timer_t is not None and _timer_t in _done:
+                    answer = ""  # countdown expired -> fail-closed DENY below (2026-10-03)
+                    _rc.cleanup_pause(run_id)
+                    break
+                if _abort_t in _done and _wait_t not in _done:
+                    _lg.warning("[APPROVAL] run aborted during pause (browser closed) — denying, run will stop")
+                    _completed_wait = True
+                    _pending_approvals.pop(run_id, None)
+                    _rc.cleanup_pause(run_id)
+                    await _safe_emit({"type": "agent_resumed"})
+                    return ("DENY", _tool_error_response(
+                        "ACTION_APPROVAL_DENIED",
+                        "The run was aborted while waiting for approval (UI closed). "
+                        "Do not continue this approach.",
+                        tool=name ))
+                answer = _rc._user_answers.pop(run_id, "")
                 _rc.cleanup_pause(run_id)
                 break
-            if _abort_t in _done and _wait_t not in _done:
-                _lg.warning("[APPROVAL] run aborted during pause (browser closed) — denying, run will stop")
-                _pending_approvals.pop(run_id, None)
-                _rc.cleanup_pause(run_id)
-                await _safe_emit({"type": "agent_resumed"})
-                return ("DENY", _tool_error_response(
-                    "ACTION_APPROVAL_DENIED",
-                    "The run was aborted while waiting for approval (UI closed). "
-                    "Do not continue this approach.",
-                    tool=name ))
-            answer = _rc._user_answers.pop(run_id, "")
+        else:
+            answer = await _rc.wait_for_resume(run_id, timeout_s=_appr_wait_s)
+        _completed_wait = True
+    finally:
+        if _active_waitset:
+            _pending = [_t for _t in _active_waitset if not _t.done()]
+            for _t in _pending:
+                _t.cancel()
+            if _pending:
+                await _appr_asyncio.gather(*_pending, return_exceptions=True)
+        _approval_auto_off_events.pop(str(run_id), None)
+        _pending_approvals.pop(run_id, None)
+        if not _completed_wait:
             _rc.cleanup_pause(run_id)
-            break
-    else:
-        answer = await _rc.wait_for_resume(run_id, timeout_s=_appr_wait_s)
-    _approval_auto_off_events.pop(str(run_id), None)
-    _pending_approvals.pop(run_id, None)
     await _safe_emit({"type": "agent_resumed"})
     # TIMEOUT DENY (2026-10-03): an empty answer can only come from the
     # timeout (the decide endpoint rejects empty answers);
@@ -1985,8 +2010,10 @@ def _enforce_read_write_guards(
     _read_set: set,
     _any_read_set: set,
     _written_set: set,
+    workspace_lock: str | None = None,
 ) -> tuple[str | None, str]:
     """Enforce read-before-edit, redundant read, MCP-enable, dead-tool, and fuzzy path guards."""
+    from utils.file import _inline_check_workspace as _ws_guard_check
     _resolve_hint = ""     # fuzzy path resolution hint for edit tools
 
     if name in ("edit_file", "patch_file", "write_file", "write_file_append",
@@ -2002,6 +2029,11 @@ def _enforce_read_write_guards(
             _fp_check = _fp_check.resolve()
         except (OSError, RuntimeError, ValueError) as _e:
             logger.debug("[TOOLS] path resolve skipped for %s: %s", _fp_check, _e)
+        # Containment/secret/protected check MUST run before .exists() so
+        # out-of-workspace or secret paths never leak existence via READ_REQUIRED.
+        _ws_guard_err = _ws_guard_check(_fp_check, workspace_lock, name)
+        if _ws_guard_err:
+            return _ws_guard_err, _resolve_hint
         _target = _normalize_tool_path(str(_fp_check), workspace)
         _ctx_set = _files_in_context.get(None)
         _in_context = bool(_ctx_set and _target in _ctx_set)
@@ -2075,6 +2107,9 @@ def _enforce_read_write_guards(
                     _ap_fp = _ap_fp.resolve()
                 except (OSError, RuntimeError, ValueError):
                     _ap_fp = _ap_fp
+                _ap_ws_err = _ws_guard_check(_ap_fp, workspace_lock, "apply_patch")
+                if _ap_ws_err:
+                    return _ap_ws_err, _resolve_hint
                 _ap_target = _normalize_tool_path(str(_ap_fp), workspace)
                 _ap_in_ctx = bool(_ctx_set_ap and _ap_target in _ctx_set_ap)
                 if (_ap_fp.exists() and _ap_target not in _read_set
@@ -2476,6 +2511,7 @@ async def _run_inline_tool(
         return _prep_err
     _guard_err, _resolve_hint = _enforce_read_write_guards(
         name, args, workspace, tool_mode, _read_set, _any_read_set, _written_set,
+        workspace_lock=workspace_lock,
     )
     if _guard_err is not None:
         return _guard_err

@@ -5146,7 +5146,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             break
                         _dtool_msgs.append(_dr_msg)
                         _dr_think_only_retries = 0
-                        _dr_invalid_tool_retries = 0
                         # GRACE-ROUND GATE (F13, 2026-11-08): policy moved
                         # verbatim into core/duo_round_gate.py
                         # (_grace_round_gate); loop control stays here.

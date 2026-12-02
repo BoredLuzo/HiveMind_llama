@@ -503,11 +503,23 @@ async def _shutdown():
     except (ImportError, RuntimeError, OSError, ValueError, AttributeError,
             TypeError) as _auto_stop_exc:
         _logger.debug("[AUTOMATION] scheduler stop failed: %s", _auto_stop_exc)
+    if _force_kill_all:
+        try:
+            _fk = _force_kill_all()
+            if asyncio.iscoroutine(_fk):
+                await _fk
+        except Exception as _fk_err:
+            _logger.debug("Shutdown force_kill_all skipped: %s", _fk_err)
     try:
         from backend.llama_server_manager import manager as _sm
         await _sm.shutdown()
     except Exception as _se:
         _logger.debug("[Hivemind] Manager-shutdown error: %s", _se)
+    try:
+        from core.llm_transport import close_shared_local_client as _close_llm_http
+        await _close_llm_http()
+    except (ImportError, OSError, RuntimeError) as _lte:
+        _logger.debug("[Hivemind] LLM transport HTTP close skipped: %s", _lte)
     try:
         # MCP children are separate processes; without this they survive the
         # engine and pile up on the next start.
@@ -537,13 +549,6 @@ async def _shutdown():
                          len(_lsp_live))
     except (ImportError, AttributeError) as _lspe:
         _logger.debug("[Hivemind] LSP shutdown error: %s", _lspe)
-    if _force_kill_all:
-        try:
-            _fk = _force_kill_all()
-            if asyncio.iscoroutine(_fk):
-                await _fk
-        except Exception as _fk_err:
-            _logger.debug("Shutdown force_kill_all skipped: %s", _fk_err)
     if not bool(settings.get("image_uploads_persistent", False)):
         try:
             from context.chat import clear_all_image_context as _clear_imgs_all

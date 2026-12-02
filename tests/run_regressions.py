@@ -513,6 +513,7 @@ SUITES = [
     ("wave12_wave13", "tests/test_wave12_wave13.py", 30),
     ("wave14_wave15_guardrails", "tests/test_wave14_wave15_guardrails.py", 30),
     ("audit_remediation_p1", "tests/test_audit_remediation_p1.py", 30),
+    ("audit_remediation_p2", "tests/test_audit_remediation_p2.py", 30),
 
 ]
 

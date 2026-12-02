@@ -25,6 +25,7 @@ class LlamaPrefetchMixin:
         _prefetch_tasks: set[asyncio.Task]
         _slots: list[ModelSlot]
         _shared_http_client: httpx.AsyncClient | None
+        _shared_http_client_loop: asyncio.AbstractEventLoop | None
 
         async def _start_process(self, slot: ModelSlot, model: str, num_ctx: int,
                                  vision: bool = False, n_parallel: int = 1,
@@ -85,11 +86,23 @@ class LlamaPrefetchMixin:
 
     def _get_shared_http_client(self) -> httpx.AsyncClient:
         """Shared client for health/probe polling to avoid per-call client setup overhead."""
-        if self._shared_http_client is None or self._shared_http_client.is_closed:
+        try:
+            loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        cur_loop = getattr(self, "_shared_http_client_loop", None)
+        if (
+            self._shared_http_client is None
+            or self._shared_http_client.is_closed
+            or (loop is not None and cur_loop is not None and cur_loop is not loop)
+        ):
             self._shared_http_client = httpx.AsyncClient(
                 timeout=httpx.Timeout(connect=2.0, read=3.0, write=2.0, pool=2.0),
                 limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
             )
+            self._shared_http_client_loop = loop
+        elif self._shared_http_client is not None and cur_loop is None and loop is not None:
+            self._shared_http_client_loop = loop
         return self._shared_http_client
 
     async def _prefetch_task(self, slot: ModelSlot, model: str, num_ctx: int):
