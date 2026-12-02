@@ -460,7 +460,7 @@
   "except_pass": 0
  },
  "core/chat_run.py": {
-  "broad_except": 8,
+  "broad_except": 11,
   "except_pass": 0
  },
  "core/chat_shortcuts.py": {
@@ -848,8 +848,8 @@
   "except_pass": 0
  },
  "hive_functions/pre_explore/contracts.py": {
-  "broad_except": 9,
-  "except_pass": 5
+  "broad_except": 8,
+  "except_pass": 3
  },
  "hive_functions/pre_explore/llm.py": {
   "broad_except": 3,

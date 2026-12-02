@@ -5,8 +5,19 @@ from __future__ import annotations
 import json
 import logging
 import math
+from typing import Any
 from hive_functions.tree_scout import parse_contract_summary
 import re
+
+_tomllib: Any
+try:
+    import tomllib as _tomllib
+except ImportError:
+    try:
+        import importlib
+        _tomllib = importlib.import_module("tomli")
+    except ImportError:
+        _tomllib = None
 
 _contract_fail_count = 0
 
@@ -40,19 +51,12 @@ def _parse_toml_safe(raw: str) -> dict | None:
     raw = raw.strip()
     if not raw:
         return None
-    # tomllib (Python 3.11+)
-    try:
-        import tomllib
-        return tomllib.loads(raw)
-    except Exception:
-        pass
-    # tomli (fallback)
-    try:
-        import importlib
-        tomli = importlib.import_module("tomli")
-        return tomli.loads(raw)
-    except Exception:
-        pass
+    # tomllib (Python 3.11+) / tomli fallback (resolved once at import time)
+    if _tomllib is not None:
+        try:
+            return _tomllib.loads(raw)
+        except Exception as _toml_err:
+            logger.debug("[PRE-EXPLORE] TOML parse fallback triggered: %s", _toml_err)
     # parse_contract_summary (fenced TOML)
     _fenced = f"```toml\n{raw}\n```"
     _parsed = parse_contract_summary(_fenced)

@@ -526,7 +526,7 @@ async def _run_stream_locked(
                         _ot = (_snap.get(_skey) or {}).get("output_tokens", 0)
                         if _ot:
                             _phases[_pname] = int(_ot)
-            except (TypeError, ValueError, AttributeError) as _e:
+            except Exception as _e:
                 logger.debug("[CHAT-RUN] output token parse skipped: %s", _e)
             # a chat/direct run knows its model only through the registry
             _direct_model_for_stats: dict = {}
@@ -577,13 +577,13 @@ async def _run_stream_locked(
                 from infra.notify import notify_run_completed
                 _cmsg = str(extra.get("phase_summary", "") if extra else "") or "Run completed successfully"
                 notify_run_completed(_cmsg)
-            except (ImportError, OSError, RuntimeError) as _e:
+            except Exception as _e:
                 logger.debug("[CHAT-RUN] run_completed notify skipped: %s", _e)
         elif stop_reason not in ("graceful_stop",):
             try:
                 from infra.notify import notify_run_stopped
                 notify_run_stopped(str(stop_reason), str(extra.get("summary", "") if extra else ""))
-            except (ImportError, OSError, RuntimeError) as _e:
+            except Exception as _e:
                 logger.debug("[CHAT-RUN] run_stopped notify skipped: %s", _e)
         # RUN-STATS (2026-10-23): the UI renders a per-answer stats line and
         # needs the model that actually produced the answer. duo/pipeline

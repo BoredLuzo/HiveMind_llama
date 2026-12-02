@@ -2951,7 +2951,6 @@ async def _duo_recover_coder_connection(
     duo_state,
     exec_mdl: str,
     dtool_opts: dict,
-    total_tool_rounds: int,
     ld_setter,
     out: dict,
 ):
@@ -2978,24 +2977,26 @@ async def _duo_recover_coder_connection(
     await asyncio.sleep(3.0)
     from backend.llama_server_manager import manager as _lsm_retry
     # Invalidate stale cached port before evict/reload so the retry
-    # never falls back to a dead port.
+    # never falls back to a dead port even if evict/ensure_loaded raises.
     duo_state.cached_port = None
     duo_state.current_port = None
+    out["cached_port"] = None
+    out["cached_port_ctx"] = None
     await _lsm_retry.evict(exec_mdl)
     if duo_state.think_runtime:
         from core.model_sampling import model_supports_thinking as _dce_mst
         if _dce_mst(exec_mdl):
             from backend.manager_load import set_reasoning_override as _set_dce_ro
             _set_dce_ro(_lsm_retry, exec_mdl, True)
-    _num_ctx = dtool_opts.get("num_ctx", 4096)
+    _dtool_opts = dtool_opts
+    _num_ctx = _dtool_opts.get("num_ctx", 4096)
     _dport = await _lsm_retry.ensure_loaded(
         exec_mdl, num_ctx=_num_ctx,
         n_parallel=1, ctx_graceful=False, pin=True,
-        vision=bool(dtool_opts.get("vision", False)),
+        vision=bool(_dtool_opts.get("vision", False)),
     )
     duo_state.cached_port = _dport
     duo_state.current_port = _dport
-    ctx.exec_ctrl.sync_tool_rounds(total_tool_rounds)
     out["break_loop"] = False
     out["dport"] = _dport
     out["cached_port"] = _dport
@@ -3209,8 +3210,10 @@ async def _duo_post_round_nudges(
         no_write_nudged = False
     elif not read_only_task and not (explored_new and len(seen_explore_paths) <= 80):
         no_write_rounds += 1
+    _gate_vetoed = gate_vetoed
     _no_write_threshold = 14 if ctx.duo_config.until_finished else 8
-    if no_write_rounds >= _no_write_threshold and not no_write_nudged and not gate_vetoed:
+    if (no_write_rounds >= _no_write_threshold and not no_write_nudged
+            and not _gate_vetoed):
         no_write_nudged = True
         _nudge = (
             f"[NO PROGRESS] {no_write_rounds} tool round(s) without any file edit. "
@@ -3226,7 +3229,8 @@ async def _duo_post_round_nudges(
     _vf_streak_cur = int(getattr(ctx.exec_ctrl, "verify_fail_streak", 0) or 0)
     if _vf_streak_cur == 0:
         verify_streak_nudged = False
-    elif _vf_streak_cur >= 3 and not verify_streak_nudged and not gate_vetoed:
+    elif (_vf_streak_cur >= 3 and not verify_streak_nudged
+          and not _gate_vetoed):
         verify_streak_nudged = True
         dtool_msgs.append({
             "role": "user",
@@ -4898,8 +4902,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _ctx_full_skips = _cc_ps._ctx_full_skips
                             _ctx_pressure_warned = _cc_ps._ctx_pressure_warned
                             _dtool_msgs = _cc_ps._dtool_msgs
-                            _dtool_msgs_ref[0] = _dtool_msgs
                             _sanitize_upto = 0  # compression rewrote the history
+                            _dtool_msgs_ref[0] = _dtool_msgs
                             _est_tokens = _cc_ps._est_tokens
                             _explore_only_rounds = _cc_ps._explore_only_rounds
                             _force_compress_next = _cc_ps._force_compress_next
@@ -4999,25 +5003,28 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 raise
                             _connect_error_retries += 1
                             _rec_out: dict = {}
-                            async for _rec_ev in _duo_recover_coder_connection(
-                                ctx,
-                                exc=_dce_in,
-                                connect_error_retries=_connect_error_retries,
-                                duo_loop=_duo_loop,
-                                duo_state=_duo_state,
-                                exec_mdl=exec_mdl,
-                                dtool_opts=_dtool_opts,
-                                total_tool_rounds=_total_tool_rounds,
-                                ld_setter=_ld_setter,
-                                out=_rec_out,
-                            ):
-                                yield _rec_ev
+                            try:
+                                async for _rec_ev in _duo_recover_coder_connection(
+                                    ctx,
+                                    exc=_dce_in,
+                                    connect_error_retries=_connect_error_retries,
+                                    duo_loop=_duo_loop,
+                                    duo_state=_duo_state,
+                                    exec_mdl=exec_mdl,
+                                    dtool_opts=_dtool_opts,
+                                    ld_setter=_ld_setter,
+                                    out=_rec_out,
+                                ):
+                                    yield _rec_ev
+                            finally:
+                                if "cached_port" in _rec_out:
+                                    _cached_coder_port = _rec_out["cached_port"]
+                                    _cached_coder_port_ctx = _rec_out["cached_port_ctx"]
                             if _rec_out.get("break_loop"):
                                 _loop_detected = True
                                 break
                             _dport = _rec_out["dport"]
-                            _cached_coder_port = _rec_out["cached_port"]
-                            _cached_coder_port_ctx = _rec_out["cached_port_ctx"]
+                            ctx.exec_ctrl.sync_tool_rounds(_total_tool_rounds)
                             _dr -= 1
                             continue
                         if _wait_ps.run_ended:
