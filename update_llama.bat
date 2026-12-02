@@ -91,9 +91,9 @@ if defined HM_NVIDIA (
 )
 
 echo.
-echo  [..] Updating llama.cpp (%BACKEND%, latest nightly)...
+echo  [..] Updating llama.cpp (%BACKEND%, configured update channel)...
 echo   Target: %~dp0llama\
-"%PY%" deploy\fetch_llamacpp.py --backend %BACKEND% --latest --force
+"%PY%" deploy\fetch_llamacpp.py --backend %BACKEND% --force %*
 if errorlevel 1 (
     echo.
     echo  [ERROR] Update failed. See the message above.

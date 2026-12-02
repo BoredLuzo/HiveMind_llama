@@ -360,11 +360,19 @@ class LlamaHealthMixin:
             self._pending_prefetch = []
             self._prefetch_tasks.clear()
 
-        for s in to_kill:
-            try:
-                await _kill_slot_async(s)
-            except (OSError, RuntimeError, TimeoutError) as _ke:
-                logger.debug("force_kill_all: slot %s kill failed: %s", getattr(s, "slot_id", "?"), _ke)
+        idx = 0
+        _kill_loop_done = False
+        try:
+            for idx, s in enumerate(to_kill):
+                try:
+                    await _kill_slot_async(s)
+                except (OSError, RuntimeError, TimeoutError) as _ke:
+                    logger.debug("force_kill_all: slot %s kill failed: %s", getattr(s, "slot_id", "?"), _ke)
+            _kill_loop_done = True
+        finally:
+            if not _kill_loop_done:
+                for rem in to_kill[idx:]:
+                    rem._loading = False
 
         if to_kill:
             async with self._lock:

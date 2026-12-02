@@ -930,7 +930,7 @@ SETTINGS_UI_META = {
     "duo_selective_tests": {"group": "testing", "apply_mode": "live"},
     "duo_tool_thinking_budget_cap": {"group": "agentic", "apply_mode": "live", "min": 0, "max": 32768, "step": 128},
     "duo_concise_write_thinking": {"group": "agentic", "apply_mode": "live"},
-    "duo_coder_tool_tier": {"group": "agentic", "apply_mode": "live", "choices": ["core", "full"]},
+    "duo_coder_tool_tier": {"group": "agentic", "apply_mode": "live", "choices": ["lean", "core", "full"]},
     "reasoning_effort": {"group": "agentic", "apply_mode": "live", "choices": ["auto", "none", "on", "minimal", "low", "medium", "high", "max"]},
     "planner_reasoning_effort": {"group": "agentic", "apply_mode": "live", "choices": ["auto", "none", "on", "minimal", "low", "medium", "high", "max"]},
     "duo_coder_after_run": {"group": "agentic", "apply_mode": "live", "choices": ["keep", "evict"]},

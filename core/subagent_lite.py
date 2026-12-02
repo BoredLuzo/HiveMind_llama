@@ -173,7 +173,11 @@ async def pick_delegate_model(cfg: dict | None = None) -> tuple[str, int]:
     raise GateBlocked(last_reason)
 
 
-async def run_research(task: str, workspace_lock: str | None) -> str:
+async def run_research(
+    task: str,
+    workspace_lock: str | None,
+    workspace_dir: str | Path | None = None,
+) -> str:
 
     global _active, _last_block_ts
 
@@ -200,7 +204,7 @@ async def run_research(task: str, workspace_lock: str | None) -> str:
 
         try:
             return await asyncio.wait_for(
-                _run_sub_loop(task, workspace_lock, model, ctx),
+                _run_sub_loop(task, workspace_lock, model, ctx, workspace_dir=workspace_dir),
                 timeout=float(_s("subagent_lite_timeout_s", 120, cfg)),
             )
         except asyncio.TimeoutError:
@@ -291,7 +295,8 @@ async def _call_model(
 
 
 async def _run_sub_loop(task: str, workspace_lock: str | None,
-                        model: str, ctx: int, cfg: dict | None = None) -> str:
+                        model: str, ctx: int, cfg: dict | None = None,
+                        workspace_dir: str | Path | None = None) -> str:
     from backend.llama_server_manager import manager
     from core.toolcall_sanitize import sanitize_invalid_tool_call_history
 
@@ -385,7 +390,9 @@ async def _run_sub_loop(task: str, workspace_lock: str | None,
                         result = f"[blocked] '{name}' is not allowed in the subagent (read-only)."
                     else:
                         result = await _run_inline_tool(
-                            name, dict(args), workspace_lock=workspace_lock)
+                            name, dict(args),
+                            workspace_dir=workspace_dir,
+                            workspace_lock=workspace_lock)
                         result = str(result)[:8000]
                     messages.append({"role": "tool", "tool_call_id": tc_id,
                                      "content": result})

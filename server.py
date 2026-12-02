@@ -461,10 +461,39 @@ async def _mcp_startup_refresh() -> None:
         _logger.info("[MCP] startup refresh skipped: %s", exc)
 
 
+_tts_idle_reaper_task: asyncio.Task | None = None
+
+
+async def _tts_idle_reaper_tick() -> None:
+    """Run one idle-eviction check for both Pocket TTS and Underdog Woof."""
+    try:
+        from core import tts_engine as _tts_eng
+        await asyncio.to_thread(_tts_eng._maybe_idle_stop, settings)
+        from core import tts_woof as _tts_woof
+        _tts_woof.maybe_idle_stop(_tts_eng.resolve_idle_stop(settings))
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError) as _tts_exc:
+        _logger.debug("[TTS] idle reaper tick skipped: %s", _tts_exc)
+
+
+async def _tts_idle_reaper_loop() -> None:
+    """Periodically evict idle TTS backends based on tts_idle_stop_s."""
+    while True:
+        await asyncio.sleep(60.0)
+        await _tts_idle_reaper_tick()
+
+
 @app.on_event("shutdown")
 async def _shutdown():
     """Clean shutdown: terminate all llama-server processes."""
+    global _tts_idle_reaper_task
     _logger.info("[Hivemind] Shutdown ─ terminating all llama-server processes…")
+    if _tts_idle_reaper_task is not None:
+        _tts_idle_reaper_task.cancel()
+        try:
+            await _tts_idle_reaper_task
+        except asyncio.CancelledError:
+            _logger.debug("[TTS] idle reaper cancelled")
+        _tts_idle_reaper_task = None
     try:
         from scheduler.manager import get_manager as _get_auto_mgr
         _am = _get_auto_mgr()
@@ -616,6 +645,13 @@ async def _startup():
         spawn(_mcp_startup_refresh())
     except (RuntimeError, AttributeError) as _mcp_err:
         _logger.debug("[Hivemind] MCP startup task not scheduled: %s", _mcp_err)
+
+    global _tts_idle_reaper_task
+    try:
+        if _tts_idle_reaper_task is None or _tts_idle_reaper_task.done():
+            _tts_idle_reaper_task = spawn(_tts_idle_reaper_loop())
+    except (RuntimeError, AttributeError) as _tts_start_err:
+        _logger.debug("[TTS] idle reaper task not scheduled: %s", _tts_start_err)
 
     # AGENT-MODEL-SANITIZE (2026-10-06, owner rule): persisted/default agent
     # models that are NOT on disk must not surface anywhere (UI selectors,
