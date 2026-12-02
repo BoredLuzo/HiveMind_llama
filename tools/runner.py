@@ -797,8 +797,8 @@ async def stage_approval_card(run_id, name: str, emit, args: dict | None = None)
         if _staged_key:
             ev["approval_key"] = _staged_key
         await emit(ev)
-    except Exception:
-        pass
+    except Exception as _e:
+        logger.debug("[TOOLS] staged approval emit skipped: %s", _e)
 
 
 def _cap_preview(text: str) -> str:
@@ -920,8 +920,8 @@ async def _safe_emit(ev) -> None:
         return
     try:
         await emit(ev)
-    except Exception:
-        pass
+    except Exception as _e:
+        logger.debug("[TOOLS] safe emit skipped: %s", _e)
 
 
 _REDACT_SECRET_RE = re.compile(
@@ -1143,8 +1143,8 @@ async def _check_action_approval(name: str, args: dict, workspace,
     try:
         from infra.notify import notify_agent_needs_input
         notify_agent_needs_input(str(run_id), f"Approval needed: {name}")
-    except Exception:
-        pass
+    except (ImportError, OSError, RuntimeError) as _e:
+        logger.debug("[TOOLS] approval notify skipped: %s", _e)
     # ABORT-AWARE WAIT (2026-09-18): when the browser closes mid-pause, the
     # UI posts /abort/{run_id} — the gate must wake on that instead of
     # sleeping up to 3600s while the disconnected run keeps the model
@@ -1343,16 +1343,16 @@ async def _handle_ask_user(args: dict, workspace, workspace_lock) -> str:
                     try:
                         from infra.notify import notify_agent_needs_input
                         notify_agent_needs_input(str(run_id or ""), "Agent is asking too many questions")
-                    except Exception:
-                        pass
-                except Exception:
-                    pass
+                    except (ImportError, OSError, RuntimeError) as _e:
+                        logger.debug("[TOOLS] ask_user throttle notify skipped: %s", _e)
+                except Exception as _e:
+                    logger.debug("[TOOLS] ask_user throttle emit skipped: %s", _e)
             _t_answer = await run_control.wait_for_resume(run_id, timeout_s=3600)
             if _emit:
                 try:
                     await _emit({"type": "agent_resumed"})
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("[TOOLS] agent_resumed emit skipped: %s", _e)
             return _t_answer
     # PAUSE-FIRST (2026-09-19): register the pause BEFORE publishing the
     # question (same race as the approval gate — a fast answer must resolve
@@ -1376,10 +1376,10 @@ async def _handle_ask_user(args: dict, workspace, workspace_lock) -> str:
             try:
                 from infra.notify import notify_agent_needs_input
                 notify_agent_needs_input(str(run_id or ""), str(question or ""))
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except (ImportError, OSError, RuntimeError) as _e:
+                logger.debug("[TOOLS] ask_user notify skipped: %s", _e)
+        except Exception as _e:
+            logger.debug("[TOOLS] ask_user emit skipped: %s", _e)
     # W2-3 (2026-11-07): governor timeout = engine-side safety net behind the
     # per-card "Auto 30s" timer. PRECEDENCE: until_finished keeps its
     # configured timeout (surprising an until-finished user with a 30 s
@@ -1443,8 +1443,8 @@ async def _handle_ask_user(args: dict, workspace, workspace_lock) -> str:
                 await _emit({"type": "ask_user_timeout_reached", "run_id": run_id,
                              "timeout_seconds": _ask_timeout_used,
                              "auto_answer": answer})
-            except Exception:
-                pass
+            except Exception as _e:
+                logger.debug("[TOOLS] ask_user_timeout emit skipped: %s", _e)
     if not answer or not answer.strip():
         answer = (
             f"[ask_user: no response after {timeout}s "
@@ -1453,8 +1453,8 @@ async def _handle_ask_user(args: dict, workspace, workspace_lock) -> str:
     if _emit:
         try:
             await _emit({"type": "agent_resumed"})
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("[TOOLS] agent_resumed emit skipped: %s", _e)
     return answer
 
 
@@ -1841,8 +1841,8 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
                     "decision_id": _decision_id,
                 })
                 await _emit({"type": "status", "content": "Destructive action requires confirmation..."})
-            except Exception:
-                pass
+            except Exception as _e:
+                logger.debug("[TOOLS] destructive-gate emit skipped: %s", _e)
         _answer = await run_control.wait_for_resume(run_id, timeout_s=_timeout)
     finally:
         _pending_approvals.pop(str(run_id), None)
@@ -1850,8 +1850,8 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
     if _emit:
         try:
             await _emit({"type": "agent_resumed"})
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("[TOOLS] agent_resumed emit skipped: %s", _e)
 
     _answer_lower = _answer.strip().lower() if isinstance(_answer, str) else ""
     _answer_head = _answer.split("|", 1)[0].strip().lower() if isinstance(_answer, str) else ""
@@ -2000,8 +2000,8 @@ def _enforce_read_write_guards(
         _fp_check = Path(_inline_resolve_path(workspace, raw_path))  # R3: Path in, Path out
         try:
             _fp_check = _fp_check.resolve()
-        except Exception:
-            pass
+        except (OSError, RuntimeError) as _e:
+            logger.debug("[TOOLS] path resolve skipped for %s: %s", _fp_check, _e)
         _target = _normalize_tool_path(str(_fp_check), workspace)
         _ctx_set = _files_in_context.get(None)
         _in_context = bool(_ctx_set and _target in _ctx_set)
@@ -2260,8 +2260,8 @@ async def _post_dispatch_inline_hooks(
             _w_fp = workspace / _w_fp
         try:
             _w_fp = _w_fp.resolve()
-        except Exception:
-            pass
+        except (OSError, RuntimeError) as _e:
+            logger.debug("[TOOLS] written path resolve skipped for %s: %s", _w_fp, _e)
         # Register in the one canonical spelling core.send_files
         # compares against, so send_file matches no matter how the
         # model spelled the path (separators, drive case, /C:/...).
@@ -2322,8 +2322,8 @@ async def _post_dispatch_inline_hooks(
                 )
                 if _diff:
                     _result += "\n\n[Diff — what changed]\n```diff\n" + _diff + "\n```"
-            except Exception:
-                pass
+            except Exception as _e:
+                logger.debug("[TOOLS] post-write diff skipped: %s", _e)
             # POST-WRITE-LSP (2026-10-31): attach compact diagnostics
             # LSP-FIRST (2026-11-08): the LSP result wins when it ran;
             # otherwise the file_ops lint block stays as the fallback.

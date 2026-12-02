@@ -460,8 +460,8 @@
   "except_pass": 0
  },
  "core/chat_run.py": {
-  "broad_except": 11,
-  "except_pass": 9
+  "broad_except": 8,
+  "except_pass": 0
  },
  "core/chat_shortcuts.py": {
   "broad_except": 0,
@@ -836,8 +836,8 @@
   "except_pass": 1
  },
  "hive_functions/planner.py": {
-  "broad_except": 24,
-  "except_pass": 16
+  "broad_except": 22,
+  "except_pass": 0
  },
  "hive_functions/pre_explore/__init__.py": {
   "broad_except": 0,
@@ -3216,8 +3216,8 @@
   "except_pass": 0
  },
  "tools/runner.py": {
-  "broad_except": 21,
-  "except_pass": 15
+  "broad_except": 16,
+  "except_pass": 0
  },
  "tools/sandbox.py": {
   "broad_except": 11,

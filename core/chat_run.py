@@ -405,8 +405,8 @@ async def _run_stream_locked(
                         _ph, _prompt_n, _cached_n,
                         (100.0 * _cached_n / _prompt_n) if _prompt_n else 0.0,
                     )
-            except Exception:
-                pass
+            except Exception as _e:
+                logger.debug("[CHAT-RUN] cache telemetry log skipped: %s", _e)
             _pt_key = str(data.get("timer_key") or _pt_key_for_phase(_ph))
             if _ct_n > 0:
                 _phase_timer.add_real(_pt_key, _ct_n, float(data.get("gen_ms") or 0.0))
@@ -526,8 +526,8 @@ async def _run_stream_locked(
                         _ot = (_snap.get(_skey) or {}).get("output_tokens", 0)
                         if _ot:
                             _phases[_pname] = int(_ot)
-            except Exception:
-                pass
+            except (TypeError, ValueError, AttributeError) as _e:
+                logger.debug("[CHAT-RUN] output token parse skipped: %s", _e)
             # a chat/direct run knows its model only through the registry
             _direct_model_for_stats: dict = {}
             if not _ledger.models:
@@ -577,14 +577,14 @@ async def _run_stream_locked(
                 from infra.notify import notify_run_completed
                 _cmsg = str(extra.get("phase_summary", "") if extra else "") or "Run completed successfully"
                 notify_run_completed(_cmsg)
-            except Exception:
-                pass
+            except (ImportError, OSError, RuntimeError) as _e:
+                logger.debug("[CHAT-RUN] run_completed notify skipped: %s", _e)
         elif stop_reason not in ("graceful_stop",):
             try:
                 from infra.notify import notify_run_stopped
                 notify_run_stopped(str(stop_reason), str(extra.get("summary", "") if extra else ""))
-            except Exception:
-                pass
+            except (ImportError, OSError, RuntimeError) as _e:
+                logger.debug("[CHAT-RUN] run_stopped notify skipped: %s", _e)
         # RUN-STATS (2026-10-23): the UI renders a per-answer stats line and
         # needs the model that actually produced the answer. duo/pipeline
         # report through run_meta; a plain chat run only knows the registry
@@ -759,8 +759,8 @@ async def _run_stream_locked(
             _mgr = getattr(_lsm_metrics, "manager", None)
             if _mgr and hasattr(_mgr, "telemetry_snapshot"):
                 return dict(_mgr.telemetry_snapshot() or {})
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("[CHAT-RUN] telemetry snapshot skipped: %s", _e)
         return {}
 
     _runtime_telemetry_start = _runtime_telemetry_snapshot()
@@ -836,8 +836,8 @@ async def _run_stream_locked(
                 lead = max(2.5, lead * 0.82)
             if _pf.inflight >= 2:
                 lead = max(2.0, lead * 0.85)
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("[CHAT-RUN] prefetch lead calc skipped: %s", _e)
 
         delay = max(0.5, (start + avg - lead) - now) if avg > 0 else 0.5
 
@@ -852,8 +852,8 @@ async def _run_stream_locked(
                 try:
                     _fresh = await _get_loaded_models_set(max_age=0)
                     _pf.vram_cache = _fresh
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("[CHAT-RUN] vram cache refresh skipped: %s", _e)
                 # Pipeline agents bypass judge protection via a direct httpx call.
                 _judge_mdl = _registry.get("judge", "")
                 _is_judge_model = bool(_judge_mdl and (
@@ -869,8 +869,8 @@ async def _run_stream_locked(
                             from backend import api_prefetch_next as _api_pf_next
                             await _api_pf_next(next_model, num_ctx=_pf_ctx)
                             _pf.vram_cache |= {next_model}
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            logger.debug("[CHAT-RUN] prefetch next failed: %s", _e)
                 else:
                     from backend import api_prefetch_next as _api_pf_next
                     await _api_pf_next(next_model, num_ctx=_get_num_ctx(next_model))
@@ -919,8 +919,8 @@ async def _run_stream_locked(
                     return
                 from backend import api_prefetch_next as _api_pf_next
                 await _api_pf_next(_judge_model, num_ctx=_get_num_ctx(_judge_model, "judge"))
-            except Exception:
-                pass
+            except Exception as _e:
+                logger.debug("[CHAT-RUN] judge prefetch failed: %s", _e)
         _prefetch_judge_once = _run_prefetch_judge_once
         _judge_prefetch_task = asyncio.create_task(_run_prefetch_judge_once())
 
