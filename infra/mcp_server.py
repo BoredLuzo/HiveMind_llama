@@ -611,6 +611,8 @@ async def _try_shared_tool_exec(tool_name: str, args: dict) -> tuple[bool, str]:
         "include_websearch": MCP_SHARED_INCLUDE_WEBSEARCH,
         "model_for_limits": str((args or {}).get("__model__") or MCP_SHARED_TOOL_MODEL),
     }
+    if tool_name == "git_status":
+        payload["include_git"] = True
     headers = {}
     _internal_token = os.environ.get("HIVEMIND_INTERNAL_TOKEN", "").strip() or MCP_HTTP_TOKEN
     if _internal_token:
@@ -709,8 +711,25 @@ async def _dispatch_tool(tool_name: str, args: dict, local_handler=None,
         # "shell"; the engine tool is run_bash. The tier check above already
         # treated it as exec, so forwarding cannot lift it into a lower tier.
         # Only the shared path aliases; the local handler keeps its name.
-        _forward = "run_bash" if tool_name == "shell" else tool_name
-        ok, result = await _try_shared_tool_exec(_forward, args)
+        _forward = tool_name
+        _forward_args = dict(args or {})
+        if tool_name == "shell":
+            _forward = "run_bash"
+        elif tool_name == "patch_file":
+            _forward = "edit_file"
+            _forward_args = {
+                "path": _forward_args.get("path", ""),
+                "edits": [{
+                    "old_text": str(_forward_args.get("old_str", "")),
+                    "new_text": str(_forward_args.get("new_str", "")),
+                }],
+            }
+            if "__model__" in (args or {}):
+                _forward_args["__model__"] = (args or {})["__model__"]
+        elif tool_name == "write_file" and str(_forward_args.get("mode", "write")).strip().lower() == "append":
+            _forward = "write_file_append"
+            _forward_args.pop("mode", None)
+        ok, result = await _try_shared_tool_exec(_forward, _forward_args)
         if ok:
             return result
         return _tool_error_response(
@@ -1321,11 +1340,11 @@ async def tool_run_tests(cmd: str = "", path: str = ".", timeout: int = 120) -> 
 async def tool_model_status() -> str:
     """Read-only snapshot: configured roles, loaded models + VRAM, ports.
 
-    Loads NOTHING: it only reads runtime_models.json/settings.json and asks
-    Ollama's /api/ps (a status endpoint), never a generate/load call.
+    Loads NOTHING: it only reads runtime_models.json and queries HiveMind's
+    /vram/ps status endpoint (falling back to OLLAMA_URL/api/ps only if
+    explicitly configured and the engine is unreachable).
     """
     lines = [f"engine: {HIVEMIND_URL}",
-             f"ollama: {OLLAMA_URL}",
              f"mcp http: http://{MCP_HTTP_BIND}:{HTTP_PORT}/mcp"]
     try:
         reg = json.loads((Path(__file__).resolve().parent.parent
@@ -1336,23 +1355,56 @@ async def tool_model_status() -> str:
             lines.append(f"configured roles: {roles or '(none configured)'}")
     except (OSError, ValueError):
         lines.append("configured roles: (runtime_models.json not readable)")
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.get(f"{OLLAMA_URL}/api/ps")
-        data = resp.json()
-        models = data.get("models") if isinstance(data, dict) else None
-        if isinstance(models, list) and models:
+
+    def _append_models(models: list) -> None:
+        if models:
+            lines.append(f"loaded models: {len(models)}")
             for m in models[:32]:
                 if not isinstance(m, dict):
                     continue
-                vram_gb = float(m.get("size_vram") or 0) / (1024 ** 3)
-                total_gb = float(m.get("size") or 0) / (1024 ** 3)
+                if m.get("size_vram_gb") is not None:
+                    vram_gb = float(m.get("size_vram_gb") or 0)
+                else:
+                    vram_gb = float(m.get("size_vram") or 0) / (1024 ** 3)
+                if m.get("size_total_gb") is not None:
+                    total_gb = float(m.get("size_total_gb") or 0)
+                else:
+                    total_gb = float(m.get("size_total") or m.get("size") or 0) / (1024 ** 3)
                 lines.append(f"loaded: {m.get('name', '?')}  "
                              f"vram={vram_gb:.2f}GB / model={total_gb:.2f}GB")
         else:
             lines.append("loaded models: (none resident)")
-    except (httpx.HTTPError, OSError, ValueError):
-        lines.append(f"loaded models: unknown (Ollama not reachable at {OLLAMA_URL})")
+
+    queried = False
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{HIVEMIND_URL.rstrip('/')}/vram/ps")
+        if resp.status_code == 200:
+            data = resp.json()
+            models = data.get("models") if isinstance(data, dict) else None
+            if isinstance(models, list):
+                _append_models(models)
+                queried = True
+    except (httpx.HTTPError, OSError, ValueError) as _exc_eng:
+        queried = False
+        _ = _exc_eng
+
+    if not queried and os.environ.get("OLLAMA_URL", "").strip():
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                resp = await client.get(f"{OLLAMA_URL.rstrip('/')}/api/ps")
+            if resp.status_code == 200:
+                data = resp.json()
+                models = data.get("models") if isinstance(data, dict) else None
+                if isinstance(models, list):
+                    _append_models(models)
+                    queried = True
+        except (httpx.HTTPError, OSError, ValueError) as _exc_oll:
+            queried = False
+            _ = _exc_oll
+
+    if not queried:
+        lines.append(f"loaded models: unknown (engine not reachable at {HIVEMIND_URL})")
     return "\n".join(lines)
 
 
@@ -1504,7 +1556,7 @@ TOOL_SCHEMAS = [
     },
     {
         "name": "replace_lines",
-        "description": "Replace a line range in a file (1-indexed, inclusive).",
+        "description": "Deprecated (consolidated into edit_file): use edit_file with old_text/new_text.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -7,8 +7,69 @@ from utils.file import _inline_check_workspace, _inline_resolve_path
 from tools.errors import tool_error_response as _tool_error_response
 from infra.child_env import scrubbed_env as _scrubbed_env
 import asyncio
+import shlex
 
 from . import _shared
+
+
+_GIT_STATUS_ALLOWED_SUBS = ("status", "diff", "log", "show", "blame")
+_GIT_STATUS_SAFE_FLAGS = frozenset({
+    "--short", "-s", "--stat", "--name-only", "--name-status",
+    "--oneline", "--cached", "--staged", "--no-patch", "-w",
+    "--porcelain", "--branch", "-b", "--graph", "--decorate",
+    "-p", "--patch",
+})
+_GIT_STATUS_VALUE_FLAGS = frozenset({"-n", "--max-count", "-L"})
+
+
+def _parse_git_status_cmd(raw_cmd: object) -> tuple[str, list[str]]:
+    """Parse a read-only git subcommand + safe allowlisted flags/args."""
+    text = str(raw_cmd or "status").strip()
+    if not text:
+        return "status", ["git", "status"]
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        tokens = text.split()
+    if tokens and tokens[0].lower() == "git":
+        tokens = tokens[1:]
+    sub = tokens[0].lower() if tokens else "status"
+    if sub not in _GIT_STATUS_ALLOWED_SUBS:
+        return "status", ["git", "status"]
+    extra: list[str] = []
+    i = 1
+    while i < len(tokens) and len(extra) < 8:
+        tok = tokens[i]
+        if not tok or "\x00" in tok or "\n" in tok or "\r" in tok:
+            i += 1
+            continue
+        if tok in _GIT_STATUS_SAFE_FLAGS:
+            extra.append(tok)
+            i += 1
+        elif tok in _GIT_STATUS_VALUE_FLAGS:
+            if i + 1 < len(tokens):
+                val = tokens[i + 1]
+                if val and not val.startswith("-") and "\x00" not in val and "\n" not in val and "\r" not in val:
+                    extra.extend([tok, val])
+                i += 2
+            else:
+                i += 1
+        elif tok.startswith("-"):
+            # Drop unknown/dangerous flags (e.g. -c, --ext-diff, --config, --output).
+            i += 1
+        else:
+            # Safe positional revision or relative path (block parent traversal).
+            parts = tok.replace("\\", "/").split("/")
+            if ".." not in parts:
+                extra.append(tok)
+            i += 1
+    if sub == "log":
+        has_cap = any(t in ("-n", "--max-count") for t in extra)
+        if not has_cap:
+            if not extra:
+                return sub, ["git", "log", "-n", "25", "--oneline"]
+            return sub, ["git", "log", "-n", "25", *extra]
+    return sub, ["git", sub, *extra]
 
 
 async def _inline_tool_git_status(args: dict, workspace: Path, _workspace_lock: str | None) -> str:
@@ -18,10 +79,7 @@ async def _inline_tool_git_status(args: dict, workspace: Path, _workspace_lock: 
             "GIT_UNAVAILABLE",
             "git tools not loaded - git features disabled",
             tool="git_status")
-    cmd = args.get("cmd", "status")
-    if cmd not in ("status", "diff", "log", "show"):
-        cmd = "status"
-    argv = ["git", "log", "-n", "25", "--oneline"] if cmd == "log" else ["git", cmd]
+    cmd, argv = _parse_git_status_cmd(args.get("cmd", "status"))
     r = None
     try:
         r = await asyncio.create_subprocess_exec(

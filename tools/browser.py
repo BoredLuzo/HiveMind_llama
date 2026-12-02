@@ -80,6 +80,27 @@ def _internal_loopback_ports() -> frozenset[int]:
         pass
     ports.add(srv_port)
     ports.update(range(srv_port + 100, srv_port + 116))
+    for _env_key in ("HIVEMIND_BOUND_PORT", "HIVEMIND_PORT"):
+        _raw_p = os.environ.get(_env_key, "").strip()
+        if _raw_p.isdigit():
+            _ep = int(_raw_p)
+            if 1 <= _ep <= 65535:
+                ports.add(_ep)
+    try:
+        from backend.llama_config import BASE_PORT as _llama_base
+        _bp = int(_llama_base)
+        if 1 <= _bp <= 65535:
+            ports.update(p for p in range(_bp, _bp + 16) if 1 <= p <= 65535)
+    except (ImportError, AttributeError, ValueError, TypeError) as _lb_err:
+        logger.debug("Internal loopback port probe (llama_config) skipped: %s", _lb_err)
+    try:
+        from backend.llama_server_manager import manager as _lsm
+        for _slot in getattr(_lsm, "_slots", ()) or ():
+            _sp_slot = int(getattr(_slot, "port", 0) or 0)
+            if 1 <= _sp_slot <= 65535:
+                ports.add(_sp_slot)
+    except (ImportError, AttributeError, ValueError, TypeError) as _ls_err:
+        logger.debug("Internal loopback port probe (llama_server_manager) skipped: %s", _ls_err)
     try:
         from urllib.parse import urlparse as _up
         _sp = _up(searx_host).port

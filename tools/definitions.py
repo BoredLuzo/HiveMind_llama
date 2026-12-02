@@ -582,7 +582,8 @@ _TOOL_MODE_ALLOWLISTS: dict[str, set[str]] = {
     "critic_verify": set(_READ_ONLY_INLINE_TOOL_NAMES) | {"run_bash"}
                      | _LSP_READ_TIER_EXTRAS,
     "tool_agent": set(_INLINE_TOOL_NAMES) | {"web_search", "web_fetch", "view_image"},
-    "mcp_agent": set(_INLINE_TOOL_NAMES) | {"web_search", "web_fetch", "view_image"},
+    "mcp_agent": set(_INLINE_TOOL_NAMES) | {"web_search", "web_fetch", "view_image",
+                                            "edit_ast", "replace_lines"},
     "openai_agent": set(_INLINE_TOOL_NAMES) | {"web_search", "web_fetch", "hivemind_pipeline", "view_image"},
     # DIRECT-CHAT-TOOLS (2026-08-31): tiered tool sets for the simple/direct chat.
     # TIER-FIX (2026-09-02): the "read" tier is now WEBSEARCH ONLY — the model

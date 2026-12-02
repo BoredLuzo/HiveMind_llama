@@ -17,7 +17,7 @@ async def _inline_tool_subagent_research(args: dict, workspace: Path, workspace_
             "MISSING_ARG", "task is required", tool="subagent_research")
     try:
         from core.subagent_lite import run_research
-        return await run_research(task, workspace_lock=workspace_lock)
+        return await run_research(task, workspace_lock=workspace_lock, workspace_dir=workspace)
     except Exception as e:
         return _tool_error_response(
             "SUBAGENT_FAILED",

@@ -174,13 +174,36 @@ def is_secret_path(p: Path | str, workspace_lock: Path | str | None = None) -> b
                     return _matches_secret_parts(resolved.as_posix()) or _matches_secret_parts(raw.replace("\\", "/"))
             except (OSError, RuntimeError, ValueError):
                 return _matches_secret_parts(raw.replace("\\", "/"))
-        # No workspace_lock: check provided path parts and resolved filename/symlink target.
-        if _matches_secret_parts(path_obj.as_posix().replace("\\", "/")):
+        # No workspace_lock: check provided path parts (raw and lexically
+        # normalized so '/u/.kube/x/../config' cannot bypass) plus symlinked
+        # targets (including symlinked parent directories).
+        raw_posix = path_obj.as_posix().replace("\\", "/")
+        if _matches_secret_parts(raw_posix):
+            return True
+        import posixpath as _pp
+        raw_norm = _pp.normpath(raw_posix)
+        if raw_norm != raw_posix and _matches_secret_parts(raw_norm):
             return True
         try:
             resolved = Path(_strip_win_extended_prefix(str(path_obj.resolve())))
-            if path_obj.is_symlink():
-                return _matches_secret_parts(resolved.as_posix())
+            real_str = _strip_win_extended_prefix(os.path.realpath(str(path_obj)))
+            has_symlink = False
+            if path_obj.is_absolute():
+                try:
+                    has_symlink = path_obj.is_symlink() or any(
+                        par.is_symlink() for par in path_obj.parents
+                    )
+                except OSError:
+                    has_symlink = False
+                if not has_symlink:
+                    abs_str = _strip_win_extended_prefix(os.path.abspath(str(path_obj)))
+                    has_symlink = os.path.normcase(real_str) != os.path.normcase(abs_str)
+            else:
+                cwd_real = _strip_win_extended_prefix(os.path.realpath(os.getcwd()))
+                expected = os.path.normpath(os.path.join(cwd_real, str(path_obj)))
+                has_symlink = os.path.normcase(real_str) != os.path.normcase(expected)
+            if has_symlink and _matches_secret_parts(resolved.as_posix()):
+                return True
             if _SECRET_PATH_RE.search(_normalize_secret_part(resolved.name)):
                 return True
         except (OSError, RuntimeError, ValueError):

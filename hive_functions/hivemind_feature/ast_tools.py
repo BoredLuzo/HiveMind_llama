@@ -616,9 +616,16 @@ def edit_ast_file(filepath: str | Path, target_type: str, target_name: str, new_
         return False, "[edit_ast error: new_code is empty]"
 
     try:
-        original = p.read_text(encoding="utf-8", errors="replace")
-    except Exception as e:
+        raw_bytes = p.read_bytes()
+    except OSError as e:
         return False, f"[edit_ast error: failed to read file: {e}]"
+    try:
+        original = raw_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as _ude:
+        return False, (
+            f"[TOOL_ERROR: EDIT_FILE_NOT_UTF8] File is not valid UTF-8 ({_ude}) "
+            "— refusing to corrupt non-UTF-8 bytes."
+        )
 
     try:
         tree = ast.parse(original)
