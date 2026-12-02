@@ -288,7 +288,8 @@ def stretch_wav(wav_bytes: bytes, speed: float, normalize_out: bool = True) -> b
 
 def to_ogg_opus(wav_bytes: bytes, speed: float = 1.0) -> bytes:
     """WAV -> Ogg/Opus (what Telegram's sendVoice needs), speed applied first."""
-    import soundfile as sf
+    import importlib
+    sf = importlib.import_module("soundfile")
 
     data = stretch_wav(wav_bytes, speed)
     samples, sr = wav_to_samples(data)

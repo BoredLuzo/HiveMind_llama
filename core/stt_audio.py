@@ -43,8 +43,9 @@ _INSTALL_HINT = ("audio support is not installed - run: "
 
 def _load_audio_lib():
     try:
+        import importlib
         import numpy as np
-        import soundfile as sf
+        sf = importlib.import_module("soundfile")
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise SttError("STT_NO_AUDIO_LIB", _INSTALL_HINT) from exc
     return np, sf
@@ -125,6 +126,8 @@ def to_wav16k(data: bytes | str | Path, *, max_seconds: int = DEFAULT_MAX_SECOND
     if _fd is None:
         raise OSError("could not create the STT temp file")
     os.close(_fd)
+    if not _tmp_name:
+        raise OSError("could not create the STT temp file")
     out = Path(_tmp_name)
     try:
         with wave.open(str(out), "wb") as wf:

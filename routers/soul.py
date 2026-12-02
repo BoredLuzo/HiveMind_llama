@@ -151,7 +151,7 @@ async def save_soul_learned(req: Request):
 
 
 @router.delete("/learned")
-async def reset_soul_learned(req: Request = None):
+async def reset_soul_learned(req: Request):
     soul = load_soul(_BASE_FILE)
     current_text = soul.get("selbstverstaendnis", "")
     log = list(soul.get("evolution_log") or [])
@@ -306,11 +306,12 @@ async def get_token_stats(days: int = 30):
 
 @router.delete("/token-stats")
 async def reset_token_stats():
-    if _ts._token_stats_lock is None:
+    lock = _ts._token_stats_lock
+    if lock is None:
         return {"ok": False, "error": "token stats not initialized"}
 
     def _reset_locked():
-        with _ts._token_stats_lock:
+        with lock:
             _save_token_stats({"total_tokens": 0, "total_runs": 0, "daily": {}})
 
     await asyncio.to_thread(_reset_locked)

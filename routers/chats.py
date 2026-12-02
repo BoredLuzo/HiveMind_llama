@@ -57,7 +57,10 @@ def _valid_blob_id(h: object) -> str | None:
 
 
 def _blob_dir(chat_id: str) -> Path:
-    return _state._SESSIONS_DIR / f"{chat_id}.blobs"
+    sdir = _state._SESSIONS_DIR
+    if sdir is None:
+        raise RuntimeError("sessions directory not initialized")
+    return sdir / f"{chat_id}.blobs"
 
 
 def _safe_blob_path(chat_id: str, h: object) -> Path | None:
@@ -254,15 +257,18 @@ def _sweep_orphan_blob_dirs(existing_cids: set[str] | None = None) -> None:
     load (corrupt, half-written, locked) and is still recoverable. The
     1h minimum age keeps a just-created chat safe even if its json write
     is still in flight."""
+    sdir = _state._SESSIONS_DIR
+    if sdir is None:
+        return
     try:
         import time as _time
         _now = _time.time()
-        for d in _state._SESSIONS_DIR.glob("*.blobs"):
+        for d in sdir.glob("*.blobs"):
             cid = d.name[:-len(".blobs")]
             if existing_cids is not None:
                 if cid in existing_cids:
                     continue
-            elif any(_state._SESSIONS_DIR.glob(f"*_{cid}.json")):
+            elif any(sdir.glob(f"*_{cid}.json")):
                 continue
             if _now - d.stat().st_mtime < 3600:
                 continue
@@ -823,9 +829,11 @@ async def persist_chat(req: Request):
         chat["_preview"] = _last[:80] if isinstance(_last, str) else ""
 
     if cid:
+        _cid_str = str(cid)
+
         def _locked_persist_update():
-            with _get_chat_save_lock(cid):
-                chat = _load_chat_full(cid)
+            with _get_chat_save_lock(_cid_str):
+                chat = _load_chat_full(_cid_str)
                 if chat is None:
                     return False, None
                 with _cache_lock:
@@ -844,7 +852,7 @@ async def persist_chat(req: Request):
                             chat["workspace"] = _ws_raw
                     chat["updated_at"] = now
                     _refresh_meta(chat, msgs)
-                return True, _save_chat(cid, chat, data.get("base_rev"))
+                return True, _save_chat(_cid_str, chat, data.get("base_rev"))
 
         _found, _saved = await asyncio.to_thread(_locked_persist_update)
         if _found:

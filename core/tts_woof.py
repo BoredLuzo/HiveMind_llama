@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from core import tts_audio
 from deploy import fetch_woof
@@ -140,6 +141,7 @@ def synthesize_wav(text: str, voice: str = "", *, auto_download: bool = True) ->
     v = resolve_voice(voice)
     with _lock:
         # Hold lock across call because upstream underdog_woof.runtime shares a module RNG.
+        inst: Any
         inst, np = _load_instance(v, auto_download=auto_download)
         wav_f32 = inst(text)
         sr = int(getattr(inst, "sr", 24000) or 24000)

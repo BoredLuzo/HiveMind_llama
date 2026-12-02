@@ -1111,6 +1111,7 @@ async def _run_direct_inner(ctx):
         parts = []
         _pause_aborted = bool(_dt_result and _dt_result.pause_aborted)   # A1: an abort during the pause gate ends the run
         _direct_had_err = False
+        _d_ct_sum = _d_pt_sum = _d_ca_sum = 0
         if _direct_tools_active and (_tool_content or _pause_aborted):
             # ToolLoop already streamed the answer live (or aborted in pause) — skip fallback stream.
             parts = [_tool_content] if _tool_content else []

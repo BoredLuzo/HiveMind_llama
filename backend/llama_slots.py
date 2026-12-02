@@ -51,6 +51,7 @@ class ModelSlot:
         self._reasoning_on: Optional[bool] = None
         self._moe_all_gpu_vram_gb: float = 0.0
         self.swa_window: int = 0               # SWA sliding-window size (0 = no SWA)
+        self.hybrid_swa_window: int = 0        # Hybrid SWA window reported by custom engines
         # VISION TRUTH (2026-10-04): what /props.modalities.vision actually
         # reported for the running server. True/False = server truth,
         # None = unknown (/props never fetched). Distinct from the REQUESTED

@@ -305,7 +305,8 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
                 "content": f"⚡ Chat context loaded — workspace: {_ws_str} (no re-explore needed)"})
             if not ctx.duo_config.pre_explore:
                 _ck_ctx = _explore_cache_key(_ws_str, exec_mdl, ctx.user_input)
-                if not _explore_cache_valid(_pre_explore_cache.get(_ck_ctx)):
+                _cached_ctx_entry = _pre_explore_cache.get(_ck_ctx)
+                if _cached_ctx_entry is None or not _explore_cache_valid(_cached_ctx_entry):
                     _file_snap_ctx = _chat_ctx_loaded.get("files", {})
                     await _pre_explore_cache_set(_ck_ctx, {
                         "ctx":           _explore_ctx,
@@ -722,9 +723,10 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
     # PATCH-3: contract memory — prior knowledge from the last run.
     # Known repos need 60-80% fewer pre-explore rounds.
     try:
-        from patch_3_contract_memory import load_contract_memory, build_prior_knowledge_block
-        _p3_prior_contracts = load_contract_memory(_ws_str, ctx.chat_id, _SESSIONS_DIR)
-        _p3_prior_block = build_prior_knowledge_block(_p3_prior_contracts)
+        import importlib as _imp_p3
+        _p3_mod = _imp_p3.import_module("patch_3_contract_memory")
+        _p3_prior_contracts = _p3_mod.load_contract_memory(_ws_str, ctx.chat_id, _SESSIONS_DIR)
+        _p3_prior_block = _p3_mod.build_prior_knowledge_block(_p3_prior_contracts)
         if _p3_prior_block and _tree_ctx:
             _tree_ctx = _p3_prior_block + "\n\n" + _tree_ctx
         elif _p3_prior_block:
@@ -760,18 +762,19 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
     _static_map_task = state.get("_static_map_task")
     _explore_ctx = state.get("_explore_ctx")
     _tree_ctx = state.get("_tree_ctx")
-    _ws_str = state.get("_ws_str")
+    _ws_str = str(state.get("_ws_str") or "")
     _worker_slots = state.get("_worker_slots")
     _xexplore_mdl = state.get("_xexplore_mdl")
     _use_parallel = state.get("_use_parallel")
     _partitions = state.get("_partitions")
-    _xparallel_results = state.get("_xparallel_results")
-    _xexplore_t = state.get("_xexplore_t")
-    _duo_pinned = state.get("_duo_pinned")
+    _xparallel_results = state.get("_xparallel_results") or []
+    _xexplore_t = float(state.get("_xexplore_t") or time.time())
+    _duo_pinned_raw = state.get("_duo_pinned")
+    _duo_pinned = _duo_pinned_raw if _duo_pinned_raw is not None else set()
     _ck = state.get("_ck")
     _pre_explore_msgs = state.get("_pre_explore_msgs")
     _chat_ctx_loaded = state.get("_chat_ctx_loaded")
-    _xmsgs = state.get("_xmsgs")
+    _xmsgs = state.get("_xmsgs") or []
     _touched_paths = state.get("_touched_paths") or set()
 
     if _static_map_task is not None:
@@ -949,19 +952,21 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                        if _now_evict - v.get("ts", 0) > _PRE_EXPLORE_CACHE_TTL]
             for _sk in _stale:
                 del _pre_explore_cache[_sk]
-        await _pre_explore_cache_set(_ck, {
-            "ctx":       _explore_ctx,
-            "msgs":      _pre_explore_msgs,
-            "files":     _file_snapshot,
-            "ts":        time.time(),
-            "workspace": str(Path(_ws_str).resolve()),
-        })
+        if _ck is not None:
+            await _pre_explore_cache_set(_ck, {
+                "ctx":       _explore_ctx,
+                "msgs":      _pre_explore_msgs,
+                "files":     _file_snapshot,
+                "ts":        time.time(),
+                "workspace": str(Path(_ws_str).resolve()),
+            })
         _p3_contracts = None
         try:
-            from patch_3_contract_memory import save_contract_memory
+            import importlib as _imp_p3_save
+            _p3_save_mod = _imp_p3_save.import_module("patch_3_contract_memory")
             _p3_contracts = parse_contract_summary(_explore_ctx)
             if _p3_contracts and ctx.chat_id:
-                save_contract_memory(
+                _p3_save_mod.save_contract_memory(
                     _ws_str, ctx.chat_id, _SESSIONS_DIR,
                     _p3_contracts, (ctx.user_input or "")[:200],
                 )

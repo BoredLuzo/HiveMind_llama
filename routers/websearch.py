@@ -1,5 +1,6 @@
 """Websearch API router."""
 import asyncio
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -62,8 +63,9 @@ async def websearch_test(req: Request):
         return JSONResponse({"ok": False, "reason": "websearch.py_missing"})
     data = await req.json()
     query = data.get("query", "Python FastAPI docs")
-    _safe = _state._safe_web_search
+    _safe: Any = _state._safe_web_search
     if not callable(_safe):
         return JSONResponse({"ok": False, "reason": "safe_web_search_not_wired"})
-    result = await _safe(query, max_results=2, phase="websearch_test")
+    _res_aw: Any = _safe(query, max_results=2, phase="websearch_test")
+    result = await _res_aw
     return {"ok": True, "result": result}

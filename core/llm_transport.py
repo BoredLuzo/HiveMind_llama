@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import json
 import logging
 import time
-from typing import Any, AsyncGenerator, AsyncIterator, Awaitable, Callable
+from typing import Any, AsyncGenerator, Awaitable, Callable
 
 import httpx
 
@@ -260,7 +260,7 @@ async def extract_response_error_text(resp: httpx.Response, limit: int = 300) ->
     return (getattr(resp, "text", "") or "")[:limit]
 
 
-async def iter_sse_json(resp: httpx.Response) -> AsyncIterator[dict]:
+async def iter_sse_json(resp: httpx.Response) -> AsyncGenerator[dict, None]:
     """Yield parsed JSON chunk dicts from an OpenAI/llama-server SSE response."""
     async for line in resp.aiter_lines():
         if not line.startswith("data:"):
@@ -489,14 +489,14 @@ async def stream_chat_chunks(
     client: httpx.AsyncClient | None = None,
     normalize_system: bool = False,
     log_label: str = "chat_stream",
-) -> AsyncIterator[dict]:
+) -> AsyncGenerator[dict, None]:
     """Stream SSE JSON chunks from /v1/chat/completions with F3 retry prior to first chunk."""
     eff_timeout = timeout or httpx.Timeout(connect=10.0, read=120.0, write=10.0, pool=5.0)
     eff_attempts = max(1, int(max_attempts or 1))
     send_payload = normalize_chat_payload(payload) if normalize_system else payload
     url = build_chat_url(port)
 
-    async def _open_and_yield(http_client: httpx.AsyncClient) -> AsyncIterator[dict]:
+    async def _open_and_yield(http_client: httpx.AsyncClient) -> AsyncGenerator[dict, None]:
         for attempt in range(eff_attempts):
             partial = False
             retry_delay: float | None = None
@@ -649,11 +649,12 @@ async def _handle_tool_loop_http_error(
     if resp.status_code == 400 and attempt < cfg.max_post_attempts - 1:
         low = err_body.lower()
         if cfg.retry_on_context_overflow and any(k in low for k in ("exceed", "context", "token", "prompt")):
-            on_compress = getattr(loop_obj, "_on_compress", None)
+            on_compress: Any = getattr(loop_obj, "_on_compress", None)
             if callable(on_compress):
                 cur_msgs = list(payload.get("messages") or [])
                 prev_chars = sum(len(str(m.get("content") or "")) for m in cur_msgs)
-                new_msgs = await on_compress(cur_msgs, -1)
+                _compressed_aw: Any = on_compress(cur_msgs, -1)
+                new_msgs = await _compressed_aw
                 new_chars = (
                     sum(len(str(m.get("content") or "")) for m in new_msgs)
                     if isinstance(new_msgs, list) and new_msgs
