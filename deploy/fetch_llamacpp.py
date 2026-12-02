@@ -641,7 +641,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     tag = asset_tag
-    build_num = int(rx.match(asset["name"]).group(1))
+    _bm = rx.match(asset["name"])
+    build_num = int(_bm.group(1)) if _bm is not None else 0
     if have and args.upgrade and not args.force and build_num <= have[0]:
         print(f"[OK] llama.cpp b{have[0]} ({args.backend}) is already up to date")
         print(f"     Installed: {have[1]} (target: b{build_num})")

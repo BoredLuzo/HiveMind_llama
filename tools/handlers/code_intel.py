@@ -45,7 +45,8 @@ async def _inline_tool_get_signatures(args: dict, workspace: Path, workspace_loc
         offset = max(0, int(args.get("offset") or 0))
     except (TypeError, ValueError):
         offset = 0
-    _sig_fn = _shared.get_signatures_report if callable(_shared.get_signatures_report) else None
+    from typing import Any as _Any
+    _sig_fn: _Any = _shared.get_signatures_report if callable(_shared.get_signatures_report) else None
     if _sig_fn is None:
         try:
             from hive_functions.hivemind_feature.ast_tools import get_signatures_report as _sig_fn
@@ -104,7 +105,8 @@ async def _inline_tool_find_references(args: dict, workspace: Path, workspace_lo
     except (TypeError, ValueError):
         max_items = 160
     max_items = max(20, min(160, max_items))  # H-audit: schema says max 160
-    _fr_fn = _shared.find_references_report if callable(_shared.find_references_report) else None
+    from typing import Any as _Any
+    _fr_fn: _Any = _shared.find_references_report if callable(_shared.find_references_report) else None
     if _fr_fn is None:
         return _tool_error_response(
             "FIND_REFERENCES_UNAVAILABLE",
@@ -132,7 +134,8 @@ async def _inline_tool_edit_ast(args: dict, workspace: Path, workspace_lock: str
     target_name = str(args.get("target_name", "")).strip()
     new_code = args.get("new_code", "")
 
-    _ast_fn = _shared.edit_ast_file if callable(_shared.edit_ast_file) else None
+    from typing import Any as _Any
+    _ast_fn: _Any = _shared.edit_ast_file if callable(_shared.edit_ast_file) else None
     if _ast_fn is None:
         return _tool_error_response(
             "EDIT_AST_UNAVAILABLE",
@@ -329,7 +332,7 @@ async def _inline_tool_find_files(args: dict, workspace: Path, workspace_lock: s
                     _matched_fn = (
                         PurePosixPath(rel_s).full_match(pattern)
                         if _has_full_match
-                        else bool(_glob_rx.match(rel_s))
+                        else bool(_glob_rx is not None and _glob_rx.match(rel_s))
                     )
                     if not _matched_fn and "/" not in pattern:
                         _matched_fn = fnmatch.fnmatch(fn, pattern)

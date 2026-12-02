@@ -7,10 +7,13 @@ import asyncio
 import logging
 import re
 import time
-from typing import Optional
+from typing import Any, Optional, TYPE_CHECKING
 
-_http_client: "Optional[_httpx.AsyncClient]" = None
-_client_lock: "Optional[asyncio.Lock]"        = None
+if TYPE_CHECKING:
+    import httpx
+
+_http_client: Optional[httpx.AsyncClient] = None
+_client_lock: Optional[asyncio.Lock]      = None
 
 
 def _ensure_lock() -> "asyncio.Lock":
@@ -27,8 +30,10 @@ def _ensure_lock() -> "asyncio.Lock":
     return _client_lock
 
 
-async def _get_client_async() -> "_httpx.AsyncClient":
+async def _get_client_async() -> httpx.AsyncClient:
     global _http_client
+    if _httpx is None:
+        raise RuntimeError("httpx is not installed")
     async with _ensure_lock():
         if _http_client is None or _http_client.is_closed:
             _http_client = _httpx.AsyncClient(
@@ -45,6 +50,7 @@ async def _get_client_async() -> "_httpx.AsyncClient":
                                        "Chrome/126.0.0.0 Safari/537.36"},
                 limits=_httpx.Limits(max_connections=10, max_keepalive_connections=5),
             )
+    assert _http_client is not None
     return _http_client
 
 
@@ -121,6 +127,7 @@ def _silence_trafilatura_logging() -> None:
 
 _silence_trafilatura_logging()
 
+_httpx: Any
 try:
     import httpx as _httpx
     _HAS_HTTPX = True
@@ -803,6 +810,8 @@ async def web_fetch(url: str, max_chars: int = 4000) -> str:
         return f"[web_fetch blocked] {_gerr0}"
 
     _ua_rounds = [None] + _FETCH_UA_FALLBACK
+    body = ""
+    _content_type = ""
     for _attempt, _ua in enumerate(_ua_rounds):
         _req_headers = {"User-Agent": _ua} if _ua else None
         try:

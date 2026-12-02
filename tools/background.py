@@ -125,6 +125,7 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
                 return {"ok": False, "error": f"Command blocked: dangerous pattern '{_bl_hit}' detected."}
 
     evicted = None
+    _oldest_handle: str = ""
     with _LOCK:
         if len(_REGISTRY) >= _MAX_PROCESSES:
             _exited = [
@@ -137,10 +138,10 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
             _oldest_entry = None
     if _oldest_entry:
         _terminate(_oldest_entry)
+        _oldest_proc = _oldest_entry.get("proc")
         evicted = {
             "handle": _oldest_handle,
-            "pid": (_oldest_entry.get("proc").pid
-                    if _oldest_entry.get("proc") else None),
+            "pid": (_oldest_proc.pid if _oldest_proc is not None else None),
             "cmd": str(_oldest_entry.get("cmd", ""))[:120],
         }
 
@@ -155,7 +156,8 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
         except TypeError:
             _bg_env = _tool_env()
 
-        _build_win_cmd = getattr(_et_bg, "_build_win_shell_cmd", None)
+        from typing import Any as _Any
+        _build_win_cmd: _Any = getattr(_et_bg, "_build_win_shell_cmd", None)
         _popen_kw = {
             "shell": False,
             "stdin": subprocess.DEVNULL,
@@ -171,11 +173,11 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
             _popen_kw["cwd"] = str(cwd)
 
         if _win_bash and callable(_build_win_cmd):
-            _argv = _build_win_cmd(_bg_cmd, mode="bash", win_bash=_win_bash, orig_cmd=cmd)
+            _argv: _Any = _build_win_cmd(_bg_cmd, mode="bash", win_bash=_win_bash, orig_cmd=cmd)
             proc = subprocess.Popen(_argv, **_popen_kw)
         elif _win_ps and callable(_build_win_cmd):
-            _argv = _build_win_cmd(cmd, mode="powershell", orig_cmd=cmd)
-            proc = subprocess.Popen(_argv, **_popen_kw)
+            _argv_ps: _Any = _build_win_cmd(cmd, mode="powershell", orig_cmd=cmd)
+            proc = subprocess.Popen(_argv_ps, **_popen_kw)
         else:
             _popen_kw["shell"] = True
             if _os_bg.name != "nt":

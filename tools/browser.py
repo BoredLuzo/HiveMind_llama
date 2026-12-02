@@ -28,7 +28,7 @@ _pageerrors: list[str] = []
 # with reshuffled paths until the round budget dies (live: 3 navigates to the
 # same blocked preview server). The second attempt on the same block escalates
 # hard instead.
-_blocked_navigations: contextvars.ContextVar[dict] = contextvars.ContextVar(
+_blocked_navigations: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "blocked_navigations", default=None)
 
 
@@ -243,8 +243,8 @@ class _QuietFileHandler(SimpleHTTPRequestHandler):
         ".webmanifest": "application/manifest+json",
     }
 
-    def log_message(self, fmt, *args):
-        logger.debug("[browser-fileserver] " + fmt, *args)
+    def log_message(self, format: str, *args) -> None:
+        logger.debug("[browser-fileserver] " + format, *args)
 
     def list_directory(self, path):
         self.send_error(403, "Directory listing is disabled")
@@ -648,8 +648,8 @@ async def browser_tool(args: dict, workspace, workspace_lock) -> str:
     try:
         return await asyncio.wait_for(
             loop.run_in_executor(
-                _BROWSER_EXECUTOR, _ctx.run, _dispatch_on_executor,
-                args or {}, workspace, workspace_lock,
+                _BROWSER_EXECUTOR,
+                lambda: _ctx.run(_dispatch_on_executor, args or {}, workspace, workspace_lock),
             ),
             timeout=65.0,
         )

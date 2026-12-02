@@ -72,7 +72,7 @@ def analyze_files(files: list[Path]) -> dict[str, Any]:
                 or fdi == -1
                 or (nmsg <= 5 and prev_n > nmsg + 2 and cid == prev.get("compression_id"))
             )
-            if is_new_run:
+            if is_new_run or prev is None:
                 new_runs["count"] += 1
                 new_runs["prefill_ms"] += pms
                 prev = r

@@ -6,6 +6,7 @@ import time
 import uuid
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 try:
     from rich.console import Console
@@ -37,7 +38,7 @@ from infra.config import (
 
 _log = logging.getLogger("hivemind.pipeline")
 
-console = Console() if _rich_available else None
+console = Console() if (_rich_available and Console is not None) else None
 
 SELF_TRIGGERS = [
     "what are you", "how do you work", "describe yourself",
@@ -107,7 +108,7 @@ class StepResult:
 class Pipeline:
     # Bei uvicorn reload=True: alte Pipeline-Instanz + neue teilen _bg_tasks → GC-Leak.
 
-    def __init__(self, memory: Memory = None, agent_overrides: dict = None):
+    def __init__(self, memory: Memory | None = None, agent_overrides: dict | None = None):
 
 
         self._bg_tasks: set = set()
@@ -210,9 +211,9 @@ class Pipeline:
                            label: str = "",
                            use_session: bool = True,
                            use_memory: bool = True,
-                           custom_system: str = None,
-                           custom_model: str = None,
-                           custom_max_tokens: int = None) -> str:
+                           custom_system: str | None = None,
+                           custom_model: str | None = None,
+                           custom_max_tokens: int | None = None) -> str:
         agent    = self.agents[agent_key]
         model    = custom_model or agent.model
         max_tok  = custom_max_tokens or agent.max_tokens
@@ -227,7 +228,7 @@ class Pipeline:
         if console:
             console.print(f"\n[bold cyan]▶ {display_label}[/] [dim]({model})[/]")
 
-        kwargs = {"ctx": num_ctx} if num_ctx is not None else {}
+        kwargs: dict[str, Any] = {"ctx": num_ctx} if num_ctx is not None else {}
         try:
             async for token in self.ollama.chat_stream(
                     model, messages, temp, max_tok, **kwargs):
@@ -435,7 +436,7 @@ class Pipeline:
             .replace("{agent_name}", agent.name)
             .replace("{agent_role}", role)
         )
-        if console:
+        if console and Panel is not None:
             console.print(Panel(
                 f"[bold]{agent.name}[/] [dim]({agent.model})[/]\n{question}",
                 border_style="cyan"
@@ -526,7 +527,7 @@ class Pipeline:
                 console.print(f"[dim]Total: {time.time() - t_total:.1f}s[/]")
             return answer
 
-        if console:
+        if console and Panel is not None:
             console.print(Panel(
                 f"[bold yellow]{user_input}[/]",
                 title="🧠 Analysis Pipeline", border_style="yellow"
@@ -593,7 +594,7 @@ class Pipeline:
 
         self.memory.add_to_session("user", user_input)
         self.memory.add_to_session("assistant", final)
-        if console:
+        if console and Panel is not None:
             console.print(Panel(final, title="🏆 Result", border_style="green"))
             console.print(f"[dim]Total: {time.time() - t_total:.1f}s[/]")
         _t = asyncio.create_task(self._save_session_async(user_input, final))
