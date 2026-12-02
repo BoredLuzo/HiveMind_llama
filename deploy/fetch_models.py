@@ -154,8 +154,8 @@ def _persist_models_dir(mdir: Path) -> None:
 # skip-list shipped 15 models - including a 20.8 GB one - which is not
 # "essential" on a small machine. The set is exactly the default route:
 # one Duo coder/planner (qwen3.5:4b-mtp), an all-rounder with vision
-# (gemma-4:e4b-it-qat), the light refiner/helper (minicpm5:2b-sharp, Q6_K_XL)
-# and the text subagent (lfm3:1.7b-qad). Everything else is one menu entry
+# (gemma-4:e4b-it-qat), and the fast text subagent/refiner/judge
+# (lfm3:1.7b-qad). Everything else is one menu entry
 # away (S = select models), and setup_models.bat asks afterwards whether to
 # add more.
 # The judge role is deliberately not tied to a downloaded model: any
@@ -175,7 +175,7 @@ ESSENTIAL_KEYS = {
 SKIP_DRAFTERS = False
 
 SPECS: list[dict] = [
-    # ── Tier 1: Essential Starter Set (fits any 8 GB GPU, ~12.5 GB total) ─
+    # ── Tier 1: Essential Starter Set (fits any 8 GB GPU, ~8.6 GB total) ──
     {
         "key": "gemma-4:e4b-it-qat",
         "tag": "gemma-4:e4b-it-qat",

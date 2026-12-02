@@ -38,7 +38,7 @@ server runs). Phone runs exclude every `lsp_*` tool while the default
 | `lsp_format` | `path` | Formats the file with `textDocument/formatting` and rewrites it atomically (server must advertise `documentFormattingProvider`). Approval-gated. |
 
 Read-only modes (`duo_readonly`, `pre_explore`, `critic_verify`,
-`direct_python`) get the eight read tools plus `lsp_code_actions`; default
+`direct_python`) get the seven read tools plus `lsp_code_actions` (eight total); default
 `duo_core` gets `lsp_diagnostics` only; `duo_lean`/`fix_agent`/`direct`/
 `direct_research`/`duo_mcp`/`direct_mcp` get none; `lsp_rename` and
 `lsp_format` (mutating) are in `duo_full`/`direct` full modes. With

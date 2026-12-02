@@ -12,7 +12,7 @@ downloaded, started or recorded until you enable it.
 
 Full guide for gated Hugging Face downloads (accepting the gate, token types, `HF_TOKEN`, systemd, 401/403 troubleshooting): [huggingface_token.md](huggingface_token.md).
 
-The installer asks once (`[1]` STT, `[2]` STT + Pocket TTS, `[3]` Pocket TTS, `[4]` Skip); add STT, Pocket TTS, or Underdog Woof any time later via `deploy\setup_voice.bat` or *Settings → Voice* (`stt/`, `voice_models/underdog_woof/`, `logs/pocket_tts.log`, plus `uv`/HF caches; overridable via `HIVEMIND_STT_DIR`, `HIVEMIND_WOOF_DIR`, `HIVEMIND_TTS_URL`).
+The installer asks once (`[1]` STT only, `[2]` STT + TTS, `[3]` TTS only, `[4]` Skip; when TTS is chosen, `[W]` Underdog Woof, `[P]` Pocket TTS, or `[B]` Both); add STT, Pocket TTS, or Underdog Woof any time later via `deploy\setup_voice.bat` or *Settings → Voice* (`stt/`, `voice_models/underdog_woof/`, `logs/pocket_tts.log`, plus `uv`/HF caches; overridable via `HIVEMIND_STT_DIR`, `HIVEMIND_WOOF_DIR`, `HIVEMIND_TTS_URL`).
 
 ## Speech to text
 
