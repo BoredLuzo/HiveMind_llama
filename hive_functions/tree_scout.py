@@ -994,17 +994,23 @@ def scan_import_graph(
         except OSError:
             continue
 
-        def _add_edge(module: str, names: Optional[list[str]] = None) -> None:
+        def _add_edge(
+            module: str,
+            names: Optional[list[str]] = None,
+            *,
+            _src_norm: str = src_norm,
+            _src_idx: int = src_idx,
+        ) -> None:
             if not module:
                 return
             if module.startswith(".") or "/" in module or "\\" in module:
-                resolved = _resolve_module_import(module, names or [], src_norm, file_set)
+                resolved = _resolve_module_import(module, names or [], _src_norm, file_set)
             else:
-                resolved = _resolve_import_to_file(module, src_norm, file_set)
+                resolved = _resolve_import_to_file(module, _src_norm, file_set)
             if resolved and resolved in node_index:
                 tgt_idx = node_index[resolved]
-                if tgt_idx != src_idx and tgt_idx not in out_edges[src_idx]:
-                    out_edges[src_idx].append(tgt_idx)
+                if tgt_idx != _src_idx and tgt_idx not in out_edges[_src_idx]:
+                    out_edges[_src_idx].append(tgt_idx)
 
         for m in _from_import_re.finditer(content):
             mod = m.group(1).strip()

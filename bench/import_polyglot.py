@@ -321,25 +321,30 @@ def _extract_test_contract(
                         helper_returns[fn.name] = local_to_exported[st.value.func.id]
 
         def _resolve_receiver(
-            expr: ast.expr, local_inst: dict[str, str]
+            expr: ast.expr,
+            local_inst: dict[str, str],
+            *,
+            _l2e: dict[str, str] = local_to_exported,
+            _ma: set[str] = mod_aliases,
+            _hr: dict[str, str] = helper_returns,
         ) -> str:
             ek = _expr_key(expr)
             if ek and ek in local_inst:
                 return local_inst[ek]
             if isinstance(expr, ast.Call):
-                if isinstance(expr.func, ast.Name) and expr.func.id in local_to_exported:
-                    target = local_to_exported[expr.func.id]
+                if isinstance(expr.func, ast.Name) and expr.func.id in _l2e:
+                    target = _l2e[expr.func.id]
                     if _is_class_symbol(target):
                         return target
                 if (
                     isinstance(expr.func, ast.Attribute)
                     and isinstance(expr.func.value, ast.Name)
-                    and expr.func.value.id in mod_aliases
+                    and expr.func.value.id in _ma
                     and _is_class_symbol(expr.func.attr)
                 ):
                     return expr.func.attr
-                if isinstance(expr.func, ast.Attribute) and expr.func.attr in helper_returns:
-                    target = helper_returns[expr.func.attr]
+                if isinstance(expr.func, ast.Attribute) and expr.func.attr in _hr:
+                    target = _hr[expr.func.attr]
                     if _is_class_symbol(target):
                         return target
                 # Self-returning chains (e.g. sut.reversed() in simple_linked_list)
@@ -350,15 +355,19 @@ def _extract_test_contract(
             return ""
 
         def _call_target_key(
-            call: ast.Call, local_inst: dict[str, str]
+            call: ast.Call,
+            local_inst: dict[str, str],
+            *,
+            _l2e: dict[str, str] = local_to_exported,
+            _ma: set[str] = mod_aliases,
         ) -> tuple[str, str]:
             """Return (sig_key, cls_if_method)."""
-            if isinstance(call.func, ast.Name) and call.func.id in local_to_exported:
-                return local_to_exported[call.func.id], ""
+            if isinstance(call.func, ast.Name) and call.func.id in _l2e:
+                return _l2e[call.func.id], ""
             if isinstance(call.func, ast.Attribute):
                 if (
                     isinstance(call.func.value, ast.Name)
-                    and call.func.value.id in mod_aliases
+                    and call.func.value.id in _ma
                 ):
                     _add_mod_attr(f"{mod}.{call.func.attr}")
                     return f"{mod}.{call.func.attr}", ""
@@ -379,10 +388,13 @@ def _extract_test_contract(
             return "", ""
 
         def _attr_target_key(
-            node: ast.Attribute, local_inst: dict[str, str]
+            node: ast.Attribute,
+            local_inst: dict[str, str],
+            *,
+            _ma: set[str] = mod_aliases,
         ) -> tuple[str, str]:
             """Return (cls_name, attr_name) for instance attribute access."""
-            if isinstance(node.value, ast.Name) and node.value.id in mod_aliases:
+            if isinstance(node.value, ast.Name) and node.value.id in _ma:
                 _add_mod_attr(f"{mod}.{node.attr}")
                 return "", ""
             cls_name = _resolve_receiver(node.value, local_inst)
@@ -401,6 +413,8 @@ def _extract_test_contract(
             expr: ast.expr,
             local_inst: dict[str, str],
             local_types: dict[str, str],
+            *,
+            _ma: set[str] = mod_aliases,
         ) -> None:
             for sub in ast.walk(expr):
                 if isinstance(sub, ast.Call):
@@ -432,7 +446,7 @@ def _extract_test_contract(
                     if tkey:
                         _record_call(tkey, sub)
                 elif isinstance(sub, ast.Attribute) and isinstance(sub.ctx, ast.Load):
-                    if isinstance(sub.value, ast.Name) and sub.value.id in mod_aliases:
+                    if isinstance(sub.value, ast.Name) and sub.value.id in _ma:
                         _add_mod_attr(f"{mod}.{sub.attr}")
 
             # Instance attribute reads (skip direct Call.func targets and Store targets)

@@ -133,10 +133,10 @@ def test_websearch_offline_fast_fail() -> None:
         calls = 0
 
         class _DeadClient:
-            async def get(self, *args, **kwargs):
+            async def get(self, *args, _exc_cls=exc_cls, **kwargs):
                 nonlocal calls
                 calls += 1
-                raise exc_cls("host unreachable")
+                raise _exc_cls("host unreachable")
 
         orig_en = ws._SEARXNG_ENABLED
         orig_host = ws._SEARXNG_HOST
