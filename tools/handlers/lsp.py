@@ -357,7 +357,8 @@ def _fmt_diagnostics(display_path: str, diags, cap: int) -> str:
     for d in diags[:cap]:
         if not isinstance(d, dict):
             continue
-        sev = _SEVERITY.get(d.get("severity"), "DIAG")
+        _sev_key = d.get("severity")
+        sev = _SEVERITY.get(_sev_key, "DIAG") if isinstance(_sev_key, int) else "DIAG"
         line, col = _line_col(d.get("range"))
         msg = str(d.get("message") or "").splitlines() or [""]
         msg = msg[0][:300]
@@ -456,7 +457,8 @@ def _fmt_workspace_symbols(workspace: Path, symbols, cap: int,
             continue
         name = str(s.get("name") or "(anonymous)")
         kind = _kind_name(s.get("kind"))
-        loc = s.get("location") if isinstance(s.get("location"), dict) else {}
+        _loc_raw = s.get("location")
+        loc: dict = _loc_raw if isinstance(_loc_raw, dict) else {}
         path = str(loc.get("path") or "")
         line, col = _line_col(loc.get("range"))
         where = f"{_rel(workspace, path)}:{line}:{col}" if path else "?"
@@ -519,8 +521,8 @@ def _summarize_rename(workspace: Path, edit: dict, new_name: str) -> str:
         for dc in doc_changes:
             if not isinstance(dc, dict):
                 continue
-            td = dc.get("textDocument") if isinstance(
-                dc.get("textDocument"), dict) else {}
+            _td_raw = dc.get("textDocument")
+            td: dict = _td_raw if isinstance(_td_raw, dict) else {}
             path = str(dc.get("path") or td.get("path") or "(unknown file)")
             _add(path, dc.get("edits"))
     total = sum(int(rec["n"]) for rec in files.values())
@@ -728,8 +730,8 @@ async def _inline_tool_lsp_diagnostics(args: dict, workspace: Path,
     tool = "lsp_diagnostics"
     mgr, p, _language, early = await _prepare(tool, args, workspace,
                                               workspace_lock)
-    if early is not None:
-        return early
+    if early is not None or mgr is None or p is None:
+        return early or _tool_error_response("LSP_UNAVAILABLE", "LSP server or path unavailable.", tool=tool)
     settings = _lsp_settings()
     wait_s = _coerce_float(settings.get("lsp_diagnostics_wait_s"), 5.0)
     cap = _coerce_int(settings.get("lsp_max_diagnostics"), 50, 1, 500)
@@ -755,8 +757,8 @@ async def _inline_tool_lsp_definition(args: dict, workspace: Path,
     tool = "lsp_definition"
     mgr, p, _language, early = await _prepare(tool, args, workspace,
                                               workspace_lock)
-    if early is not None:
-        return early
+    if early is not None or mgr is None or p is None:
+        return early or _tool_error_response("LSP_UNAVAILABLE", "LSP server or path unavailable.", tool=tool)
     try:
         line, char = _positions(args, tool, ("line", "character"))
     except _ArgError as exc:
@@ -777,8 +779,8 @@ async def _inline_tool_lsp_references(args: dict, workspace: Path,
     tool = "lsp_references"
     mgr, p, _language, early = await _prepare(tool, args, workspace,
                                               workspace_lock)
-    if early is not None:
-        return early
+    if early is not None or mgr is None or p is None:
+        return early or _tool_error_response("LSP_UNAVAILABLE", "LSP server or path unavailable.", tool=tool)
     try:
         line, char = _positions(args, tool, ("line", "character"))
     except _ArgError as exc:
@@ -796,8 +798,8 @@ async def _inline_tool_lsp_hover(args: dict, workspace: Path,
     tool = "lsp_hover"
     mgr, p, _language, early = await _prepare(tool, args, workspace,
                                               workspace_lock)
-    if early is not None:
-        return early
+    if early is not None or mgr is None or p is None:
+        return early or _tool_error_response("LSP_UNAVAILABLE", "LSP server or path unavailable.", tool=tool)
     try:
         line, char = _positions(args, tool, ("line", "character"))
     except _ArgError as exc:
@@ -818,8 +820,8 @@ async def _inline_tool_lsp_symbols(args: dict, workspace: Path,
     tool = "lsp_symbols"
     mgr, p, _language, early = await _prepare(tool, args, workspace,
                                               workspace_lock)
-    if early is not None:
-        return early
+    if early is not None or mgr is None or p is None:
+        return early or _tool_error_response("LSP_UNAVAILABLE", "LSP server or path unavailable.", tool=tool)
     try:
         syms = await mgr.document_symbols(p)
     except _lsp.LspError as exc:
@@ -859,8 +861,8 @@ async def _inline_tool_lsp_code_actions(args: dict, workspace: Path,
     tool = "lsp_code_actions"
     mgr, p, _language, early = await _prepare(tool, args, workspace,
                                               workspace_lock)
-    if early is not None:
-        return early
+    if early is not None or mgr is None or p is None:
+        return early or _tool_error_response("LSP_UNAVAILABLE", "LSP server or path unavailable.", tool=tool)
     try:
         sl, sc, el, ec = _positions(args, tool, ("start_line", "start_char",
                                                  "end_line", "end_char"))
@@ -883,8 +885,8 @@ async def _inline_tool_lsp_rename(args: dict, workspace: Path,
     tool = "lsp_rename"
     mgr, p, _language, early = await _prepare(tool, args, workspace,
                                               workspace_lock)
-    if early is not None:
-        return early
+    if early is not None or mgr is None or p is None:
+        return early or _tool_error_response("LSP_UNAVAILABLE", "LSP server or path unavailable.", tool=tool)
     new_name = str((args or {}).get("new_name", "") or "").strip()
     if not new_name:
         return _tool_error_response(
@@ -965,8 +967,8 @@ async def _inline_tool_lsp_format(args: dict, workspace: Path,
     tool = "lsp_format"
     mgr, p, language, early = await _prepare(tool, args, workspace,
                                              workspace_lock)
-    if early is not None:
-        return early
+    if early is not None or mgr is None or p is None:
+        return early or _tool_error_response("LSP_UNAVAILABLE", "LSP server or path unavailable.", tool=tool)
     try:
         edits = await mgr.format(p)
     except _lsp.LspError as exc:

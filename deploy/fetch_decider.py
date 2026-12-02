@@ -75,8 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Ziel   : {target}")
 
     try:
-        import torch  # noqa: F401
-        from gliner2 import AutoExtractor  # noqa: F401
+        import importlib
+        importlib.import_module("torch")
+        importlib.import_module("gliner2")
         print("gliner2: installed")
     except (ImportError, OSError):
         print("gliner2: MISSING - the model download alone is not enough.")

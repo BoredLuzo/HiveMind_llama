@@ -286,6 +286,19 @@ TARGETS = [
     "routers/debug.py",
     "routers/websearch.py",
     "hive_functions/pre_explore/contracts.py",
+    # Wave 18 B2 (2026-12-02): final 12 tools/hive_functions/deploy modules.
+    "tools/websearch.py",
+    "tools/handlers/lsp.py",
+    "tools/background.py",
+    "tools/handlers/code_intel.py",
+    "tools/browser.py",
+    "hive_functions/test_runner.py",
+    "hive_functions/pipeline.py",
+    "hive_functions/tree_scout.py",
+    "deploy/analyze_cache_telemetry.py",
+    "deploy/fetch_decider.py",
+    "deploy/bump_version.py",
+    "deploy/fetch_llamacpp.py",
 ]
 
 

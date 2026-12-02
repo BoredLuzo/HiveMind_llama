@@ -128,7 +128,7 @@ def plan(root: Path, new: str) -> list[tuple[str, Path, str, str, str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("version", nargs="?", help="new version, e.g. 1.5.6")
     ap.add_argument("--dry-run", action="store_true", help="show the change, write nothing")
     ap.add_argument("--check", action="store_true", help="only report drift (exit 1 on drift)")

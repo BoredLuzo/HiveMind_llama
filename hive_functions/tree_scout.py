@@ -18,7 +18,8 @@ try:
     import tomllib
 except ImportError:
     try:
-        import tomli as tomllib
+        import importlib
+        tomllib = importlib.import_module("tomli")
     except ImportError:
         tomllib = None
 
@@ -56,7 +57,7 @@ _TREE_CACHE: dict[tuple[str, int, int], dict] = {}
 
 _PARTITION_TREE_CACHE_TTL = 15.0
 _PARTITION_TREE_CACHE_MAX = 24
-_PARTITION_TREE_CACHE: dict[tuple[str, int, str, str], dict] = {}
+_PARTITION_TREE_CACHE: dict[tuple[str, int, str, str, str], dict] = {}
 
 _PARTITION_IMPORT_GRAPH_CACHE_TTL = 15.0
 _PARTITION_IMPORT_GRAPH_CACHE_MAX = 16
@@ -556,7 +557,7 @@ def partition_tree(
                 _tied = [k for k, v in _icounts.items() if v == _top_count]
                 if len(_tied) > 1:
                     return min(_tied, key=lambda x: hashlib.md5(x.encode()).hexdigest())
-                return max(_icounts, key=_icounts.get)
+                return max(_icounts, key=lambda k: int(_icounts.get(k, 0)))
             _tl_lower = tiny_label.lower()
             _tl_parts = _tl_lower.split("/")
             _best_prefix: str | None = None
@@ -1194,7 +1195,11 @@ def _regex_fallback_contract(raw: str) -> dict | None:
         "imports_external": _arr(r'imports_external\s*=\s*\[([^\]]*)\]'),
         "entry_points":     _arr(r'entry_points\s*=\s*\[([^\]]*)\]'),
         "touched_by_task":  _str(r'touched_by_task\s*=\s*["\']([^"\']*)["\']') or "unknown",
-        "complexity_score": float(re.search(r'complexity_score\s*=\s*(\d+\.?\d*)', raw).group(1) if re.search(r'complexity_score\s*=\s*(\d+\.?\d*)', raw) else 0.5),
+        "complexity_score": (
+            float(_cm.group(1))
+            if (_cm := re.search(r'complexity_score\s*=\s*(\d+\.?\d*)', raw)) is not None
+            else 0.5
+        ),
         "hint":             _str(r'hint\s*=\s*["\']([^"\']*)["\']'),
         "data_flow":        _str(r'data_flow\s*=\s*["\']([^"\']*)["\']'),
         "config":           _str(r'config\s*=\s*["\']([^"\']*)["\']'),

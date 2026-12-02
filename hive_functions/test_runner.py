@@ -309,8 +309,9 @@ async def run_tests(
                 await asyncio.shield(_kill_reap(proc, taskkill_timeout=10))
                 raise
 
-            return stdout.decode("utf-8", errors="replace"), proc.returncode
+            return stdout.decode("utf-8", errors="replace"), int(proc.returncode if proc.returncode is not None else -1)
 
+        lang = lang or ""
         _full_cmd = cmd
         _full_argv = _build_builtin_test_argv(lang, _full_cmd, None, workspace)
         _run_argv = _full_argv
