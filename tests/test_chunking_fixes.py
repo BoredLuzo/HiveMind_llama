@@ -54,15 +54,12 @@ check("1c old false claim only survives inside the explanatory comment",
 _seg_aa = _dr[_dr.index("if _auto_approve:"):][:2200]
 check("2a auto-approve: commit runs before mark_chunk_done",
       _seg_aa.index("_auto_commit_chunk") < _seg_aa.index("_cs.mark_chunk_done"))
-# critic path: mark AFTER the auto-test call inside _can_finish_round.
-# The LAST mark_chunk_done in the segment is the post-test one.
-_seg_cr = _dr[_dr.index("_can_finish_round = _approved"):]
-# split N1: the inline verify-gate block is gone; the segment now ends at
-# the chunk loop's back edge (the moved verify-gate delegation)
-_seg_cr = _seg_cr[:_seg_cr.index("# SPLIT 2.3")]
+# critic path: mark AFTER the auto-test call inside _duo_handle_approved_chunk.
+# The LAST mark_chunk_done in the helper is the post-test one.
+_seg_cr = _dr[_dr.index("async def _duo_handle_approved_chunk"):_dr.index("async def _duo_drain_round_steer")]
 check("2b critic path: mark_chunk_done is the last write, after auto-test",
-      "_cs.run_auto_test" in _seg_cr
-      and _seg_cr.rindex("_cs.mark_chunk_done") > _seg_cr.rindex("_cs.run_auto_test"))
+      "_run_auto_test_gate(" in _seg_cr
+      and _seg_cr.rindex("cs.mark_chunk_done") > _seg_cr.rindex("_run_auto_test_gate("))
 check("2c old pre-test mark in critic path gone",
       "_cs.mark_chunk_done(_subtask)\n"
       "                    critic_issues = _cs.critic_issues" not in _dr)
