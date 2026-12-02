@@ -950,8 +950,8 @@ async def _llm_stream(
         try:
             await emit_fn({"type": "ctx_meter", "est_tokens": est,
                            "ctx_limit": _ctx_limit_eff, "compressing": False})
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("[PLANNER] ctx_meter emit skipped: %s", _e)
 
     async with httpx.AsyncClient(
         limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
@@ -990,8 +990,8 @@ async def _llm_stream(
                         if heartbeat_fn:
                             try:
                                 await heartbeat_fn()
-                            except Exception:
-                                pass
+                            except Exception as _e:
+                                logger.debug("[PLANNER] heartbeat skipped: %s", _e)
                         if aborted_fn and aborted_fn():
                             break
                         if time.time() - wall_start > wall_timeout:
@@ -1004,8 +1004,8 @@ async def _llm_stream(
                     if heartbeat_fn:
                         try:
                             await heartbeat_fn()
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            logger.debug("[PLANNER] heartbeat skipped: %s", _e)
 
                     if line is None:
                         break
@@ -1095,8 +1095,8 @@ async def _llm_stream(
                         if emit_fn:
                             try:
                                 await emit_fn({"type": "planner_thinking_token", "content": think_tok})
-                            except Exception:
-                                pass
+                            except Exception as _e:
+                                logger.debug("[PLANNER] thinking token emit skipped: %s", _e)
 
                     if cont_tok:
                         # Fallback: <think/>-tag detection
@@ -1113,8 +1113,8 @@ async def _llm_stream(
                             if emit_fn:
                                 try:
                                     await emit_fn({"type": "planner_thinking_token", "content": cont_tok})
-                                except Exception:
-                                    pass
+                                except Exception as _e:
+                                    logger.debug("[PLANNER] thinking token emit skipped: %s", _e)
                             if "</think" in cont_tok:
                                 in_think = False
                         else:
@@ -1142,8 +1142,8 @@ async def _llm_stream(
                                 if emit_fn:
                                     try:
                                         await emit_fn({"type": "planner_plan_token", "content": _seg})
-                                    except Exception:
-                                        pass
+                                    except Exception as _e:
+                                        logger.debug("[PLANNER] plan token emit skipped: %s", _e)
 
                     # THINKING-BUDGET-GUARD (2026-08-31): while NO plan content has
                     # started yet and the streamed thinking clearly exceeds the budget,
@@ -1186,8 +1186,8 @@ async def _llm_stream(
                         logger.debug("[Planner] final timings merge failed: %s", _tim_err)
                 try:
                     await emit_fn({"type": "usage_meta", "phase": "planner", **_p_usage_final})
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("[PLANNER] usage_meta emit skipped: %s", _e)
 
             # Flush the withheld tail (kept back for the overrun guard) — unless
             # the plan was cut at an implementation overrun.
@@ -1197,8 +1197,8 @@ async def _llm_stream(
                     if emit_fn:
                         try:
                             await emit_fn({"type": "planner_plan_token", "content": _plan_hold})
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            logger.debug("[PLANNER] held plan token emit skipped: %s", _e)
                 _plan_hold = ""
 
     thinking_text = "".join(thinking_chunks).strip()
@@ -1225,8 +1225,8 @@ async def _planner_refresh_port(
         from backend.llama_server_manager import manager as _lsm_p
         try:
             await _lsm_p.evict(model)
-        except Exception:
-            pass
+        except (ImportError, OSError, RuntimeError) as _e:
+            logger.debug("[PLANNER] evict after planner failed: %s", _e)
         if use_thinking:
             from backend.manager_load import set_reasoning_override as _set_pr_ro
             _set_pr_ro(_lsm_p, model, True)
@@ -1552,8 +1552,8 @@ async def run_planner(
                     try:
                         await emit_fn({"type": "status",
                             "content": "Thinking planner aborted (timeout/budget limit) - falling back to NT planner"})
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        logger.debug("[PLANNER] abort status emit skipped: %s", _e)
         except Exception as e:
             logger.error("[Planner] Thinking LLM error: %s", e, exc_info=True)
             _used_fallback = True
@@ -1565,8 +1565,8 @@ async def run_planner(
                 try:
                     await emit_fn({"type": "status",
                         "content": "Thinking planner: empty output - retry with non-thinking prompt"})
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("[PLANNER] empty-output status emit skipped: %s", _e)
             _nt_sys = make_planner_sys(step_cap)
             if _inject_think_tags and "/no_think" not in _nt_sys:
                 _nt_sys = _nt_sys.rstrip() + "\n/no_think"
@@ -1702,15 +1702,15 @@ async def run_planner(
                 try:
                     await emit_fn({"type": "status",
                         "content": "Planner plan rejected (repetitive chunks). Use a normal coder run."})
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("[PLANNER] reject status emit skipped: %s", _e)
         elif (quality_meta.get("dropped_invalid", 0) + quality_meta.get("dropped_conflict", 0)) > 0:
             if emit_fn:
                 try:
                     await emit_fn({"type": "status",
                         "content": "Planner plan cleaned: conflicting/invalid chunks removed."})
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("[PLANNER] clean status emit skipped: %s", _e)
 
         if not subtasks and not _used_fallback:
             _used_fallback = True
@@ -1839,8 +1839,8 @@ async def run_inloop_planner(
         if _p_should(settings):
             _p_dump("planner", "inloop-planner", _plan_payload.get("messages"),
                     _plan_payload.get("tools"))
-    except Exception:
-        pass
+    except (ImportError, OSError, TypeError, ValueError) as _e:
+        logger.debug("[PLANNER] prompt dump skipped: %s", _e)
 
     _inloop_read_timeout = 600.0
     if use_thinking:
@@ -1891,8 +1891,8 @@ async def run_inloop_planner(
                                     "type": "status",
                                     "content": f"Planning in progress... {_inloop_hb_elapsed}s",
                                 })
-                            except Exception:
-                                pass
+                            except Exception as _e:
+                                logger.debug("[PLANNER] inloop heartbeat emit skipped: %s", _e)
                 _plan_resp = _inloop_post_task.result()
             _plan_err_last = None
             break
@@ -1909,8 +1909,8 @@ async def run_inloop_planner(
                             "type": "status",
                             "content": f"Thinking-plan retry after {_pe_name}" + (f": {_pe_msg}" if _pe_msg else ""),
                         })
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        logger.debug("[PLANNER] retry status emit skipped: %s", _e)
                 await asyncio.sleep(1.5)
                 if aborted_fn and aborted_fn():
                     return "", "", True
