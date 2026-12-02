@@ -3,6 +3,7 @@
 
 import logging
 from pathlib import Path
+from typing import Any
 import subprocess
 import threading
 import time
@@ -156,8 +157,7 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
         except TypeError:
             _bg_env = _tool_env()
 
-        from typing import Any as _Any
-        _build_win_cmd: _Any = getattr(_et_bg, "_build_win_shell_cmd", None)
+        _build_win_cmd: Any = getattr(_et_bg, "_build_win_shell_cmd", None)
         _popen_kw = {
             "shell": False,
             "stdin": subprocess.DEVNULL,
@@ -173,10 +173,10 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
             _popen_kw["cwd"] = str(cwd)
 
         if _win_bash and callable(_build_win_cmd):
-            _argv: _Any = _build_win_cmd(_bg_cmd, mode="bash", win_bash=_win_bash, orig_cmd=cmd)
+            _argv: Any = _build_win_cmd(_bg_cmd, mode="bash", win_bash=_win_bash, orig_cmd=cmd)
             proc = subprocess.Popen(_argv, **_popen_kw)
         elif _win_ps and callable(_build_win_cmd):
-            _argv_ps: _Any = _build_win_cmd(cmd, mode="powershell", orig_cmd=cmd)
+            _argv_ps: Any = _build_win_cmd(cmd, mode="powershell", orig_cmd=cmd)
             proc = subprocess.Popen(_argv_ps, **_popen_kw)
         else:
             _popen_kw["shell"] = True

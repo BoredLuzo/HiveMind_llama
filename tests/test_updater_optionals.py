@@ -98,7 +98,8 @@ check("6f install.bat installs gliner2[local] with AutoExtractor check",
       "gliner2[local]" in INSTALL_BAT
       and "import torch, gliner2; from gliner2 import AutoExtractor" in INSTALL_BAT)
 check("6g fetch_decider checks torch + AutoExtractor",
-      "import torch" in FETCH_DEC and "AutoExtractor" in FETCH_DEC)
+      ("import torch" in FETCH_DEC or 'import_module("torch")' in FETCH_DEC)
+      and "AutoExtractor" in FETCH_DEC)
 
 # Sandbox check: check_optionals detects broken vs working decider via PYTHONPATH
 import os as _os  # noqa: E402

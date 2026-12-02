@@ -386,6 +386,7 @@ class ModelSlot:
             # start came from a path that never bumps the sequence.
             self._entry_load_seq = None
             self.swa_window     = 0
+            self.hybrid_swa_window = 0
             self.vision_active  = None
             self.in_flight      = 0
             self.in_flight_since = 0.0

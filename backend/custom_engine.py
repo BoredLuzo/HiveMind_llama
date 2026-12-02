@@ -365,6 +365,7 @@ async def start_custom_engine_process(
         except (OSError, RuntimeError, ValueError, TypeError, KeyError,
                 AttributeError, IndexError, httpx.HTTPError):
             slot.swa_window = 0
+            slot.hybrid_swa_window = 0
 
         if entry_slot_gen is not None and getattr(slot, "_lifecycle_gen", entry_slot_gen) != entry_slot_gen:
             raise SlotAbortedError(f"Model load for '{model}' aborted (slot killed or purged).")

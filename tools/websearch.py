@@ -35,8 +35,9 @@ async def _get_client_async() -> httpx.AsyncClient:
     if _httpx is None:
         raise RuntimeError("httpx is not installed")
     async with _ensure_lock():
-        if _http_client is None or _http_client.is_closed:
-            _http_client = _httpx.AsyncClient(
+        client = _http_client
+        if client is None or client.is_closed:
+            client = _httpx.AsyncClient(
                 timeout=_httpx.Timeout(
                     connect=5.0, read=_FETCH_TIMEOUT, write=10.0, pool=5.0
                 ),
@@ -50,8 +51,8 @@ async def _get_client_async() -> httpx.AsyncClient:
                                        "Chrome/126.0.0.0 Safari/537.36"},
                 limits=_httpx.Limits(max_connections=10, max_keepalive_connections=5),
             )
-    assert _http_client is not None
-    return _http_client
+            _http_client = client
+    return client
 
 
 async def shutdown():

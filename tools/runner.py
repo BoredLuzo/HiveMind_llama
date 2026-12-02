@@ -2000,7 +2000,7 @@ def _enforce_read_write_guards(
         _fp_check = Path(_inline_resolve_path(workspace, raw_path))  # R3: Path in, Path out
         try:
             _fp_check = _fp_check.resolve()
-        except (OSError, RuntimeError) as _e:
+        except (OSError, RuntimeError, ValueError) as _e:
             logger.debug("[TOOLS] path resolve skipped for %s: %s", _fp_check, _e)
         _target = _normalize_tool_path(str(_fp_check), workspace)
         _ctx_set = _files_in_context.get(None)
@@ -2260,7 +2260,7 @@ async def _post_dispatch_inline_hooks(
             _w_fp = workspace / _w_fp
         try:
             _w_fp = _w_fp.resolve()
-        except (OSError, RuntimeError) as _e:
+        except (OSError, RuntimeError, ValueError) as _e:
             logger.debug("[TOOLS] written path resolve skipped for %s: %s", _w_fp, _e)
         # Register in the one canonical spelling core.send_files
         # compares against, so send_file matches no matter how the

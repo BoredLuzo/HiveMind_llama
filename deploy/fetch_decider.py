@@ -77,7 +77,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         import importlib
         importlib.import_module("torch")
-        importlib.import_module("gliner2")
+        _gliner = importlib.import_module("gliner2")
+        if not hasattr(_gliner, "AutoExtractor"):
+            raise ImportError("gliner2.AutoExtractor missing")
         print("gliner2: installed")
     except (ImportError, OSError):
         print("gliner2: MISSING - the model download alone is not enough.")

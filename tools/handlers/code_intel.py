@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
+from typing import Any
 from utils.file import (
     _inline_resolve_path,
     _inline_check_workspace,
@@ -45,8 +46,7 @@ async def _inline_tool_get_signatures(args: dict, workspace: Path, workspace_loc
         offset = max(0, int(args.get("offset") or 0))
     except (TypeError, ValueError):
         offset = 0
-    from typing import Any as _Any
-    _sig_fn: _Any = _shared.get_signatures_report if callable(_shared.get_signatures_report) else None
+    _sig_fn: Any = _shared.get_signatures_report if callable(_shared.get_signatures_report) else None
     if _sig_fn is None:
         try:
             from hive_functions.hivemind_feature.ast_tools import get_signatures_report as _sig_fn
@@ -105,8 +105,7 @@ async def _inline_tool_find_references(args: dict, workspace: Path, workspace_lo
     except (TypeError, ValueError):
         max_items = 160
     max_items = max(20, min(160, max_items))  # H-audit: schema says max 160
-    from typing import Any as _Any
-    _fr_fn: _Any = _shared.find_references_report if callable(_shared.find_references_report) else None
+    _fr_fn: Any = _shared.find_references_report if callable(_shared.find_references_report) else None
     if _fr_fn is None:
         return _tool_error_response(
             "FIND_REFERENCES_UNAVAILABLE",
@@ -134,8 +133,7 @@ async def _inline_tool_edit_ast(args: dict, workspace: Path, workspace_lock: str
     target_name = str(args.get("target_name", "")).strip()
     new_code = args.get("new_code", "")
 
-    from typing import Any as _Any
-    _ast_fn: _Any = _shared.edit_ast_file if callable(_shared.edit_ast_file) else None
+    _ast_fn: Any = _shared.edit_ast_file if callable(_shared.edit_ast_file) else None
     if _ast_fn is None:
         return _tool_error_response(
             "EDIT_AST_UNAVAILABLE",
