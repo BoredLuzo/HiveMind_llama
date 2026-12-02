@@ -2942,6 +2942,475 @@ def _collect_written_files_for_critic(_parts_raw: str, _active_ws_critic: str) -
     return None
 
 
+async def _duo_recover_coder_connection(
+    ctx,
+    *,
+    exc: Exception,
+    connect_error_retries: int,
+    duo_loop,
+    duo_state,
+    exec_mdl: str,
+    dtool_opts: dict,
+    total_tool_rounds: int,
+    ld_setter,
+    out: dict,
+):
+    """Handle transport errors during coder tool POST with bounded evict+reload retry."""
+    if connect_error_retries > 3:
+        logger.error(
+            "[DUO] ConnectError retries exhausted (%d) — aborting tool loop",
+            connect_error_retries,
+        )
+        for _sse in _drain_thinking_rescue(duo_loop):
+            yield _sse
+        yield await ctx.emit({
+            "type": "status",
+            "content": f"⛔ Connection error after {connect_error_retries} retries — stopping.",
+        })
+        ld_setter(3601)
+        out["break_loop"] = True
+        return
+    _dce_in_type = type(exc).__name__
+    yield await ctx.emit({
+        "type": "status",
+        "content": f"⚠️ Server connection error ({_dce_in_type}) — waiting and retrying ({connect_error_retries}/3)…",
+    })
+    await asyncio.sleep(3.0)
+    from backend.llama_server_manager import manager as _lsm_retry
+    # Invalidate stale cached port before evict/reload so the retry
+    # never falls back to a dead port.
+    duo_state.cached_port = None
+    duo_state.current_port = None
+    await _lsm_retry.evict(exec_mdl)
+    if duo_state.think_runtime:
+        from core.model_sampling import model_supports_thinking as _dce_mst
+        if _dce_mst(exec_mdl):
+            from backend.manager_load import set_reasoning_override as _set_dce_ro
+            _set_dce_ro(_lsm_retry, exec_mdl, True)
+    _num_ctx = dtool_opts.get("num_ctx", 4096)
+    _dport = await _lsm_retry.ensure_loaded(
+        exec_mdl, num_ctx=_num_ctx,
+        n_parallel=1, ctx_graceful=False, pin=True,
+        vision=bool(dtool_opts.get("vision", False)),
+    )
+    duo_state.cached_port = _dport
+    duo_state.current_port = _dport
+    ctx.exec_ctrl.sync_tool_rounds(total_tool_rounds)
+    out["break_loop"] = False
+    out["dport"] = _dport
+    out["cached_port"] = _dport
+    out["cached_port_ctx"] = _num_ctx
+
+
+def _duo_validate_coder_tool_calls(
+    dr_tcs,
+    *,
+    result: dict,
+    dr_msg: dict,
+    coder_mdl: str,
+    dr: int,
+    dtool_msgs: list,
+) -> tuple[list, list, list, list, str]:
+    """Validate/repair coder tool calls, log truncations, and salvage truncated writes."""
+    _drop_len = (
+        " — finish_reason=length (output token limit reached)"
+        if result.get("dr_finish_reason") == "length"
+        else ""
+    )
+    from utils.tool import validate_tool_calls as _vtc_val
+    try:
+        from tools.runner import _get_write_budget as _gwb_v
+        _wb_tok, _wb_cpt = _gwb_v() or (None, None)
+    except Exception:
+        _wb_tok = _wb_cpt = None
+    _vres = _vtc_val(
+        dr_tcs, finish_reason=result.get("dr_finish_reason"),
+        model=coder_mdl, token_budget=_wb_tok, chars_per_token=_wb_cpt,
+    )
+    _validated_tcs = _vres["tool_calls"]
+    _drop_notices = _vres["drop_notices"]
+    _drop_names = _vres["dropped_names"]
+    _salvage_notes = _vres["salvage_notes"]
+    if result.get("dr_finish_reason") in ("length", "drift", "thinking_drift"):
+        _log_write_truncation(
+            coder_mdl=coder_mdl, round_no=dr,
+            finish_reason=result.get("dr_finish_reason"),
+            had_tool_calls=_vres["meta"]["had_tool_calls"],
+            has_tool_call=_vres["meta"]["has_tool_call"],
+            content_len=len(dr_msg.get("content") or ""),
+            usage=result.get("dr_usage_final"),
+            thinking_parts=result.get("dr_thinking_parts") or [],
+        )
+    if result.get("dr_finish_reason") == "length":
+        salvage_truncated_writes(_validated_tcs, _drop_notices)
+        _salvage_notes.clear()
+    if _drop_notices and not _validated_tcs:  # defer when tools run
+        dtool_msgs.append({"role": "user", "content": "\n".join(_drop_notices)})
+    return _validated_tcs, _drop_notices, _drop_names, _salvage_notes, _drop_len
+
+
+def _duo_adopt_exec_result_outputs(
+    ctx,
+    *,
+    exec_result,
+    pending_send_files: list,
+    cs,
+    dtool_msgs: list,
+    parts: list,
+    ws_str: str,
+    written_files: list,
+    file_changes: dict,
+    dr_tcs,
+    eff_run_ws,
+) -> int:
+    """Adopt send_files, viewed_images, extra_user_msg, and written_files from a tool round."""
+    for _sfp in exec_result.send_files:
+        if _sfp and _sfp not in pending_send_files:
+            pending_send_files.append(_sfp)
+        if _sfp and _sfp not in cs.send_files:
+            cs.send_files.append(_sfp)
+    if exec_result.viewed_images:
+        _vi_msg = _build_view_image_user_message(
+            exec_result.viewed_images,
+            extra_text=exec_result.extra_user_msg,
+        )
+        if _vi_msg is not None:
+            dtool_msgs.append(_vi_msg)
+        elif exec_result.extra_user_msg:
+            dtool_msgs.append({"role": "user", "content": exec_result.extra_user_msg})
+        exec_result.viewed_images.clear()
+        exec_result.extra_user_msg = ""
+    elif exec_result.extra_user_msg:
+        dtool_msgs.append({"role": "user", "content": exec_result.extra_user_msg})
+        exec_result.extra_user_msg = ""
+    _active_ws_cont = eff_run_ws(getattr(ctx, "workspace", ""), ws_str) or ws_str
+    _parts_joined = "".join(parts)
+    for _wfm in _DUO_WRITTEN_RE.findall(_parts_joined):
+        _wp = _wfm.strip()
+        if _wp and _wp not in written_files and _resolve_contained_written_path(_wp, _active_ws_cont) is not None:
+            written_files.append(_wp)
+    for _wfm2 in _DUO_PATCHED_RE.findall(_parts_joined):
+        _wp2 = _wfm2.strip()
+        if _wp2 and _wp2 not in written_files and _resolve_contained_written_path(_wp2, _active_ws_cont) is not None:
+            written_files.append(_wp2)
+    for _wfm3, _vd3 in file_changes.items():
+        if _vd3.get("op") in WRITE_STATUSES and _wfm3 not in written_files:
+            if _resolve_contained_written_path(_wfm3, _active_ws_cont) is not None:
+                written_files.append(_wfm3)
+    if any(
+        ((_tc.get("function") or {}).get("name") in WRITE_TOOLS
+         and _looks_like_stub(str((_tc.get("function") or {}).get("arguments") or "")))
+        for _tc in (dr_tcs or [])
+    ):
+        logger.warning("[STUB-ECHO] Detected compaction stub echoed in duo coder round")
+    return _sum_edit_lines(file_changes)
+
+
+def _duo_post_tool_round_checks(
+    dtool_msgs: list,
+    *,
+    dr_tcs,
+    invalid_tool_retries: int,
+    drop_notices: list,
+    validated_tcs,
+    salvage_notes: list,
+) -> tuple[int, bool, str | None, str | None]:
+    """Check all-rejected invalid-tool loop, capture last test status, flush deferred notices."""
+    _round_tool_results = []
+    for _msg in reversed(dtool_msgs):
+        if _msg.get("role") != "tool":
+            break
+        _round_tool_results.append(_msg)
+    if _round_tool_results and dr_tcs:
+        from tools.errors import parse_tool_error as _parse_dr_err
+        _INVALID_TOOL_CODES = frozenset({
+            "INVALID_JSON", "INVALID_ARGUMENT", "MISSING_ARG",
+            "TOOL_NOT_FOUND", "TOOL_NOT_ALLOWED",
+            "PHONE_RESTRICTED", "FUNNEL_BYPASS_BLOCKED", "STUB_ECHO_BLOCKED",
+        })
+        _all_rejected = True
+        for _msg in _round_tool_results:
+            _m_txt = str(_msg.get("content", "") or "")
+            if not _m_txt.startswith("[TOOL_ERROR"):
+                _all_rejected = False
+                break
+            _m_err = _parse_dr_err(_m_txt)
+            if not _m_err or _m_err.get("code", "") not in _INVALID_TOOL_CODES:
+                _all_rejected = False
+                break
+        if _all_rejected:
+            invalid_tool_retries += 1
+            if invalid_tool_retries >= 3:
+                return (
+                    invalid_tool_retries,
+                    True,
+                    "\u26a0\ufe0f All tool-calls rejected 3 rounds in a row — invalid-tool loop detected. Stopping.",
+                    None,
+                )
+        else:
+            invalid_tool_retries = 0
+    _last_test_status: str | None = None
+    for _msg in reversed(dtool_msgs[-8:]):
+        if (
+            _msg.get("role") == "tool"
+            and _msg.get("name") == "run_bash"
+            and _msg.get("content")
+            and any(_tk in str(_msg.get("content", "")) for _tk in ("pytest", "npm test", "cargo test", "go test"))
+        ):
+            _last_test_status = str(_msg["content"])[:200]
+            break
+    if drop_notices and validated_tcs:
+        dtool_msgs.append({"role": "user", "content": "\n".join(drop_notices)})
+        drop_notices.clear()
+    if salvage_notes:
+        for _snote in salvage_notes:
+            dtool_msgs.append({"role": "user", "content": _snote})
+        salvage_notes.clear()
+    return invalid_tool_retries, False, None, _last_test_status
+
+
+async def _duo_post_round_nudges(
+    ctx,
+    *,
+    state: dict,
+    dtool_msgs: list,
+    plan_tracker,
+    round_wrote_file: bool,
+    read_only_task: bool,
+    explored_new: bool,
+    seen_explore_paths: set,
+    no_write_rounds: int,
+    no_write_nudged: bool,
+    gate_vetoed: bool,
+    verify_streak_nudged: bool,
+    limit_warned: bool,
+    max_tool_rounds: int,
+    total_tool_rounds: int,
+    out: dict,
+):
+    """Inject checkpoint re-orientation, no-write, verify-streak, and round-limit hints."""
+    _cp_sig = ""
+    for _cpm in reversed(dtool_msgs):
+        if (
+            _cpm.get("role") == "tool"
+            and _cpm.get("name") == "task_complete"
+            and str(_cpm.get("content") or "").startswith("[task_complete: CHECKPOINT")
+        ):
+            _cp_sig = str(_cpm.get("content") or "")[:240]
+            break
+    if _cp_sig and _cp_sig != state.get("_tc_checkpoint_doc_sig"):
+        state["_tc_checkpoint_doc_sig"] = _cp_sig
+        _cp_doc = build_plan_reorientation(ctx.user_input, plan_tracker)
+        if _cp_doc:
+            dtool_msgs.append({"role": "user", "content": _cp_doc})
+            yield await ctx.emit({"type": "status", "content": "\U0001f4cb Plan re-injected after checkpoint"})
+    if round_wrote_file:
+        no_write_rounds = 0
+        no_write_nudged = False
+    elif not read_only_task and not (explored_new and len(seen_explore_paths) <= 80):
+        no_write_rounds += 1
+    _no_write_threshold = 14 if ctx.duo_config.until_finished else 8
+    if no_write_rounds >= _no_write_threshold and not no_write_nudged and not gate_vetoed:
+        no_write_nudged = True
+        _nudge = (
+            f"[NO PROGRESS] {no_write_rounds} tool round(s) without any file edit. "
+            "If you are stuck diagnosing an issue, verify your last edit did not "
+            "corrupt a file (re-read it with read_file), or call "
+            'task_complete(status={"completed": [...], "blockers": ["..."], "build_status": "blocked"}) instead of looping.'
+        )
+        dtool_msgs.append({"role": "user", "content": _nudge})
+        yield await ctx.emit({
+            "type": "status",
+            "content": f"⚠ {no_write_rounds} rounds without file changes — hint injected.",
+        })
+    _vf_streak_cur = int(getattr(ctx.exec_ctrl, "verify_fail_streak", 0) or 0)
+    if _vf_streak_cur == 0:
+        verify_streak_nudged = False
+    elif _vf_streak_cur >= 3 and not verify_streak_nudged and not gate_vetoed:
+        verify_streak_nudged = True
+        dtool_msgs.append({
+            "role": "user",
+            "content": (
+                "[VERIFY-STREAK] The same verification failure has repeated 3 times "
+                "across edits. Stop tweaking the same lines — re-read the full error "
+                "output and problem specification, check your data structures/constants, "
+                "or revert the broken change and take a different approach."
+            ),
+        })
+    ctx.exec_ctrl.sync_tool_rounds(total_tool_rounds)
+    if not limit_warned and not ctx.duo_config.until_finished:
+        _rounds_left = max_tool_rounds - total_tool_rounds
+        if 1 <= _rounds_left <= 2:
+            limit_warned = True
+            dtool_msgs.append({
+                "role": "user",
+                "content": (
+                    f"[ROUND LIMIT] Only {_rounds_left} tool round(s) remaining. "
+                    "Prioritize: finish the current file edit, verify with run_bash, "
+                    "then stop. Do NOT start new large operations."
+                ),
+            })
+    out["no_write_rounds"] = no_write_rounds
+    out["no_write_nudged"] = no_write_nudged
+    out["verify_streak_nudged"] = verify_streak_nudged
+    out["limit_warned"] = limit_warned
+
+
+async def _duo_handle_approved_chunk(
+    ctx,
+    *,
+    state: dict,
+    cs,
+    subtask: str,
+    di: int,
+    n_items: int,
+    is_last: bool,
+    ws_str: str,
+    approved: bool,
+    eff_run_ws,
+    out: dict,
+):
+    """Handle chunk approval: status, auto-commit, skip-check, and auto-test gate."""
+    if not subtask:
+        yield await ctx.emit({
+            "type": "status",
+            "content": _no_subtask_round_status(di=di, approved=approved),
+        })
+        out["action"] = "break"
+        return
+    out["critic_issues"] = cs.critic_issues
+    _rem = n_items - di - 1
+    yield await ctx.emit({
+        "type": "status",
+        "content": f"\u2713 {di + 1}/{n_items}: {subtask[:50]}" + (f" ({_rem} more)" if _rem else " (done)"),
+    })
+    _ac_out = await _auto_commit_chunk(
+        ctx.user_input, subtask, ws_str,
+        ctx.duo_config.git_autocommit,
+        files=list(cs.written_files[-20:]),
+        commit_allowed=getattr(ctx, "workspace_commit_allowed", True),
+    )
+    if _ac_out:
+        yield await ctx.emit({"type": "status", "content": _ac_out})
+    out["critic_issues"] = cs.critic_issues
+    _duo_test_feedback = bool(ctx.duo_config.test_feedback_chunk)
+    if ctx.step_skipped() and not is_ctx_aborted(ctx):
+        ctx.clear_step_skip()
+        yield await ctx.emit({
+            "type": "status",
+            "content": f"⏭ Auto-test skipped for chunk {di + 1}",
+        })
+        out["action"] = "advance_break" if is_last else "advance"
+        return
+    if _duo_test_feedback and cs.has_written_files and not is_ctx_aborted(ctx):
+        _ws_path = eff_run_ws(getattr(ctx, "workspace", ""), state.get("_ws_str", ""))
+        _at = await _run_auto_test_gate(
+            cs, workspace=_ws_path, di=di, n_items=n_items,
+            subtask=subtask, emit_fn=ctx.emit,
+            chat_id=ctx.chat_id or "", include_chat_id=True,
+            fail_final_verb="persist",
+        )
+        for _ev in _at.events:
+            yield await ctx.emit(_ev)
+        if _at.is_clean:
+            cs.mark_chunk_done(subtask)
+            out["action"] = "advance_break" if is_last else "advance"
+        elif _at.action == ChunkAction.CONTINUE:
+            out["action"] = "continue"
+        else:
+            out["action"] = "advance_break" if is_last else "advance"
+        return
+    out["action"] = "advance_break" if is_last else "advance"
+
+
+async def _duo_drain_round_steer(
+    ctx,
+    *,
+    exec_mdl: str,
+    dport,
+    dtool_opts: dict,
+    dtool_msgs: list,
+    allow_view_image: bool,
+    cs,
+    out: dict,
+):
+    """Drain mid-run steer messages at tool-round boundary and update ask_user gate."""
+    _round_steer = drain_steer_messages(ctx.run_id)
+    _r_steer_allowed = False
+    _r_steer_reason = ""
+    if any(_st["images"] for _st in _round_steer):
+        from core.duo_helpers import duo_steer_images_policy
+        _r_steer_allowed, _r_steer_reason = duo_steer_images_policy(
+            exec_mdl, ctx.settings, getattr(ctx, "vision_cfg", None)
+        )
+        if _r_steer_allowed:
+            try:
+                from backend.llama_server_manager import manager as _mgr_vu2
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": "🖼 image steer received — loading vision support (~15 s)…",
+                })
+                await _mgr_vu2.upgrade_port_to_vision(int(dport))
+                dtool_opts["vision"] = True
+                if not bool(ctx.settings.get("duo_coder_images_off", False)):
+                    allow_view_image = True
+            except (RuntimeError, OSError, httpx.HTTPError) as _vu_err2:
+                logger.warning("[STEER-IMAGE] vision upgrade failed: %s", _vu_err2)
+                _r_steer_allowed = False
+                _r_steer_reason = "vision upgrade failed"
+    for _st in _round_steer:
+        yield await ctx.emit({
+            "type": "steer",
+            "content": str(_st["text"] or ""),
+            "images": len(_st["images"] or []),
+        })
+    if _round_steer:
+        for _st in _round_steer:
+            if _st["images"] and not _r_steer_allowed:
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": f"⚠ Image attachment in steer dropped ({_r_steer_reason}).",
+                })
+                if str(_st.get("text") or "").strip():
+                    dtool_msgs.append(_build_steer_user_message(_st["text"], None))
+                continue
+            dtool_msgs.append(_build_steer_user_message(_st["text"], _st["images"]))
+    from tools.runner import _ask_user_gate
+    if ctx.duo_config.until_finished:
+        if cs.test_retries >= cs.max_test_retries:
+            _ask_user_gate.set("open")
+        else:
+            _ask_user_gate.set("throttled_autonomous")
+    else:
+        _ask_user_gate.set("open")
+    out["allow_view_image"] = allow_view_image
+
+
+def _duo_invalidate_masked_read_caches(
+    masked_paths: list[str],
+    seen_explore_paths: set,
+    read_counts: dict,
+    state: dict,
+) -> None:
+    """Clear read/explore caches for paths whose tool outputs were masked."""
+    from utils.file import paths_match as _pm_mask
+    _masked_list = [str(p).strip() for p in masked_paths if str(p or "").strip()]
+    if not _masked_list:
+        return
+    seen_explore_paths.difference_update({
+        sp for sp in seen_explore_paths
+        if any(_pm_mask(sp.split("#", 1)[0], mn) for mn in _masked_list)
+    })
+    for _rk_m in list(read_counts):
+        if any(_pm_mask(_rk_m.split("#", 1)[0], mn) for mn in _masked_list):
+            read_counts.pop(_rk_m, None)
+    _sfr_map = state.get("_same_file_reads")
+    if isinstance(_sfr_map, dict):
+        for _sf_k in list(_sfr_map):
+            if any(_pm_mask(_sf_k.split("|", 1)[0], mn) for mn in _masked_list):
+                _sfr_map.pop(_sf_k, None)
+
+
 async def run_code_duo(ctx) -> AsyncIterator[dict]:
     """Code-duo handler: iterative coder+critic loop."""
     # PLANNER-OFF (2026-11-04): chunking is a planner feature ("Planner
@@ -4220,53 +4689,19 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 "content": "⏱ Tool loop ended due to run timeout.",
                             })
                             break
-                        # MID-RUN STEER (tool-round boundary): messages queued
-                        # while THIS chunk runs land in the very next round as
-                        # user messages — same channel as the zero-activity
-                        # nudge below.
-                        _round_steer = drain_steer_messages(ctx.run_id)
-                        _r_steer_allowed = False
-                        _r_steer_reason = ""
-                        if any(_st["images"] for _st in _round_steer):
-                            from core.duo_helpers import duo_steer_images_policy
-                            _r_steer_allowed, _r_steer_reason = duo_steer_images_policy(
-                                exec_mdl, ctx.settings, getattr(ctx, "vision_cfg", None))
-                            if _r_steer_allowed:
-                                try:
-                                    from backend.llama_server_manager import manager as _mgr_vu2
-                                    yield await ctx.emit({"type": "status", "content":
-                                        "🖼 image steer received — loading vision support (~15 s)…"})
-                                    await _mgr_vu2.upgrade_port_to_vision(int(_dport))
-                                    _dtool_opts["vision"] = True
-                                    if not bool(ctx.settings.get("duo_coder_images_off", False)):
-                                        _allow_view_image = True
-                                except (RuntimeError, OSError, httpx.HTTPError) as _vu_err2:
-                                    logger.warning("[STEER-IMAGE] vision upgrade failed: %s", _vu_err2)
-                                    _r_steer_allowed = False
-                                    _r_steer_reason = "vision upgrade failed"
-                        for _st in _round_steer:
-                            yield await ctx.emit({"type": "steer",
-                                                  "content": str(_st["text"] or ""),
-                                                  "images": len(_st["images"] or [])})
-                        if _round_steer:
-                            for _st in _round_steer:
-                                if _st["images"] and not _r_steer_allowed:
-                                    yield await ctx.emit({"type": "status", "content":
-                                        f"⚠ Image attachment in steer dropped ({_r_steer_reason})."})
-                                    if str(_st.get("text") or "").strip():
-                                        _dtool_msgs.append(
-                                            _build_steer_user_message(_st["text"], None))
-                                    continue
-                                _dtool_msgs.append(
-                                    _build_steer_user_message(_st["text"], _st["images"]))
-                        from tools.runner import _ask_user_gate
-                        if ctx.duo_config.until_finished:
-                            if _cs.test_retries >= _cs.max_test_retries:
-                                _ask_user_gate.set("open")
-                            else:
-                                _ask_user_gate.set("throttled_autonomous")
-                        else:
-                            _ask_user_gate.set("open")
+                        _steer_out: dict = {}
+                        async for _st_ev in _duo_drain_round_steer(
+                            ctx,
+                            exec_mdl=exec_mdl,
+                            dport=_dport,
+                            dtool_opts=_dtool_opts,
+                            dtool_msgs=_dtool_msgs,
+                            allow_view_image=_allow_view_image,
+                            cs=_cs,
+                            out=_steer_out,
+                        ):
+                            yield _st_ev
+                        _allow_view_image = _steer_out.get("allow_view_image", _allow_view_image)
                         # W4a (2026-11-07): health check + repo-map pin +
                         # calibrated guard tokens + GUARD C live in
                         # core/duo_loop_guards.
@@ -4362,21 +4797,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         for _shr_ev in _shr.events:
                             yield await ctx.emit(_shr_ev)
                         if _shr_masked_paths:
-                            from utils.file import paths_match as _pm_mask
-                            _masked_list = [str(p).strip() for p in _shr_masked_paths if str(p or "").strip()]
-                            if _masked_list:
-                                _seen_explore_paths.difference_update({
-                                    sp for sp in _seen_explore_paths
-                                    if any(_pm_mask(sp.split("#", 1)[0], mn) for mn in _masked_list)
-                                })
-                                for _rk_m in list(_read_counts):
-                                    if any(_pm_mask(_rk_m.split("#", 1)[0], mn) for mn in _masked_list):
-                                        _read_counts.pop(_rk_m, None)
-                                _sfr_map = state.get("_same_file_reads")
-                                if isinstance(_sfr_map, dict):
-                                    for _sf_k in list(_sfr_map):
-                                        if any(_pm_mask(_sf_k.split("|", 1)[0], mn) for mn in _masked_list):
-                                            _sfr_map.pop(_sf_k, None)
+                            _duo_invalidate_masked_read_caches(
+                                _shr_masked_paths, _seen_explore_paths, _read_counts, state,
+                            )
                         if _shr.masked_n > 0 and not _compress_ok:
                             _lt_cap_mask = 999999 if ctx.duo_config.until_finished else max(240, _max_tool_rounds * 6)
                             if _lifetime_tool_rounds < _lt_cap_mask:
@@ -4558,43 +4981,26 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             if is_ctx_aborted(ctx):
                                 raise
                             _connect_error_retries += 1
-                            if _connect_error_retries > 3:
-                                logger.error(
-                                    "[DUO] ConnectError retries exhausted (%d) — aborting tool loop",
-                                    _connect_error_retries,
-                                )
-                                for _sse in _drain_thinking_rescue(_duo_loop):
-                                    yield _sse
-                                yield await ctx.emit({"type": "status",
-                                    "content": f"⛔ Connection error after {_connect_error_retries} retries — stopping."})
-                                _ld_setter(3601); _loop_detected = True
+                            _rec_out: dict = {}
+                            async for _rec_ev in _duo_recover_coder_connection(
+                                ctx,
+                                exc=_dce_in,
+                                connect_error_retries=_connect_error_retries,
+                                duo_loop=_duo_loop,
+                                duo_state=_duo_state,
+                                exec_mdl=exec_mdl,
+                                dtool_opts=_dtool_opts,
+                                total_tool_rounds=_total_tool_rounds,
+                                ld_setter=_ld_setter,
+                                out=_rec_out,
+                            ):
+                                yield _rec_ev
+                            if _rec_out.get("break_loop"):
+                                _loop_detected = True
                                 break
-                            _dce_in_type = type(_dce_in).__name__
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⚠️ Server connection error ({_dce_in_type}) — waiting and retrying ({_connect_error_retries}/3)…"})
-                            await asyncio.sleep(3.0)
-                            from backend.llama_server_manager import manager as _lsm_retry
-                            # Invalidate stale cached port before evict/reload so the retry
-                            # never falls back to a dead port.
-                            _cached_coder_port = None
-                            _cached_coder_port_ctx = None
-                            _duo_state.cached_port = None
-                            _duo_state.current_port = None
-                            await _lsm_retry.evict(exec_mdl)
-                            if _duo_state.think_runtime:
-                                from core.model_sampling import model_supports_thinking as _dce_mst
-                                if _dce_mst(exec_mdl):
-                                    from backend.manager_load import set_reasoning_override as _set_dce_ro
-                                    _set_dce_ro(_lsm_retry, exec_mdl, True)
-                            _dport = await _lsm_retry.ensure_loaded(
-                                exec_mdl, num_ctx=_dtool_opts.get("num_ctx", 4096),
-                                n_parallel=1, ctx_graceful=False, pin=True,
-                                vision=bool(_dtool_opts.get("vision", False)))
-                            _cached_coder_port = _dport
-                            _cached_coder_port_ctx = _dtool_opts.get("num_ctx", 4096)
-                            _duo_state.cached_port = _dport
-                            _duo_state.current_port = _dport
-                            ctx.exec_ctrl.sync_tool_rounds(_total_tool_rounds)
+                            _dport = _rec_out["dport"]
+                            _cached_coder_port = _rec_out["cached_port"]
+                            _cached_coder_port_ctx = _rec_out["cached_port_ctx"]
                             _dr -= 1
                             continue
                         if _wait_ps.run_ended:
@@ -4625,44 +5031,20 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _dr -= 1
                             continue
                         _dr_tcs = _wait_ps.dr_tcs
-                        _drop_len = (" — finish_reason=length (output token limit reached)"
-                                     if _result.get("dr_finish_reason") == "length" else "")
-                        # VALIDATE-EXTRACT (2026-09-30): the tool-call repair/
-                        # salvage block moved VERBATIM into utils.tool.validate_
-                        # tool_calls — a pure function (no ctx/emit/state) so
-                        # fix_agent, subagent_lite and the chat loop can reuse
-                        # the exact same behavior; the write-tools suite pins it.
-                        from utils.tool import validate_tool_calls as _vtc_val
-                        try:
-                            from tools.runner import _get_write_budget as _gwb_v
-                            _wb_tok, _wb_cpt = _gwb_v() or (None, None)
-                        except Exception:
-                            _wb_tok = _wb_cpt = None
-                        _vres = _vtc_val(
-                            _dr_tcs, finish_reason=_result.get("dr_finish_reason"),
-                            model=coder_mdl, token_budget=_wb_tok, chars_per_token=_wb_cpt)
-                        _validated_tcs = _vres["tool_calls"]
-                        _drop_notices = _vres["drop_notices"]
-                        _drop_names = _vres["dropped_names"]
-                        _salvage_notes = _vres["salvage_notes"]
-                        if _result.get("dr_finish_reason") in ("length", "drift", "thinking_drift"):
-                            _log_write_truncation(
-                                coder_mdl=coder_mdl, round_no=_dr,
-                                finish_reason=_result.get("dr_finish_reason"),
-                                had_tool_calls=_vres["meta"]["had_tool_calls"],
-                                has_tool_call=_vres["meta"]["has_tool_call"],
-                                content_len=len(_dr_msg.get("content") or ""),
-                                usage=_result.get("dr_usage_final"),
-                                thinking_parts=_result.get("dr_thinking_parts") or [],
-                            )
-                        # TRUNCATED-WRITE-MARKER (2026-10-11, v2): keep the
-                        # salvaged content and append the explicit marker.
-                        if _result.get("dr_finish_reason") == "length":
-                            salvage_truncated_writes(_validated_tcs, _drop_notices)
-                            _salvage_notes.clear()
-                        if _drop_notices and not _validated_tcs:  # defer when tools run
-                            _dtool_msgs.append({"role": "user",
-                                                 "content": "\n".join(_drop_notices)})
+                        (
+                            _validated_tcs,
+                            _drop_notices,
+                            _drop_names,
+                            _salvage_notes,
+                            _drop_len,
+                        ) = _duo_validate_coder_tool_calls(
+                            _dr_tcs,
+                            result=_result,
+                            dr_msg=_dr_msg,
+                            coder_mdl=coder_mdl,
+                            dr=_dr,
+                            dtool_msgs=_dtool_msgs,
+                        )
                         _dr_tcs = _validated_tcs
                         if _validated_tcs:
                             _dr_dropped_tool_retries = 0
@@ -4858,61 +5240,24 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             break
                         _verify_mutation_serial = _exec_result.verify_mutation_serial
                         _verify_last_ok_serial = _exec_result.verify_last_ok_serial
-                        for _sfp in _exec_result.send_files:
-                            if _sfp and _sfp not in _pending_send_files:
-                                _pending_send_files.append(_sfp)
-                            # SEND-FILE-RESUME: mirror into ChunkState so a
-                            # later resume block/checkpoint carries the queue.
-                            if _sfp and _sfp not in _cs.send_files:
-                                _cs.send_files.append(_sfp)
-                        if _exec_result.viewed_images:
-                            _vi_msg = _build_view_image_user_message(
-                                _exec_result.viewed_images,
-                                extra_text=_exec_result.extra_user_msg,
-                            )
-                            if _vi_msg is not None:
-                                _dtool_msgs.append(_vi_msg)
-                            elif _exec_result.extra_user_msg:
-                                _dtool_msgs.append({
-                                    "role": "user",
-                                    "content": _exec_result.extra_user_msg})
-                            _exec_result.viewed_images.clear()
-                            _exec_result.extra_user_msg = ""
-                        elif _exec_result.extra_user_msg:
-                            # SEND-FILE: hard next-step nudge after a delivery.
-                            _dtool_msgs.append({
-                                "role": "user",
-                                "content": _exec_result.extra_user_msg})
-                            _exec_result.extra_user_msg = ""
                         _last_run_bash_failure = _exec_result.last_run_bash_failure
                         _changed_since_failure = _exec_result.changed_since_failure
                         _last_learned_insight_sig = _exec_result.last_learned_insight_sig
                         _file_changes = _exec_result.file_changes
-                        # safety net: adopt file_changes per round —
-                        # abort paths would otherwise lose all writes (observed live 13:25).
                         _recent_focus_paths = _exec_result.recent_focus_paths_updated
-                        _active_ws_cont = _eff_run_ws(getattr(ctx, "workspace", ""), _ws_str) or _ws_str
-                        _parts_joined = "".join(_parts)
-                        for _wfm in _DUO_WRITTEN_RE.findall(_parts_joined):
-                            _wp = _wfm.strip()
-                            if _wp and _wp not in _written_files and _resolve_contained_written_path(_wp, _active_ws_cont) is not None:
-                                _written_files.append(_wp)
-                        for _wfm2 in _DUO_PATCHED_RE.findall(_parts_joined):
-                            _wp2 = _wfm2.strip()
-                            if _wp2 and _wp2 not in _written_files and _resolve_contained_written_path(_wp2, _active_ws_cont) is not None:
-                                _written_files.append(_wp2)
-                        # P1-FIX (2026-08-10): ops "write" (write_file) and "append" (plus "patched")
-                        for _wfm3, _vd3 in _file_changes.items():
-                            if _vd3.get("op") in WRITE_STATUSES and _wfm3 not in _written_files:
-                                if _resolve_contained_written_path(_wfm3, _active_ws_cont) is not None:
-                                    _written_files.append(_wfm3)
-                        if any(
-                            ((_tc.get("function") or {}).get("name") in WRITE_TOOLS
-                             and _looks_like_stub(str((_tc.get("function") or {}).get("arguments") or "")))
-                            for _tc in (_dr_tcs or [])
-                        ):
-                            logger.warning("[STUB-ECHO] Detected compaction stub echoed in duo coder round")
-                        _total_edit_lines += _sum_edit_lines(_file_changes)
+                        _total_edit_lines += _duo_adopt_exec_result_outputs(
+                            ctx,
+                            exec_result=_exec_result,
+                            pending_send_files=_pending_send_files,
+                            cs=_cs,
+                            dtool_msgs=_dtool_msgs,
+                            parts=_parts,
+                            ws_str=_ws_str,
+                            written_files=_written_files,
+                            file_changes=_file_changes,
+                            dr_tcs=_dr_tcs,
+                            eff_run_ws=_eff_run_ws,
+                        )
                         # Track written files
                         # Plan tracker references
                         _last_tool_name = _exec_result.last_tool_name
@@ -4928,54 +5273,26 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 yield _ev
                         finally:
                             _ctx_pressure_warned = _ctxp_ps.ctx_pressure_warned
-                        # Check if ALL tool-calls in this round were rejected/errored
-                        _round_tool_results = []
-                        for _msg in reversed(_dtool_msgs):
-                            if _msg.get("role") != "tool":
-                                break
-                            _round_tool_results.append(_msg)
-                        if _round_tool_results and _dr_tcs:
-                            from tools.errors import parse_tool_error as _parse_dr_err
-                            _INVALID_TOOL_CODES = frozenset({
-                                "INVALID_JSON", "INVALID_ARGUMENT", "MISSING_ARG",
-                                "TOOL_NOT_FOUND", "TOOL_NOT_ALLOWED",
-                                "PHONE_RESTRICTED", "FUNNEL_BYPASS_BLOCKED", "STUB_ECHO_BLOCKED",
-                            })
-                            _all_rejected = True
-                            for _msg in _round_tool_results:
-                                _m_txt = str(_msg.get("content", "") or "")
-                                if not _m_txt.startswith("[TOOL_ERROR"):
-                                    _all_rejected = False
-                                    break
-                                _m_err = _parse_dr_err(_m_txt)
-                                if not _m_err or _m_err.get("code", "") not in _INVALID_TOOL_CODES:
-                                    _all_rejected = False
-                                    break
-                            if _all_rejected:
-                                _dr_invalid_tool_retries += 1
-                                if _dr_invalid_tool_retries >= 3:
-                                    yield await ctx.emit({"type": "status",
-                                        "content": "\u26a0\ufe0f All tool-calls rejected 3 rounds in a row — invalid-tool loop detected. Stopping."})
-                                    _ld_setter(3298); _loop_detected = True
-                                    break
-                            else:
-                                _dr_invalid_tool_retries = 0
-                        # Capture last test status for compression summary
-                        for _msg in reversed(_dtool_msgs[-8:]):
-                            if (_msg.get("role") == "tool"
-                                    and _msg.get("name") == "run_bash"
-                                    and _msg.get("content")
-                                    and any(_tk in str(_msg.get("content", "")) for _tk in ("pytest", "npm test", "cargo test", "go test"))):
-                                _last_test_status = str(_msg["content"])[:200]
-                                break
-                        if _drop_notices and _validated_tcs:
-                            _dtool_msgs.append({"role": "user",
-                                                 "content": "\n".join(_drop_notices)})
-                            _drop_notices.clear()
-                        if _salvage_notes:
-                            for _snote in _salvage_notes:
-                                _dtool_msgs.append({"role": "user", "content": _snote})
-                            _salvage_notes.clear()
+                        (
+                            _dr_invalid_tool_retries,
+                            _inv_loop_hit,
+                            _inv_status,
+                            _new_test_status,
+                        ) = _duo_post_tool_round_checks(
+                            _dtool_msgs,
+                            dr_tcs=_dr_tcs,
+                            invalid_tool_retries=_dr_invalid_tool_retries,
+                            drop_notices=_drop_notices,
+                            validated_tcs=_validated_tcs,
+                            salvage_notes=_salvage_notes,
+                        )
+                        if _inv_loop_hit:
+                            if _inv_status:
+                                yield await ctx.emit({"type": "status", "content": _inv_status})
+                            _ld_setter(3298); _loop_detected = True
+                            break
+                        if _new_test_status is not None:
+                            _last_test_status = _new_test_status
                         if _exec_result.loop_detected:
                             _ld_setter(3314); _loop_detected = True
                             if _exec_result.duo_timed_out:
@@ -5017,30 +5334,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                             break
                                 break
                             _gate_vetoed = not _exec_result.task_complete_called
-                        # DOC-REINJECT (2026-11-30): after a task-done checkpoint
-                        # (more_work_remaining=true) re-send the plan/step list so
-                        # the model re-orients against the docs instead of
-                        # drifting off the remaining work. Signature = content
-                        # prefix, so the doc is injected once per new checkpoint
-                        # (robust against compression dropping older messages).
-                        _cp_sig = ""
-                        for _cpm in reversed(_dtool_msgs):
-                            if (_cpm.get("role") == "tool"
-                                    and _cpm.get("name") == "task_complete"
-                                    and str(_cpm.get("content") or "").startswith(
-                                        "[task_complete: CHECKPOINT")):
-                                _cp_sig = str(_cpm.get("content") or "")[:240]
-                                break
-                        if _cp_sig and _cp_sig != state.get("_tc_checkpoint_doc_sig"):
-                            state["_tc_checkpoint_doc_sig"] = _cp_sig
-                            _cp_doc = build_plan_reorientation(
-                                ctx.user_input, _plan_tracker)
-                            if _cp_doc:
-                                _dtool_msgs.append(
-                                    {"role": "user", "content": _cp_doc})
-                                yield await ctx.emit({"type": "status", "content": (
-                                    "\U0001f4cb Plan re-injected after checkpoint"
-                                )})
                         _total_tool_rounds += 1
                         _lifetime_tool_rounds += 1
                         # Exploration-loop detection: track rounds with only explore tools
@@ -5072,50 +5365,31 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             break
                         if _eg.nudge_message:
                             _dtool_msgs.append({"role": "user", "content": _eg.nudge_message})
-                        if _round_wrote_file:
-                            _no_write_rounds = 0
-                            _no_write_nudged = False
-                        elif not _read_only_task and not (_eg.explored_new and len(_seen_explore_paths) <= 80):
-                            _no_write_rounds += 1
+                        _nudge_out: dict = {}
+                        async for _ng_ev in _duo_post_round_nudges(
+                            ctx,
+                            state=state,
+                            dtool_msgs=_dtool_msgs,
+                            plan_tracker=_plan_tracker,
+                            round_wrote_file=_round_wrote_file,
+                            read_only_task=_read_only_task,
+                            explored_new=_eg.explored_new,
+                            seen_explore_paths=_seen_explore_paths,
+                            no_write_rounds=_no_write_rounds,
+                            no_write_nudged=_no_write_nudged,
+                            gate_vetoed=_gate_vetoed,
+                            verify_streak_nudged=_verify_streak_nudged,
+                            limit_warned=_limit_warned,
+                            max_tool_rounds=_max_tool_rounds,
+                            total_tool_rounds=_total_tool_rounds,
+                            out=_nudge_out,
+                        ):
+                            yield _ng_ev
                         _round_wrote_file = False
-                        _no_write_threshold = 14 if ctx.duo_config.until_finished else 8
-                        if (_no_write_rounds >= _no_write_threshold and not _no_write_nudged
-                                and not _gate_vetoed):
-                            _no_write_nudged = True
-                            _nudge = (
-                                f"[NO PROGRESS] {_no_write_rounds} tool round(s) without any file edit. "
-                                "If you are stuck diagnosing an issue, verify your last edit did not "
-                                "corrupt a file (re-read it with read_file), or call "
-                                'task_complete(status={"completed": [...], "blockers": ["..."], "build_status": "blocked"}) instead of looping.'
-                            )
-                            _dtool_msgs.append({"role": "user", "content": _nudge})
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⚠ {_no_write_rounds} rounds without file changes — hint injected."})
-                        _vf_streak_cur = int(getattr(ctx.exec_ctrl, "verify_fail_streak", 0) or 0)
-                        if _vf_streak_cur == 0:
-                            _verify_streak_nudged = False
-                        elif (_vf_streak_cur >= 3 and not _verify_streak_nudged
-                              and not _gate_vetoed):
-                            _verify_streak_nudged = True
-                            _dtool_msgs.append({
-                                "role": "user",
-                                "content": (
-                                    "[VERIFY-STREAK] The same verification failure has repeated 3 times "
-                                    "across edits. Stop tweaking the same lines — re-read the full error "
-                                    "output and problem specification, check your data structures/constants, "
-                                    "or revert the broken change and take a different approach."
-                                ),
-                            })
-                        ctx.exec_ctrl.sync_tool_rounds(_total_tool_rounds)
-                        if not _limit_warned and not ctx.duo_config.until_finished:
-                            _rounds_left = _max_tool_rounds - _total_tool_rounds
-                            if 1 <= _rounds_left <= 2:
-                                _limit_warned = True
-                                _dtool_msgs.append({"role": "user", "content": (
-                                    f"[ROUND LIMIT] Only {_rounds_left} tool round(s) remaining. "
-                                    f"Prioritize: finish the current file edit, verify with run_bash, "
-                                    f"then stop. Do NOT start new large operations."
-                                )})
+                        _no_write_rounds = _nudge_out["no_write_rounds"]
+                        _no_write_nudged = _nudge_out["no_write_nudged"]
+                        _verify_streak_nudged = _nudge_out["verify_streak_nudged"]
+                        _limit_warned = _nudge_out["limit_warned"]
                         _tool_round_durations.append(round(max(0.0, time.monotonic() - _round_t0), 3))
                         # PATCH-1: Plan tracker — update progress per tool round
                         # extended with deviation detection: hard/soft rules, streak tracking,
@@ -5462,74 +5736,29 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             # continue-to-next-chunk part, not the gate.
             _can_finish_round = _approved and not _verify_gate_blocked
             if _can_finish_round:
-                if _subtask:
-                    critic_issues = _cs.critic_issues  # cleared by mark_chunk_done
-                    _rem = _n_items - _di - 1
-                    yield await ctx.emit({"type":"status",
-                        "content":f"\u2713 {_di+1}/{_n_items}: {_subtask[:50]}" + (f" ({_rem} more)" if _rem else " (done)")})
-                    # B8.3 AUTO-COMMIT: chunk completion (critic approve). Fires
-                    _ac_out = await _auto_commit_chunk(ctx.user_input, _subtask, _ws_str,
-                                                       ctx.duo_config.git_autocommit,
-                                                       files=list(_cs.written_files[-20:]),
-                                                       commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
-                    if _ac_out:
-                        yield await ctx.emit({"type": "status", "content": _ac_out})
-                    # CHUNK-DONE TIMING (2026-10-27): the chunk is marked done
-                    # AFTER the auto-test verdict below - a failing test
-                    # re-processes it; a pre-marked chunk would count as done
-                    # while broken. Also: mark_chunk_done clears critic_issues
-                    # (kept by reading them here once, before the test).
-                    critic_issues = _cs.critic_issues
-                    # ── P3: Auto-Test after chunk completion (Self-Awakening) ──────────
-                    # Delegates to ChunkState for the self-fix/re-awaken pattern.
-                    _duo_test_feedback = bool(ctx.duo_config.test_feedback_chunk)
-                    # SKIP-CHECK: Skip auto-test if skip pressed after Critic
-                    if ctx.step_skipped() and not is_ctx_aborted(ctx):
-                        ctx.clear_step_skip()
-                        yield await ctx.emit({"type":"status",
-                        "content": f"⏭ Auto-test skipped for chunk {_di+1}"})
-                        _advance_chunk()
-                        if _is_last:
-                            break
-                    elif _duo_test_feedback and _cs.has_written_files and not is_ctx_aborted(ctx):
-                        _ws_path = _eff_run_ws(getattr(ctx, "workspace", ""), state.get("_ws_str", ""))
-                        # Auto-test execution/failure policy moved verbatim into
-                        # core/duo_round_gate.py (_run_auto_test_gate: runs
-                        # _cs.run_auto_test, applies the failure policy; this
-                        # site passes chat_id, the max-retries wording reads
-                        # "persist"). mark_chunk_done stays AFTER the verdict.
-                        _at = await _run_auto_test_gate(
-                            _cs, workspace=_ws_path, di=_di, n_items=_n_items,
-                            subtask=_subtask, emit_fn=ctx.emit,
-                            chat_id=ctx.chat_id or "", include_chat_id=True,
-                            fail_final_verb="persist",
-                        )
-                        for _ev in _at.events:
-                            yield await ctx.emit(_ev)
-                        if _at.is_clean:
-                            # CHUNK-DONE TIMING (2026-10-27): the verdict is
-                            # clean - NOW the chunk counts as done.
-                            if _subtask:
-                                _cs.mark_chunk_done(_subtask)
-                            _advance_chunk()
-                            if _is_last:
-                                break
-                        elif _at.action == ChunkAction.CONTINUE:
-                            continue  # DON'T increment _di
-                        else:
-                            _advance_chunk()
-                            if _is_last:
-                                break
-                    else:
-                        # No auto-test or no files written — normal completion
-                        _advance_chunk()
-                        if _is_last:
-                            break
-                else:
-                    # Round-finish policy (status wording) moved verbatim
-                    # into core/duo_finish_round.py; emit + break stay here.
-                    yield await ctx.emit({"type": "status",
-                        "content": _no_subtask_round_status(di=_di, approved=_approved)})
+                _ac_out_d: dict = {}
+                async for _ac_ev in _duo_handle_approved_chunk(
+                    ctx,
+                    state=state,
+                    cs=_cs,
+                    subtask=_subtask,
+                    di=_di,
+                    n_items=_n_items,
+                    is_last=_is_last,
+                    ws_str=_ws_str,
+                    approved=_approved,
+                    eff_run_ws=_eff_run_ws,
+                    out=_ac_out_d,
+                ):
+                    yield _ac_ev
+                if "critic_issues" in _ac_out_d:
+                    critic_issues = _ac_out_d["critic_issues"]
+                _ac_act = _ac_out_d.get("action")
+                if _ac_act == "continue":
+                    continue
+                if _ac_act in ("advance", "advance_break"):
+                    _advance_chunk()
+                if _ac_act in ("break", "advance_break"):
                     break
             elif _verify_gate_blocked:
                 # Rollback/override policy moved verbatim into

@@ -337,11 +337,11 @@ check("max rounds: the 3551 ld stamp + nudge wording live in the helper now",
 check("agentic site: CONTINUE keeps the re-awaken loop, no _di bump",
       "_at.action == ChunkAction.CONTINUE" in _dr
       and _dr.count("continue  # re-run auto-test / fix round on same chunk") == 1)
+_seg_hac = _dr[_dr.index("async def _duo_handle_approved_chunk"):_dr.index("async def _duo_drain_round_steer")]
 check("critic site: mark_chunk_done stays AFTER the auto-test verdict",
-      _dr.rindex("_cs.mark_chunk_done")
-      > _dr.rindex("_at = await _run_auto_test_gate("))
-_seg_c = _dr.split("elif _at.action == ChunkAction.CONTINUE:")[1]
-_seg_c = _seg_c[:_seg_c.index("# No auto-test or no files written")]
+      _seg_hac.rindex("cs.mark_chunk_done")
+      > _seg_hac.rindex("_at = await _run_auto_test_gate("))
+_seg_c = _dr[_dr.index("if _can_finish_round:"):_dr.index("elif _verify_gate_blocked:")]
 # F13 (2026-11-08): the advance/reset/checkpoint trio is now a runner-local
 # closure (_advance_chunk) so every chunk_checkpoint site shares it; the
 # bookkeeping must stay IN the runner (reset + checkpoint in the closure
@@ -349,9 +349,9 @@ _seg_c = _seg_c[:_seg_c.index("# No auto-test or no files written")]
 _seg_adv = _dr.split("def _advance_chunk() -> None:")[1]
 _seg_adv = _seg_adv[:_seg_adv.index("_drop_names: list = []")]
 check("critic site: advance/reset/checkpoint bookkeeping kept in the runner",
-      "continue  # DON'T increment _di" in _seg_c
+      '_ac_act == "continue"' in _seg_c
       and "_advance_chunk()" in _seg_c
-      and "_cs.mark_chunk_done" not in _seg_c
+      and "mark_chunk_done" not in _seg_c
       and "_cs.reset_test_retries()" in _seg_adv
       and '"chunk_checkpoint"' in _seg_adv
       and "nonlocal _di" in _seg_adv)
