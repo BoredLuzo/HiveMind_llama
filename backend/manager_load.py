@@ -25,7 +25,7 @@ from .llama_start_phases import (
     _phase_capabilities, _phase_claim, _phase_flags, _phase_moe,
     _phase_model_flags, _phase_preflight_and_spawn,
 )
-from typing import TYPE_CHECKING, Optional
+from typing import Any, TYPE_CHECKING, Optional
 from pathlib import Path
 from .llama_vram_table import vram_of as _vram_of, vram_of_moe, moe_cfg_for, slot_effective_vram_gb, VRAM_OVERFLOW_MODELS, wait_for_vram_reclaim
 from .llama_models import _strip_alias
@@ -1145,17 +1145,23 @@ class LlamaLoadMixin:
                 _owned_gen = _claim_gen
                 break
 
-            def _slot_aborted(expected_gen: int) -> bool:
-                return getattr(slot, "_lifecycle_gen", expected_gen) != expected_gen
+            def _slot_aborted(active_slot: Any, expected_gen: int) -> bool:
+                return getattr(active_slot, "_lifecycle_gen", expected_gen) != expected_gen
 
-            async def _kill_if_owned(expected_gen: int) -> None:
-                if not _slot_aborted(expected_gen):
-                    await _kill_slot_async(slot)
+            async def _kill_if_owned(active_slot: Any, expected_gen: int) -> None:
+                if not _slot_aborted(active_slot, expected_gen):
+                    await _kill_slot_async(active_slot)
 
-            async def _reclaim_for_retry(expected_gen: int) -> int:
+            async def _reclaim_for_retry(
+                active_slot: Any,
+                expected_gen: int,
+                *,
+                pin_flag: bool,
+                load_seq: Any,
+                saved_ro: bool | None = None,
+            ) -> int:
                 nonlocal _owned_gen
-                active_slot = slot
-                if active_slot is None or _slot_aborted(expected_gen):
+                if active_slot is None or _slot_aborted(active_slot, expected_gen):
                     raise SlotAbortedError(
                         f"Model load for '{model}' aborted (slot killed or purged)."
                     )
@@ -1169,18 +1175,17 @@ class LlamaLoadMixin:
                     active_slot._lifecycle_gen = new_gen
                     active_slot._loading = True
                     active_slot.model = model
-                    active_slot._idle_timeout = None if pin else _idle_to
-                    active_slot.set_pinned(pin)
-                    active_slot._entry_load_seq = _my_load_seq
+                    active_slot._idle_timeout = None if pin_flag else _idle_to
+                    active_slot.set_pinned(pin_flag)
+                    active_slot._entry_load_seq = load_seq
                     if hasattr(active_slot, "_ready_event"):
                         active_slot._ready_event.clear()
-                    if _saved_ro_for_retry is not None:
-                        set_reasoning_override(self, model, _saved_ro_for_retry)
+                    if saved_ro is not None:
+                        set_reasoning_override(self, model, saved_ro)
                     _owned_gen = new_gen
                     return new_gen
 
-            def _reset_leaked_slot() -> None:
-                active_slot = slot
+            def _reset_leaked_slot(active_slot: Any) -> None:
                 if active_slot is None:
                     return
                 active_slot._loading = False
@@ -1205,7 +1210,7 @@ class LlamaLoadMixin:
                     # load; skipping _start_process handed callers a dead port.
                     # On a fresh claim nobody else is starting this slot and
                     # _start_process clears the event itself.
-                    if _slot_aborted(_claim_gen):
+                    if _slot_aborted(slot, _claim_gen):
                         raise SlotAbortedError(
                             f"Model load for '{model}' aborted (slot killed or purged)."
                         )
@@ -1216,7 +1221,7 @@ class LlamaLoadMixin:
                     except SlotAbortedError:
                         raise
                     except RuntimeError as _start_exc:
-                        if _slot_aborted(_claim_gen):
+                        if _slot_aborted(slot, _claim_gen):
                             raise SlotAbortedError(
                                 f"Model load for '{model}' aborted (slot killed or purged)."
                             ) from _start_exc
@@ -1246,7 +1251,7 @@ class LlamaLoadMixin:
                             logger.warning(
                                 "Load failed with --moe-cache-mib=%d - retrying once "
                                 "without the expert cache", _cache_live)
-                            _claim_gen = await _reclaim_for_retry(_claim_gen)
+                            _claim_gen = await _reclaim_for_retry(slot, _claim_gen, pin_flag=pin, load_seq=_my_load_seq, saved_ro=_saved_ro_for_retry)
                             try:
                                 await self._start_process(
                                     slot, model, num_ctx or CONTEXT_SIZE_DEFAULT,
@@ -1255,7 +1260,7 @@ class LlamaLoadMixin:
                             except SlotAbortedError:
                                 raise
                             except Exception as _cache_exc:
-                                if _slot_aborted(_claim_gen):
+                                if _slot_aborted(slot, _claim_gen):
                                     raise SlotAbortedError(
                                         f"Model load for '{model}' aborted (slot killed or purged)."
                                     ) from _cache_exc
@@ -1281,7 +1286,7 @@ class LlamaLoadMixin:
                                 "waiting for VRAM reclaim and retrying once on GPU ...",
                                 model, _has_running_peers,
                             )
-                            _claim_gen = await _reclaim_for_retry(_claim_gen)
+                            _claim_gen = await _reclaim_for_retry(slot, _claim_gen, pin_flag=pin, load_seq=_my_load_seq, saved_ro=_saved_ro_for_retry)
                             _reclaimed = False
                             try:
                                 _reclaimed = await wait_for_vram_reclaim(
@@ -1294,7 +1299,7 @@ class LlamaLoadMixin:
                                 logger.debug("[LOAD-RETRY] reclaim wait skipped: %s", _rw_err)
                             if _has_running_peers or not _reclaimed:
                                 await asyncio.sleep(5.0 if _has_running_peers else 2.0)
-                            if _slot_aborted(_claim_gen):
+                            if _slot_aborted(slot, _claim_gen):
                                 raise SlotAbortedError(
                                     f"Model load for '{model}' aborted (slot killed or purged)."
                                 )
@@ -1307,24 +1312,24 @@ class LlamaLoadMixin:
                             except SlotAbortedError:
                                 raise
                             except Exception as _gpu_retry_exc:
-                                if _slot_aborted(_claim_gen):
+                                if _slot_aborted(slot, _claim_gen):
                                     raise SlotAbortedError(
                                         f"Model load for '{model}' aborted (slot killed or purged)."
                                     ) from _gpu_retry_exc
                                 if not ("exit=-1" in str(_gpu_retry_exc) and GPU_LAYERS > 0):
-                                    await _kill_if_owned(_claim_gen)
+                                    await _kill_if_owned(slot, _claim_gen)
                                     raise
                                 # 3.0 GB (2026-09-08): only genuinely small models
                                 # may still fall back to --n-gpu-layers 0 AFTER a failed GPU retry.
                                 if _model_vram > 3.0:
-                                    await _kill_if_owned(_claim_gen)
+                                    await _kill_if_owned(slot, _claim_gen)
                                     raise RuntimeError(
                                         f"Model '{model}' ({_model_vram:.1f}GB) could not be loaded on the GPU (exit=-1).\n"
                                         f"Likely cause: VRAM not yet released (AMD Vulkan timing).\n"
                                         f"  → Restart the server, or wait 10s and try again.\n"
                                         f"  → CPU fallback skipped: {_model_vram:.1f}GB on CPU is too slow."
                                     ) from _gpu_retry_exc
-                                _claim_gen = await _reclaim_for_retry(_claim_gen)
+                                _claim_gen = await _reclaim_for_retry(slot, _claim_gen, pin_flag=pin, load_seq=_my_load_seq, saved_ro=_saved_ro_for_retry)
                                 logger.warning(
                                     f"Single-model GPU retry for '{model}' with exit=-1 failed - "
                                     "one-time CPU fallback with --n-gpu-layers 0"
@@ -1342,17 +1347,17 @@ class LlamaLoadMixin:
                                 except SlotAbortedError:
                                     raise
                                 except Exception:
-                                    await _kill_if_owned(_claim_gen)
+                                    await _kill_if_owned(slot, _claim_gen)
                                     raise
                         elif not _cache_retried_ok:
-                            await _kill_if_owned(_claim_gen)
+                            await _kill_if_owned(slot, _claim_gen)
                             raise
                     except Exception as _other_exc:
-                        if isinstance(_other_exc, SlotAbortedError) or _slot_aborted(_claim_gen):
+                        if isinstance(_other_exc, SlotAbortedError) or _slot_aborted(slot, _claim_gen):
                             raise SlotAbortedError(
                                 f"Model load for '{model}' aborted (slot killed or purged)."
                             ) from _other_exc
-                        await _kill_if_owned(_claim_gen)
+                        await _kill_if_owned(slot, _claim_gen)
                         raise
 
                 try:
@@ -1385,7 +1390,7 @@ class LlamaLoadMixin:
                     self._metric_inc("evictions_total")
                     self._metric_inc("evictions_vision_race")
                     _upgrade_gen = int(getattr(slot, "_lifecycle_gen", 0))
-                    if _slot_aborted(_upgrade_gen):
+                    if _slot_aborted(slot, _upgrade_gen):
                         raise SlotAbortedError(
                             f"Model load for '{model}' aborted (slot killed or purged)."
                         )
@@ -1415,11 +1420,11 @@ class LlamaLoadMixin:
                     except SlotAbortedError:
                         raise
                     except Exception as _uv_exc:
-                        if _slot_aborted(_upgrade_gen):
+                        if _slot_aborted(slot, _upgrade_gen):
                             raise SlotAbortedError(
                                 f"Model load for '{model}' aborted (slot killed or purged)."
                             ) from _uv_exc
-                        await _kill_if_owned(_upgrade_gen)
+                        await _kill_if_owned(slot, _upgrade_gen)
                         raise
                     try:
                         await asyncio.wait_for(slot._ready_event.wait(), timeout=240.0)
@@ -1478,7 +1483,7 @@ class LlamaLoadMixin:
                 clear_reasoning_override(self, model)
                 return slot.port
             except BaseException:
-                if _owned_gen is not None and not _slot_aborted(_owned_gen):
+                if _owned_gen is not None and not _slot_aborted(slot, _owned_gen):
                     if (
                         getattr(slot, "_loading", False)
                         or getattr(slot, "model", None) is not None
@@ -1487,16 +1492,16 @@ class LlamaLoadMixin:
                         try:
                             await _kill_slot_async(slot)
                         finally:
-                            if not _slot_aborted(_owned_gen) and getattr(slot, "_loading", False):
-                                _reset_leaked_slot()
+                            if not _slot_aborted(slot, _owned_gen) and getattr(slot, "_loading", False):
+                                _reset_leaked_slot(slot)
                 raise
             finally:
                 if (
                     _owned_gen is not None
-                    and not _slot_aborted(_owned_gen)
+                    and not _slot_aborted(slot, _owned_gen)
                     and getattr(slot, "_loading", False)
                 ):
-                    _reset_leaked_slot()
+                    _reset_leaked_slot(slot)
         raise RuntimeError(f"Failed to load '{model}' after 3 waiter retries.")
 
     async def upgrade_port_to_vision(self, port: int) -> bool:

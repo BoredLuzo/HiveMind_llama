@@ -723,8 +723,8 @@ class ToolLoop:
 
                     # Set ask_user event emitter for tool_agent/openai_agent modes
                     _ask_events: list[dict] = []
-                    async def _capture_ask_event(ev):
-                        _ask_events.append(ev)
+                    async def _capture_ask_event(ev, _buf=_ask_events):
+                        _buf.append(ev)
                     _tool_loop_emit.set(_capture_ask_event)
 
                     if _name == "send_file" and not self.cfg.allow_send_file:

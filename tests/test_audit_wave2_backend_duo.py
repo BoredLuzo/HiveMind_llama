@@ -1012,11 +1012,11 @@ def test_lsp_hardening():
             readexactly_called = [False]
 
             class _FakeStdout:
-                async def readuntil(self, _sep):
-                    return hdr
+                async def readuntil(self, _sep, _hdr=hdr):
+                    return _hdr
 
-                async def readexactly(self, _n):
-                    readexactly_called[0] = True
+                async def readexactly(self, _n, _called=readexactly_called):
+                    _called[0] = True
                     return b""
 
             conn._proc = NS(stdout=_FakeStdout(), returncode=None)

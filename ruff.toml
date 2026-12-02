@@ -23,6 +23,7 @@ select = [
     "B006",  # mutable-argument-default
     "B015",  # useless-comparison
     "B018",  # useless-expression
+    "B023",  # function-uses-loop-variable
     "B025",  # duplicate-try-block-exception
     "B033",  # duplicate-value in set literal
 ]

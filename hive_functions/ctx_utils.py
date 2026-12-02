@@ -242,15 +242,15 @@ def parse_toml_partitions(toml_str: str) -> list[PartitionInfo]:
             m = re.search(r'partition\s*=\s*"([^"]+)"', block)
             name = m.group(1) if m else "unknown"
 
-        def _field(key: str, default: str = "") -> str:
-            match = re.search(rf'{key}\s*=\s*"([^"]*)"', block)
+        def _field(key: str, default: str = "", _block: str = block) -> str:
+            match = re.search(rf'{key}\s*=\s*"([^"]*)"', _block)
             if match:
                 return match.group(1)
-            match = re.search(rf'{key}\s*=\s*(\S+)', block)
+            match = re.search(rf'{key}\s*=\s*(\S+)', _block)
             return match.group(1).strip('"').strip("'") if match else default
 
-        def _list_field(key: str) -> list[str]:
-            match = re.search(rf'{key}\s*=\s*\[([^\]]*)\]', block)
+        def _list_field(key: str, _block: str = block) -> list[str]:
+            match = re.search(rf'{key}\s*=\s*\[([^\]]*)\]', _block)
             if not match:
                 return []
             return [

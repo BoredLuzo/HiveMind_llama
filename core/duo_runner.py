@@ -4605,7 +4605,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     from infra.ask_user_governor import configure_run as _configure_governor
                     _configure_governor(_run_id_global, until_finished=ctx.duo_config.until_finished, settings=ctx.settings)
                     # ── Build hooks for shared tool executor ──
-                    async def _stuck_handler(tn, ta, tr):
+                    _ttr_ref: list[int] = [_total_tool_rounds]
+                    _dtool_msgs_ref: list[list] = [_dtool_msgs]
+                    async def _stuck_handler(tn, ta, tr, *, _rc=_read_counts, _ttr=_ttr_ref):
                         # 1.4.x: the body lives in core/duo/preflight.py. Scalars come
                         # back as a tuple (a closure cannot rebind them from outside);
                         # _read_counts is the same dict, so its in-place edits stand.
@@ -4613,8 +4615,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _handled, _ld, _lwr, _rwf = await stuck_handler(
                             tn, ta, tr,
                             ctx=ctx, ws_str=_ws_str,
-                            total_tool_rounds=_total_tool_rounds,
-                            read_counts=_read_counts,
+                            total_tool_rounds=_ttr[0],
+                            read_counts=_rc,
                             last_write_round=_last_write_round,
                             round_wrote_file=_round_wrote_file,
                             ld_setter=_ld_setter,
@@ -4638,25 +4640,37 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _coder_img_tok_est: list = [_IMAGE_TOKENS_ESTIMATE]
                     _prev_msg_sig: list = [None]
 
-                    async def _coder_emit_fn(event: dict) -> str:
+                    async def _coder_emit_fn(
+                        event: dict,
+                        *,
+                        _img_tok_est=_coder_img_tok_est,
+                        _img_cal=_coder_img_cal,
+                        _real_pt=_coder_real_prompt_tokens,
+                        _est_at_real=_coder_est_at_real,
+                        _real_at_len=_coder_real_at_msgs_len,
+                        _real_cached=_coder_real_cached_tokens,
+                        _eq=_coder_event_q,
+                        _msgs_ref=_dtool_msgs_ref,
+                    ) -> str:
                         if isinstance(event, dict) and event.get("type") == "usage_meta" and event.get("prompt_tokens"):
+                            _cur_msgs = _msgs_ref[0]
                             _new_real = int(event["prompt_tokens"])
-                            _coder_img_tok_est[0] = _coder_img_cal.observe(
+                            _img_tok_est[0] = _img_cal.observe(
                                 new_real_prompt=_new_real,
-                                prev_real_prompt=_coder_real_prompt_tokens[0],
-                                prev_est_at_real=_coder_est_at_real[0],
-                                prev_msgs_len=_coder_real_at_msgs_len[0],
-                                messages=_dtool_msgs,
+                                prev_real_prompt=_real_pt[0],
+                                prev_est_at_real=_est_at_real[0],
+                                prev_msgs_len=_real_at_len[0],
+                                messages=_cur_msgs,
                             )
-                            _coder_real_prompt_tokens[0] = _new_real
-                            _coder_est_at_real[0] = _estimate_ctx_tokens(
-                                _dtool_msgs, image_tokens=_coder_img_tok_est[0]
+                            _real_pt[0] = _new_real
+                            _est_at_real[0] = _estimate_ctx_tokens(
+                                _cur_msgs, image_tokens=_img_tok_est[0]
                             )
-                            _coder_real_at_msgs_len[0] = len(_dtool_msgs)
-                            _coder_real_cached_tokens[0] = int(event.get("cached_tokens") or 0)
+                            _real_at_len[0] = len(_cur_msgs)
+                            _real_cached[0] = int(event.get("cached_tokens") or 0)
                         _sse = await ctx.emit(event)
                         try:
-                            _coder_event_q.put_nowait(_sse)
+                            _eq.put_nowait(_sse)
                         except asyncio.QueueFull:
                             pass
                         return _sse
@@ -4804,6 +4818,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _lt_cap_mask = 999999 if ctx.duo_config.until_finished else max(240, _max_tool_rounds * 6)
                             if _lifetime_tool_rounds < _lt_cap_mask:
                                 _total_tool_rounds = 0
+                                _ttr_ref[0] = 0
                                 _dr = -1
                                 _last_force_compress_round = -10
                                 _limit_warned = False
@@ -4883,6 +4898,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _ctx_full_skips = _cc_ps._ctx_full_skips
                             _ctx_pressure_warned = _cc_ps._ctx_pressure_warned
                             _dtool_msgs = _cc_ps._dtool_msgs
+                            _dtool_msgs_ref[0] = _dtool_msgs
                             _sanitize_upto = 0  # compression rewrote the history
                             _est_tokens = _cc_ps._est_tokens
                             _explore_only_rounds = _cc_ps._explore_only_rounds
@@ -4895,6 +4911,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _rule_compress_fails = _cc_ps._rule_compress_fails
                             _rule_compress_used = _cc_ps._rule_compress_used
                             _total_tool_rounds = _cc_ps._total_tool_rounds
+                            _ttr_ref[0] = _total_tool_rounds
                             if _cc_ps.stop:
                                 break
                         _prep_out: dict = {}
@@ -5335,6 +5352,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 break
                             _gate_vetoed = not _exec_result.task_complete_called
                         _total_tool_rounds += 1
+                        _ttr_ref[0] = _total_tool_rounds
                         _lifetime_tool_rounds += 1
                         # Exploration-loop detection: track rounds with only explore tools
                         _round_tool_names = {
