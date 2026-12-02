@@ -71,6 +71,7 @@ class LlamaServerManager(LlamaLoadMixin, LlamaEvictMixin, LlamaProcessMixin,
         self._planner_critical_phase: bool = False
         self._vulkan_init_sem               = asyncio.Semaphore(1)
         self._shared_http_client: Optional[httpx.AsyncClient] = None
+        self._shared_http_client_loop: Optional[asyncio.AbstractEventLoop] = None
         self._last_orphan_scan_ts: float = 0.0
         self._telemetry: dict[str, int] = {
             "evictions_total": 0,

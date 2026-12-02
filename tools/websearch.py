@@ -14,19 +14,22 @@ if TYPE_CHECKING:
 
 _http_client: Optional[httpx.AsyncClient] = None
 _client_lock: Optional[asyncio.Lock]      = None
+_client_loop: Optional[asyncio.AbstractEventLoop] = None
 
 
 def _ensure_lock() -> "asyncio.Lock":
-    global _client_lock
-    if _client_lock is None:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            raise RuntimeError(
-                "websearch._ensure_lock() called outside an event loop. "
-                "Make sure websearch is only used in async contexts."
-            )
+    global _client_lock, _client_loop, _http_client
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        raise RuntimeError(
+            "websearch._ensure_lock() called outside an event loop. "
+            "Make sure websearch is only used in async contexts."
+        )
+    if _client_lock is None or _client_loop is not loop:
         _client_lock = asyncio.Lock()
+        _http_client = None
+        _client_loop = loop
     return _client_lock
 
 
@@ -56,14 +59,16 @@ async def _get_client_async() -> httpx.AsyncClient:
 
 
 async def shutdown():
-    global _http_client, _client_lock
-    if _http_client is not None and not _http_client.is_closed:
-        try:
-            await _http_client.aclose()
-        except Exception:
-            pass
+    global _http_client, _client_lock, _client_loop
+    client = _http_client
     _http_client = None
     _client_lock = None
+    _client_loop = None
+    if client is not None and not client.is_closed:
+        try:
+            await client.aclose()
+        except Exception:
+            pass
 
 
 logger = logging.getLogger("hivemind.websearch")

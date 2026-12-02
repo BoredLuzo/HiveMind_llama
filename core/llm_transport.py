@@ -57,6 +57,19 @@ def get_shared_local_client() -> httpx.AsyncClient:
     return _shared_local_client
 
 
+async def close_shared_local_client() -> None:
+    """Detach and close the loop-scoped pooled llama-server HTTP client."""
+    global _shared_local_client, _shared_local_client_loop
+    client = _shared_local_client
+    _shared_local_client = None
+    _shared_local_client_loop = None
+    if client is not None and not getattr(client, "is_closed", False):
+        try:
+            await client.aclose()
+        except (OSError, RuntimeError) as _ce:
+            _log.debug("[HTTP] close_shared_local_client skipped: %s", _ce)
+
+
 def is_context_overflow_body(body: str) -> bool:
     """Return True when an error body looks like a context-window overflow."""
     try:

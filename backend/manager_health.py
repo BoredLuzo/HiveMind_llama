@@ -137,12 +137,15 @@ class LlamaHealthMixin:
         self._pending_prefetch.clear()
         for slot in self._slots:
             await _kill_slot_async(slot)
-        if self._shared_http_client is not None and not self._shared_http_client.is_closed:
+        client = self._shared_http_client
+        self._shared_http_client = None
+        if hasattr(self, "_shared_http_client_loop"):
+            self._shared_http_client_loop = None
+        if client is not None and not client.is_closed:
             try:
-                await self._shared_http_client.aclose()
+                await client.aclose()
             except Exception:
                 pass
-            self._shared_http_client = None
 
     async def touch_if_loaded(self, model: str) -> bool:
 
