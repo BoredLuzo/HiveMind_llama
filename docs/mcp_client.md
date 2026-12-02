@@ -253,8 +253,9 @@ so a dead server does not end the run.
 The client runs local programs with your user rights, exactly as configured.
 Keep in mind:
 
-- Only point it at servers you trust. The child inherits the engine's
-  environment, including any token that lives there.
+- Only point it at servers you trust. The child runs with a scrubbed
+  environment (`infra/child_env.py`, stripping engine/API tokens by default)
+  plus only the explicit `env` / `token_env` entries you configure.
 - Do not shell out through a wrapper script you would not run yourself; the
   client cannot sanely filter what a server does with its own arguments.
 - A server's tools are exposed to the model. If a server can write files, the

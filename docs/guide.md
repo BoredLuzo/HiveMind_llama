@@ -12,7 +12,7 @@ quick start, hardware minimums and the extras list see the
 - Python 3.12–3.14 (Python 3.14 is auto-installed by the setup)
 - uv (auto-installed)
 - 8 GB+ VRAM GPU recommended for single-model / sequential **Code Duo** runs (one active model slot at a time; AMD/Intel via Vulkan, NVIDIA via CUDA). **Smart Preload**, multiple simultaneously loaded models, or large 100k+ context runs need more headroom (16 GB+ VRAM or CPU/hybrid offload) — Smart Preload is off by default
-- Disk: ~12.5 GB for the starter set of four small models (including vision projectors and drafters), ~25–31 GB with one 26B–35B MoE model, ~63 GB for the full condensed installer catalog (11 models across hardware tiers, see [Download catalog](#download-catalog)); 32 GB+ system RAM recommended when offloading MoE experts to the CPU
+- Disk: ~8.6 GB for the starter set of three small models (including vision projectors and drafters), ~22–27 GB with one 26B–35B MoE model, ~51.3 GB for the full condensed installer catalog (9 models across hardware tiers, see [Download catalog](#download-catalog)); 32 GB+ system RAM recommended when offloading MoE experts to the CPU
 - Git (optional, autocommit/diff integration)
 - Docker Desktop (optional, SearXNG web search)
 - Windows Core Utils (optional but recommended): `winget install Microsoft.CoreUtils`.
@@ -26,7 +26,7 @@ quick start, hardware minimums and the extras list see the
 
 `install.bat` runs steps `[1/9]`–`[9/9]` (or `[O]` for optional parts only):
 
-- Core setup (`[1/9]`–`[3/9]`): `uv` + Python 3.14 + `.venv\` (`uv sync --all-extras --frozen --inexact` + Chromium for `playwright`), GPU backend choice + VRAM/port in `settings.json`, and the pinned `llama.cpp` build (`deploy/llama_build_pin.txt`, or `--latest` via `update_llama.bat`) into `llama\`.
+- Core setup (`[1/9]`–`[3/9]`): `uv` + Python 3.14 + `.venv\` (`uv sync --all-extras --frozen --inexact` + Chromium for `playwright`), GPU backend choice + VRAM/port in `settings.json`, and `llama.cpp` (`--upgrade` / latest release by default; honors `llama_update_channel: "pinned"` via `deploy/llama_build_pin.txt`, and `update_llama.bat` respects the configured channel unless `--latest` or `--pinned` is passed) into `llama\`.
 - Optional steps (`[4/9]`–`[9/9]`): Windows Core Utils (`[4/9]`), Desktop shortcut (`[5/9]`), Models + opt-in GLiNER routing decider + LSP packs (`[6/9]`), SearXNG Docker setup (`[7/9]`), Voice STT/TTS (`[8/9]`), and Telegram gateway (`[9/9]`).
 - Start HiveMind with `start_hivemind.bat` and open <http://localhost:8001>.
 
@@ -125,8 +125,9 @@ In Simple/Direct chat the model can use tools through a tier
 | Full | `full` | read/write/exec: `edit_file`, `run_bash`, background, optionals, ... |
 
 The tier only escalates what the model may call; `full` is what you want for
-real edit/build requests. Without the web-search module the Websearch tier
-falls back to pure chat; an unreachable SearXNG returns an error string.
+real edit/build requests. Without the web-search module the Basic (`readonly`)
+tier keeps `ask_user`, `task_complete`, and `get_datetime` without web search;
+an unreachable SearXNG returns an error string.
 
 ### Action approval gate
 
@@ -235,8 +236,9 @@ Mode-scoped toolset (`tools/definitions.py`):
 Tool scoping per phase: `duo_lean` (minimal orthogonal 8-tool set: `read_file`,
 `edit_file`, `write_file`, `search_code`, `find_files`, `run_bash`, `run_tests`,
 `task_complete`), `duo_core` (the default coder set: 18 desktop tools +
-optional `+Subagent` = 19, plus `send_file` on Telegram), `duo_full` (36 inline +
-extras, 39 allowlisted names), `duo_readonly`, `pre_explore`, `critic_verify`, `tool_agent`,
+optional `+Subagent` = 19, plus `send_file` on Telegram and `view_image` when
+vision is active), `duo_full` (36 inline + extras, 42 allowlisted names),
+`duo_readonly`, `pre_explore`, `critic_verify`, `tool_agent`,
 `mcp_agent`, `openai_agent`. Optional toggles (`+Websearch`, `+Git`, `+Subagent`)
 live under **Tools & Optionals** in the sidebar.
 
@@ -261,7 +263,7 @@ per-language flags (`lsp_servers` overrides commands). See [docs/lsp.md](lsp.md)
 | `lsp_rename` | Project-wide rename plan with per-file edit lines; writes nothing, apply with `edit_file`; approval-gated. |
 | `lsp_format` | Formats a file through its language server and rewrites it atomically; approval-gated. |
 
-Read-only modes get the eight read tools plus `lsp_code_actions`;
+Read-only modes get the seven read tools plus `lsp_code_actions` (eight total);
 `lsp_rename` and `lsp_format` are full-mode only. A missing server answers
 `LSP_UNAVAILABLE`
 with an install hint. A successful write/edit warms the server in the
@@ -704,9 +706,9 @@ needs your own bot token from [@BotFather](https://t.me/BotFather) — setup:
 
 | | |
 |---|---|
-| Pairing | `/start` with the one-time code from the engine; only the paired owner id is answered, everything else is ignored |
+| Pairing | `/pair <CODE>` with the one-time code printed on the gateway console; only the paired owner id is answered, everything else is ignored |
 | Mirroring | runs you start in the browser appear on the phone: progress, result, approval cards. Your phone texts go **into** the running run as steering (one mirrored run at a time) |
-| Phone runs | full runs with `/mode auto\|agentic\|chat\|pipeline\|automap\|off`, `/models`, `/setModel`, `/ctx`, `/planner`, `/preset`, `/workspace`, `/send`, `/tools`, `/gate`, `/restrict`, `/status`, `/stop`, `/new`, `/follow`, `/cron`, `/purge`, `/shutdown` |
+| Phone runs | full runs with `/mode auto\|agentic\|chat\|pipeline\|automap\|off`, `/chat`, `/effort`, `/models`, `/setModel`, `/ctx`, `/cancel`, `/planner`, `/decider`, `/preset`, `/workspace`, `/send`, `/tools`, `/gate`, `/restrict`, `/lock`, `/status`, `/verbose`, `/stop`, `/new`, `/follow`, `/cron`, `/purge`, `/shutdown`, `/help` |
 | **Files out** | `/send <path>` delivers a workspace file immediately; in agentic phone runs and direct runs with full tools `send_file` queues a file the run wrote; delivery happens after the run’s final verification/tool loop, as the last action. Workspace-confined, secret names blocked, 50 MB Telegram limit |
 | Voice in | a voice note is transcribed on the CPU and runs like typed text — **a spoken note keeps the selected conversational mode** (chat/simple/direct) instead of being rerouted |
 | Voice out | answers can come back as a voice note (`/tts` behaviour follows the Voice card: text, voice or both) |
@@ -770,7 +772,7 @@ empty/missing roles to the installed models in `models.json`:
 |------|----------------------------|
 | Mode | `chat` (direct answers); `code_duo` starts in **agentic** (one model, solo) |
 | Planner | on, and shares the coder context — no second model load |
-| Agent roles | `direct`/pipeline -> `gemma-4:e4b-it-qat`, `duo_coder`/`duo_planner` -> `qwen3.5:4b-mtp`, `duo_critic` -> `minicpm5:2b-sharp`, `refiner`/`judge` -> `minicpm5:2b-sharp`, subagent ladder `lfm3:1.7b-qad` -> `minicpm5:2b-sharp` -> `qwen3.5:4b-mtp` |
+| Agent roles | `direct`/pipeline -> `gemma-4:e4b-it-qat`, `duo_coder`/`duo_planner` -> `qwen3.5:4b-mtp`, `duo_critic` -> `gemma-4:e4b-it-qat` (fallback `lfm3:1.7b-qad`), `refiner`/`judge` -> `lfm3:1.7b-qad`, subagent ladder `lfm3:1.7b-qad` -> `lfm3-omni:2b` -> `qwen3.5:4b-mtp` -> `minicpm5:2b-sharp` |
 | Vision | `vision_agent_model` = gemma-4:e4b-it-qat (used when the vision agent is enabled) |
 | Context | coder ctx follows the VRAM budget, planner = coder ctx, compression on with automatic floor |
 | Unchanged / off | smart preload, pre-explore, chunking, git autocommit/checkpoints, web search, routing decider |

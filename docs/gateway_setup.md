@@ -95,9 +95,9 @@ token; stop that other instance and start again.
 - Sending a **plain message** starts a run on your PC.
 - You get status updates while it works, then the result. Anything
   longer than three messages arrives as a `.txt` file.
-- **Chat & control:** `/new` (fresh chat), `/follow <on|off>` (default `on`: follows active PC browser chat for up to 1h; `off` isolates `[TG]`), `/stop`, `/status`, `/verbose`, `/workspace <path>`, `/send <path>`, `/cron` (automations), `/purge`, `/shutdown`.
-- **Mode & models:** `/mode <auto|agentic|chat|pipeline|off>`, `/models`, `/setModel <nr>` (applies immediately), `/preset <nr>`, `/ctx <nr|off>`, `/cancel` (clears phone model/ctx overrides), `/planner`, `/decider`.
-- **Security & approvals:** `/restrict <on|off>`, `/gate <ask|deny|off>`, `/tools`, `/lock`, `/help`.
+- **Chat & control:** `/new` (fresh chat), `/chat` (switch/list chats), `/follow <on|off>` (default `on`: follows active PC browser chat for up to 1h; `off` isolates `[TG]`), `/stop`, `/status`, `/verbose`, `/workspace <path>`, `/send <path>`, `/cron` (automations), `/purge`, `/shutdown`.
+- **Mode & models:** `/mode <auto|agentic|chat|pipeline|automap|off>`, `/effort <auto|none|on|minimal|low|medium|high|max>`, `/models`, `/setModel <nr>` (applies immediately), `/preset <nr>`, `/ctx <nr|off>`, `/cancel` (clears phone model/ctx overrides), `/planner`, `/decider`.
+- **Security & approvals:** `/restrict <on|off>`, `/gate <on|ask|deny|off>`, `/tools`, `/lock`, `/help`.
 - **Single run queue:** If a browser or phone run is already active, the bot tells you instead of queueing.
 
 ## Stopping and emergencies

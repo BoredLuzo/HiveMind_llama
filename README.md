@@ -80,18 +80,18 @@ a message. Drop any extra `.gguf` weights into `models/` (or
   by `uv`).
 - **8 GB+ VRAM GPU:** Recommended for `Simple / Direct`, sequential solo
   **Code Duo**, and **Critic-Duo** when using a small co-resident reviewer
-  (`minicpm5:2b-sharp` or `lfm3:1.7b-qad` alongside the 4B coder — rule: `critic != coder`;
+  (`gemma-4:e4b-it-qat` or `lfm3:1.7b-qad` alongside the 4B coder — rule: `critic != coder`;
   Vulkan on AMD/Intel, CUDA on NVIDIA, ROCm/CPU supported).
 - **16 GB+ VRAM (or hybrid CPU/MoE offload):** Recommended for running two large
   models simultaneously, heavy MoE weights, or 100k+ context windows.
 - **System RAM:** 32 GB+ is recommended when you offload MoE experts to the CPU
   (the offloaded weights live in RAM).
-- **Disk:** model files dominate. A starter set of four small models (for example
-  `qwen3.5:4b-mtp`, `gemma-4:e4b-it-qat`, `minicpm5:2b-sharp`, `lfm3:1.7b-qad`)
-  is about 12.5 GB including vision projectors and drafters. Adding one 26B–35B MoE model adds
-  roughly 13–18 GB, so about 25–31 GB in total. The full optional installer
-  catalog (`12` performance-class models, including projectors and speculative-decoding drafters) is
-  about 72 GB. Sizes and hardware tiers are listed in the
+- **Disk:** model files dominate. A starter set of three small models (for example
+  `gemma-4:e4b-it-qat`, `qwen3.5:4b-mtp`, `lfm3:1.7b-qad`)
+  is about 8.6 GB including vision projectors and drafters. Adding one 26B–35B MoE model adds
+  roughly 13–18 GB, so about 22–27 GB in total. The full optional installer
+  catalog (`9` performance-class models, including projectors and speculative-decoding drafters) is
+  about 51.3 GB. Sizes and hardware tiers are listed in the
   [download catalog](docs/guide.md#download-catalog); `python deploy/fetch_models.py --list-only`
   (or `python deploy/recommend_models.py --plan`) is the authoritative answer.
 - **Optional tooling:** Git, Docker Desktop (for local SearXNG web search),
@@ -111,7 +111,7 @@ Three coder tool tiers trade schema overhead against breadth (`Tools & Optionals
 
 - **Lean (`duo_lean`, 8 tools):** Minimal orthogonal core (`read_file`, `edit_file`, `write_file`, `search_code`, `find_files`, `run_bash`, `run_tests`, `task_complete`).
 - **Core (`duo_core`, default — 18 desktop tools + `+Subagent` = 19; `+send_file` on Telegram; `+view_image` when vision is active):** Adds `apply_patch`, `write_file_append`, `undo_last`, `list_dir`, `get_signatures`, `find_references`, `lsp_diagnostics`, `run_python`, `ask_user`, and `get_datetime`, with optional `+Websearch` and `+Git`.
-- **Full (`duo_full`, 37 inline + extras / 40 allowlisted names):** Adds `install_package`, background processes, full `lsp_*` navigation/refactoring, `browser`, `view_image` (vision-active runs), MCP client tools, and `remember`.
+- **Full (`duo_full`, 36 inline + extras / 42 allowlisted names):** Adds `install_package`, background processes, full `lsp_*` navigation/refactoring, `browser`, `view_image` (vision-active runs), MCP client tools, and `remember`.
 
 Mode details and architecture: [docs/guide.md](docs/guide.md#run-modes) and
 [docs/architecture.md](docs/architecture.md).
@@ -122,7 +122,7 @@ Mode details and architecture: [docs/guide.md](docs/guide.md#run-modes) and
 
 ## Benchmarks
 
-Same-model, same-`llama-server` comparisons (every harness hits the identical local endpoint with identical per-cell timeouts and hidden tests). The tables below report the latest completed runs from **`v1.6.4` (2026-11-21)** and **`v1.6.3` (2026-11-18)**; **`v1.6.5` benchmark re-runs are pending**.
+Same-model, same-`llama-server` comparisons (every harness hits the identical local endpoint with identical per-cell timeouts and hidden tests). The tables below report the latest completed runs from **`v1.6.4` (2026-11-21)** and **`v1.6.3` (2026-11-18)**; **newer `v1.6.8` benchmark re-runs are pending**.
 
 ### Aider Polyglot (34 Python Exercism tasks × 3 runs = 102 cells/harness)
 

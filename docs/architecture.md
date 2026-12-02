@@ -319,9 +319,11 @@ the full write/edit family (`edit_file`, `patch_file`, `apply_patch`,
 `write_file`, `write_file_append`, `replace_lines`) on unseen existing files
 with `READ_REQUIRED`.
 
-A note on `patch_file`: the handler is still registered, but the dispatch
-rejects it as TOOL_NOT_FOUND. Every prompt and doc points at `edit_file`.
-Old persisted sessions therefore have to be re-run, not replayed, but it is no longer advertised to models. The model-facing toolset is
+A note on `patch_file`: the engine handler `_inline_tool_patch_file` was removed
+(models use `edit_file` directly); the MCP server keeps `patch_file` as a
+compatibility alias forwarded to `edit_file`. Every prompt and doc points at
+`edit_file`. Old persisted sessions therefore have to be re-run, not replayed,
+and `patch_file` is no longer advertised to models. The model-facing toolset is
 `edit_file` (search/replace) plus `write_file`. An earlier, broader version of
 the guard also blocked `edit_file`, which produced unusable empty-diff errors
 on legitimate full-file rewrites; the current narrow scope does not reproduce
@@ -345,7 +347,7 @@ longer visible. Size thresholds or a read-first nudge would reduce it.
 
 ## 11. Read ladder
 
-`core/tool_executor.py` tracks consecutive reads per path. Only repeated reads
+`core/tool_exec_helpers.py` (`_update_read_ladder`, called by `core/tool_executor.py`) tracks consecutive reads per path. Only repeated reads
 of the same path escalate the counter; reading a different path resets it, and
 any write, edit or run call resets it to zero and clears the fired flag.
 Re-exploring many different files therefore never fires the ladder. Only
