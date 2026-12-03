@@ -52,7 +52,8 @@ check("install_linux.sh avoids SIGPIPE grep -q on nvidia-smi", "nvidia-smi" in _
 check("install_linux.sh scales MemoryMax via /proc/meminfo", "MemTotal" in _sh_txt and "MemoryMax=" in _sh_txt)
 
 _bat_txt = _read("install.bat")
-check("install.bat branches keep-vram-budget on VRAM_IN", "if defined VRAM_IN" in _bat_txt and "--keep-vram-budget" in _bat_txt)
+check("install.bat preserves existing VRAM_FROM_SETTINGS via --keep-vram-budget without interactive VRAM_IN prompt",
+      "if defined VRAM_FROM_SETTINGS" in _bat_txt and "--keep-vram-budget" in _bat_txt and 'set /p "VRAM_IN=' not in _bat_txt)
 
 _fm_txt = _read("deploy/fetch_models.py")
 check("fetch_models sorts family keys longest-first", "sorted(families, key=len, reverse=True)" in _fm_txt)

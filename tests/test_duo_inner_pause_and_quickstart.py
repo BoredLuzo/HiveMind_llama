@@ -237,10 +237,19 @@ def _run_contract_checks() -> None:
           )))
     check("quickstart.js has no backdrop-filter", "backdrop-filter" not in qs_js)
 
+    qs_html_part = html.split('id="quickstart-modal"', 1)[-1].split('<script src="/static/feature_search_core.js', 1)[0]
+    check("quickstart modal HTML has zero em-dashes", "\u2014" not in qs_html_part and "&mdash;" not in qs_html_part)
+    check("quickstart modal frames Planner & Critic as optional and explains project workspace switching",
+          "optional Planner" in qs_html_part and "manage separate projects" in qs_html_part)
+    check("quickstart.js has zero em-dashes and frames Critic as optional",
+          "\u2014" not in qs_js and "\\u2014" not in qs_js and "optional Planner and Critic" in qs_js)
+
     css = (ROOT / "static" / "style.css").read_text(encoding="utf-8", errors="replace")
     qs_css_part = css.split("/* Quick-Start Onboarding Modal", 1)[-1]
     check("Quick-Start CSS uses zero backdrop-filter",
           ".qs-backdrop" in qs_css_part and "backdrop-filter:" not in qs_css_part)
+    check("Quick-Start CSS uses readable >= 12px typography",
+          "font-size: 10px" not in qs_css_part and "font-size: 11px" not in qs_css_part and "font-size: 16px" in qs_css_part)
 
     sh_js = (ROOT / "static" / "js" / "stream_handlers.js").read_text(encoding="utf-8", errors="replace")
     check("stream_handlers.js handles coder_round pause/resume and graceful_after_round",

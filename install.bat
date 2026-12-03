@@ -323,17 +323,16 @@ if defined HM_NVIDIA (
 echo   Selected: %BACKEND%
 echo.
 
-REM Optional VRAM budget
-REM I4 (audit r3): a REPAIR re-run must keep the values the user chose
-REM the first time - seed the shown defaults from the existing settings.
+REM VRAM budget: auto-detected (or preserved from settings.json on Repair).
+REM Users can fine-tune VRAM budget visually in Quick Start Step 2 or the Models tab.
 set "VRAM="
+set "VRAM_FROM_SETTINGS="
 for /f "usebackq delims=" %%V in (`powershell -NoProfile -Command "$s = if (Test-Path settings.json) { Get-Content settings.json -Raw | ConvertFrom-Json } else { $null }; Write-Output $s.vram_budget_gb"`) do set "VRAM=%%V"
+if defined VRAM set "VRAM_FROM_SETTINGS=1"
 if not defined VRAM if /i "%HM_PROFILE%"=="8gb" set "VRAM=7.5"
 if not defined VRAM for /f "usebackq delims=" %%V in (`powershell -NoProfile -Command "& $env:PY -c 'from deploy.fetch_models import probe_hardware; v = probe_hardware()[0] or 0; print(v if v >= 2 else str())'" 2^>nul`) do set "VRAM=%%V"
 if not defined VRAM set "VRAM=8.0"
-set "VRAM_IN="
-set /p "VRAM_IN=VRAM in GB [Enter = keep %VRAM%]: "
-if defined VRAM_IN set "VRAM=!VRAM_IN!"
+echo   VRAM budget: %VRAM% GB ^(auto-detected; adjustable in Quick Start / Models tab^)
 echo.
 
 REM Optional server port
@@ -384,11 +383,11 @@ if errorlevel 2 (
 set "HM_PROFILE=autofit"
 :apply_hw_profile_autofit
 if not exist deploy\hardware_autofit.py goto after_hw_profile
-if defined VRAM_IN goto apply_hw_profile_autofit_custom
+if defined VRAM_FROM_SETTINGS goto apply_hw_profile_autofit_keep_vram
 "%PY%" deploy\hardware_autofit.py --profile autofit --backend "%HM_BACKEND%" --force
 if errorlevel 1 echo   [WARN] Hardware auto-fit skipped - using default tuning parameters.
 goto after_hw_profile
-:apply_hw_profile_autofit_custom
+:apply_hw_profile_autofit_keep_vram
 "%PY%" deploy\hardware_autofit.py --profile autofit --backend "%HM_BACKEND%" --vram-gb "%HM_VRAM%" --keep-vram-budget --force
 if errorlevel 1 echo   [WARN] Hardware auto-fit skipped - using default tuning parameters.
 goto after_hw_profile
