@@ -1971,6 +1971,16 @@ textarea.fld-input{resize:vertical;line-height:1.5}
 }
 .ctx-perf-item[data-tip]::after em { font-style: normal; color: #9aa0aa; }
 
+#h-quickstart-btn {
+  width: 26px;
+  min-width: 26px;
+  padding: 0;
+  text-align: center;
+  font-weight: 700;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
 /* Quick-Start Onboarding Modal (zero backdrop-filter to preserve VRAM headroom) */
 .qs-backdrop {
   position: fixed;
