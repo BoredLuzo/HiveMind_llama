@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261203-02">
+  <link rel="stylesheet" href="/static/style.css?v=20261203-03">
 </head>
 <body>
 <header>
@@ -29,7 +29,7 @@
   <button id="skip-btn" class="hbtn" onclick="skipCurrentStep()" title="Skip current phase (Planner/Coder/Critic/Test — does not abort the whole run)" style="display:none">⏭ Skip</button>
   <button id="h-sidebar-btn" class="hbtn active" onclick="toggleSidebar()" title="Toggle sidebar">&#9776; Panel</button>
   <button id="h-code-btn" onclick="toggleCodePanel()" title="Toggle live code panel">⌨ Code</button>
-  <button id="h-quickstart-btn" class="hbtn" onclick="openQuickStartModal(false)" title="Open HiveMind Quick Start &amp; Basic Setup">? Quick Start</button>
+  <button id="h-quickstart-btn" class="hbtn" onclick="openQuickStartModal(false)" title="Quick Start &amp; Setup Guide" aria-label="Quick Start &amp; Setup Guide">?</button>
   <button class="hbtn ml" onclick="newChat()">+ New Chat</button>
 </header>
 <div class="chat-col">
@@ -3219,7 +3219,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div class="qs-tips-hdr">Everyday Controls</div>
           <div class="qs-tip-item"><b>&#9208; Pause &amp; Steer mid-run:</b> Click Pause to halt after the current round (works in Direct &amp; Code Duo), send a steering note, then Resume.</div>
           <div class="qs-tip-item"><b>&#129504; Thinking Effort pill:</b> Switch reasoning depth (Auto / Off / Low / Medium / High) right inside the chat composer.</div>
-          <div class="qs-tip-item"><b>&#128269; Sidebar Feature Search:</b> Type any setting name at the top of the sidebar to jump straight to it. Reopen this guide anytime via <b>? Quick Start</b>.</div>
+          <div class="qs-tip-item"><b>&#128269; Sidebar Feature Search:</b> Type any setting name at the top of the sidebar to jump straight to it. Reopen this guide anytime via the <b>?</b> button in the top bar.</div>
         </div>
       </div>
     </div>
