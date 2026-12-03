@@ -1965,13 +1965,13 @@ function setPauseBtnState(state) {
       }
       pb.disabled = false;
       pb.textContent = '\u23F8';
-      pb.title = 'Pause after current chunk';
+      pb.title = 'Pause after current round / chunk';
       pb.classList.add('visible');
       break;
     case 'pending_pause':
       pb.disabled = false;
       pb.textContent = '\u23F8';
-      pb.title = 'Pause requested \u2014 waiting for chunk end';
+      pb.title = 'Pause requested \u2014 waiting for current round';
       pb.classList.add('visible', 'pause-pending');
       break;
     case 'paused_manual':
@@ -2003,7 +2003,7 @@ async function handlePauseClick() {
       try {
         var resp = await fetch('/pause/' + S.currentRunId, {method: 'POST'});
         if (!resp.ok) { setPauseBtnState('running'); showInfo('\u26A0 Pause failed'); return; }
-        showInfo('\u23F8 Pause requested after chunk end');
+        showInfo('\u23F8 Pause requested (pauses after current round)');
       } catch(e) { setPauseBtnState('running'); showInfo('\u26A0 Network error: ' + e.message); }
       break;
     case 'pending_pause':

@@ -657,6 +657,15 @@ async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: st
             tool="read_file" )
 
 
+def _count_text_lines(text: str) -> int:
+    """Count logical lines consistently with read_file (splitlines).
+
+    Avoids the +1 phantom line produced by ``text.count("\\n") + 1`` on
+    files ending with a trailing newline, and returns 0 for empty text.
+    """
+    return len(text.splitlines()) if text else 0
+
+
 async def _inline_tool_write_file_append(args: dict, workspace: Path, workspace_lock: str | None) -> str:
     p = _inline_resolve_path(workspace, args.get("path", ""))
     if err := _inline_check_workspace(p, workspace_lock, "write_file_append"):
@@ -722,8 +731,7 @@ async def _inline_tool_write_file_append(args: dict, workspace: Path, workspace_
             "WRITE_FILE_APPEND_FAILED",
             f"write_file_append failed for '{p}': {e}",
             tool="write_file_append" )
-    _appended = ("\n" + content) if _boundary["note"] else content
-    lines = _appended.count("\n")
+    lines = _count_text_lines(content)
     _lint = await _auto_lint_result(p, workspace)
     return f"[Appended: {p} (+{lines} lines, total {total} bytes)]{_boundary['note']}{_lint}"
 
@@ -844,6 +852,7 @@ async def _inline_tool_write_file(args: dict, workspace: Path, workspace_lock: s
             tool="write_file")
     _had_crlf = False
     _old_n = 0
+    _old_total_n: int | None = None
     if existed:
         try:
             _old_raw = await asyncio.to_thread(p.read_text, encoding="utf-8", errors="replace", newline="")
@@ -853,8 +862,9 @@ async def _inline_tool_write_file(args: dict, workspace: Path, workspace_lock: s
             _lf_n = _old_raw.replace("\r\n", "").count("\n")
             _had_crlf = _crlf_n > _lf_n
             _old_n = len([l for l in _old_raw.splitlines() if l.strip()])
+            _old_total_n = _count_text_lines(_old_raw)
         except Exception:
-            _old_raw, _had_crlf, _old_n = "", False, 0
+            _old_raw, _had_crlf, _old_n, _old_total_n = "", False, 0, None
     else:
         _old_raw = ""
 
@@ -934,14 +944,15 @@ async def _inline_tool_write_file(args: dict, workspace: Path, workspace_lock: s
                 hint=_protected_folder_hint(str(p.parent))),
             tool="write_file")
     _lint = await _auto_lint_result(p, workspace)
-    _lines = content.count("\n") + 1
+    _lines = _count_text_lines(content)
     try:
         from core.budgets import active as _bgt_note
         _note_cap = _bgt_note().read_char_cap
     except Exception:
         _note_cap = 0
     if existed:
-        return f"[write_file: rewrote '{p}' (+{_lines}/-{_old_n or '?'} lines)]{_lint}{_BIG_FILE_NOTE.format(_lines=_lines, _abort=_note_cap) if _note_cap and _lines * 80 > _note_cap else ""}"
+        _old_disp = _old_total_n if _old_total_n is not None else "?"
+        return f"[write_file: rewrote '{p}' (+{_lines}/-{_old_disp} lines)]{_lint}{_BIG_FILE_NOTE.format(_lines=_lines, _abort=_note_cap) if _note_cap and _lines * 80 > _note_cap else ""}"
     return f"[write_file: created '{p}' (+{_lines} lines)]{_lint}{_BIG_FILE_NOTE.format(_lines=_lines, _abort=_note_cap) if _note_cap and _lines * 80 > _note_cap else ""}"
 
 
@@ -1229,8 +1240,8 @@ async def _inline_tool_edit_file(args: dict, workspace: Path, workspace_lock: st
 
         return _chk  # T6: containment re-check BEFORE any byte is written
 
-    _old_lines_n = content.count("\n") + 1
-    _new_lines_n = final.count("\n") + 1
+    _old_lines_n = _count_text_lines(content)
+    _new_lines_n = _count_text_lines(final)
     _delta = _new_lines_n - _old_lines_n
     _lint = await _auto_lint_result(p, workspace)
     if _used_fuzzy:
@@ -1402,8 +1413,8 @@ async def _inline_tool_edit_file_batch(args: dict, p: Path, workspace: Path,
     if _chk:
         return _chk  # T6: containment re-check BEFORE any byte is written
     _lint = await _auto_lint_result(p, workspace)
-    _old_lines_n = content.count("\n") + 1
-    _new_lines_n = final.count("\n") + 1
+    _old_lines_n = _count_text_lines(content)
+    _new_lines_n = _count_text_lines(final)
     _delta = _new_lines_n - _old_lines_n
     result = f"[edit_file: '{p}' applied {len(parsed)} edits ({_delta:+d} lines)]"
     if _delta == 0:

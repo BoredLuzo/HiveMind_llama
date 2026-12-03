@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261129-03">
+  <link rel="stylesheet" href="/static/style.css?v=20261203-01">
 </head>
 <body>
 <header>
@@ -29,6 +29,7 @@
   <button id="skip-btn" class="hbtn" onclick="skipCurrentStep()" title="Skip current phase (Planner/Coder/Critic/Test — does not abort the whole run)" style="display:none">⏭ Skip</button>
   <button id="h-sidebar-btn" class="hbtn active" onclick="toggleSidebar()" title="Toggle sidebar">&#9776; Panel</button>
   <button id="h-code-btn" onclick="toggleCodePanel()" title="Toggle live code panel">⌨ Code</button>
+  <button id="h-quickstart-btn" class="hbtn" onclick="openQuickStartModal(false)" title="Open HiveMind Quick Start &amp; Basic Setup">? Quick Start</button>
   <button class="hbtn ml" onclick="newChat()">+ New Chat</button>
 </header>
 <div class="chat-col">
@@ -3085,6 +3086,152 @@ document.getElementById('prefetch-lead-val').textContent=v;">
   </div>
 </div>
 
+<div id="quickstart-modal" class="qs-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="qs-title">
+  <div class="qs-dialog">
+    <div class="qs-hdr">
+      <div>
+        <div id="qs-title" class="qs-title">HiveMind Quick Start</div>
+        <div class="qs-sub">First-run setup &amp; suite overview</div>
+      </div>
+      <button id="qs-close-btn" type="button" class="btn" style="margin-left:auto;padding:4px 9px;font-size:12px;line-height:1" onclick="closeQuickStartModal(true)" title="Close (Esc)">&times;</button>
+    </div>
+    <div class="qs-steps-bar" role="tablist">
+      <button type="button" class="qs-step-tab active" data-qs-step="1" onclick="qsSetStep(1)">1. Overview</button>
+      <button type="button" class="qs-step-tab" data-qs-step="2" onclick="qsSetStep(2)">2. Models &amp; VRAM</button>
+      <button type="button" class="qs-step-tab" data-qs-step="3" onclick="qsSetStep(3)">3. Workspace &amp; Mode</button>
+      <button type="button" class="qs-step-tab" data-qs-step="4" onclick="qsSetStep(4)">4. Tools &amp; Tips</button>
+    </div>
+    <div class="qs-body">
+      <div class="qs-step-pane" data-qs-step="1">
+        <div class="qs-lead">Welcome to <b>HiveMind</b> — your local multi-agent AI suite. Here is how the workspace is organized:</div>
+        <div class="qs-card-grid">
+          <div class="qs-card">
+            <div class="qs-card-t">&#9889; Auto / Direct Chat</div>
+            <div class="qs-card-d">Fast single-model chat with optional Research, Python, and MCP tools. Auto routes coding tasks to Code Duo automatically.</div>
+          </div>
+          <div class="qs-card">
+            <div class="qs-card-t">&#128295; Code Duo (Agentic)</div>
+            <div class="qs-card-d">Planner + Coder + Critic loop that reads your repo, edits files, runs tests, and verifies fixes before finishing.</div>
+          </div>
+          <div class="qs-card">
+            <div class="qs-card-t">&#129516; Pipeline</div>
+            <div class="qs-card-d">Multi-stage Analyst &rarr; Refiner &rarr; Critic &rarr; Synthesizer workflow for deep reasoning and structured reports.</div>
+          </div>
+          <div class="qs-card">
+            <div class="qs-card-t">&#9776; Sidebar &amp; Live Panels</div>
+            <div class="qs-card-d"><b>Models</b> manages VRAM &amp; slots, <b>Agents</b> assigns models &amp; tools, <b>Configs</b> tunes presets &amp; GPU headroom, and <b>Code</b> shows live diffs.</div>
+          </div>
+        </div>
+        <div id="qs-env-summary" class="qs-env-strip"></div>
+      </div>
+
+      <div class="qs-step-pane" data-qs-step="2" style="display:none">
+        <div class="qs-lead">Set your GPU VRAM budget and choose your primary local models. You can fine-tune per-role assignments anytime in the <b>Agents</b> tab.</div>
+        <div id="qs-no-models-hint" class="qs-warn-box" style="display:none">
+          No local models detected yet. Open the <b>Models</b> tab or run <code>setup_models.bat</code> to download GGUF models, then pick them here or in <b>Agents</b>.
+        </div>
+        <div class="fld">
+          <div class="fld-label">VRAM Budget (GB)</div>
+          <div class="qs-vram-row">
+            <input id="qs-vram-gb" class="fld-input" type="number" min="1" max="256" step="0.5" style="max-width:110px">
+            <div class="qs-chip-row">
+              <button type="button" class="qs-chip" onclick="qsPickVram(6)">6 GB</button>
+              <button type="button" class="qs-chip" onclick="qsPickVram(8)">8 GB</button>
+              <button type="button" class="qs-chip" onclick="qsPickVram(12)">12 GB</button>
+              <button type="button" class="qs-chip" onclick="qsPickVram(16)">16 GB</button>
+              <button type="button" class="qs-chip" onclick="qsPickVram(24)">24 GB</button>
+            </div>
+          </div>
+          <div class="fld-hint">Controls model loading, context sizing, and automatic eviction to avoid out-of-VRAM spills.</div>
+        </div>
+        <div class="qs-two-col">
+          <div class="fld">
+            <div class="fld-label">Primary Chat / Direct Model</div>
+            <select id="qs-direct-model" class="fld-input"></select>
+          </div>
+          <div class="fld">
+            <div class="fld-label">Primary Coder Model (Code Duo)</div>
+            <select id="qs-coder-model" class="fld-input"></select>
+          </div>
+        </div>
+        <label class="qs-check-row">
+          <input id="qs-low-vram-app" type="checkbox">
+          <span><b>Low-VRAM Zero-GPU App Window</b> — launch HiveMind in an isolated CPU-rendered Edge/Chrome window (<code>--disable-gpu</code>) to free ~300&ndash;500 MB browser VRAM on 8 GB GPUs.</span>
+        </label>
+      </div>
+
+      <div class="qs-step-pane" data-qs-step="3" style="display:none">
+        <div class="qs-lead">Pick your default execution mode and where HiveMind should read and write project files.</div>
+        <div class="fld">
+          <div class="fld-label">Default Mode</div>
+          <select id="qs-mode" class="fld-input" onchange="_qsUpdateModeDesc()">
+            <option value="auto">Auto (Recommended)</option>
+            <option value="chat">Direct Chat</option>
+            <option value="code_duo">Code Duo (Agentic)</option>
+            <option value="pipeline">Pipeline (Multi-Agent)</option>
+          </select>
+          <div id="qs-mode-desc" class="fld-hint"></div>
+        </div>
+        <div class="fld">
+          <div class="fld-label">Project Workspace Path</div>
+          <input id="qs-workspace" class="fld-input" type="text" placeholder="Leave blank for isolated default workspace (or paste a project folder path)">
+          <div class="fld-hint">Folder that Code Duo reads and edits. Must already exist on disk when specified.</div>
+        </div>
+        <div class="fld">
+          <div class="fld-label">Direct Chat Workspace Access</div>
+          <select id="qs-direct-ws-mode" class="fld-input">
+            <option value="temp">Isolated Temp (Recommended)</option>
+            <option value="workspace">Active UI Workspace</option>
+            <option value="unlocked">No Lock (Full PC access)</option>
+          </select>
+          <div class="fld-hint">Controls which paths Direct Chat tools may inspect when running outside Code Duo.</div>
+        </div>
+      </div>
+
+      <div class="qs-step-pane" data-qs-step="4" style="display:none">
+        <div class="qs-lead">Configure default toolsets and review the three everyday controls that save the most time.</div>
+        <div class="qs-two-col">
+          <div class="fld">
+            <div class="fld-label">Coder Toolset (Code Duo)</div>
+            <select id="qs-coder-tier" class="fld-input">
+              <option value="lean">Lean (8 core file/shell tools)</option>
+              <option value="core">Core (18 tools — Recommended)</option>
+              <option value="full">Full (All tools incl. browser, LSP, MCP)</option>
+            </select>
+          </div>
+          <div class="fld">
+            <div class="fld-label">Direct Chat Tools Tier</div>
+            <select id="qs-direct-tools-tier" class="fld-input">
+              <option value="off">Off</option>
+              <option value="readonly">Basic (read-only)</option>
+              <option value="research">Research (read + search + web)</option>
+              <option value="python">Python (+ code execution)</option>
+              <option value="mcp">MCP (+ external servers)</option>
+              <option value="full">Full (All inline tools)</option>
+            </select>
+          </div>
+        </div>
+        <label class="qs-check-row" style="margin-bottom:10px">
+          <input id="qs-direct-tools-on" type="checkbox" onchange="_qsUpdateDirectToolsState()">
+          <span><b>Enable Direct Chat Tools</b> — allow Direct Chat to use the selected tool tier above.</span>
+        </label>
+        <div class="qs-tips-box">
+          <div class="qs-tips-hdr">Everyday Controls</div>
+          <div class="qs-tip-item"><b>&#9208; Pause &amp; Steer mid-run:</b> Click Pause to halt after the current round (works in Direct &amp; Code Duo), send a steering note, then Resume.</div>
+          <div class="qs-tip-item"><b>&#129504; Thinking Effort pill:</b> Switch reasoning depth (Auto / Off / Low / Medium / High) right inside the chat composer.</div>
+          <div class="qs-tip-item"><b>&#128269; Sidebar Feature Search:</b> Type any setting name at the top of the sidebar to jump straight to it. Reopen this guide anytime via <b>? Quick Start</b>.</div>
+        </div>
+      </div>
+    </div>
+    <div class="qs-ftr">
+      <span id="qs-status" class="status-txt" style="flex:1;font-size:10px"></span>
+      <button id="qs-skip-btn" type="button" class="btn" onclick="closeQuickStartModal(true)">Skip</button>
+      <button id="qs-back-btn" type="button" class="btn" onclick="qsStepBack()" style="visibility:hidden">&larr; Back</button>
+      <button id="qs-next-btn" type="button" class="btn primary" onclick="qsStepNext()">Next &rarr;</button>
+    </div>
+  </div>
+</div>
+
         <script src="/static/feature_search_core.js?v=20261101-1"></script>
         <script src="/static/js/core_state.js?v=20261125-01"></script>
         <script src="/static/js/markdown.js?v=20261126-02"></script>
@@ -3101,10 +3248,11 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/panels_automations.js?v=20261126-01"></script>
         <script src="/static/js/panels_special_agents.js?v=20261126-01"></script>
         <script src="/static/js/panels_vram_models.js?v=20261129-04"></script>
-        <script src="/static/js/panels_feature_search.js?v=20261125-01"></script>
+        <script src="/static/js/panels_feature_search.js?v=20261203-01"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261123-06"></script>
-        <script src="/static/js/stream_transport.js?v=20261129-03"></script>
-        <script src="/static/js/stream_handlers.js?v=20261129-03"></script>
-        <script src="/static/app.js?v=20261126-01"></script>
+        <script src="/static/js/quickstart.js?v=20261203-01"></script>
+        <script src="/static/js/stream_transport.js?v=20261203-01"></script>
+        <script src="/static/js/stream_handlers.js?v=20261203-01"></script>
+        <script src="/static/app.js?v=20261203-01"></script>
 </body>
 </html>

@@ -116,6 +116,9 @@
       'sandbox tool spawns job objects duo_tool_sandbox run_bash run_python background');
     _push('configs', 'Zero-VRAM App Window (CPU UI)', document.getElementById('ui-vram-cfg-card'), 'Desktop UI', null,
       'ui_low_vram_app_window zero vram gpu firefox edge chrome cpu app window headroom');
+    _push('configs', 'Quick Start & First-Run Setup', document.getElementById('h-quickstart-btn'), 'Onboarding',
+      function() { if (typeof openQuickStartModal === 'function') openQuickStartModal(false); },
+      'ui_quickstart_done quickstart quick start setup onboarding wizard guide first run');
     _push('configs', 'MCP client timeout', null, 'MCP', null,
       'mcp_client_timeout_s timeout seconds server call');
     _push('configs', 'Git default branch', null, 'Git', null,
