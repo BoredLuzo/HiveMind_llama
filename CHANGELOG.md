@@ -1,11 +1,32 @@
-## [Unreleased]
+## [1.6.9] - 2026-12-04
+
+First-run Quick-Start onboarding wizard (5 steps incl. Desktop & Voice),
+burst-safe live decode telemetry (`decode_live` with activity label),
+Zero-VRAM CPU app-window launch option (with GPU-less Playwright and no CSS
+`backdrop-filter`), cached tool-free final summaries after `task_complete`,
+Direct workspace selector & Auto-mode tool separation, exact `file_ops` line
+counts, inner-round & outer-chunk pause/stop hardening, hardened LLM Jinja
+templates, deep P1/P2 audit remediation, Performance Batch A, and 268/269
+Pyright + silent-except hygiene waves.
 
 ### Added
+- **5-Step Quick-Start onboarding wizard (`index.html`, `static/js/quickstart.js`, `static/style.css`, `static/js/settings_io.js`, `static/js/core_state.js`, `static/js/panels_feature_search.js`, `install.bat`, `tests/test_duo_inner_pause_and_quickstart.py`):**
+  - Guided first-run modal (Overview, Models & VRAM, Workspace & Mode, Desktop & Voice — browser mode, STT/TTS, Keep Awake, Auto-Save — and Tools & Tips), reopenable via the compact `?` header button, with interactive VRAM prompting removed from `install.bat`.
+- **Burst-safe live `decode_live` rate with activity label (`core/llm_transport.py`, `core/agentic_tool_loop.py`, `static/js/core_state.js`, `static/js/stream_handlers.js`, `static/js/stream_transport.js`, `index.html`, `tests/test_metrics_and_reasoning_ui.py`, `tests/test_ui_playwright_smoke.py`):**
+  - Added `LiveDecodeTracker` (2.5 s sliding BPE-chunk window emitting `decode_live` at ~2.5 Hz across `thinking`, `writing`, and all tool calls including non-gated tools), live UI display (`decode: 38.2 t/s · write_file`), smooth 2.5 s sliding client fallback, and exact per-call `usage_meta` snap.
+- **Zero-VRAM CPU app-window launch toggle (`settings_defaults.py`, `docs/settings.md`, `routers/core.py`, `server.py`, `tools/browser.py`, `index.html`, `static/style.css`, `tests/test_low_vram_ui_launch.py`):**
+  - Added `ui_cpu_window` Configs toggle to open HiveMind in a software-rendered Edge/Chrome `--app` window (saving ~300–500 MB VRAM), added `--disable-gpu` to Playwright browser launches, and removed CSS `backdrop-filter` rules.
 - **Direct workspace mode selector (`settings_defaults.py`, `core/direct_runner.py`, `core/tool_loop.py`, `tools/runner.py`, `server.py`, `index.html`, `static/js/settings_io.js`, `static/js/stream_transport.js`, `tests/test_direct_workspace_mode.py`):**
   - Added a 3-way `Direct Workspace` selector (`Temp` | `UI Workspace` | `No Lock`, default `temp`) inside Direct Chat Tools when a file/exec tier (`research`..`full`) is active.
   - `Temp` isolates Direct runs to `default_workspace`; `UI Workspace` surfaces the Workspace input directly in Direct Tools so you can set/edit the target path without leaving Direct mode; `No Lock` disables the workspace containment check (`workspace_lock=None`) while keeping HiveMind internal files, secret files, directory junctions, and Action Approval enforced (Telegram/phone runs clamp `unlocked` to `temp`).
 
 ### Fixed
+- **Hardened LLM Jinja chat templates (`model_configs/chat_template22.5.jinja`, `model_configs/chat_template_sharp_v22.5.0.jinja`, `model_configs/qwen3.6_chat_template.jinja`, `model_configs/sharp_minicpm5_chat_template.jinja`, `tests/test_jinja_templates.py`):**
+  - Normalized all 4 templates to LF, guarded edge cases (null/empty arguments, non-dict tool calls, empty messages, thinking/reasoning blocks), and added 31 regression checks.
+- **Pause/stop, per-run `_read_signatures` isolation & locked settings cache (`core/duo_runner.py`, `tools/runner.py`, `settings.py`, `tests/test_duo_inner_pause_and_quickstart.py`, `tests/test_quickfix_pause_sigs_settings.py`):**
+  - Added inner-round pause/stop checks and outer-chunk pause deadline/abort handling, isolated `_read_signatures` per run via a `dict`-backed `ContextVar`, and synchronized the settings cache with a lock.
+- **Cached tool-free final summary after `task_complete`, exact `file_ops` line counts & Direct No-Lock paths (`core/duo_runner.py`, `tools/handlers/misc.py`, `tools/handlers/file_ops.py`, `tools/handlers/code_intel.py`, `tools/definitions.py`, `core/direct_runner.py`, `utils/file.py`, `tests/test_task_complete_summary.py`, `tests/test_file_ops_line_counts.py`, `tests/test_direct_workspace_mode.py`):**
+  - Runs a cached tool-free final summary turn after `task_complete` (and accepts flexible `task_complete` arguments), reports exact line counts in `file_ops`/`code_intel`, and uses Home cwd, PC path anchors, tilde expansion, and unlocked hints in Direct No-Lock mode.
 - **Audit remediation — security, concurrency & robustness hardening (`core/llm_transport.py`, `server.py`, `backend/llama_server_manager.py`, `backend/manager_health.py`, `backend/manager_prefetch.py`, `tools/websearch.py`, `core/duo_runner.py`, `tools/runner.py`, `tests/test_audit_remediation_p2.py`):**
   - Added `close_shared_local_client()` in `core/llm_transport.py`, reordered `server.py:_shutdown()` so `_force_kill_all()` runs before `_sm.shutdown()` (preventing health probes from reopening a closed client), and added event-loop affinity + detach-before-close handling in `LlamaPrefetchMixin` and `tools/websearch.py`.
   - Removed the unconditional `_dr_invalid_tool_retries = 0` reset before tool execution in `core/duo_runner.py` so the 3-round invalid-tool loop detector is reachable again.
@@ -31,6 +52,8 @@
   - `task_complete` no longer reports `Build: passing` when blockers are open: the badge becomes `tests_only` plus an explicit "Verification: tests only" line (checkpoint marker and `blocked`/`failing` reports unchanged).
 
 ### Changed
+- **Clear Direct vs. Coder toolset separation in Auto mode (`index.html`, `static/js/settings_io.js`, `static/style.css`):**
+  - Visually separated Direct Chat Tools from Code-Duo Coder tool tiers when Auto routing is active.
 - **Documentation, `setup_models.bat`, and `AGENTS.md` sync (Audit Package 3):** Updated `README.md`, `docs/guide.md`, `setup_models.bat`, `deploy/fetch_models.py`, `docs/mcp.md`, `docs/mcp_client.md`, `docs/gateway_setup.md`, `docs/lsp.md`, `docs/voice_setup.md`, `docs/architecture.md`, `docs/privacy.md`, `docs/settings.md`, and `AGENTS.md` to match current 3-essential / 9-catalog model counts, tool-tier counts, Telegram commands, MCP security defaults, and 16 active Ruff rules.
 - **Silent-except paydown & guardrails regression suite (Waves 14–19):** Paid down 97 silent `except_pass` handlers across top runtime hotspots (including 40 in `hive_functions/planner.py`, `tools/runner.py`, and `core/chat_run.py` in Wave 19), tightening `tests/lint_baseline.json` from `248 -> 147 except_pass` (`742 broad_except`), and added `tests/test_wave14_wave15_guardrails.py`.
 - **Pyright coverage expansion (Waves 16–18, `deploy/pyright_baseline.py`):** Expanded `deploy/pyright_baseline.py` from 71 to **268/269 runtime Python modules** at the 1-error baseline by adding `TYPE_CHECKING` contracts to 6 backend/gateway mixins and fixing 196 narrow type/None issues across `backend/`, `core/`, `deploy/`, `hive_functions/`, `hivemind_gateway/`, `infra/`, `learning/`, `routers/`, `tools/`, and `utils/`.
