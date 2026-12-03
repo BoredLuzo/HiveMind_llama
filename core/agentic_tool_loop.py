@@ -10,6 +10,7 @@ from core.agentic_duo_state import DuoRoundState
 from core.run_context import is_ctx_aborted
 from core.duo_helpers import RE_THINK_CLEANUP as _RE_THINK_CLEANUP, parse_sse_delta as _parse_sse_delta, count_image_parts as _count_image_parts, CODER_VISION_NOTE as _CODER_VISION_NOTE
 from core.llm_transport import (
+    LiveDecodeTracker as _LiveDecodeTracker,
     apply_tool_call_grammar as _t_apply_grammar,
     build_chat_url as _t_chat_url,
     disable_thinking_in_payload as _t_disable_thinking,
@@ -852,6 +853,7 @@ class AgenticToolLoop(ToolLoop):
                     _drift_cut = False
                     _emitted_tool_gen = False
                     _dr_prompt_timings = None
+                    _decode_tracker = _LiveDecodeTracker()
                     async for _sse_chunk in _t_iter_sse(_resp):
                         self._diag_chunk_n = getattr(self, '_diag_chunk_n', 0) + 1
                         if _ttfb_ms is None:
@@ -918,11 +920,20 @@ class AgenticToolLoop(ToolLoop):
                             _dr_stream_partial = True
                         _wtc = _sse_delta.get("tool_calls") or []
                         _had_tc_args = False
+                        _tc_act_name = ""
+                        _tc_live_parts: list[str] = []
                         for _tc_d in _wtc:
                             _tc_idx = _tc_d.get("index", 0)
                             _acc = result["dr_tool_calls_acc"].get(_tc_idx, {})
                             _acc_fn = str((_acc.get("function") or {}).get("name", "") or "")
+                            if _acc_fn:
+                                _tc_act_name = _acc_fn
+                            _tc_fn_delta = str(((_tc_d.get("function") or {}).get("name")) or "")
                             _tc_args = str(((_tc_d.get("function") or {}).get("arguments")) or "")
+                            if _tc_args:
+                                _tc_live_parts.append(_tc_args)
+                            elif _tc_fn_delta:
+                                _tc_live_parts.append(_tc_fn_delta)
                             if _tc_args:
                                 _had_tc_args = True
                                 _drift_args_buf += _tc_args
@@ -953,6 +964,25 @@ class AgenticToolLoop(ToolLoop):
                                     _appr_scope, _acc_fn, self._emit, args=_stage_args)
                                 if _appr_scope:
                                     _card_live = True
+                        _live_txt = ""
+                        _live_act = ""
+                        if _tc_live_parts:
+                            _live_txt = "".join(_tc_live_parts)
+                            _live_act = _tc_act_name or "tool"
+                        elif _sse_think:
+                            _live_txt = _sse_think
+                            _live_act = "thinking"
+                        elif _sse_cont:
+                            _live_txt = _sse_cont
+                            _live_act = "writing"
+                        if _live_txt:
+                            _dl_ev = _decode_tracker.observe(
+                                now=time.monotonic(),
+                                delta_text=_live_txt,
+                                activity=_live_act,
+                            )
+                            if _dl_ev is not None:
+                                await self._emit(_dl_ev)
                         if not _drift_cut and _had_tc_args:
                             _drift_cut, _drift_args_chk = await self._check_drift_cut(
                                 _drift_args_buf, _drift_args_chk, _arg_drift,
