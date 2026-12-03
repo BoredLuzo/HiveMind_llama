@@ -1,0 +1,169 @@
+"""Regression tests for task_complete flexible arg parsing & final summary turn.
+
+Run: python tests/test_task_complete_summary.py
+"""
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+passed = 0
+failed = 0
+
+
+def check(label: str, cond: bool, detail: str = "") -> None:
+    global passed, failed
+    if cond:
+        passed += 1
+        print(f"  PASS  {label}")
+    else:
+        failed += 1
+        print(f"  FAIL  {label}{(' — ' + detail) if detail else ''}")
+
+
+def test_task_complete_arg_parsing() -> None:
+    from tools.handlers.misc import _inline_tool_task_complete
+
+    r_std = asyncio.run(_inline_tool_task_complete(
+        {"status": {"completed": ["Fixed jump physics"], "blockers": [], "build_status": "passing"}},
+        Path("."), None,
+    ))
+    check("1a standard nested status works",
+          "Build: passing" in r_std and "Fixed jump physics" in r_std, r_std)
+
+    r_top = asyncio.run(_inline_tool_task_complete(
+        {"completed": ["Top-level fix"], "blockers": ["No browser"], "build_status": "passing"},
+        Path("."), None,
+    ))
+    check("1b top-level completed/blockers/build_status parsed + honesty applied",
+          "Build: tests_only" in r_top and "Top-level fix" in r_top and "No browser" in r_top, r_top)
+
+    r_sum = asyncio.run(_inline_tool_task_complete(
+        {"summary": "Found 3 bugs in game.js", "findings": ["Collision offset", "Score reset"]},
+        Path("."), None,
+    ))
+    check("1c top-level summary/findings harvested instead of '(none reported)'",
+          "Found 3 bugs in game.js" in r_sum
+          and "Collision offset" in r_sum
+          and "(none reported)" not in r_sum, r_sum)
+
+    r_raw = asyncio.run(_inline_tool_task_complete(
+        {"status": "Audited workspace and found 2 bugs"},
+        Path("."), None,
+    ))
+    check("1d raw string status preserved instead of '(none reported)'",
+          "Audited workspace and found 2 bugs" in r_raw and "(none reported)" not in r_raw, r_raw)
+
+    r_bool = asyncio.run(_inline_tool_task_complete(
+        {"completed": True, "blockers": [], "build_status": "passing"},
+        Path("."), None,
+    ))
+    check("1e boolean completed=True handled cleanly without emitting 'True'",
+          "Build: passing" in r_bool and "  - True" not in r_bool, r_bool)
+
+
+def test_final_summary_turn_helper() -> None:
+    from core import duo_runner as dr
+
+    seen_payloads: list[dict] = []
+
+    async def _fake_post_wait(ctx, ps, *, _tool_payload, _dtool_msgs, **_kw):
+        seen_payloads.append(dict(_tool_payload))
+        ps.dr_msg = {"role": "assistant", "content": "Hier ist die Bugliste:\n1. Kollision in game.js"}
+        yield {"type": "token", "content": "Hier ist die Bugliste:\n1. Kollision in game.js"}
+
+    async def _run_ok():
+        ctx = SimpleNamespace(settings={})
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "find bugs"}]
+        parts: list[str] = []
+        out: dict = {}
+        evts = []
+        with patch.object(dr, "_duo_coder_post_wait", side_effect=_fake_post_wait):
+            async for ev in dr._duo_final_summary_turn(
+                ctx,
+                duo_loop=None,
+                tool_payload={
+                    "model": "inkling-2-mini-qat-v2:custom",
+                    "tools": [{"type": "function", "function": {"name": "read_file"}}],
+                    "tool_choice": "auto",
+                    "cache_prompt": True,
+                    "max_tokens": 7300,
+                },
+                dtool_msgs=msgs,
+                parts=parts,
+                coder_event_q=asyncio.Queue(),
+                exec_mdl="inkling-2-mini-qat-v2:custom",
+                dport=8101,
+                hb_interval=5.0,
+                duo_state=None,
+                ld_setter=lambda _code: None,
+                max_tokens=7300,
+                out=out,
+            ):
+                evts.append(ev)
+        return evts, parts, out, msgs
+
+    evts, parts, out, msgs = asyncio.run(_run_ok())
+    check("2a strips tools & tool_choice while preserving cache_prompt and capping max_tokens<=2048",
+          len(seen_payloads) == 1
+          and "tools" not in seen_payloads[0]
+          and "tool_choice" not in seen_payloads[0]
+          and seen_payloads[0].get("cache_prompt") is True
+          and seen_payloads[0].get("max_tokens") == 2048,
+          repr(seen_payloads))
+    check("2b streams token events and populates parts + out['summary']",
+          len(evts) == 1
+          and "Bugliste" in out.get("summary", "")
+          and any("Bugliste" in p for p in parts),
+          f"evts={evts} out={out} parts={parts}")
+
+    async def _failing_post_wait(*_a, **_kw):
+        raise httpx.ConnectError("mock down")
+        yield  # pragma: no cover
+
+    async def _run_err():
+        ctx = SimpleNamespace(settings={})
+        out: dict = {}
+        parts: list[str] = []
+        with patch.object(dr, "_duo_coder_post_wait", side_effect=_failing_post_wait):
+            async for _ in dr._duo_final_summary_turn(
+                ctx,
+                duo_loop=None,
+                tool_payload={"model": "m"},
+                dtool_msgs=[],
+                parts=parts,
+                coder_event_q=asyncio.Queue(),
+                exec_mdl="m",
+                dport=8101,
+                hb_interval=5.0,
+                duo_state=None,
+                ld_setter=lambda _code: None,
+                max_tokens=1024,
+                out=out,
+            ):
+                pass
+        return out, parts
+
+    out_err, parts_err = asyncio.run(_run_err())
+    check("2c transient ConnectError in final summary turn is swallowed cleanly",
+          out_err == {} and parts_err == [])
+
+    src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
+    check("2d duo_runner wires _duo_final_summary_turn inside task_complete break branch",
+          "async for _fs_ev in _duo_final_summary_turn(" in src
+          and "len(_tc_round_prose) >= 80" in src)
+
+
+if __name__ == "__main__":
+    test_task_complete_arg_parsing()
+    test_final_summary_turn_helper()
+    print(f"\nResult: {passed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)

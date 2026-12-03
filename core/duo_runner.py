@@ -3107,6 +3107,76 @@ def _duo_adopt_exec_result_outputs(
     return _sum_edit_lines(file_changes)
 
 
+async def _duo_final_summary_turn(
+    ctx,
+    *,
+    duo_loop,
+    tool_payload: dict,
+    dtool_msgs: list,
+    parts: list,
+    coder_event_q,
+    exec_mdl: str,
+    dport: int,
+    hb_interval: float,
+    duo_state,
+    ld_setter,
+    max_tokens: int,
+    out: dict,
+):
+    """Run one cached, tool-free final user-facing summary turn after task_complete."""
+    dtool_msgs.append({
+        "role": "user",
+        "content": (
+            "Task marked complete. Now write a clear, concise final response to the user "
+            "in the SAME language as the user's request, summarizing your findings, changes, "
+            "or recommendations. Do not call tools."
+        ),
+    })
+    _sum_payload = dict(tool_payload or {})
+    _sum_payload.pop("tools", None)
+    _sum_payload.pop("tool_choice", None)
+    _sum_payload["messages"] = dtool_msgs
+    _sum_payload["stream"] = True
+    _cap = int(max_tokens or 2048)
+    _sum_payload["max_tokens"] = min(_cap, 2048) if _cap > 0 else 2048
+
+    _sum_ps = _DuoCoderPostWaitState()
+    try:
+        async for _ev in _duo_coder_post_wait(
+            ctx, _sum_ps,
+            _duo_loop=duo_loop,
+            _tool_payload=_sum_payload,
+            _dtool_msgs=dtool_msgs,
+            _parts=parts,
+            _coder_event_q=coder_event_q,
+            exec_mdl=exec_mdl,
+            _dport=dport,
+            _hb_interval=hb_interval,
+            _duo_state=duo_state,
+            _ld_setter=ld_setter,
+        ):
+            if _sum_ps.run_ended:
+                break
+            yield _ev
+    except (
+        httpx.HTTPError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        TypeError,
+        asyncio.TimeoutError,
+    ) as _fse:
+        logger.debug("[DUO] final summary turn skipped: %s", _fse)
+        return
+
+    _sum_text = _re_think_cleanup.sub(
+        " ", str(((_sum_ps.dr_msg or {}).get("content")) or ""),
+    ).strip()
+    if _sum_text:
+        parts.append(_sum_text)
+        out["summary"] = _sum_text
+
+
 def _duo_post_tool_round_checks(
     dtool_msgs: list,
     *,
@@ -5355,6 +5425,43 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                         if _tc_c and not _tc_c.startswith("[task_complete: CHECKPOINT"):
                                             _last_task_complete_summary = _tc_c[:4000]
                                             break
+                                _tc_round_prose = _re_think_cleanup.sub(
+                                    " ", str(((_dr_msg or {}).get("content")) or ""),
+                                ).strip()
+                                _existing_prose = _DUO_TOOL_TAG_RE.sub(
+                                    "", _DUO_TOOL_ICON_RE.sub(" ", "".join(_parts)),
+                                ).strip()
+                                if len(_tc_round_prose) >= 80 and _tc_round_prose not in _existing_prose:
+                                    yield await ctx.emit({"type": "token", "content": _tc_round_prose})
+                                    _parts.append(_tc_round_prose)
+                                    _last_task_complete_summary = _tc_round_prose[:4000]
+                                elif (
+                                    _di == _n_items - 1
+                                    and not is_ctx_aborted(ctx)
+                                    and not _loop_detected
+                                    and not _duo_timed_out
+                                    and len(_existing_prose) < 80
+                                    and bool((ctx.settings or {}).get("duo_final_summary_enabled", True))
+                                ):
+                                    _fs_out: dict = {}
+                                    async for _fs_ev in _duo_final_summary_turn(
+                                        ctx,
+                                        duo_loop=_duo_loop,
+                                        tool_payload=_tool_payload,
+                                        dtool_msgs=_dtool_msgs,
+                                        parts=_parts,
+                                        coder_event_q=_coder_event_q,
+                                        exec_mdl=exec_mdl,
+                                        dport=_dport,
+                                        hb_interval=_hb_interval,
+                                        duo_state=_duo_state,
+                                        ld_setter=_ld_setter,
+                                        max_tokens=_duo_coder_tok,
+                                        out=_fs_out,
+                                    ):
+                                        yield _fs_ev
+                                    if _fs_out.get("summary"):
+                                        _last_task_complete_summary = str(_fs_out["summary"])[:4000]
                                 break
                             _gate_vetoed = not _exec_result.task_complete_called
                         _total_tool_rounds += 1
