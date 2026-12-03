@@ -295,6 +295,7 @@ function updateChatToolsSectionVisibility() {
   if (!sec || !card) return;
 
   var mode = S.mode || 'auto';
+  card.classList.toggle('is-auto-split', mode === 'auto');
   if (mode === 'simple' || mode === 'auto') {
     _ctxRestore(card);
     sec.style.display = 'block';

@@ -457,7 +457,7 @@
         <!-- Block 1: Direct / Chat Tier (Direct + Auto) -->
         <div id="tools-direct-block">
           <div class="ctx-row">
-            <span class="ctx-label" title="Direct chat inline tool calling">&#x1F527; Direct Chat Tools</span>
+            <span class="ctx-label" title="Direct chat inline tool calling">&#x1F527; Direct Chat Tools <span class="tools-scope-pill is-direct">Chat</span></span>
             <label class="cfl-sw" style="margin:0">
               <input type="checkbox" id="direct-tools-toggle"
                 onchange="S.directToolsEnabled=this.checked;postSettings({direct_tools_enabled:S.directToolsEnabled});updateDirectToolsHint();updateChatToolsBadge()">
@@ -511,7 +511,10 @@
 
         <!-- Block 2: Coder / Agentic Toolset (Auto + Code-Duo) -->
         <div id="tools-coder-block" style="display:none">
-          <div class="tools-sub-hdr">Coder Toolset</div>
+          <div class="ctx-row" style="padding:0 0 4px">
+            <span class="ctx-label" title="Tool tier for Agentic / Code-Duo coder runs">&#x26A1; Coder Toolset</span>
+            <span class="tools-scope-pill is-coder">Code / Agentic</span>
+          </div>
           <div id="duo-coder-tool-tier" class="segmented-control tools-seg" style="align-self:stretch">
             <input type="radio" name="duo_coder_tool_tier" id="dct-tier-lean" value="lean" onchange="setDuoCoderToolTier(this.value)">
             <label for="dct-tier-lean" title="8 minimal core tools (read/edit/write/search/find/bash/tests/complete)">Lean (8)</label>

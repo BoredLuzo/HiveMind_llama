@@ -1850,6 +1850,39 @@ textarea.fld-input{resize:vertical;line-height:1.5}
   font-size: 9px; letter-spacing: .09em; text-transform: uppercase;
   color: #6b7b94; margin-bottom: 5px; font-weight: 600;
 }
+.tools-scope-pill {
+  display: none;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 8.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 999px; margin-left: 5px; vertical-align: middle;
+  border: 1px solid transparent;
+}
+.tools-opt-card.is-auto-split .tools-scope-pill { display: inline-block; }
+.tools-scope-pill.is-direct {
+  color: #f0b65a; background: rgba(232, 155, 60, .12); border-color: rgba(232, 155, 60, .35);
+}
+.tools-scope-pill.is-coder {
+  color: #7cc0ff; background: rgba(96, 160, 224, .12); border-color: rgba(96, 160, 224, .38);
+}
+.tools-opt-card.is-auto-split #tools-direct-block,
+.tools-opt-card.is-auto-split #tools-coder-block {
+  background: rgba(10, 14, 19, .48);
+  border: 1px solid #1d2a3a;
+  border-radius: 7px;
+  padding: 8px 9px;
+}
+.tools-opt-card.is-auto-split #tools-direct-block {
+  border-left: 2.5px solid #e89b3c;
+}
+.tools-opt-card.is-auto-split #tools-coder-block {
+  margin-top: 10px;
+  border-left: 2.5px solid #60a0e0;
+}
+.tools-opt-card.is-auto-split #tools-optionals-block {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top-color: #203044;
+}
 .tools-seg.segmented-control { margin-top: 4px; }
 .tools-seg.segmented-control label { padding: 4px 5px; font-size: 10px; white-space: nowrap; }
 .tools-ws-bar {
