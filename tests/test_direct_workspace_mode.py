@@ -59,11 +59,11 @@ def test_resolve_direct_workspace() -> None:
     check("workspace mode with empty ctx.workspace falls back to placeholder",
           ws == ph and lock == ph and mode == "workspace", f"got={(ws, lock, mode)}")
 
-    # 4. unlocked mode sets workspace_lock=None while keeping cwd
+    # 4. unlocked mode sets workspace_lock=None and uses user Home as cwd
     ctx_unl = types.SimpleNamespace(workspace=r"C:\some\project", settings={"direct_workspace_mode": "unlocked"})
     ws, lock, mode = _resolve_direct_workspace(ctx_unl)
-    check("unlocked mode sets workspace_lock=None while keeping cwd",
-          ws == r"C:\some\project" and lock is None and mode == "unlocked",
+    check("unlocked mode sets workspace_lock=None and uses Path.home() as cwd",
+          ws == str(Path.home()) and lock is None and mode == "unlocked",
           f"got={(ws, lock, mode)}")
 
     # 5. invalid value defaults to temp
@@ -171,12 +171,66 @@ def test_tool_loop_forwarding_and_prompt() -> None:
           captured[1]["workspace_lock"] is None and captured[1]["workspace_dir"] == "/ws/cwd",
           repr(captured[1]))
 
+    from core.direct_runner import _append_direct_capability_trail
+
     note_locked = _direct_tools_note("direct_full", workspace="/ws/p", workspace_unlocked=False)
     note_unlocked = _direct_tools_note("direct_full", workspace="/ws/p", workspace_unlocked=True)
     check("locked prompt advertises Active workspace",
           "Active workspace: /ws/p" in note_locked and "workspace lock OFF" not in note_locked)
-    check("unlocked prompt advertises workspace lock OFF + protected internals/secrets",
-          "workspace lock OFF" in note_unlocked and "HiveMind internal files and secrets remain protected" in note_unlocked)
+    check("unlocked prompt advertises workspace lock OFF + OS/Home anchors + recursive hint",
+          "workspace lock OFF" in note_unlocked
+          and "OS:" in note_unlocked
+          and "Home:" in note_unlocked
+          and "**/*" in note_unlocked
+          and "HiveMind internal files and secrets remain protected" in note_unlocked,
+          note_unlocked[:220])
+
+    trail_msgs = [
+        {"role": "system", "content": "base"},
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+        {"role": "system", "content": ""},
+        {"role": "user", "content": "find my files"},
+    ]
+    _append_direct_capability_trail(
+        trail_msgs,
+        direct_tools_active=True,
+        tool_mode="direct_research",
+        ws_ok=False,
+        git_ok=False,
+        send_file_ok=False,
+        workspace_unlocked=True,
+    )
+    check("capability trail reinforces workspace lock OFF on follow-up turns",
+          "workspace lock is OFF" in trail_msgs[-1]["content"]
+          and "workspace lock is OFF" in trail_msgs[-2]["content"])
+
+
+def test_tilde_expansion_and_unlocked_hints() -> None:
+    from utils.file import _inline_check_workspace, _inline_resolve_path
+    from tools.handlers.code_intel import _inline_tool_find_files, _inline_tool_list_dir
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        ws = Path(td)
+        resolved_tilde = _inline_resolve_path(ws, "~/Desktop")
+        check("_inline_resolve_path expands ~/Desktop to Path.home() / 'Desktop'",
+              resolved_tilde == (Path.home() / "Desktop"), f"got={resolved_tilde}")
+        locked_err = _inline_check_workspace(resolved_tilde, str(ws), "list_dir")
+        check("locked mode STILL blocks ~/Desktop outside workspace",
+              locked_err is not None and "PATH_OUTSIDE_WORKSPACE" in locked_err, str(locked_err)[:100])
+
+        err_ld_unl = asyncio.run(_inline_tool_list_dir({"path": "does_not_exist"}, ws, None))
+        err_ld_lck = asyncio.run(_inline_tool_list_dir({"path": "does_not_exist"}, ws, str(ws)))
+        check("list_dir missing relative path adds unlocked hint when workspace_lock is None",
+              "workspace lock is OFF" in err_ld_unl and "workspace lock is OFF" not in err_ld_lck,
+              f"unl={err_ld_unl[:120]!r}")
+
+        res_ff_unl = asyncio.run(_inline_tool_find_files({"pattern": "*galaxy*"}, ws, None))
+        res_ff_lck = asyncio.run(_inline_tool_find_files({"pattern": "*galaxy*"}, ws, str(ws)))
+        check("find_files 0-match adds recursive + unlocked hint when workspace_lock is None",
+              "**/" in res_ff_unl and "workspace lock is OFF" in res_ff_unl
+              and "workspace lock is OFF" not in res_ff_lck,
+              f"unl={res_ff_unl!r}")
 
 
 def test_ui_and_stream_wiring() -> None:
@@ -213,6 +267,7 @@ def main() -> int:
     test_resolve_direct_workspace()
     test_unlocked_tool_dispatch_and_security()
     test_tool_loop_forwarding_and_prompt()
+    test_tilde_expansion_and_unlocked_hints()
     test_ui_and_stream_wiring()
     return h.finish("direct_workspace_mode")
 

@@ -322,6 +322,11 @@ def _inline_resolve_path(workspace: Path, raw: str) -> Path:
     # live, two complete 6-7k writes were lost to PATH_OUTSIDE_WORKSPACE this
     # way. Strip the leading slash so the drive path works; containment still
     # runs afterwards, so this opens no hole.
+    if _raw == "~" or _raw.startswith(("~/", "~\\")):
+        try:
+            return Path(_raw).expanduser()
+        except (RuntimeError, OSError) as _tilde_err:
+            _ = _tilde_err
     if re.match(r'^/[A-Za-z]:[/\\]', _raw):
         _raw = _raw[1:]
     if re.match(r'^[A-Za-z]:[/\\]', _raw):
