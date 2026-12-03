@@ -1,6 +1,9 @@
 """Core API-Router — Abort, Resume, Tool-Exec."""
 import asyncio as _asyncio
+import shutil as _shutil
+import subprocess as _subprocess
 import time as _time
+import webbrowser as _webbrowser
 import logging
 import os
 from pathlib import Path
@@ -500,3 +503,104 @@ async def post_placeholder_workspace_clear():
         logger.warning("[WS-PLACEHOLDER] clear failed: %s", exc)
         return JSONResponse({"ok": False, "error": str(exc)[:200]}, status_code=500)
     return {"ok": True, "path": str(ws_dir), "cleared": int(cleared)}
+
+
+def _find_chromium_app_browser() -> str | None:
+    """Locate an installed Chromium-based browser that supports --app + --disable-gpu."""
+    if os.name == "nt":
+        for name in ("msedge", "chrome", "brave"):
+            found = _shutil.which(name)
+            if found and Path(found).is_file():
+                return found
+        candidates: list[Path] = []
+        for env_key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            base = os.environ.get(env_key, "").strip()
+            if not base:
+                continue
+            bp = Path(base)
+            candidates.extend([
+                bp / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+                bp / "Google" / "Chrome" / "Application" / "chrome.exe",
+                bp / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe",
+            ])
+        for cand in candidates:
+            if cand.is_file():
+                return str(cand)
+        return None
+    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "brave-browser"):
+        found = _shutil.which(name)
+        if found and Path(found).is_file():
+            return found
+    return None
+
+
+def _ui_app_profile_dir() -> Path:
+    """Isolated profile dir so --disable-gpu starts its own zero-VRAM browser process."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA", "").strip()
+        root = Path(base) if base else Path.home()
+        return root / "HiveMind" / "ui_app_profile"
+    return Path.home() / ".cache" / "hivemind" / "ui_app_profile"
+
+
+def launch_ui_browser(url: str, *, low_vram_app: bool = False) -> tuple[bool, str]:
+    """Open the local HiveMind UI either in a zero-VRAM CPU app window or the default browser."""
+    clean_url = str(url or "").strip()
+    if not clean_url.startswith(("http://localhost:", "http://127.0.0.1:")):
+        raise ValueError(f"Refusing non-loopback UI URL: {clean_url!r}")
+    if low_vram_app:
+        exe = _find_chromium_app_browser()
+        if exe:
+            profile_dir = _ui_app_profile_dir()
+            profile_dir.mkdir(parents=True, exist_ok=True)
+            cmd = [
+                exe,
+                f"--app={clean_url}",
+                "--disable-gpu",
+                "--disable-gpu-compositing",
+                f"--user-data-dir={profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+            ]
+            popen_kw: dict = {
+                "stdin": _subprocess.DEVNULL,
+                "stdout": _subprocess.DEVNULL,
+                "stderr": _subprocess.DEVNULL,
+            }
+            if os.name == "nt":
+                popen_kw["creationflags"] = (
+                    getattr(_subprocess, "DETACHED_PROCESS", 0x00000008)
+                    | getattr(_subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                )
+            else:
+                popen_kw["start_new_session"] = True
+            _subprocess.Popen(cmd, **popen_kw)
+            return True, Path(exe).name
+        _webbrowser.open(clean_url)
+        return False, "default_browser"
+    _webbrowser.open(clean_url)
+    return True, "default_browser"
+
+
+@router.post("/ui/open_app_window")
+async def post_ui_open_app_window(req: Request):
+    """Open HiveMind immediately in an isolated zero-VRAM CPU-rendered app window."""
+    if not _internal_host_allowed(req.headers.get("host", "")):
+        return JSONResponse({"ok": False, "error": "Host not allowed"}, status_code=403)
+    raw_port = (
+        os.environ.get("HIVEMIND_BOUND_PORT")
+        or os.environ.get("HIVEMIND_PORT")
+        or settings.get("server_port")
+        or 8001
+    )
+    try:
+        port = int(raw_port)
+    except (TypeError, ValueError):
+        port = 8001
+    url = f"http://localhost:{port}"
+    try:
+        ok, launcher = await _asyncio.to_thread(launch_ui_browser, url, low_vram_app=True)
+    except (OSError, ValueError) as exc:
+        logger.warning("[UI] Zero-VRAM app window launch failed: %s", exc)
+        return JSONResponse({"ok": False, "error": str(exc)[:200]}, status_code=500)
+    return {"ok": ok, "launcher": launcher, "url": url}
