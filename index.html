@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261203-03">
+  <link rel="stylesheet" href="/static/style.css?v=20261203-04">
 </head>
 <body>
 <header>
@@ -3099,7 +3099,8 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       <button type="button" class="qs-step-tab active" data-qs-step="1" onclick="qsSetStep(1)">1. Overview</button>
       <button type="button" class="qs-step-tab" data-qs-step="2" onclick="qsSetStep(2)">2. Models &amp; VRAM</button>
       <button type="button" class="qs-step-tab" data-qs-step="3" onclick="qsSetStep(3)">3. Workspace &amp; Mode</button>
-      <button type="button" class="qs-step-tab" data-qs-step="4" onclick="qsSetStep(4)">4. Tools &amp; Tips</button>
+      <button type="button" class="qs-step-tab" data-qs-step="4" onclick="qsSetStep(4)">4. Desktop &amp; Voice</button>
+      <button type="button" class="qs-step-tab" data-qs-step="5" onclick="qsSetStep(5)">5. Tools &amp; Tips</button>
     </div>
     <div class="qs-body">
       <div class="qs-step-pane" data-qs-step="1">
@@ -3154,10 +3155,6 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             <select id="qs-coder-model" class="fld-input"></select>
           </div>
         </div>
-        <label class="qs-check-row">
-          <input id="qs-low-vram-app" type="checkbox">
-          <span><b>Low-VRAM Zero-GPU App Window:</b> launch HiveMind in an isolated CPU-rendered Edge/Chrome window (<code>--disable-gpu</code>) to free ~300-500 MB browser VRAM on 8 GB GPUs.</span>
-        </label>
       </div>
 
       <div class="qs-step-pane" data-qs-step="3" style="display:none">
@@ -3189,6 +3186,55 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       </div>
 
       <div class="qs-step-pane" data-qs-step="4" style="display:none">
+        <div class="qs-lead">Choose how HiveMind opens on your desktop, whether local voice features should be active, and basic power and session defaults.</div>
+        <div class="fld" style="margin-bottom:10px">
+          <div class="fld-label">UI Browser Window</div>
+          <div class="qs-choice-grid">
+            <label id="qs-browser-card-normal" class="qs-choice-card selected" onclick="qsPickBrowserMode('normal')">
+              <input id="qs-browser-normal" type="radio" name="qs-browser-mode" value="normal" checked>
+              <div>
+                <div class="qs-choice-t">Normal Browser (Default)</div>
+                <div class="qs-choice-d">Opens HiveMind in your standard browser (Firefox, Chrome, Edge). Best if you have plenty of VRAM or prefer regular tabs.</div>
+              </div>
+            </label>
+            <label id="qs-browser-card-lowvram" class="qs-choice-card" onclick="qsPickBrowserMode('low_vram')">
+              <input id="qs-browser-lowvram" type="radio" name="qs-browser-mode" value="low_vram">
+              <div>
+                <div class="qs-choice-t">Zero-VRAM App Window</div>
+                <div class="qs-choice-d">Isolated CPU-rendered Edge/Chrome window (<code>--disable-gpu</code>) that frees ~300-500 MB browser VRAM on 8 GB GPUs.</div>
+              </div>
+            </label>
+          </div>
+        </div>
+        <div class="fld" style="margin-bottom:10px">
+          <div class="fld-label">Voice &amp; Audio (Local)</div>
+          <div class="qs-check-stack">
+            <label class="qs-check-row">
+              <input id="qs-stt-enabled" type="checkbox">
+              <span><b>Speech-to-Text (STT / Dictation):</b> enables the microphone button in the composer to dictate prompts locally.</span>
+            </label>
+            <label class="qs-check-row">
+              <input id="qs-tts-enabled" type="checkbox">
+              <span><b>Text-to-Speech (TTS / Read Aloud):</b> enables local voice output for answers, questions, and gates (fine-tune read-aloud rules in Configs).</span>
+            </label>
+          </div>
+        </div>
+        <div class="fld" style="margin-bottom:0">
+          <div class="fld-label">Power &amp; Sessions</div>
+          <div class="qs-check-stack" style="margin-bottom:0">
+            <label class="qs-check-row">
+              <input id="qs-keep-awake" type="checkbox">
+              <span><b>Keep PC Awake During Runs:</b> prevents system sleep while an agent run is actively generating or running tests.</span>
+            </label>
+            <label class="qs-check-row">
+              <input id="qs-chat-autosave" type="checkbox">
+              <span><b>Auto-Save Chats:</b> automatically saves chat history and workspace links so you can reopen conversations anytime.</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="qs-step-pane" data-qs-step="5" style="display:none">
         <div class="qs-lead">Configure default toolsets and review the three everyday controls that save the most time.</div>
         <div class="qs-two-col">
           <div class="fld">
@@ -3250,7 +3296,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/panels_vram_models.js?v=20261129-04"></script>
         <script src="/static/js/panels_feature_search.js?v=20261203-01"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261123-06"></script>
-        <script src="/static/js/quickstart.js?v=20261203-03"></script>
+        <script src="/static/js/quickstart.js?v=20261203-04"></script>
         <script src="/static/js/stream_transport.js?v=20261203-03"></script>
         <script src="/static/js/stream_handlers.js?v=20261203-03"></script>
         <script src="/static/app.js?v=20261203-01"></script>
