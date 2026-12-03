@@ -632,9 +632,9 @@ def main() -> int:
                     }"""
                 )
                 check(
-                    "1. boot_clean: #h-dot.on, all modular scripts loaded, 59 EVENT_HANDLERS & proto-safe dispatch",
+                    "1. boot_clean: #h-dot.on, all modular scripts loaded, 60 EVENT_HANDLERS & proto-safe dispatch",
                     not missing_js
-                    and handler_count == 59
+                    and handler_count == 60
                     and proto_ok is True
                     and not page_errors
                     and not console_errors

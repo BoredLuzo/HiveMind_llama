@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import contextlib
 from dataclasses import dataclass, field
 import json
@@ -236,6 +237,66 @@ def parse_timings(timings_raw: dict | None) -> dict | None:
         "prompt_ms": float(timings_raw.get("prompt_ms") or 0.0),
         "prompt_per_second": float(timings_raw.get("prompt_per_second") or 0.0),
     }
+
+
+class LiveDecodeTracker:
+    """Burst-safe sliding-window live decode tracker for SSE token streams.
+
+    Counts actual BPE SSE chunks (1 token per standard delta <= 24 chars, or
+    round(len / 4) for batched chunks) across a true sliding window so
+    speculative-decoding bursts (DSpark / MTP / DFlash) and short code/JSON
+    tokens are reported accurately without boundary-reset drops.
+    """
+
+    def __init__(self, *, window_s: float = 2.5, emit_interval_s: float = 0.4) -> None:
+        self.window_s = max(0.5, float(window_s))
+        self.emit_interval_s = max(0.1, float(emit_interval_s))
+        self.win: deque[tuple[float, int]] = deque()
+        self.win_tokens: int = 0
+        self.total_tokens: int = 0
+        self.start_ts: float = 0.0
+        self.last_emit_ts: float = 0.0
+        self.ema_tps: float = 0.0
+        self.activity: str = ""
+
+    def observe(
+        self,
+        *,
+        now: float,
+        delta_text: str,
+        activity: str = "",
+    ) -> dict[str, Any] | None:
+        if not delta_text:
+            return None
+        tok = 1 if len(delta_text) <= 24 else max(1, round(len(delta_text) / 4.0))
+        if self.start_ts <= 0.0:
+            self.start_ts = now
+        self.win.append((now, tok))
+        self.win_tokens += tok
+        self.total_tokens += tok
+        if activity:
+            self.activity = activity
+        cutoff = now - self.window_s
+        while self.win and self.win[0][0] < cutoff:
+            _, _old_tok = self.win.popleft()
+            self.win_tokens -= _old_tok
+        elapsed = now - self.start_ts
+        if self.total_tokens < 4 or elapsed < 0.35:
+            return None
+        if self.last_emit_ts > 0.0 and (now - self.last_emit_ts) < self.emit_interval_s:
+            return None
+        span = min(elapsed, self.window_s)
+        raw_tps = self.win_tokens / span
+        avg_tps = self.total_tokens / elapsed
+        self.ema_tps = raw_tps if self.ema_tps <= 0.0 else (self.ema_tps * 0.45 + raw_tps * 0.55)
+        self.last_emit_ts = now
+        return {
+            "type": "decode_live",
+            "tps": round(self.ema_tps, 1),
+            "avg_tps": round(avg_tps, 1),
+            "tokens": self.total_tokens,
+            "activity": self.activity,
+        }
 
 
 def parse_nonstream_chat_response(

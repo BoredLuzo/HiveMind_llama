@@ -521,6 +521,14 @@ const s2 = {
   wallRate: ctx._perfWallRate(),
 };
 
+// 2b. Authoritative server decode_live overrides fallback and shows activity; subsequent tool_gen must not clobber it
+fakeNow += 250;
+ctx.handleEvent({ type: 'decode_live', tps: 38.2, avg_tps: 37.9, tokens: 120, activity: 'write_file' });
+const liveDecodeText = els['pbb-decode'].textContent;
+fakeNow += 500;
+ctx.handleEvent({ type: 'tool_gen', content: '{' });
+const liveDecodeAfterToolGen = els['pbb-decode'].textContent;
+
 // 3. Turn usage_meta finalizes round (no double count) + exact per-call decode snap + _perfOnDone stays consistent
 fakeNow += 500;
 ctx.handleEvent({ type: 'usage_meta', completion_tokens: 3000, prompt_tokens: 12500, cached_tokens: 6200, decode_tps: 44.2 });
@@ -544,7 +552,7 @@ const afterDone = {
   ctxText: els['pbb-ctx'].textContent,
 };
 
-console.log(JSON.stringify({ s1, s2, afterUsage, afterDone }));
+console.log(JSON.stringify({ s1, s2, liveDecodeText, liveDecodeAfterToolGen, afterUsage, afterDone }));
 """
 _nm = subprocess.run(["node", "-e", _node_metrics], cwd=ROOT, capture_output=True, text=True)
 _nm_ok = _nm.returncode == 0
@@ -563,6 +571,8 @@ check(
     and _nm_j["s2"]["ctxText"] == "ctx: 9.2K/65.0K (14%) \u00b7 real"
     and _nm_j["s2"]["wallRate"] > 50.0
     and _nm_j["s2"]["decodeText"].startswith("decode: ~")
+    and _nm_j["liveDecodeText"] == "decode: 38.2 t/s \u00b7 write_file"
+    and _nm_j["liveDecodeAfterToolGen"] == "decode: 38.2 t/s \u00b7 write_file"
     and _nm_j["afterUsage"]["realTok"] == 3106
     and _nm_j["afterUsage"]["inFlightTok"] == 0
     and _nm_j["afterUsage"]["outText"] == "out: 3.1K"
@@ -571,6 +581,42 @@ check(
     and _nm_j["afterDone"]["outText"] == "out: 3.1K"
     and _nm_j["afterDone"]["ctxText"] == "ctx: 15.5K/65.0K (24%) \u00b7 real",
     _nm.stdout.strip() or _nm.stderr.strip(),
+)
+
+# ── 7. LiveDecodeTracker burst-safe BPE chunk tracking (Python) ────────────
+from core.llm_transport import LiveDecodeTracker
+
+_tracker = LiveDecodeTracker()
+_t_sim = 100.0
+_burst_tokens = ["{", "\n", "  ", '"a"', ":", "1", ",", "\n", "  ", '"b"']
+_emitted = []
+for _burst_idx in range(30):  # 30 bursts * 5 tokens / 0.130s => ~38.46 t/s
+    _t_base = _t_sim + _burst_idx * 0.130
+    for _j in range(5):
+        _tok_txt = _burst_tokens[(_burst_idx * 5 + _j) % len(_burst_tokens)]
+        _ev = _tracker.observe(
+            now=_t_base + _j * 0.0004,
+            delta_text=_tok_txt,
+            activity="write_file",
+        )
+        if _ev is not None:
+            _emitted.append(_ev)
+
+check(
+    "LiveDecodeTracker tracks DSpark bursts accurately on short code/JSON tokens",
+    bool(_emitted)
+    and _tracker.total_tokens == 150
+    and all(_e["type"] == "decode_live" and _e["activity"] == "write_file" for _e in _emitted)
+    and 34.0 <= _emitted[-1]["tps"] <= 43.0,
+    f"emitted={len(_emitted)}, last={_emitted[-1] if _emitted else None}, total={_tracker.total_tokens}",
+)
+
+_before_batch = _tracker.total_tokens
+_tracker.observe(now=_t_sim + 5.0, delta_text="x" * 40, activity="writing")
+check(
+    "LiveDecodeTracker counts batched large chunks (>24 chars) as round(len/4) tokens",
+    _tracker.total_tokens == _before_batch + 10 and _tracker.activity == "writing",
+    f"before={_before_batch}, after={_tracker.total_tokens}, act={_tracker.activity}",
 )
 
 sys.exit(h.finish("metrics_and_reasoning_ui"))

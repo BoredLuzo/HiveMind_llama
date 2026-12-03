@@ -41,6 +41,9 @@ var EVENT_HANDLERS = {
     S.perfTurnWinStart = 0;
     S.perfTurnWinChars = 0;
     S.perfTurnLiveDecode = 0;
+    S.perfTurnActivity = '';
+    S.perfTurnLiveServer = false;
+    S.perfTurnWinSamples = [];
     // DECODE-RATE: snap directly to the latest server-reported predicted_per_second
     // for the completed call (no sluggish 70/30 lag); live streaming uses perfTurnLiveDecode.
     if (d.decode_tps) {
@@ -73,6 +76,19 @@ var EVENT_HANDLERS = {
         }
       }
     }
+  },
+
+  'decode_live': function(d) {
+    if (!d || typeof d !== 'object') return;
+    var _tps = parseFloat(d.tps);
+    if (isFinite(_tps) && _tps > 0) {
+      S.perfTurnLiveDecode = _tps;
+      S.perfTurnLiveServer = true;
+    }
+    if (typeof d.activity === 'string' && d.activity) {
+      S.perfTurnActivity = d.activity;
+    }
+    _perfRender(false);
   },
 
   'steer': function(d) {
