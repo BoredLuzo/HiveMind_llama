@@ -26,15 +26,27 @@ var EVENT_HANDLERS = {
   },
 
   'usage_meta': function(d) {
-    if (d.completion_tokens) S.perfRealTokens = (S.perfRealTokens || 0) + parseInt(d.completion_tokens, 10);
+    var _ctok = d.completion_tokens ? (parseInt(d.completion_tokens, 10) || 0) : 0;
+    if (_ctok >= 20 && (S.perfInFlightChars || 0) >= 40) {
+      var _ratio = S.perfInFlightChars / _ctok;
+      if (isFinite(_ratio) && _ratio >= 2.0 && _ratio <= 6.0) {
+        S.perfCharsPerTok = S.perfCharsPerTok > 0 ? (S.perfCharsPerTok * 0.5 + _ratio * 0.5) : _ratio;
+      }
+    }
+    if (_ctok) S.perfRealTokens = (S.perfRealTokens || 0) + _ctok;
     S.perfInFlightChars = 0;
     S.perfInFlightTokens = 0;
-    // DECODE-RATE (2026-10-07): the engine forwards llama.cpp timings
-    // (predicted_per_second) per coder call - EMA smooths per-call noise.
+    S.perfTurnActiveMs = 0;
+    S.perfTurnLastTokAt = 0;
+    S.perfTurnWinStart = 0;
+    S.perfTurnWinChars = 0;
+    S.perfTurnLiveDecode = 0;
+    // DECODE-RATE: snap directly to the latest server-reported predicted_per_second
+    // for the completed call (no sluggish 70/30 lag); live streaming uses perfTurnLiveDecode.
     if (d.decode_tps) {
       var _dt = parseFloat(d.decode_tps);
       if (isFinite(_dt) && _dt > 0) {
-        S.perfDecodeEma = S.perfDecodeEma > 0 ? (S.perfDecodeEma * 0.7 + _dt * 0.3) : _dt;
+        S.perfDecodeEma = _dt;
         _perfRender(false);
       }
     }
@@ -2468,6 +2480,9 @@ function handleEvent(d) {
     var _ag = _an - (S.perfLastTokAt || _an);
     if (_ag >= 0 && _ag < 2000) S.perfActiveMs += _ag;
     S.perfLastTokAt = _an;
+    var _tg = _an - (S.perfTurnLastTokAt || _an);
+    if (_tg >= 0 && _tg < 2000) S.perfTurnActiveMs = (S.perfTurnActiveMs || 0) + _tg;
+    S.perfTurnLastTokAt = _an;
   }
   var handler = (d && d.type && Object.prototype.hasOwnProperty.call(EVENT_HANDLERS, d.type))
     ? EVENT_HANDLERS[d.type]

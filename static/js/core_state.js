@@ -154,6 +154,12 @@ let S = {
   perfActiveMs: 0,          // FIX 2026-10-07: active decode time only
   perfLastTokAt: 0,
   perfDecodeEma: 0,
+  perfTurnActiveMs: 0,
+  perfTurnLastTokAt: 0,
+  perfTurnWinStart: 0,
+  perfTurnWinChars: 0,
+  perfTurnLiveDecode: 0,
+  perfCharsPerTok: 3.5,
   perfToolCalls: 0, perfToolMs: 0,
   perfToolLabel: '', perfToolStart: 0, perfLastToolTxt: '--',
   perfChars: 0,

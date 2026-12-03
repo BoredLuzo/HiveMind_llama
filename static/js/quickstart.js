@@ -66,14 +66,10 @@ function _qsRenderEnvSummary() {
   var nModels = Array.isArray(S.models) ? S.models.length : 0;
   var vram = parseFloat(s.vram_budget_gb || 0);
   var vramTxt = vram > 0 ? vram.toFixed(1) + ' GB' : 'auto';
-  var modeTxt = s.mode || S.mode || 'auto';
-  var wsTxt = (s.workspace || S.workspace || '').trim() || '(isolated default)';
   el.textContent = '';
   var items = [
     ['Models', String(nModels) + ' detected'],
-    ['VRAM Budget', vramTxt],
-    ['Mode', modeTxt],
-    ['Workspace', wsTxt]
+    ['VRAM Budget', vramTxt]
   ];
   for (var i = 0; i < items.length; i++) {
     var pill = document.createElement('span');

@@ -517,16 +517,18 @@ const s2 = {
   outText: els['pbb-tok'].textContent,
   ctxText: els['pbb-ctx'].textContent,
   rateText: els['pbb-rate'].textContent,
+  decodeText: els['pbb-decode'].textContent,
   wallRate: ctx._perfWallRate(),
 };
 
-// 3. Turn usage_meta finalizes round (no double count) + _perfOnDone stays consistent
+// 3. Turn usage_meta finalizes round (no double count) + exact per-call decode snap + _perfOnDone stays consistent
 fakeNow += 500;
-ctx.handleEvent({ type: 'usage_meta', completion_tokens: 3000, prompt_tokens: 12500, cached_tokens: 6200, decode_tps: 19.3 });
+ctx.handleEvent({ type: 'usage_meta', completion_tokens: 3000, prompt_tokens: 12500, cached_tokens: 6200, decode_tps: 44.2 });
 const afterUsage = {
   realTok: ctx.S.perfRealTokens,
   inFlightTok: ctx.S.perfInFlightTokens,
   outText: els['pbb-tok'].textContent,
+  decodeText: els['pbb-decode'].textContent,
 };
 ctx._perfOnDone({
   metrics_ctx_peak_tokens: 15500,
@@ -560,9 +562,11 @@ check(
     and _nm_j["s2"]["outText"] == "out: 3.1K"
     and _nm_j["s2"]["ctxText"] == "ctx: 9.2K/65.0K (14%) \u00b7 real"
     and _nm_j["s2"]["wallRate"] > 50.0
+    and _nm_j["s2"]["decodeText"].startswith("decode: ~")
     and _nm_j["afterUsage"]["realTok"] == 3106
     and _nm_j["afterUsage"]["inFlightTok"] == 0
     and _nm_j["afterUsage"]["outText"] == "out: 3.1K"
+    and _nm_j["afterUsage"]["decodeText"] == "decode: 44.2 t/s"
     and _nm_j["afterDone"]["ctxTokens"] == 15500
     and _nm_j["afterDone"]["outText"] == "out: 3.1K"
     and _nm_j["afterDone"]["ctxText"] == "ctx: 15.5K/65.0K (24%) \u00b7 real",

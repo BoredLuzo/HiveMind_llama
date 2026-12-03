@@ -910,6 +910,12 @@ function _perfResetRuntimeState() {
   S.perfActiveMs = 0;
   S.perfLastTokAt = 0;
   S.perfDecodeEma = 0;
+  S.perfTurnActiveMs = 0;
+  S.perfTurnLastTokAt = 0;
+  S.perfTurnWinStart = 0;
+  S.perfTurnWinChars = 0;
+  S.perfTurnLiveDecode = 0;
+  S.perfCharsPerTok = 3.5;
   S.perfToolCalls = 0; S.perfToolMs = 0;
   S.perfToolLabel = ''; S.perfToolStart = 0; S.perfLastToolTxt = '--';
   S.perfChars = 0;
@@ -1045,8 +1051,11 @@ function _perfRender(finalized) {
     if ((_e = _els.tok)) _e.textContent = 'out: ' + (_outT > 0 ? _fmtTokens(_outT) : '--');
     if ((_e = _els.rate)) _e.textContent = (_rateVal > 0 ? _rateVal.toFixed(1) : '--') + ' t/s';
     if ((_e = _els.decode)) {
+      var _liveTurnDec = (!finalized && S.perfInFlightChars > 0) ? Number(S.perfTurnLiveDecode || 0) : 0;
       var _dv = Number(S.perfDecodeEma || 0);
-      if (_dv > 0) {
+      if (_liveTurnDec > 0) {
+        _e.textContent = 'decode: ~' + _liveTurnDec.toFixed(1) + ' t/s';
+      } else if (_dv > 0) {
         _e.textContent = 'decode: ' + _dv.toFixed(1) + ' t/s';
       } else {
         var _liveDec = _perfRealRate() || Number(S.perfTokRate || 0);
@@ -1107,6 +1116,25 @@ function _perfOnToken(content) {
   S.perfInFlightChars = (S.perfInFlightChars || 0) + _chars;
   S.perfInFlightTokens = Math.max(1, Math.round(S.perfInFlightChars / 3.5));
   S.perfEstTokens = Math.max(1, Math.round(S.perfChars / 3.5));
+  if (!S.perfTurnWinStart) S.perfTurnWinStart = _now;
+  S.perfTurnWinChars = (S.perfTurnWinChars || 0) + _chars;
+  var _cpt = (S.perfCharsPerTok > 0 ? S.perfCharsPerTok : 3.5);
+  var _winMs = _now - S.perfTurnWinStart;
+  if (_winMs >= 500 && S.perfTurnWinChars >= 16) {
+    var _winRate = (S.perfTurnWinChars / _cpt) / (_winMs / 1000);
+    if (isFinite(_winRate) && _winRate > 0) {
+      S.perfTurnLiveDecode = S.perfTurnLiveDecode > 0
+        ? (S.perfTurnLiveDecode * 0.55 + _winRate * 0.45)
+        : _winRate;
+    }
+    if (_winMs >= 1500) {
+      S.perfTurnWinStart = _now;
+      S.perfTurnWinChars = 0;
+    }
+  } else if (!S.perfTurnLiveDecode && (S.perfTurnActiveMs || 0) >= 400 && S.perfInFlightChars >= 20) {
+    var _seedRate = (S.perfInFlightChars / _cpt) / ((S.perfTurnActiveMs || 400) / 1000);
+    if (isFinite(_seedRate) && _seedRate > 0) S.perfTurnLiveDecode = _seedRate;
+  }
   var _elapsed = Math.max(0.25, (_now - S.perfFirstTokenAt) / 1000);
   var _liveOut = _perfLiveOutTokens(false);
   var _inst = _liveOut / _elapsed;
@@ -1174,6 +1202,11 @@ function _perfOnDone(d) {
   var _pressure = parseFloat(d.metrics_ctx_pressure_peak || 0);
   S.perfInFlightChars = 0;
   S.perfInFlightTokens = 0;
+  S.perfTurnActiveMs = 0;
+  S.perfTurnLastTokAt = 0;
+  S.perfTurnWinStart = 0;
+  S.perfTurnWinChars = 0;
+  S.perfTurnLiveDecode = 0;
   if (!isNaN(_peak) && _peak > 0) S.perfCtxTokens = _peak;
   if (!isNaN(_ctx) && _ctx > 0) S.perfCtxLimit = _ctx;
   if (isFinite(_pressure) && _pressure > 0) S.perfCtxPct = Math.round(_pressure * 100);
