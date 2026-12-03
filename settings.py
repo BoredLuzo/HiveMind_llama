@@ -42,6 +42,7 @@ _load_cache_data: dict | None = None
 # changed in between — the live 2026-10-24/25 revert case (llama_mlock /
 # duo_test_feedback_chunk) was unprovable because saves were silent.
 _last_sync_stat: tuple | None = None
+_settings_write_lock = threading.RLock()
 
 
 def load_settings(*, strict: bool = False) -> dict:
@@ -58,23 +59,24 @@ def load_settings(*, strict: bool = False) -> dict:
     of falling back to DEFAULT_SETTINGS.
     """
     global _load_cache_key, _load_cache_data, _last_sync_stat
-    _key = None
-    try:
-        _st = SETTINGS_FILE.stat()
-        _key = (_st.st_mtime_ns, _st.st_size)
-    except Exception:
+    with _settings_write_lock:
         _key = None
-    _last_sync_stat = _key
-    if not strict and _key is not None and _key == _load_cache_key and _load_cache_data is not None:
-        return copy.deepcopy(_load_cache_data)
-    data = _load_settings_from_disk(strict=strict)
-    if _key is not None:
-        _load_cache_key = _key
-        _load_cache_data = copy.deepcopy(data)
-    elif strict:
-        _load_cache_key = None
-        _load_cache_data = None
-    return data
+        try:
+            _st = SETTINGS_FILE.stat()
+            _key = (_st.st_mtime_ns, _st.st_size)
+        except Exception:
+            _key = None
+        _last_sync_stat = _key
+        if not strict and _key is not None and _key == _load_cache_key and _load_cache_data is not None:
+            return copy.deepcopy(_load_cache_data)
+        data = _load_settings_from_disk(strict=strict)
+        if _key is not None:
+            _load_cache_key = _key
+            _load_cache_data = copy.deepcopy(data)
+        elif strict:
+            _load_cache_key = None
+            _load_cache_data = None
+        return data
 
 
 def _load_settings_from_disk(*, strict: bool = False) -> dict:
@@ -195,8 +197,6 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                 break
     return copy.deepcopy(DEFAULT_SETTINGS)
 
-_settings_write_lock = threading.RLock()
-
 
 def _now_iso() -> str:
     return _dt.now().astimezone().isoformat(timespec="seconds")
@@ -218,19 +218,19 @@ def save_settings(settings: dict, *, saved_at: str | None = None):
     writes the dict it is given and cannot see a change made after its read.
     """
     global _last_sync_stat
-    _pre_stat = None
-    try:
-        _st = SETTINGS_FILE.stat()
-        _pre_stat = (_st.st_mtime_ns, _st.st_size)
-    except OSError:
-        _pre_stat = None
-    if (_pre_stat is not None and _last_sync_stat is not None
-            and _pre_stat != _last_sync_stat):
-        _logger.warning(
-            "[settings] foreign write detected: on-disk %s != last sync %s - "
-            "overwriting with the in-memory state. If a hand edit just "
-            "disappeared, this line is why.", _pre_stat, _last_sync_stat)
     with _settings_write_lock:
+        _pre_stat = None
+        try:
+            _st = SETTINGS_FILE.stat()
+            _pre_stat = (_st.st_mtime_ns, _st.st_size)
+        except OSError:
+            _pre_stat = None
+        if (_pre_stat is not None and _last_sync_stat is not None
+                and _pre_stat != _last_sync_stat):
+            _logger.warning(
+                "[settings] foreign write detected: on-disk %s != last sync %s - "
+                "overwriting with the in-memory state. If a hand edit just "
+                "disappeared, this line is why.", _pre_stat, _last_sync_stat)
         _write_settings_unlocked(settings, saved_at=saved_at)
 
 

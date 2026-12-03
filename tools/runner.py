@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 logger = logging.getLogger("hivemind.tools")
@@ -68,7 +69,76 @@ _files_read_in_run: _contextvars.ContextVar[set | None] = _contextvars.ContextVa
 # READ-SIGNATURES (2026-09-17): path -> (mtime_ns, size) captured at read_file
 # time; edit_file's fuzzy fallback requires an unchanged signature so edits on
 # stale/externally-modified files fail clearly instead of fuzzy-matching.
-_read_signatures: dict = {}
+# Isolated per run via ContextVar (fallback dict preserves top-level/test usage).
+class _ContextVarDict(dict):
+    """dict-subclass proxy backed by a per-run ContextVar with a module fallback.
+
+    Subclasses ``dict`` so ``isinstance(_read_signatures, dict)`` checks (e.g.
+    ``context.compression._drop_read_signatures``) keep working transparently.
+    """
+
+    def __init__(self, var: _contextvars.ContextVar[dict | None]) -> None:
+        super().__init__()
+        self._var = var
+        self._default: dict = {}
+
+    def _backing(self) -> dict:
+        cur = self._var.get(None)
+        return cur if cur is not None else self._default
+
+    def __getitem__(self, key: str) -> tuple:
+        return self._backing()[key]
+
+    def __setitem__(self, key: str, value: tuple) -> None:
+        self._backing()[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self._backing()[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._backing()
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._backing())
+
+    def __len__(self) -> int:
+        return len(self._backing())
+
+    def __bool__(self) -> bool:
+        return bool(self._backing())
+
+    def __repr__(self) -> str:
+        return repr(self._backing())
+
+    def get(self, key: str, default=None):
+        return self._backing().get(key, default)
+
+    def pop(self, key: str, *args):
+        return self._backing().pop(key, *args)
+
+    def setdefault(self, key: str, default=None):
+        return self._backing().setdefault(key, default)
+
+    def keys(self):
+        return self._backing().keys()
+
+    def values(self):
+        return self._backing().values()
+
+    def items(self):
+        return self._backing().items()
+
+    def update(self, *args, **kwargs) -> None:
+        self._backing().update(*args, **kwargs)
+
+    def clear(self) -> None:
+        self._backing().clear()
+
+
+_read_signatures_var: _contextvars.ContextVar[dict | None] = _contextvars.ContextVar(
+    "_read_signatures_var", default=None
+)
+_read_signatures: dict = _ContextVarDict(_read_signatures_var)
 _files_in_context: _contextvars.ContextVar[set | None] = _contextvars.ContextVar(
     "_files_in_context", default=None
 )
@@ -279,6 +349,7 @@ def isolated_file_state():
     tok_seen = _files_seen_in_run.set(set())
     tok_written = _files_written_in_run.set(set())
     tok_inctx = _files_in_context.set(set())
+    tok_sigs = _read_signatures_var.set({})
     try:
         yield
     finally:
@@ -286,12 +357,16 @@ def isolated_file_state():
         _files_seen_in_run.reset(tok_seen)
         _files_written_in_run.reset(tok_written)
         _files_in_context.reset(tok_inctx)
+        _read_signatures_var.reset(tok_sigs)
 
 
 def init_run_file_tracking(run_id: str | None = None, *, epoch: float | None = None) -> None:
     """Seed parent-task file-tracking sets and run epoch before parallel tool tasks spawn."""
     if run_id is not None:
         _files_written_by_run.pop(str(run_id), None)
+        _read_signatures_var.set({})
+    elif _read_signatures_var.get(None) is None:
+        _read_signatures_var.set({})
     if _files_read_in_run.get(None) is None:
         _files_read_in_run.set(set())
     if _files_seen_in_run.get(None) is None:
@@ -305,6 +380,8 @@ def init_run_budgets(*, run_id: str, pause_timeout_s: int) -> None:
     """Initialize run-scoped identity, pause timeout, and all four per-run call budgets."""
     _current_run_id.set(run_id)
     _pause_timeout_s.set(pause_timeout_s)
+    if _read_signatures_var.get(None) is None:
+        _read_signatures_var.set({})
     _web_search_count.set([0])
     _web_fetch_count.set([0])
     _install_count.set([0])

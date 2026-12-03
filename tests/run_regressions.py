@@ -518,6 +518,7 @@ SUITES = [
     ("low_vram_ui_launch", "tests/test_low_vram_ui_launch.py", 30),
     ("file_ops_line_counts", "tests/test_file_ops_line_counts.py", 30),
     ("duo_inner_pause_and_quickstart", "tests/test_duo_inner_pause_and_quickstart.py", 30),
+    ("quickfix_pause_sigs_settings", "tests/test_quickfix_pause_sigs_settings.py", 30),
 
 ]
 

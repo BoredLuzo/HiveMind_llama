@@ -2534,6 +2534,7 @@ async def _duo_chunk_control_checks(
         return
     if is_pause_requested(ctx.run_id):
         clear_pause_request(ctx.run_id)
+        _pause_t0 = time.monotonic()
         if ctx.chat_id:
             _persist_pause_state(
                 chat_id=ctx.chat_id,
@@ -2554,7 +2555,16 @@ async def _duo_chunk_control_checks(
         finally:
             if ctx.chat_id:
                 _clear_pause_state(ctx.chat_id)
+        ctrl["pause_elapsed_s"] = max(0.0, time.monotonic() - _pause_t0)
         if _aborted_during_pause:
+            _was_graceful = is_graceful_stop_requested(ctx.run_id)
+            if _was_graceful:
+                clear_graceful_stop(ctx.run_id)
+                ctrl["graceful_stopped"] = True
+            else:
+                _ev = _abort_event(ctx.run_id) if ctx.run_id else None
+                if _ev is not None:
+                    _ev.set()
             _remaining_items_ap = [{"title": str(t)} for t in _loop_items[_di:]]
             if ctx.chat_id and _remaining_items_ap:
                 _write_resume_block(
@@ -2567,16 +2577,25 @@ async def _duo_chunk_control_checks(
                     last_summary=" | ".join(_done_tasks),
                     plan_msgs=[],
                     explore_ctx=_explore_ctx,
-                    halt_reason="user_abort",
+                    halt_reason="graceful_stop" if _was_graceful else "user_abort",
                     pending_send_files=list(_pending_send_files),
                 )
-            yield await ctx.emit({
-                "type": "status",
-                "content": (
-                    f"⏹ Aborted during pause: {len(_done_tasks)}/{_n_items} chunks done. "
-                    f"Resume saved."
-                ),
-            })
+            if _was_graceful:
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": (
+                        f"⏸ Graceful stop during pause: {len(_done_tasks)}/{_n_items} chunks done. "
+                        f"Resume saved."
+                    ),
+                })
+            else:
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": (
+                        f"⏹ Aborted during pause: {len(_done_tasks)}/{_n_items} chunks done. "
+                        f"Resume saved."
+                    ),
+                })
             ctrl["action"] = "break"
             return
         yield await ctx.emit({
@@ -4324,6 +4343,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 ctrl=_ctrl_out,
             ):
                 yield _ctrl_ev
+            if _ctrl_out.get("pause_elapsed_s"):
+                _duo_deadline_at += float(_ctrl_out["pause_elapsed_s"])
             if _ctrl_out.get("duo_timed_out"):
                 _duo_timed_out = True
             if _ctrl_out.get("graceful_stopped"):
