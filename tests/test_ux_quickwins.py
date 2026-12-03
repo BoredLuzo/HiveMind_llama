@@ -42,8 +42,10 @@ check("the hint renders as its own line in the divider (CSS class)",
       (ROOT / "static" / "style.css").read_text(encoding="utf-8", errors="replace"))
 
 # ── opt-in browser autostart ─────────────────────────────────────────────
+core_router = (ROOT / "routers" / "core.py").read_text(encoding="utf-8", errors="replace")
 check("server opens the browser only when asked (env-gated, case-insensitive)",
-      "HIVEMIND_OPEN_BROWSER" in srv and "webbrowser.open" in srv
+      "HIVEMIND_OPEN_BROWSER" in srv
+      and ("webbrowser.open" in srv or ("launch_ui_browser" in srv and "webbrowser.open" in core_router))
       and '.strip().lower() in ("1", "true", "yes")' in srv)
 check("the interactive launcher asks, headless does not",
       'set "HIVEMIND_OPEN_BROWSER=1"' in bat

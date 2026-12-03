@@ -519,6 +519,7 @@ SUITES = [
     ("file_ops_line_counts", "tests/test_file_ops_line_counts.py", 30),
     ("duo_inner_pause_and_quickstart", "tests/test_duo_inner_pause_and_quickstart.py", 30),
     ("quickfix_pause_sigs_settings", "tests/test_quickfix_pause_sigs_settings.py", 30),
+    ("jinja_templates", "tests/test_jinja_templates.py", 30),
 
 ]
 
