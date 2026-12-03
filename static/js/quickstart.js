@@ -1,6 +1,7 @@
 // HiveMind UI module: Quick-Start onboarding & basic setup modal.
 
 var _qsStep = 1;
+var _QS_MAX_STEP = 5;
 var _qsFirstRun = false;
 var _qsInitial = {};
 
@@ -83,7 +84,7 @@ function _qsRenderEnvSummary() {
 }
 
 function qsSetStep(stepNum) {
-  var n = Math.max(1, Math.min(4, parseInt(stepNum, 10) || 1));
+  var n = Math.max(1, Math.min(_QS_MAX_STEP, parseInt(stepNum, 10) || 1));
   _qsStep = n;
   var panes = document.querySelectorAll('#quickstart-modal .qs-step-pane');
   for (var i = 0; i < panes.length; i++) {
@@ -99,7 +100,7 @@ function qsSetStep(stepNum) {
   var backBtn = _qsEl('qs-back-btn');
   var nextBtn = _qsEl('qs-next-btn');
   if (backBtn) backBtn.style.visibility = (n > 1) ? 'visible' : 'hidden';
-  if (nextBtn) nextBtn.textContent = (n >= 4) ? 'Save & Start' : 'Next \u2192';
+  if (nextBtn) nextBtn.textContent = (n >= _QS_MAX_STEP) ? 'Save & Start' : 'Next \u2192';
 }
 
 function qsStepBack() {
@@ -107,7 +108,7 @@ function qsStepBack() {
 }
 
 function qsStepNext() {
-  if (_qsStep < 4) {
+  if (_qsStep < _QS_MAX_STEP) {
     qsSetStep(_qsStep + 1);
     return;
   }
@@ -117,6 +118,18 @@ function qsStepNext() {
 function qsPickVram(gb) {
   var inp = _qsEl('qs-vram-gb');
   if (inp) inp.value = Number(gb).toFixed(1);
+}
+
+function qsPickBrowserMode(mode) {
+  var isLow = (mode === 'low_vram');
+  var rNorm = _qsEl('qs-browser-normal');
+  var rLow = _qsEl('qs-browser-lowvram');
+  if (rNorm) rNorm.checked = !isLow;
+  if (rLow) rLow.checked = isLow;
+  var cNorm = _qsEl('qs-browser-card-normal');
+  var cLow = _qsEl('qs-browser-card-lowvram');
+  if (cNorm) cNorm.classList.toggle('selected', !isLow);
+  if (cLow) cLow.classList.toggle('selected', isLow);
 }
 
 function openQuickStartModal(isFirstRun) {
@@ -137,6 +150,10 @@ function openQuickStartModal(isFirstRun) {
   var curDirectToolsOn = (s.direct_tools_enabled !== false);
   var curDirectToolsTier = s.direct_tools_tier || 'research';
   var curLowVram = (s.ui_low_vram_app_window === true);
+  var curStt = (s.stt_enabled === true);
+  var curTts = (s.tts_enabled === true);
+  var curKeepAwake = (s.keep_awake_during_run !== false);
+  var curAutosave = (s.chat_autosave_enabled !== false);
 
   _qsInitial = {
     vram_budget_gb: curVram,
@@ -156,8 +173,15 @@ function openQuickStartModal(isFirstRun) {
     noModelsHint.style.display = hasModels ? 'none' : 'block';
   }
 
-  var lowVramEl = _qsEl('qs-low-vram-app');
-  if (lowVramEl) lowVramEl.checked = curLowVram;
+  qsPickBrowserMode(curLowVram ? 'low_vram' : 'normal');
+  var sttEl = _qsEl('qs-stt-enabled');
+  if (sttEl) sttEl.checked = curStt;
+  var ttsEl = _qsEl('qs-tts-enabled');
+  if (ttsEl) ttsEl.checked = curTts;
+  var awakeEl = _qsEl('qs-keep-awake');
+  if (awakeEl) awakeEl.checked = curKeepAwake;
+  var autosaveEl = _qsEl('qs-chat-autosave');
+  if (autosaveEl) autosaveEl.checked = curAutosave;
 
   var modeEl = _qsEl('qs-mode');
   if (modeEl) modeEl.value = curMode;
@@ -218,7 +242,11 @@ async function saveQuickStartSettings() {
     var coderTierVal = (_qsEl('qs-coder-tier') && _qsEl('qs-coder-tier').value) || 'core';
     var directToolsOn = !!(_qsEl('qs-direct-tools-on') && _qsEl('qs-direct-tools-on').checked);
     var directToolsTier = (_qsEl('qs-direct-tools-tier') && _qsEl('qs-direct-tools-tier').value) || 'research';
-    var lowVramApp = !!(_qsEl('qs-low-vram-app') && _qsEl('qs-low-vram-app').checked);
+    var lowVramApp = !!(_qsEl('qs-browser-lowvram') && _qsEl('qs-browser-lowvram').checked);
+    var sttOn = !!(_qsEl('qs-stt-enabled') && _qsEl('qs-stt-enabled').checked);
+    var ttsOn = !!(_qsEl('qs-tts-enabled') && _qsEl('qs-tts-enabled').checked);
+    var keepAwake = !!(_qsEl('qs-keep-awake') && _qsEl('qs-keep-awake').checked);
+    var chatAutosave = !!(_qsEl('qs-chat-autosave') && _qsEl('qs-chat-autosave').checked);
     var directModel = (_qsEl('qs-direct-model') && _qsEl('qs-direct-model').value) || '';
     var coderModel = (_qsEl('qs-coder-model') && _qsEl('qs-coder-model').value) || '';
     var vramRaw = parseFloat((_qsEl('qs-vram-gb') && _qsEl('qs-vram-gb').value) || '');
@@ -230,6 +258,10 @@ async function saveQuickStartSettings() {
       direct_tools_enabled: directToolsOn,
       direct_tools_tier: directToolsTier,
       ui_low_vram_app_window: lowVramApp,
+      stt_enabled: sttOn,
+      tts_enabled: ttsOn,
+      keep_awake_during_run: keepAwake,
+      chat_autosave_enabled: chatAutosave,
       ui_quickstart_done: true
     };
 
@@ -295,6 +327,9 @@ async function saveQuickStartSettings() {
     if (typeof loadSettings === 'function') {
       await loadSettings();
     }
+    if (typeof refreshVoiceFlags === 'function') refreshVoiceFlags();
+    if (typeof _voiceCardRefresh === 'function') _voiceCardRefresh();
+    if (typeof _syncTtsCard === 'function') _syncTtsCard();
     closeQuickStartModal(false);
     if (typeof showInfo === 'function') {
       showInfo('\u2705 Quick Start settings applied.');

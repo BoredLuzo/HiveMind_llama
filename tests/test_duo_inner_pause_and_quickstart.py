@@ -241,8 +241,26 @@ def _run_contract_checks() -> None:
     check("quickstart modal HTML has zero em-dashes", "\u2014" not in qs_html_part and "&mdash;" not in qs_html_part)
     check("quickstart modal frames Planner & Critic as optional and explains project workspace switching",
           "optional Planner" in qs_html_part and "manage separate projects" in qs_html_part)
+    check("quickstart modal includes Step 4 Desktop & Voice controls (browser mode, STT, TTS, keep awake, autosave)",
+          all(el in qs_html_part for el in (
+              'id="qs-browser-normal"',
+              'id="qs-browser-lowvram"',
+              'id="qs-stt-enabled"',
+              'id="qs-tts-enabled"',
+              'id="qs-keep-awake"',
+              'id="qs-chat-autosave"',
+              'data-qs-step="5"',
+          )))
     check("quickstart.js has zero em-dashes and frames Critic as optional",
           "\u2014" not in qs_js and "\\u2014" not in qs_js and "optional Planner and Critic" in qs_js)
+    check("quickstart.js persists Desktop & Voice settings (browser, STT, TTS, keep awake, autosave)",
+          all(k in qs_js for k in (
+              "ui_low_vram_app_window:",
+              "stt_enabled:",
+              "tts_enabled:",
+              "keep_awake_during_run:",
+              "chat_autosave_enabled:",
+          )))
 
     css = (ROOT / "static" / "style.css").read_text(encoding="utf-8", errors="replace")
     qs_css_part = css.split("/* Quick-Start Onboarding Modal", 1)[-1]

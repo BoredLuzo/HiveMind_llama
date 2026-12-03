@@ -2039,8 +2039,8 @@ textarea.fld-input{resize:vertical;line-height:1.5}
 }
 .qs-step-tab {
   flex: 1;
-  min-width: 130px;
-  padding: 8px 10px;
+  min-width: 115px;
+  padding: 8px 8px;
   border-radius: 5px;
   border: 1px solid var(--b, #1e2435);
   background: var(--bg2, #10131a);
@@ -2161,6 +2161,49 @@ textarea.fld-input{resize:vertical;line-height:1.5}
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.qs-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.qs-choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  background: var(--bg2, #10131a);
+  border: 1px solid var(--b, #1e2435);
+  border-radius: 6px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color .12s ease, background .12s ease;
+}
+.qs-choice-card:hover {
+  border-color: var(--b2, #2a3644);
+}
+.qs-choice-card.selected {
+  border-color: var(--ac, #20b0a0);
+  background: rgba(32, 176, 160, .10);
+}
+.qs-choice-card input[type="radio"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.qs-choice-t {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--txh, #e5ecf4);
+  margin-bottom: 3px;
+}
+.qs-choice-d {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #9fb3c8;
+}
+.qs-check-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .qs-check-row {
   display: flex;
   align-items: flex-start;
@@ -2239,7 +2282,7 @@ textarea.fld-input{resize:vertical;line-height:1.5}
   font-size: 12px;
 }
 @media (max-width: 620px) {
-  .qs-card-grid, .qs-two-col {
+  .qs-card-grid, .qs-two-col, .qs-choice-grid {
     grid-template-columns: 1fr;
   }
 }
