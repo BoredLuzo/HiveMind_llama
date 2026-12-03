@@ -1008,11 +1008,15 @@ var EVENT_HANDLERS = {
     var _pauseDiv = document.createElement('div');
     _pauseDiv.className = 'msg divider';
     _pauseDiv.style.cssText = 'color:#f0ad4e;border-color:rgba(240,173,78,.35);font-size:11px;font-weight:600';
-    // DIRECT PAUSE (A1, 2026-11-11): direct runs have no chunks — the event
-    // carries phase:"direct" and gets a plain suspended/continued wording.
-    _pauseDiv.textContent = (d.phase === 'direct')
-      ? '\u23F8 Run paused. Click Resume to continue.'
-      : '\u23F8 Run paused after chunk ' + d.chunks_done + '. ' + d.chunks_remaining + ' chunks remaining. Click Resume to continue.';
+    // DIRECT & CODER-ROUND PAUSE: direct runs and mid-round coder pauses
+    // carry phase:"direct" or phase:"coder_round" instead of chunk counters.
+    if (d.phase === 'direct') {
+      _pauseDiv.textContent = '\u23F8 Run paused. Click Resume to continue.';
+    } else if (d.phase === 'coder_round') {
+      _pauseDiv.textContent = '\u23F8 Run paused after tool round ' + (d.round || 0) + '. Click Resume to continue.';
+    } else {
+      _pauseDiv.textContent = '\u23F8 Run paused after chunk ' + d.chunks_done + '. ' + d.chunks_remaining + ' chunks remaining. Click Resume to continue.';
+    }
     document.getElementById('chat').appendChild(_pauseDiv);
     scrollBtmIfNearBottom(120);
   },
@@ -1022,9 +1026,13 @@ var EVENT_HANDLERS = {
     var _resDiv = document.createElement('div');
     _resDiv.className = 'msg divider';
     _resDiv.style.cssText = 'color:#20b0a0;border-color:rgba(32,176,160,.35);font-size:11px;font-weight:600';
-    _resDiv.textContent = (d.phase === 'direct')
-      ? '\u25B6 Run resumed.'
-      : '\u25B6 Run resumed \u2014 chunk ' + (d.chunks_done + 1) + ' starting.';
+    if (d.phase === 'direct') {
+      _resDiv.textContent = '\u25B6 Run resumed.';
+    } else if (d.phase === 'coder_round') {
+      _resDiv.textContent = '\u25B6 Run resumed \u2014 tool round ' + ((d.round || 0) + 1) + ' starting.';
+    } else {
+      _resDiv.textContent = '\u25B6 Run resumed \u2014 chunk ' + (d.chunks_done + 1) + ' starting.';
+    }
     document.getElementById('chat').appendChild(_resDiv);
     scrollBtmIfNearBottom(120);
   },
@@ -1036,7 +1044,9 @@ var EVENT_HANDLERS = {
     var _haltDiv = document.createElement('div');
     _haltDiv.className = 'msg divider';
     _haltDiv.style.cssText = 'color:#808080;border-color:rgba(128,128,128,.35);font-size:11px;font-weight:600';
-    _haltDiv.textContent = '\u23F9 Graceful stop: ' + d.chunks_done + ' chunks completed, ' + d.chunks_remaining + ' remaining.';
+    _haltDiv.textContent = (d.reason === 'graceful_after_round')
+      ? '\u23F9 Graceful stop after tool round ' + (d.round || 0) + '.'
+      : '\u23F9 Graceful stop: ' + d.chunks_done + ' chunks completed, ' + d.chunks_remaining + ' remaining.';
     document.getElementById('chat').appendChild(_haltDiv);
     scrollBtmIfNearBottom(120);
   },

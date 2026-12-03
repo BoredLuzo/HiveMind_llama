@@ -37,6 +37,9 @@ async function init() {
   try {
     document.getElementById('h-dot').className = 'on';
   } catch (e) { /* cosmetic */ }
+  if (S._lastSettings && S._lastSettings.ui_quickstart_done === false && typeof openQuickStartModal === 'function') {
+    openQuickStartModal(true);
+  }
 }
 
 
@@ -143,4 +146,5 @@ if (typeof document !== 'undefined') {
   init();
   _initAdvancedSettingsDrawer();
   _initModelProfilesModal();
+  if (typeof _initQuickStartModal === 'function') _initQuickStartModal();
 }

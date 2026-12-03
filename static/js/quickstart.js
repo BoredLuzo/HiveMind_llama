@@ -1,0 +1,328 @@
+// HiveMind UI module: Quick-Start onboarding & basic setup modal.
+
+var _qsStep = 1;
+var _qsFirstRun = false;
+var _qsInitial = {};
+
+var _QS_MODE_DESCS = {
+  auto: 'Auto (Recommended) \u2014 routes simple prompts to Direct Chat and coding/workspace tasks to Code Duo.',
+  chat: 'Direct Chat \u2014 fast single-model conversation with optional read/research/Python/MCP tools.',
+  code_duo: 'Code Duo (Agentic) \u2014 Planner + Coder + Critic loop that edits files, runs tests, and verifies fixes.',
+  pipeline: 'Pipeline \u2014 multi-stage Analyst \u2192 Refiner \u2192 Critic \u2192 Synthesizer workflow for deep reasoning.'
+};
+
+function _qsEl(id) {
+  return document.getElementById(id);
+}
+
+function _qsPopulateModelSelect(sel, models, currentVal, allowAuto) {
+  if (!sel) return;
+  sel.innerHTML = '';
+  if (allowAuto) {
+    var autoOpt = document.createElement('option');
+    autoOpt.value = '';
+    autoOpt.textContent = '(Auto / keep current)';
+    sel.appendChild(autoOpt);
+  }
+  var list = Array.isArray(models) ? models : [];
+  var seen = {};
+  for (var i = 0; i < list.length; i++) {
+    var m = list[i];
+    var name = (typeof m === 'string') ? m : (m && (m.name || m.id || m.model) || '');
+    if (!name || seen[name]) continue;
+    seen[name] = 1;
+    var opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    sel.appendChild(opt);
+  }
+  if (currentVal && !seen[currentVal]) {
+    var curOpt = document.createElement('option');
+    curOpt.value = currentVal;
+    curOpt.textContent = currentVal + ' (configured)';
+    sel.appendChild(curOpt);
+  }
+  sel.value = currentVal || '';
+}
+
+function _qsUpdateModeDesc() {
+  var sel = _qsEl('qs-mode');
+  var note = _qsEl('qs-mode-desc');
+  if (!sel || !note) return;
+  note.textContent = _QS_MODE_DESCS[sel.value] || _QS_MODE_DESCS.auto;
+}
+
+function _qsUpdateDirectToolsState() {
+  var chk = _qsEl('qs-direct-tools-on');
+  var tier = _qsEl('qs-direct-tools-tier');
+  if (!chk || !tier) return;
+  tier.disabled = !chk.checked;
+}
+
+function _qsRenderEnvSummary() {
+  var el = _qsEl('qs-env-summary');
+  if (!el) return;
+  var s = S._lastSettings || {};
+  var nModels = Array.isArray(S.models) ? S.models.length : 0;
+  var vram = parseFloat(s.vram_budget_gb || 0);
+  var vramTxt = vram > 0 ? vram.toFixed(1) + ' GB' : 'auto';
+  var modeTxt = s.mode || S.mode || 'auto';
+  var wsTxt = (s.workspace || S.workspace || '').trim() || '(isolated default)';
+  el.textContent = '';
+  var items = [
+    ['Models', String(nModels) + ' detected'],
+    ['VRAM Budget', vramTxt],
+    ['Mode', modeTxt],
+    ['Workspace', wsTxt]
+  ];
+  for (var i = 0; i < items.length; i++) {
+    var pill = document.createElement('span');
+    pill.className = 'qs-env-pill';
+    var lbl = document.createElement('b');
+    lbl.textContent = items[i][0] + ': ';
+    pill.appendChild(lbl);
+    pill.appendChild(document.createTextNode(items[i][1]));
+    el.appendChild(pill);
+  }
+}
+
+function qsSetStep(stepNum) {
+  var n = Math.max(1, Math.min(4, parseInt(stepNum, 10) || 1));
+  _qsStep = n;
+  var panes = document.querySelectorAll('#quickstart-modal .qs-step-pane');
+  for (var i = 0; i < panes.length; i++) {
+    var pStep = parseInt(panes[i].getAttribute('data-qs-step'), 10);
+    panes[i].style.display = (pStep === n) ? 'block' : 'none';
+  }
+  var tabs = document.querySelectorAll('#quickstart-modal .qs-step-tab');
+  for (var j = 0; j < tabs.length; j++) {
+    var tStep = parseInt(tabs[j].getAttribute('data-qs-step'), 10);
+    tabs[j].classList.toggle('active', tStep === n);
+    tabs[j].classList.toggle('done', tStep < n);
+  }
+  var backBtn = _qsEl('qs-back-btn');
+  var nextBtn = _qsEl('qs-next-btn');
+  if (backBtn) backBtn.style.visibility = (n > 1) ? 'visible' : 'hidden';
+  if (nextBtn) nextBtn.textContent = (n >= 4) ? 'Save & Start' : 'Next \u2192';
+}
+
+function qsStepBack() {
+  if (_qsStep > 1) qsSetStep(_qsStep - 1);
+}
+
+function qsStepNext() {
+  if (_qsStep < 4) {
+    qsSetStep(_qsStep + 1);
+    return;
+  }
+  saveQuickStartSettings();
+}
+
+function qsPickVram(gb) {
+  var inp = _qsEl('qs-vram-gb');
+  if (inp) inp.value = Number(gb).toFixed(1);
+}
+
+function openQuickStartModal(isFirstRun) {
+  var modal = _qsEl('quickstart-modal');
+  if (!modal) return;
+  _qsFirstRun = !!isFirstRun;
+  var s = S._lastSettings || {};
+  var curVram = parseFloat(s.vram_budget_gb || 8.0);
+  if (!isFinite(curVram) || curVram <= 0) curVram = 8.0;
+  var curDirect = (s.agents && s.agents.direct && s.agents.direct.model)
+    || (S.currentAssignments && S.currentAssignments.direct && S.currentAssignments.direct.model) || '';
+  var curCoder = s.duo_coder_model
+    || (s.agents && s.agents.duo_coder && s.agents.duo_coder.model) || '';
+  var curMode = s.mode || S.mode || 'auto';
+  var curWs = (s.workspace || S.workspace || '').toString().trim();
+  var curDirectWs = s.direct_workspace_mode || 'temp';
+  var curCoderTier = s.duo_coder_tool_tier || 'core';
+  var curDirectToolsOn = (s.direct_tools_enabled !== false);
+  var curDirectToolsTier = s.direct_tools_tier || 'research';
+  var curLowVram = (s.ui_low_vram_app_window === true);
+
+  _qsInitial = {
+    vram_budget_gb: curVram,
+    direct_model: curDirect,
+    coder_model: curCoder,
+    workspace: curWs
+  };
+
+  var vramEl = _qsEl('qs-vram-gb');
+  if (vramEl) vramEl.value = curVram.toFixed(1);
+  _qsPopulateModelSelect(_qsEl('qs-direct-model'), S.models, curDirect, true);
+  _qsPopulateModelSelect(_qsEl('qs-coder-model'), S.models, curCoder, true);
+
+  var noModelsHint = _qsEl('qs-no-models-hint');
+  if (noModelsHint) {
+    var hasModels = Array.isArray(S.models) && S.models.length > 0;
+    noModelsHint.style.display = hasModels ? 'none' : 'block';
+  }
+
+  var lowVramEl = _qsEl('qs-low-vram-app');
+  if (lowVramEl) lowVramEl.checked = curLowVram;
+
+  var modeEl = _qsEl('qs-mode');
+  if (modeEl) modeEl.value = curMode;
+  _qsUpdateModeDesc();
+
+  var wsEl = _qsEl('qs-workspace');
+  if (wsEl) wsEl.value = curWs;
+
+  var dwsEl = _qsEl('qs-direct-ws-mode');
+  if (dwsEl) dwsEl.value = curDirectWs;
+
+  var ctierEl = _qsEl('qs-coder-tier');
+  if (ctierEl) ctierEl.value = curCoderTier;
+
+  var dtOnEl = _qsEl('qs-direct-tools-on');
+  if (dtOnEl) dtOnEl.checked = curDirectToolsOn;
+
+  var dtTierEl = _qsEl('qs-direct-tools-tier');
+  if (dtTierEl) dtTierEl.value = curDirectToolsTier;
+  _qsUpdateDirectToolsState();
+
+  var statusEl = _qsEl('qs-status');
+  if (statusEl) {
+    statusEl.textContent = '';
+    statusEl.style.color = '';
+  }
+
+  _qsRenderEnvSummary();
+  qsSetStep(1);
+  modal.style.display = 'flex';
+}
+
+function closeQuickStartModal(markDone) {
+  var modal = _qsEl('quickstart-modal');
+  if (modal) modal.style.display = 'none';
+  if (markDone || _qsFirstRun) {
+    _qsFirstRun = false;
+    if (S._lastSettings) S._lastSettings.ui_quickstart_done = true;
+    if (typeof postSettings === 'function') {
+      postSettings({ui_quickstart_done: true});
+    }
+  }
+}
+
+async function saveQuickStartSettings() {
+  var statusEl = _qsEl('qs-status');
+  var nextBtn = _qsEl('qs-next-btn');
+  if (statusEl) {
+    statusEl.style.color = 'var(--tx2, #7a8fa8)';
+    statusEl.textContent = 'Saving...';
+  }
+  if (nextBtn) nextBtn.disabled = true;
+
+  try {
+    var modeVal = (_qsEl('qs-mode') && _qsEl('qs-mode').value) || 'auto';
+    var wsVal = ((_qsEl('qs-workspace') && _qsEl('qs-workspace').value) || '').trim();
+    var directWsVal = (_qsEl('qs-direct-ws-mode') && _qsEl('qs-direct-ws-mode').value) || 'temp';
+    var coderTierVal = (_qsEl('qs-coder-tier') && _qsEl('qs-coder-tier').value) || 'core';
+    var directToolsOn = !!(_qsEl('qs-direct-tools-on') && _qsEl('qs-direct-tools-on').checked);
+    var directToolsTier = (_qsEl('qs-direct-tools-tier') && _qsEl('qs-direct-tools-tier').value) || 'research';
+    var lowVramApp = !!(_qsEl('qs-low-vram-app') && _qsEl('qs-low-vram-app').checked);
+    var directModel = (_qsEl('qs-direct-model') && _qsEl('qs-direct-model').value) || '';
+    var coderModel = (_qsEl('qs-coder-model') && _qsEl('qs-coder-model').value) || '';
+    var vramRaw = parseFloat((_qsEl('qs-vram-gb') && _qsEl('qs-vram-gb').value) || '');
+
+    var patch = {
+      mode: modeVal,
+      direct_workspace_mode: directWsVal,
+      duo_coder_tool_tier: coderTierVal,
+      direct_tools_enabled: directToolsOn,
+      direct_tools_tier: directToolsTier,
+      ui_low_vram_app_window: lowVramApp,
+      ui_quickstart_done: true
+    };
+
+    var wsChanged = (wsVal !== (_qsInitial.workspace || ''));
+    if (wsChanged) {
+      patch.workspace = wsVal;
+    }
+
+    var agentsPatch = {};
+    if (directModel && directModel !== (_qsInitial.direct_model || '')) {
+      agentsPatch.direct = {model: directModel};
+    }
+    if (coderModel && coderModel !== (_qsInitial.coder_model || '')) {
+      patch.duo_coder_model = coderModel;
+      patch.duo_pair = 'free';
+      agentsPatch.duo_coder = {model: coderModel};
+    }
+    if (Object.keys(agentsPatch).length) {
+      patch.agents = agentsPatch;
+    }
+
+    var vramChanged = (isFinite(vramRaw) && vramRaw >= 1.0 && vramRaw <= 256.0
+      && Math.abs(vramRaw - (_qsInitial.vram_budget_gb || 0)) >= 0.05);
+    if (vramChanged) {
+      patch.vram_budget_gb = Math.round(vramRaw * 10) / 10;
+    }
+
+    var resp = await fetch('/settings', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(patch)
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+
+    if (vramChanged) {
+      try {
+        await fetch('/vram/budget', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({vram_budget_gb: patch.vram_budget_gb})
+        });
+      } catch (e) { /* settings patch already saved vram_budget_gb */ }
+    }
+
+    if (wsChanged && wsVal) {
+      var verifyResp = await fetch('/settings');
+      if (verifyResp.ok) {
+        var stored = await verifyResp.json();
+        var storedWs = (stored.workspace || '').toString().trim();
+        if (storedWs !== wsVal) {
+          qsSetStep(3);
+          if (statusEl) {
+            statusEl.style.color = '#e89b3c';
+            statusEl.textContent = 'Workspace path does not exist on disk — fix it or leave blank.';
+          }
+          return;
+        }
+      }
+    }
+
+    _qsFirstRun = false;
+    if (S._lastSettings) S._lastSettings.ui_quickstart_done = true;
+    if (typeof loadSettings === 'function') {
+      await loadSettings();
+    }
+    closeQuickStartModal(false);
+    if (typeof showInfo === 'function') {
+      showInfo('\u2705 Quick Start settings applied.');
+    }
+  } catch (e) {
+    if (statusEl) {
+      statusEl.style.color = '#e05555';
+      statusEl.textContent = 'Failed to save: ' + (e && e.message || e);
+    }
+  } finally {
+    if (nextBtn) nextBtn.disabled = false;
+  }
+}
+
+function _initQuickStartModal() {
+  var modal = _qsEl('quickstart-modal');
+  if (!modal || modal._qsWired) return;
+  modal._qsWired = true;
+  modal.addEventListener('click', function(e) {
+    if (e.target === modal) closeQuickStartModal(true);
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && modal.style.display !== 'none') {
+      closeQuickStartModal(true);
+    }
+  });
+}

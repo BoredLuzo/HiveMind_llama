@@ -516,6 +516,8 @@ SUITES = [
     ("audit_remediation_p2", "tests/test_audit_remediation_p2.py", 30),
     ("task_complete_summary", "tests/test_task_complete_summary.py", 30),
     ("low_vram_ui_launch", "tests/test_low_vram_ui_launch.py", 30),
+    ("file_ops_line_counts", "tests/test_file_ops_line_counts.py", 30),
+    ("duo_inner_pause_and_quickstart", "tests/test_duo_inner_pause_and_quickstart.py", 30),
 
 ]
 

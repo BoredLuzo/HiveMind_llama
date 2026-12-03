@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**315 settings keys.**
+**316 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -308,6 +308,7 @@ its comment) in either file, then re-run the generator.
 | `tts_voice` | str | `anna` | yes |  |
 | `tts_volume` | float | `1.0` | yes | Browser playback level (0..1). The engine already normalises the WAV to -1.5 dBFS peak, so this is the user's "how loud do I want it here" knob. |
 | `ui_low_vram_app_window` | bool | `False` | yes |  |
+| `ui_quickstart_done` | bool | `False` | yes |  |
 | `until_finished` | bool | `True` | yes | ON by default : a coding run should finish the job instead of stopping at the round limit. Turn off for a quick answer. |
 | `vision_agent_enabled` | bool | `False` | yes |  |
 | `vision_agent_mode` | str | `sequential` | yes |  |

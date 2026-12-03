@@ -34,6 +34,7 @@ from infra.run_control import (
     drain_steer_messages,
     cleanup_pause_state as _cleanup_pause_state,
     wait_manual_pause as _wait_manual_pause,
+    _abort_event,
 )
 from context.pause_state import (
     persist_pause_state as _persist_pause_state,
@@ -3397,6 +3398,127 @@ async def _duo_handle_approved_chunk(
     out["action"] = "advance_break" if is_last else "advance"
 
 
+async def _duo_inner_round_pause_and_stop_gate(
+    ctx,
+    *,
+    di: int,
+    n_items: int,
+    total_tool_rounds: int,
+    done_tasks: list,
+    loop_items: list,
+    written_files: list,
+    ws_str: str,
+    explore_ctx: str,
+    pending_send_files: list,
+    out: dict,
+):
+    """Honor manual pause (every round) and non-chunk graceful stop inside the coder tool loop.
+
+    Runs right before `_duo_drain_round_steer` so steer messages submitted while
+    paused are immediately injected into the very next coder round on resume.
+    """
+    if n_items <= 1 and is_graceful_stop_requested(ctx.run_id):
+        yield await ctx.emit({
+            "type": "run_halted_graceful",
+            "reason": "graceful_after_round",
+            "round": total_tool_rounds,
+            "chunks_done": len(done_tasks),
+            "chunks_remaining": 0,
+            "last_chunk_committed": False,
+        })
+        yield await ctx.emit({
+            "type": "status",
+            "content": (
+                f"⏸ Graceful stop after tool round {total_tool_rounds}. "
+                "Send a follow-up message to continue."
+            ),
+        })
+        clear_graceful_stop(ctx.run_id)
+        out["graceful_stopped"] = True
+        out["action"] = "break"
+        return
+
+    if not is_pause_requested(ctx.run_id):
+        return
+
+    clear_pause_request(ctx.run_id)
+    _pause_t0 = time.monotonic()
+    _remaining_n = max(0, n_items - di)
+    if ctx.chat_id:
+        _persist_pause_state(
+            chat_id=ctx.chat_id,
+            run_id=ctx.run_id,
+            chunks_done=len(done_tasks),
+            chunks_remaining=_remaining_n,
+            written_files=list(written_files),
+        )
+    yield await ctx.emit({
+        "type": "run_paused_manual",
+        "run_id": ctx.run_id,
+        "phase": "coder_round",
+        "round": total_tool_rounds,
+        "chunks_done": len(done_tasks),
+        "chunks_remaining": _remaining_n,
+        "last_completed_chunk": len(done_tasks),
+    })
+    try:
+        _aborted_during_pause = await _wait_manual_pause(ctx.run_id, ctx.chat_id)
+    finally:
+        if ctx.chat_id:
+            _clear_pause_state(ctx.chat_id)
+    out["pause_elapsed_s"] = max(0.0, time.monotonic() - _pause_t0)
+
+    if _aborted_during_pause:
+        _was_graceful = is_graceful_stop_requested(ctx.run_id)
+        if _was_graceful:
+            clear_graceful_stop(ctx.run_id)
+            out["graceful_stopped"] = True
+        else:
+            _ev = _abort_event(ctx.run_id) if ctx.run_id else None
+            if _ev is not None:
+                _ev.set()
+        _remaining_items = [{"title": str(t)} for t in loop_items[di:]]
+        _saved_resume = False
+        if ctx.chat_id and _remaining_items:
+            _write_resume_block(
+                chat_id=ctx.chat_id,
+                workspace=ws_str,
+                chunks_total=n_items,
+                chunks_done=done_tasks,
+                chunks_remaining=_remaining_items,
+                written_files=written_files,
+                last_summary=" | ".join(done_tasks),
+                plan_msgs=[],
+                explore_ctx=explore_ctx,
+                halt_reason="graceful_stop" if _was_graceful else "user_abort",
+                pending_send_files=list(pending_send_files),
+            )
+            _saved_resume = True
+        _resume_suffix = " Resume saved." if _saved_resume else ""
+        if _was_graceful:
+            yield await ctx.emit({
+                "type": "status",
+                "content": f"⏸ Graceful stop during pause (tool round {total_tool_rounds}).{_resume_suffix}",
+            })
+        else:
+            yield await ctx.emit({
+                "type": "status",
+                "content": f"⏹ Aborted during pause (tool round {total_tool_rounds}).{_resume_suffix}",
+            })
+        out["aborted"] = True
+        out["action"] = "break"
+        return
+
+    yield await ctx.emit({
+        "type": "run_resumed_manual",
+        "run_id": ctx.run_id,
+        "phase": "coder_round",
+        "round": total_tool_rounds,
+        "chunks_done": len(done_tasks),
+        "chunks_remaining": _remaining_n,
+    })
+
+
 async def _duo_drain_round_steer(
     ctx,
     *,
@@ -4306,6 +4428,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     {"role": "user", "content": _READONLY_CODER_NOTE}
                 ]
             _loop_detected = False
+            _inner_pause_aborted = False
             if _is_tool_round:
                 _tm_what = (_subtask[:52] + '…') if _subtask and len(_subtask) > 52 else (_subtask or 'Writing code')
                 _tm_of   = f'/{_n_items}' if _n_items > 1 else ''
@@ -4579,6 +4702,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _max_tool_rounds = _budg_ps.max_tool_rounds
                     _max_tool_rounds_cfg = _budg_ps.max_tool_rounds_cfg
                     _loop_detected = False
+                    _inner_pause_aborted = False
                     _chunk_budget_exhausted = False
                     _partial_escalated = False  # partial no-shrink -> next attempt runs full
                     # PER-CHUNK-BUDGET: rounds spent in earlier chunks must not
@@ -4776,6 +4900,29 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 "type": "status",
                                 "content": "⏱ Tool loop ended due to run timeout.",
                             })
+                            break
+                        _pause_gate_out: dict = {}
+                        async for _pg_ev in _duo_inner_round_pause_and_stop_gate(
+                            ctx,
+                            di=_di,
+                            n_items=_n_items,
+                            total_tool_rounds=_total_tool_rounds,
+                            done_tasks=_done_tasks,
+                            loop_items=_loop_items,
+                            written_files=_written_files,
+                            ws_str=_ws_str,
+                            explore_ctx=_explore_ctx,
+                            pending_send_files=_pending_send_files,
+                            out=_pause_gate_out,
+                        ):
+                            yield _pg_ev
+                        if _pause_gate_out.get("pause_elapsed_s"):
+                            _duo_deadline_at += float(_pause_gate_out["pause_elapsed_s"])
+                        if _pause_gate_out.get("graceful_stopped"):
+                            _graceful_stopped = True
+                        if _pause_gate_out.get("aborted"):
+                            _inner_pause_aborted = True
+                        if _pause_gate_out.get("action") == "break":
                             break
                         _steer_out: dict = {}
                         async for _st_ev in _duo_drain_round_steer(
@@ -5654,6 +5801,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             if _subtask:
                 if coder_out and coder_out not in _coder_outputs:
                     _coder_outputs.append(coder_out)
+
+            if _graceful_stopped or _inner_pause_aborted:
+                break
 
             if _tool_round_runtime_error:
                 _duo_hard_stop = True
