@@ -1,9 +1,12 @@
 import asyncio
 import contextlib
-from utils.bg_tasks import spawn  # noqa: E402
 import logging
+import os
+import sys
 import time
 from datetime import datetime
+from pathlib import Path
+from utils.bg_tasks import spawn  # noqa: E402
 
 
 from context.pause_state import (
@@ -150,8 +153,8 @@ def _resolve_direct_workspace(ctx) -> tuple[str, str | None, str]:
     Modes:
       - 'temp' (default): isolated default_workspace, locked to it.
       - 'workspace': configured UI/chat workspace (fallback: default_workspace), locked.
-      - 'unlocked': configured/default cwd for relative paths, workspace_lock=None
-        (absolute paths outside cwd allowed; HiveMind internals & secrets stay blocked).
+      - 'unlocked': user home dir as cwd for relative paths, workspace_lock=None
+        (absolute paths anywhere on disk allowed; HiveMind internals & secrets stay blocked).
     Telegram/phone runs never allow 'unlocked' and are clamped to 'temp'.
     """
     from utils.workspace_resolve import get_placeholder_workspace
@@ -168,10 +171,53 @@ def _resolve_direct_workspace(ctx) -> tuple[str, str | None, str]:
     if mode == "temp":
         ws = str(get_placeholder_workspace())
         return ws, ws, "temp"
-    ws = str(getattr(ctx, "workspace", "") or "").strip() or str(get_placeholder_workspace())
     if mode == "unlocked":
-        return ws, None, "unlocked"
+        try:
+            home_ws = str(Path.home())
+        except (RuntimeError, OSError):
+            home_ws = str(get_placeholder_workspace())
+        return home_ws, None, "unlocked"
+    ws = str(getattr(ctx, "workspace", "") or "").strip() or str(get_placeholder_workspace())
     return ws, ws, "workspace"
+
+
+def _unlocked_pc_anchors(working_dir: str, *, access_verb: str) -> str:
+    """Build deterministic OS/folder/drive anchors for Direct No-Lock mode."""
+    os_label = "Windows" if os.name == "nt" else ("macOS" if sys.platform == "darwin" else "Linux")
+    home: Path | None
+    try:
+        home = Path.home()
+    except (RuntimeError, OSError):
+        home = None
+
+    anchors: list[str] = [f"OS: {os_label}"]
+    desktop_posix = ""
+    home_posix = ""
+    if home is not None:
+        home_posix = home.as_posix()
+        anchors.append(f"Home: {home_posix}")
+        for folder_name in ("Desktop", "Documents", "Downloads"):
+            cand = home / folder_name
+            if cand.is_dir():
+                c_posix = cand.as_posix()
+                anchors.append(f"{folder_name}: {c_posix}")
+                if folder_name == "Desktop":
+                    desktop_posix = c_posix
+    if os.name == "nt":
+        drives = [f"{ch}:/" for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.exists(f"{ch}:\\")]
+        if drives:
+            anchors.append("Drives: " + ", ".join(drives))
+
+    example_path = desktop_posix or home_posix or Path(working_dir).as_posix()
+    return (
+        f"\nWorking directory: {working_dir} (workspace lock OFF — full PC access for {access_verb}).\n"
+        + " | ".join(anchors)
+        + f'\nYou are NOT limited to the current working directory: pass any absolute path '
+        f'(e.g. list_dir(path="{example_path}"), find_files(path="{example_path}", pattern="**/*name*")), '
+        f'"~" (Home), or ".." to inspect other folders or drives. '
+        f'Do NOT stop after checking only "." when the user asks about Desktop, another folder, or another drive. '
+        f"HiveMind internal files and secrets remain protected."
+    )
 
 
 def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
@@ -198,18 +244,8 @@ def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
     _ws_clean = str(workspace or "").strip()
     if _ws_clean and tool_mode in ("direct_research", "direct_mcp", "direct_python", "direct_full"):
         if workspace_unlocked:
-            if tool_mode == "direct_full":
-                note += (
-                    f"\nWorking directory: {_ws_clean} (workspace lock OFF — relative paths "
-                    "resolve here; absolute paths outside this folder are also accessible "
-                    "for read/write/exec, while HiveMind internal files and secrets remain protected)."
-                )
-            else:
-                note += (
-                    f"\nWorking directory: {_ws_clean} (workspace lock OFF — relative paths "
-                    "resolve here; absolute paths outside this folder are also readable, "
-                    "while HiveMind internal files and secrets remain protected)."
-                )
+            _verb = "read/write/exec" if tool_mode == "direct_full" else "read/search"
+            note += _unlocked_pc_anchors(_ws_clean, access_verb=_verb)
         elif tool_mode == "direct_full":
             note += (
                 f"\nActive workspace: {_ws_clean} — you HAVE full read/write/exec access "
@@ -234,6 +270,7 @@ def _append_direct_capability_trail(
     ws_ok: bool,
     git_ok: bool,
     send_file_ok: bool,
+    workspace_unlocked: bool = False,
 ) -> None:
     """Reinforce current tool & websearch permissions after seeded history.
 
@@ -252,6 +289,8 @@ def _append_direct_capability_trail(
             summary += " (web search IS ENABLED — call web_search / web_fetch when needed)"
         elif "web search is currently off" not in summary:
             summary += "; web search is currently off"
+        if workspace_unlocked:
+            summary += "; workspace lock is OFF (full PC access via absolute paths, '~', or '..')"
     elif ws_ok:
         summary = "web_search / web_fetch (web search IS ENABLED for this turn)"
     else:
@@ -934,8 +973,10 @@ async def _run_direct_inner(ctx):
         _direct_git_ok = _gte_direct(ctx.settings)
         _direct_tg = str((getattr(ctx, "settings", {}) or {}).get("source") or "").startswith("telegram")
         _direct_sf = _direct_tg and _direct_tool_mode in ("direct_full", "direct_mcp")
+        _direct_ws_unlocked = False
         if _direct_tools_active:
             _direct_ws, _direct_ws_lock, _direct_ws_mode = _resolve_direct_workspace(ctx)
+            _direct_ws_unlocked = (_direct_ws_lock is None)
             sys_p += _direct_tools_note(
                 _direct_tool_mode,
                 ws_ok=_direct_ws_enabled,
@@ -1002,6 +1043,7 @@ async def _run_direct_inner(ctx):
             ws_ok=_direct_ws_enabled,
             git_ok=_direct_git_ok,
             send_file_ok=_direct_sf,
+            workspace_unlocked=_direct_ws_unlocked,
         )
         # FIX (2026-09-01): emit the "Answer" agent event BEFORE the direct
         # tools loop. Otherwise the ToolLoop streams its token events before the
@@ -1067,6 +1109,7 @@ async def _run_direct_inner(ctx):
                         ws_ok=_direct_ws_enabled,
                         git_ok=_direct_git_ok,
                         send_file_ok=_direct_sf,
+                        workspace_unlocked=_direct_ws_unlocked,
                     )
                     yield await ctx.emit({"type": "status", "content": "✓ Web search complete"})
         from core.model_sampling import resolve_agent_sampling as _resolve_dir_smp

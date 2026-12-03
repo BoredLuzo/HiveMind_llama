@@ -148,7 +148,8 @@ async def _inline_tool_edit_ast(args: dict, workspace: Path, workspace_lock: str
 
 
 async def _inline_tool_list_dir(args: dict, workspace: Path, workspace_lock: str | None) -> str:
-    p = _inline_resolve_path(workspace, args.get("path", "."))
+    raw_path = str(args.get("path", ".") or ".")
+    p = _inline_resolve_path(workspace, raw_path)
     if err := _inline_check_workspace(p, workspace_lock, "list_dir"):
         return err
     try:
@@ -162,9 +163,15 @@ async def _inline_tool_list_dir(args: dict, workspace: Path, workspace_lock: str
             _out += "\n" + _notice
         return _out
     except Exception as e:
+        msg = f"Failed to list directory '{p}': {e}"
+        if workspace_lock is None and not Path(raw_path).is_absolute() and not raw_path.startswith("~"):
+            msg += (
+                "\nHint: workspace lock is OFF — pass an absolute path "
+                "(e.g. Desktop or another drive), '~', or '..' to inspect outside the working directory."
+            )
         return _tool_error_response(
             "LIST_DIR_FAILED",
-            f"Failed to list directory '{p}': {e}",
+            msg,
             tool="list_dir" )
 
 
@@ -351,7 +358,17 @@ async def _inline_tool_find_files(args: dict, workspace: Path, workspace_lock: s
         if not files:
             if offset > 0:
                 return f"(no more matches for '{pattern}' at offset={offset} in {base})"
-            return f"(no matches for '{pattern}' in {base})"
+            msg = f"(no matches for '{pattern}' in {base})"
+            if workspace_lock is None:
+                hints: list[str] = []
+                if "**" not in pattern:
+                    hints.append("use '**/' for recursive search (e.g. '**/*name*')")
+                hints.append(
+                    "workspace lock is OFF — pass an absolute path (e.g. Desktop or another drive) "
+                    "or '~' to search outside this directory"
+                )
+                msg += f"\nHint: {'; '.join(hints)}."
+            return msg
         from core.budgets import active as _bgt_ff
         _b_ff = _bgt_ff()
         _ff_rcap = int(getattr(_b_ff, "read_char_cap", 16000) or 16000)
