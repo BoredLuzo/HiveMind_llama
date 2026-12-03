@@ -5,10 +5,10 @@ var _qsFirstRun = false;
 var _qsInitial = {};
 
 var _QS_MODE_DESCS = {
-  auto: 'Auto (Recommended) \u2014 routes simple prompts to Direct Chat and coding/workspace tasks to Code Duo.',
-  chat: 'Direct Chat \u2014 fast single-model conversation with optional read/research/Python/MCP tools.',
-  code_duo: 'Code Duo (Agentic) \u2014 Planner + Coder + Critic loop that edits files, runs tests, and verifies fixes.',
-  pipeline: 'Pipeline \u2014 multi-stage Analyst \u2192 Refiner \u2192 Critic \u2192 Synthesizer workflow for deep reasoning.'
+  auto: 'Auto (Recommended): routes simple prompts to Direct Chat and coding or workspace tasks to Code Duo.',
+  chat: 'Direct Chat: fast single-model conversation with optional read, research, Python, and MCP tools.',
+  code_duo: 'Code Duo (Agentic): autonomous Coder agent (with optional Planner and Critic) that edits files, runs tests, and verifies changes.',
+  pipeline: 'Pipeline: multi-stage Analyst \u2192 Refiner \u2192 Critic \u2192 Synthesizer workflow for deep reasoning.'
 };
 
 function _qsEl(id) {
@@ -287,7 +287,7 @@ async function saveQuickStartSettings() {
           qsSetStep(3);
           if (statusEl) {
             statusEl.style.color = '#e89b3c';
-            statusEl.textContent = 'Workspace path does not exist on disk — fix it or leave blank.';
+            statusEl.textContent = 'Workspace path does not exist on disk. Fix it or leave blank.';
           }
           return;
         }
