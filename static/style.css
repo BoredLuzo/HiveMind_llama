@@ -948,8 +948,8 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
 .badge-nothink{background:rgba(208,128,32,.15);color:#d08020;border:1px solid rgba(208,128,32,.35)}
 .badge-ws{background:rgba(32,176,160,.12);color:#20b0a0;border:1px solid rgba(32,176,160,.3)}
 /* ── Perf bar on top (only agent-phase badge anymore; perf values below, PERF-CONSOLIDATION 2026-08-26) */
-#perf-bar{position:sticky;top:0;z-index:10;background:rgba(4,12,18,.92);
-  backdrop-filter:blur(8px);border-bottom:1px solid rgba(255,255,255,.07);
+#perf-bar{position:sticky;top:0;z-index:10;background:rgba(4,12,18,.96);
+  border-bottom:1px solid rgba(255,255,255,.07);
   padding:3px 14px 2px;display:flex;flex-direction:column;gap:0}
 /* agent-phase badge in the perf-bar — mirrors the flow connector for short viewports */
 #perf-agent-phase{
@@ -968,7 +968,7 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
 .pap-round{font-size:8px;padding:1px 5px;border-radius:3px;border:1px solid currentColor;opacity:.6}
 /* ── Perf-bar at the bottom (large, expandable; AUDIT-R2+ 2026-08-25) ────── */
 #perf-bar-bottom{display:none;flex-direction:column;gap:4px;border-top:1px solid var(--b);
-  background:rgba(4,12,18,.92);backdrop-filter:blur(8px);padding:7px 16px}
+  background:rgba(4,12,18,.96);padding:7px 16px}
 #perf-bar-bottom.visible{display:flex}
 #pbb-head{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;
   font-family:'IBM Plex Mono',monospace;font-size:9px;color:#8aa8c8;

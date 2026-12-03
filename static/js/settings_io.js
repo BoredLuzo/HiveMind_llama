@@ -345,6 +345,28 @@ function updateReasoningCardVisibility() {
   }
 }
 
+async function openLowVramAppWindow() {
+  var st = document.getElementById('ui-open-app-status');
+  var btn = document.getElementById('ui-open-app-btn');
+  if (btn) btn.disabled = true;
+  if (st) st.textContent = 'Opening…';
+  try {
+    var resp = await fetch('/ui/open_app_window', { method: 'POST' });
+    var data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) {
+      if (st) st.textContent = 'Failed: ' + (data.error || ('HTTP ' + resp.status));
+    } else if (data.ok) {
+      if (st) st.textContent = 'Opened in ' + (data.launcher || 'app window') + ' (0 MB VRAM)';
+    } else {
+      if (st) st.textContent = 'No Edge/Chrome found — opened default browser';
+    }
+  } catch (e) {
+    if (st) st.textContent = 'Error: ' + (e && e.message ? e.message : String(e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function setDuoCoderToolTier(v) {
   var tier = (v === 'lean' || v === 'core' || v === 'full') ? v : 'core';
   S.duoCoderToolTier = tier;
@@ -1328,6 +1350,7 @@ async function loadSettings() {
     S.duoToolSandbox = s.duo_tool_sandbox !== false;  // default an
     [
       ['keepawake-toggle', s.keep_awake_during_run !== false],
+      ['ui-low-vram-app-toggle', s.ui_low_vram_app_window === true],
       ['subagent-lite-toggle', S.subagentLite],
       ['tool-sandbox-toggle', S.duoToolSandbox],
       ['startup-preload-toggle', s.startup_preload_enabled === true],

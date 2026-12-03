@@ -2434,6 +2434,24 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       </div>
     </div>
 
+    <!-- Desktop UI / Zero-VRAM App Window -->
+    <div class="cfg-card" id="ui-vram-cfg-card">
+      <div class="cfg-card-title">Desktop UI &amp; GPU Headroom</div>
+      <div class="tgl-row">
+        <span class="tgl-text">Zero-VRAM App Window on startup (CPU-rendered)</span>
+        <label class="cfl-sw">
+          <input type="checkbox" id="ui-low-vram-app-toggle"
+            onchange="postSettings({ui_low_vram_app_window:this.checked})">
+          <span class="sl"></span>
+        </label>
+      </div>
+      <div class="fld-hint">Opens HiveMind in an isolated Edge/Chrome app window with <code>--disable-gpu</code> (0 MB VRAM) instead of your default browser, so you can close Firefox/Chrome and free ~300&ndash;500 MB VRAM for local models.</div>
+      <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn-sm" id="ui-open-app-btn" onclick="openLowVramAppWindow()">Open Zero-VRAM Window Now</button>
+        <span id="ui-open-app-status" class="fld-hint" style="margin:0"></span>
+      </div>
+    </div>
+
     <!-- Energie / Keep-Awake (2026-08-24) -->
     <div class="cfg-card">
       <div class="cfg-card-title">Energy</div>

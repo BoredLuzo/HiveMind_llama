@@ -636,6 +636,7 @@ DEFAULT_SETTINGS = {
     # the card has room.
     "smart_preload_enabled":   False,
     "startup_preload_enabled": False,
+    "ui_low_vram_app_window":  False,
     # OFF (2026-10-18): warms the judge model before the routing decision - pure
     # latency win on a big card, an eviction risk on a small one. Opt-in.
     "judge_prefetch_before_complexity": False,
@@ -937,6 +938,7 @@ SETTINGS_UI_META = {
     "direct_tools_tier": {"group": "agentic", "apply_mode": "live", "choices": ["off", "readonly", "research", "python", "mcp", "full"]},
     "direct_workspace_mode": {"group": "agentic", "apply_mode": "live", "choices": ["temp", "workspace", "unlocked"]},
     "mode": {"group": "general", "apply_mode": "live", "choices": ["auto", "chat", "pipeline", "code_duo"]},
+    "ui_low_vram_app_window": {"group": "general", "apply_mode": "restart"},
     "vision_mmproj_always": {"group": "vision", "apply_mode": "next_load"},
     "vision_agent_mode": {"group": "vision", "apply_mode": "live", "choices": ["sequential", "parallel"]},
     "routing_decider": {"group": "routing", "apply_mode": "live", "choices": ["off", "shadow", "on"]},

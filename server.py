@@ -604,11 +604,19 @@ async def _startup():
     # Headless watchdog restarts must not spawn browser windows.
     if os.environ.get("HIVEMIND_OPEN_BROWSER", "").strip().lower() in ("1", "true", "yes"):
         def _open_browser():
-            import webbrowser
             try:
-                _p = os.environ.get("HIVEMIND_PORT") or settings.get("server_port") or 8001
-                webbrowser.open(f"http://localhost:{_p}")
-            except OSError as _exc_s:
+                from routers.core import launch_ui_browser as _launch_ui_browser
+                _p = (
+                    os.environ.get("HIVEMIND_BOUND_PORT")
+                    or os.environ.get("HIVEMIND_PORT")
+                    or settings.get("server_port")
+                    or 8001
+                )
+                _launch_ui_browser(
+                    f"http://localhost:{_p}",
+                    low_vram_app=bool(settings.get("ui_low_vram_app_window", False)),
+                )
+            except (ImportError, OSError, ValueError) as _exc_s:
                 _logger.debug("Auto-open browser skipped: %s", _exc_s)
         _browser_timer = threading.Timer(1.5, _open_browser)
         _browser_timer.daemon = True   # never block interpreter exit

@@ -443,8 +443,9 @@ def _ensure_page():
             "pip install playwright && playwright install chromium"
         )
     _playwright = sync_playwright().start()
+    _chromium_cpu_args = ["--disable-gpu", "--disable-gpu-compositing"]
     try:
-        _browser = _playwright.chromium.launch(headless=True)
+        _browser = _playwright.chromium.launch(headless=True, args=_chromium_cpu_args)
     except Exception as _launch_err:  # browser build/launch failures
         # BROWSER-BINARIES (2026-11-02): a requirement refresh can bump
         # playwright past the installed browser build ("Executable doesn't
@@ -456,7 +457,7 @@ def _ensure_page():
             raise
         try:
             _browser = _playwright.chromium.launch(
-                headless=True, channel="chromium")
+                headless=True, channel="chromium", args=_chromium_cpu_args)
         except Exception:            # the fallback failed too - explain it
             _cleanup_failed_launch()
             raise RuntimeError(
