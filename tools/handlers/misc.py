@@ -96,13 +96,31 @@ async def _inline_tool_task_complete(args: dict, _workspace: Path, _workspace_lo
             return {"build_status": _s}
         return {"raw": _s}
 
+    def _as_items(val) -> list[str]:
+        if val is None or isinstance(val, bool):
+            return []
+        if isinstance(val, (list, tuple)):
+            return [
+                str(x).strip() for x in val
+                if x is not None and not isinstance(x, bool) and str(x).strip()
+            ]
+        if isinstance(val, str):
+            _txt = val.strip()
+            return [_txt] if _txt else []
+        return []
+
     status = _parse_task_complete_status(args.get("status", {}))
-    completed = list(status.get("completed", [])) if isinstance(status.get("completed"), list) else []
-    blockers = list(status.get("blockers", [])) if isinstance(status.get("blockers"), list) else []
+    completed = _as_items(status.get("completed")) or _as_items(args.get("completed"))
+    for _src in (status, args):
+        for _key in ("summary", "message", "report", "findings", "raw"):
+            for _item in _as_items(_src.get(_key)):
+                if _item not in completed:
+                    completed.append(_item)
+    blockers = _as_items(status.get("blockers")) or _as_items(args.get("blockers"))
     _reason = str(args.get("reason") or "").strip()
     if _reason and _reason not in blockers:
         blockers.append(_reason)
-    build_status = status.get("build_status", "untested")
+    build_status = status.get("build_status") or args.get("build_status") or "untested"
     _more_raw = args.get("more_work_remaining")
     if _more_raw is None:
         _more_raw = status.get("more_work_remaining")

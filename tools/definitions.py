@@ -241,7 +241,8 @@ _INLINE_CODING_TOOLS = [
         "name": "task_complete",
         "description": (
             "Signal the ENTIRE task done after edits & verification (completed, blockers, build_status). "
-            "Ends the run unless more_work_remaining=true (use true to checkpoint a subtask and continue)."
+            "Ends tool execution unless more_work_remaining=true (use true to checkpoint a subtask and continue); "
+            "a brief final response to the user follows automatically if you have not written one yet."
         ),
         "parameters": {"type": "object", "properties": {
             "status": {
