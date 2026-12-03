@@ -47,7 +47,7 @@
     The two runtimes that actually serve this model both accept it. Anything driving the template
     through minijinja needs a tojson shim; that is a tooling fix, not a template one.
 =========================================================================================== -#}
-{{- bos_token }}
+{%- if bos_token is defined and bos_token %}{{- bos_token }}{%- endif %}
 {#- ---- gather the leading system content (stock only ever looks at messages[0]) ---- -#}
 {%- set ns = namespace(sys='', last_query_index=-1) %}
 {%- if messages and messages[0].role == 'system' %}
@@ -111,12 +111,23 @@ If a user request is genuinely ambiguous, ask a sharp question, don't guess.
 {%- endif %}
 
 {#- FIX 5 -- find the last real user query; reasoning before it is stale and is dropped. This is
-    the index stock computes and never uses. A tool_response-only user turn is not a new query. -#}
+    the index stock computes and never uses. A tool_response-only user turn is not a new query.
+    Handles both plain strings and content-block lists (e.g. multimodal/vision user turns). -#}
 {%- for message in messages[::-1] %}
     {%- set index = (messages|length - 1) - loop.index0 %}
-    {%- if ns.last_query_index < 0 and message.role == "user" and message.content is string
-           and not (message.content.startswith('<tool_response>') and message.content.endswith('</tool_response>')) %}
-        {%- set ns.last_query_index = index %}
+    {%- if ns.last_query_index < 0 and message.role == "user" %}
+        {%- set uns = namespace(text='') %}
+        {%- if message.content is string %}
+            {%- set uns.text = message.content %}
+        {%- elif message.content %}
+            {%- for part in message.content %}
+                {%- if part is mapping and part.type == 'text' %}{%- set uns.text = uns.text ~ part.text %}{%- endif %}
+            {%- endfor %}
+        {%- endif %}
+        {%- set _u_txt = uns.text | trim %}
+        {%- if not (_u_txt.startswith('<tool_response>') and _u_txt.endswith('</tool_response>')) %}
+            {%- set ns.last_query_index = index %}
+        {%- endif %}
     {%- endif %}
 {%- endfor %}
 
@@ -160,7 +171,7 @@ If a user request is genuinely ambiguous, ask a sharp question, don't guess.
             {%- if tc0.function %}{%- set tc = tc0.function %}{%- endif %}
             {%- set one %}
                 {{- '<function name="' ~ tc.name ~ '">' }}
-                {%- if tc.arguments %}
+                {%- if tc.arguments is defined and tc.arguments is mapping %}
                     {%- for pn, pv in tc.arguments.items() %}
                         {{- '<param name="' ~ pn ~ '">' }}
                         {%- if pv is string %}
@@ -171,11 +182,24 @@ If a user request is genuinely ambiguous, ask a sharp question, don't guess.
                                 {{- pv }}
                             {%- endif %}
                         {%- else %}
-                            {#- FIX 4 -- JSON, not Jinja's str() of a Python object -#}
-                            {{- pv | tojson(ensure_ascii=False) }}
+                            {#- FIX 4 -- JSON, not Jinja's str() of a Python object; CDATA-wrap if XML-unsafe -#}
+                            {%- set _pv_json = pv | tojson(ensure_ascii=False) %}
+                            {%- if '<' in _pv_json or '&' in _pv_json or '\n' in _pv_json %}
+                                {{- '<![CDATA[' ~ _pv_json.replace(']]>', ']]]]><![CDATA[>') ~ ']]>' }}
+                            {%- else %}
+                                {{- _pv_json }}
+                            {%- endif %}
                         {%- endif %}
                         {{- '</param>' }}
                     {%- endfor %}
+                {%- elif tc.arguments is defined and tc.arguments is string and tc.arguments %}
+                    {{- '<param name="_raw">' }}
+                    {%- if '<' in tc.arguments or '&' in tc.arguments or '\n' in tc.arguments %}
+                        {{- '<![CDATA[' ~ tc.arguments.replace(']]>', ']]]]><![CDATA[>') ~ ']]>' }}
+                    {%- else %}
+                        {{- tc.arguments }}
+                    {%- endif %}
+                    {{- '</param>' }}
                 {%- endif %}
                 {{- '</function>' }}
             {%- endset %}

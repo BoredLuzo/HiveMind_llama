@@ -293,7 +293,7 @@
                 {%- set _lead_end = '</thinking>' %}
             {%- endif %}
             {%- if _lead_end %}
-                {%- set content = content.split(_lead_end)[-1].lstrip('\n') %}
+                {%- set content = (content.split(_lead_end)[1:] | join(_lead_end)).lstrip('\n') %}
             {%- endif %}
             {%- set reasoning_content = _explicit_reasoning %}
         {%- else %}
@@ -302,18 +302,18 @@
                 {%- set _think_end = '</think>' %}
             {%- elif content.startswith('</thinking>') %}
                 {%- set _think_end = '</thinking>' %}
-            {%- elif '\n</think>' in content %}
-                {%- set _think_end = '\n</think>' %}
-            {%- elif '\n</thinking>' in content %}
-                {%- set _think_end = '\n</thinking>' %}
-            {%- elif '\n</ think>' in content %}
-                {%- set _think_end = '\n</ think>' %}
-            {%- elif '\n</think >' in content %}
-                {%- set _think_end = '\n</think >' %}
             {%- elif content.startswith('<think>') and '</think>' in content %}
                 {%- set _think_end = '</think>' %}
             {%- elif content.startswith('<thinking>') and '</thinking>' in content %}
                 {%- set _think_end = '</thinking>' %}
+            {%- elif '\n</think>' in content and '```' not in content.split('\n</think>')[0] %}
+                {%- set _think_end = '\n</think>' %}
+            {%- elif '\n</thinking>' in content and '```' not in content.split('\n</thinking>')[0] %}
+                {%- set _think_end = '\n</thinking>' %}
+            {%- elif '\n</ think>' in content and '```' not in content.split('\n</ think>')[0] %}
+                {%- set _think_end = '\n</ think>' %}
+            {%- elif '\n</think >' in content and '```' not in content.split('\n</think >')[0] %}
+                {%- set _think_end = '\n</think >' %}
             {%- endif %}
             {%- if _think_end %}
                 {%- if 'thinking' in _think_end %}
@@ -325,7 +325,7 @@
                 {%- if _think_start in reasoning_content %}
                     {%- set reasoning_content = reasoning_content.split(_think_start)[-1].lstrip('\n') %}
                 {%- endif %}
-                {%- set content = content.split(_think_end)[-1].lstrip('\n') %}
+                {%- set content = (content.split(_think_end)[1:] | join(_think_end)).lstrip('\n') %}
             {%- endif %}
         {%- endif %}
         {%- set reasoning_content = reasoning_content | trim %}
@@ -397,9 +397,11 @@
                             {%- endif %}
                             {%- if _raw_args %}
                                 {%- if max_tool_arg_chars > 0 and _raw_args | length > max_tool_arg_chars %}
-                                    {{- _raw_args[:max_tool_arg_chars] + '\n[TRUNCATED - original length ' ~ (_raw_args | length | string) ~ ' chars]' }}
-                                {%- else %}
+                                    {{- _raw_args[:max_tool_arg_chars] + '\n[TRUNCATED - original length ' ~ (_raw_args | length | string) ~ ' chars]\n' }}
+                                {%- elif _raw_args.endswith('\n') %}
                                     {{- _raw_args }}
+                                {%- else %}
+                                    {{- _raw_args ~ '\n' }}
                                 {%- endif %}
                             {%- endif %}
                         {%- endif %}
