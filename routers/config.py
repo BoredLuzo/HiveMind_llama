@@ -63,7 +63,7 @@ def _populate_default_agents(sa: dict) -> None:
 # key — see post_settings. Escape hatch: "settings_force": true.
 _settings_rev = 0
 _UI_REV_PROTECTED_KEYS = {
-    "duo_compress_threshold", "duo_compress_auto_floor",
+    "duo_compress_threshold",
     "duo_cache_friendly_ctx", "duo_partial_compression",
     "duo_compress_local_only",
     # STALE-TAB RACE (2026-10-06, live x2): an open tab's old snapshot

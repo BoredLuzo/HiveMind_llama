@@ -671,6 +671,7 @@ def inspect_template_reasoning(template_text: str, *, has_thinking: bool = False
     tpl_default = _extract_template_default_effort(tpl)
     found: set[str] = set()
     accepts_none_effort = False
+    wire_map: dict[str, str] = {}
 
     m_map = _TPL_EFFORT_MAP_RE.search(tpl)
     if m_map:
@@ -680,6 +681,9 @@ def inspect_template_reasoning(template_text: str, *, has_thinking: bool = False
             norm = _norm_tpl_effort_token(k, strict=True)
             if norm:
                 found.add(norm)
+        if "xhigh" in raw_keys and "max" not in raw_keys:
+            found.add("max")
+            wire_map["max"] = "xhigh"
     else:
         m_guard = _TPL_GUARD_RE.search(tpl)
         _guard_pos: list[str] = []
@@ -690,12 +694,17 @@ def inspect_template_reasoning(template_text: str, *, has_thinking: bool = False
                 n for n in (_norm_tpl_effort_token(v, strict=True) for v in _guard_raw)
                 if n and n != "none"
             ]
+            if "xhigh" in _guard_raw and "max" not in _guard_pos:
+                _guard_pos.append("max")
         if m_guard and _guard_pos:
             accepts_none_effort = "none" in _guard_raw
             for v in _guard_raw:
                 norm = _norm_tpl_effort_token(v, strict=True)
                 if norm:
                     found.add(norm)
+            if "xhigh" in _guard_raw and "max" not in _guard_raw:
+                found.add("max")
+                wire_map["max"] = "xhigh"
         else:
             for m_br in _TPL_BRANCH_RE.finditer(tpl):
                 cond = m_br.group(1)
@@ -735,13 +744,16 @@ def inspect_template_reasoning(template_text: str, *, has_thinking: bool = False
     levels = [lvl for lvl in _REASONING_CANONICAL_ORDER if lvl in found]
     if not any(lvl != "none" for lvl in levels):
         levels = (["none"] if (supports_enable_thinking or accepts_none_effort) else []) + ["low", "medium", "high"]
-    return {
+    out: dict[str, Any] = {
         "mode": "effort",
         "levels": levels,
         "accepts_none_effort": accepts_none_effort,
         "supports_enable_thinking": supports_enable_thinking,
         "template_default": tpl_default,
     }
+    if wire_map:
+        out["wire_map"] = wire_map
+    return out
 
 
 def _gguf_stat_key(model_name: str) -> tuple[str, int, int]:

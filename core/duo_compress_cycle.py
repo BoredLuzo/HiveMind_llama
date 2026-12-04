@@ -486,6 +486,7 @@ async def _duo_compress_cycle(ctx, ps):
         done_tasks=_done_tasks,
         goal_pin=_goal_pin_msg,
         keep_recent_msgs=(18 if ctx.duo_config.until_finished else 12),
+        ctx_tokens=int(_dtool_ctx or 0),
         tail_tool_max_chars=int(ctx.settings.get("duo_compress_tail_tool_max_chars", 8000) or 0),
         plan_state=_plan_state,
         plan_anchor_text=_plan_anchor_text,
@@ -658,7 +659,7 @@ async def _duo_compress_cycle(ctx, ps):
             messages=_msgs_before_compress,
             target_tokens=_rule_target,
             keep_recent_msgs=(18 if ctx.duo_config.until_finished else 12),
-        tail_tool_max_chars=int(ctx.settings.get("duo_compress_tail_tool_max_chars", 8000) or 0),
+            tail_tool_max_chars=int(ctx.settings.get("duo_compress_tail_tool_max_chars", 8000) or 0),
         )
         _est_rule = _estimate_ctx_tokens(_rule_msgs)
         if _est_rule < _est_tokens_before_compress * 0.90:

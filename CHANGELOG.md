@@ -10,6 +10,9 @@ templates, deep P1/P2 audit remediation, Performance Batch A, and 268/269
 Pyright + silent-except hygiene waves.
 
 ### Added
+- **Qwen4-35B-A3B model support & `xhigh` effort wire-mapping (`model_configs/models/qwen4_35b-a3b.json`, `model_configs/arch_compat.json`, `backend/gguf_meta.py`, `core/model_sampling.py`, `core/duo_helpers.py`, `tests/test_qwen4_and_compression_polish.py`):**
+  - Added shipped `qwen4:35b-a3b` profile with official Qwen4-35B-A3B Thinking (`T=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=0.0, reasoning_effort=high, preserve_thinking=true`) and Non-Thinking (`T=0.7, top_p=0.80, top_k=20, presence_penalty=1.5`) defaults, native GGUF Jinja template, and `qwen4exp` KV/MoE metadata (`5760 B/tok`, `ncmoe=40`).
+  - Extended `inspect_template_reasoning` + `clamp_reasoning_effort_for_model` with `wire_map` translation so UI `Max` sends `"xhigh"` to Qwen4's Jinja template without crashing, and disabling thinking strips `reasoning_effort` cleanly (`enable_thinking=false` -> `effort='off'`).
 - **5-Step Quick-Start onboarding wizard (`index.html`, `static/js/quickstart.js`, `static/style.css`, `static/js/settings_io.js`, `static/js/core_state.js`, `static/js/panels_feature_search.js`, `install.bat`, `tests/test_duo_inner_pause_and_quickstart.py`):**
   - Guided first-run modal (Overview, Models & VRAM, Workspace & Mode, Desktop & Voice — browser mode, STT/TTS, Keep Awake, Auto-Save — and Tools & Tips), reopenable via the compact `?` header button, with interactive VRAM prompting removed from `install.bat`.
 - **Burst-safe live `decode_live` rate with activity label (`core/llm_transport.py`, `core/agentic_tool_loop.py`, `static/js/core_state.js`, `static/js/stream_handlers.js`, `static/js/stream_transport.js`, `index.html`, `tests/test_metrics_and_reasoning_ui.py`, `tests/test_ui_playwright_smoke.py`):**
@@ -54,6 +57,8 @@ Pyright + silent-except hygiene waves.
   - `task_complete` no longer reports `Build: passing` when blockers are open: the badge becomes `tests_only` plus an explicit "Verification: tests only" line (checkpoint marker and `blocked`/`failing` reports unchanged).
 
 ### Changed
+- **Compression cleanup & smart summary polish (`settings_defaults.py`, `routers/config.py`, `core/duo_runner.py`, `core/duo_compress_cycle.py`, `context/compression.py`, `docs/settings.md`, `docs/guide.md`, `docs/architecture.md`):**
+  - Removed the dead `duo_compress_auto_floor` setting (superseded by `core/budgets.py` headroom + `duo_compress_threshold`), scaled the verbatim recent tail to ~5 % of `ctx` (1k–8k tokens, keeping recent turns even on short runs), included assistant `tool_calls` and a kept-tail preview in the summarizer prompt, and applied `set_disabled_reasoning_effort` to the summary POST.
 - **Mode-aware compression headroom (`tools/limits.py`, `core/budgets.py`, `tests/test_budgets.py`):**
   - Keeps the wider `1.5×/2.0×` reserve headroom when in-context LLM handoff/summary modes (`auto`/`partial`/`full`) are active, while tightening trigger/rest to `1.1×/1.4×` when no in-context handoff is generated (`duo_compress_mode == "mask_only"` or `duo_compress_local_only == True`), unlocking ~3.2k more usable context at 70k without overflow risk.
 - **Clear Direct vs. Coder toolset separation in Auto mode (`index.html`, `static/js/settings_io.js`, `static/style.css`):**

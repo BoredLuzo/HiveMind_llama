@@ -234,10 +234,9 @@ DEFAULT_SETTINGS = {
     #   preserves the llama.cpp prefix cache and the raw tail stays readable
     #   for the coder; telemetry phase is done (2026-09-09).
     # - duo_compress_threshold > 0 = exact override in absolute tokens
-    #   (settings.json / power user, no UI field);
-    #   0 = auto: threshold = duo_compress_auto_floor*ctx (the dynamic output
-    #   reserve clamps every tool round so prompt+output <= ctx holds, so no
-    #   static max_tokens deduction is needed).
+    #   (settings.json / power user, Advanced Settings);
+    #   0 = auto: headroom-derived trigger from core/budgets.py (mode-aware
+    #   1.5x reserve for in-context LLM handoff vs 1.1x for mask_only/local_only).
     # - duo_compress_model: light model for the compression summary
     #   (if VRAM suffices without evicting the coder, else falls back to the coder model).
     # - duo_compress_llm_timeout_s: read timeout of the compression LLM (120s was
@@ -254,7 +253,6 @@ DEFAULT_SETTINGS = {
     # owner's live test read the full mode as "fast + actually empties".
     "duo_partial_compression":   False,
     "duo_compress_mode":         "auto",  # Context compression strategy ("auto", "mask_only", "partial", or "full").
-    "duo_compress_auto_floor":   0.70,
     # MASK-FIRST (2026-10-14, audit phase 4): deterministic observation
     # masking (stale tool outputs -> recall markers) runs before the LLM
     # summary and can resolve the threshold crossing without it — no LLM
@@ -907,7 +905,6 @@ SETTINGS_UI_META = {
     "warn_on_cpu_offload": {"group": "vram", "apply_mode": "live"},
     "prefer_smaller_models": {"group": "vram", "apply_mode": "live"},
     "duo_compress_mode": {"group": "compression", "apply_mode": "live", "choices": ["auto", "mask_only", "partial", "full"]},
-    "duo_compress_auto_floor": {"group": "compression", "apply_mode": "live", "min": 0.1, "max": 0.95, "step": 0.05},
     "duo_compress_threshold": {"group": "compression", "apply_mode": "live", "min": 0, "max": 262144, "step": 512},
     "duo_compress_overflow_reserve": {"group": "compression", "apply_mode": "live", "min": 0, "max": 16384, "step": 256},
     "duo_mask_before_compress": {"group": "compression", "apply_mode": "live"},

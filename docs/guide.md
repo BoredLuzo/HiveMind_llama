@@ -486,8 +486,7 @@ dropped `read_file` paths.
 | Setting | Default | Effect |
 |---|---|---|
 | `duo_coder_ctx_agentic` | model/profile | Coder context ceiling. A larger ctx does **not** make prefill faster per token; it makes full re-prefills rarer and slower at depth. On 8 GB, 65k-100k is the practical range; 150k risks shared-memory spill. |
-| `duo_compress_auto_floor` | `0.70` | Auto trigger as a fraction of ctx when `duo_compress_threshold` is 0. `0.85-0.9` gives hysteresis: compress late, keep a long runway. |
-| `duo_compress_threshold` | `0` | Absolute token threshold; overrides the floor. |
+| `duo_compress_threshold` | `0` | Absolute token threshold; `0` = auto headroom from `core/budgets.py` (`1.5x` reserve with LLM handoff, `1.1x` for `mask_only` / `duo_compress_local_only`). |
 | `duo_compress_overflow_reserve` | `1024` | Tokens kept free for output; larger = earlier compression. |
 | `duo_compress_local_only` | `false` | Skip the LLM summary and use the local rule/tail compressor: fast and deterministic. Enabling it removes the summary-model call from the critical path. |
 | `duo_compress_model` | `auto` | Summary model when local-only is off. |
@@ -511,7 +510,7 @@ Rules of thumb:
   setting.
 - **No-op guard**: a compression that saves only a few percent is pure loss;
   skip it and trim tool output instead. This is not automatic yet.
-- **8 GB starting point**: ctx 65536-100000, `duo_compress_auto_floor=0.85`,
+- **8 GB starting point**: ctx 65536-100000, `duo_compress_threshold=0` (auto headroom),
   `duo_compress_local_only=true`, tail cap 4000 (or 0 plus source limits),
   `llama_cache_ram_mib=2048` for 100k, `-ub 1024`.
 - **Diagnosis**: check `[CACHE] reuse`, `pages_in_s` and the shared-memory peak

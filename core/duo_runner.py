@@ -4684,15 +4684,13 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     # (6 compressions in 50min on 2026-09-07) instead of a
                     # planned threshold compression. 0.70 fires clearly before
                     # the 400 zone; ctx_guard's module default is 0.72.
-                    _duo_compress_floor = float(ctx.settings.get("duo_compress_auto_floor", 0.70) or 0.70)
                     _duo_out_budget = int(_dtool_opts.get("num_predict", 1024) or 1024)
-                    # Reserve cap only as a small overflow backstop (P1 is meant to bind).
+                    # Reserve cap only as a small overflow backstop (budgets.resolve sets the auto trigger).
                     _duo_reserve_cap = max(1, min(_duo_out_budget, 4096))
                     _compress_threshold = _resolve_compress_threshold(
                         ctx_tokens=_dtool_ctx,
                         num_predict=_duo_reserve_cap,
                         ui_threshold=_stored_threshold,
-                        auto_floor=_duo_compress_floor,
                         overflow_reserve=int(ctx.settings.get("duo_compress_overflow_reserve", 1024) or 1024),
                     )
 
