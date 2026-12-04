@@ -12,7 +12,7 @@ quick start, hardware minimums and the extras list see the
 - Python 3.12–3.14 (Python 3.14 is auto-installed by the setup)
 - uv (auto-installed)
 - 8 GB+ VRAM GPU recommended for single-model / sequential **Code Duo** runs (one active model slot at a time; AMD/Intel via Vulkan, NVIDIA via CUDA). **Smart Preload**, multiple simultaneously loaded models, or large 100k+ context runs need more headroom (16 GB+ VRAM or CPU/hybrid offload) — Smart Preload is off by default
-- Disk: ~8.6 GB for the starter set of three small models (including vision projectors and drafters), ~22–27 GB with one 26B–35B MoE model, ~51.3 GB for the full condensed installer catalog (9 models across hardware tiers, see [Download catalog](#download-catalog)); 32 GB+ system RAM recommended when offloading MoE experts to the CPU
+- Disk: ~8.6 GB for the starter set of three small models (including vision projectors and drafters), ~22–27 GB with one 26B–35B MoE model, ~84.3 GB for the full condensed installer catalog (10 models across hardware tiers, see [Download catalog](#download-catalog)); 32 GB+ system RAM recommended when offloading MoE experts to the CPU
 - Git (optional, autocommit/diff integration)
 - Docker Desktop (optional, SearXNG web search)
 - Windows Core Utils (optional but recommended): `winget install Microsoft.CoreUtils`.
@@ -571,20 +571,21 @@ matching your GPU VRAM and system RAM. The list lives in `deploy/fetch_models.py
 | `qwen3.5:9b-mtp` | unsloth/Qwen3.5-9B-MTP-GGUF | 8–12 GB power tier: heavy dense vision coder (MTP) | 5.9 GB + 0.9 GB mmproj |
 | `qwen3.6:35b-a3b-mtp` | unsloth/Qwen3.6-35B-A3B-MTP-GGUF | Flagship MoE / 24+ GB or 8 GB+32 GB RAM tier: 35B/3B coder (`UD-IQ4_XS` + MTP) | 17.0 GB + 0.9 GB mmproj |
 | `inkling-2-mini` | ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF | Hybrid MoE / 16+ GB or 8 GB+32 GB RAM tier: looped-MoE coder / reasoning + vision (`GSQ-RCO-Q2_K_XL`, needs b12600+) | 9.8 GB + 0.6 GB mmproj |
+| `qwen4:35b-a3b` | unsloth/Qwen4-35B-A3B-GGUF | Flagship MoE / 32+ GB or 8 GB+48–64 GB RAM tier: Qwen4 35B-A3B coder / reasoning + vision (`UD-IQ4_XS`, 2-shard, 1M ctx) | 32.0 GB (2-shard) + 0.9 GB mmproj |
 
 **Hardware tier recommendations (`deploy/recommend_models.py --plan`):**
 
 - **4–6 GB VRAM / CPU-only:** start with `lfm3:1.7b-qad`, `lfm3-omni:2b`, and `qwen3.5:4b-mtp` at 8K–16K ctx.
 - **8 GB VRAM + <=24 GB RAM:** use the 3 Essential models plus 8 GB dense upgrades (`nvidia-nemotron-3.5-bolt:e4b`, `qwen3.5:9b-mtp`); skip >12 GB MoEs.
-- **8 GB VRAM + 32+ GB RAM:** ideal hybrid CPU-MoE setup — add `qwen3.6:35b-a3b-mtp` and `inkling-2-mini` alongside `nvidia-nemotron-3.5-bolt:e4b`.
-- **12–16 GB / 24+ GB VRAM:** keep 4B–9B dense models GPU-resident and run `qwen3.6:35b-a3b-mtp` / `inkling-2-mini` with higher GPU offload.
+- **8 GB VRAM + 32+ GB RAM:** ideal hybrid CPU-MoE setup — add `qwen3.6:35b-a3b-mtp`, `inkling-2-mini`, and (with 48–64 GB RAM) `qwen4:35b-a3b` alongside `nvidia-nemotron-3.5-bolt:e4b`.
+- **12–16 GB / 24+ GB VRAM:** keep 4B–9B dense models GPU-resident and run `qwen3.6:35b-a3b-mtp` / `qwen4:35b-a3b` / `inkling-2-mini` with higher GPU offload.
 
-Text-only models (`lfm3`) download GGUF weights. Multimodal models (`gemma-4:e4b-it-qat`, `qwen3.5:4b-mtp`, `qwen3.5:9b-mtp`, `lfm3-omni:2b`, `nvidia-nemotron-3.5-bolt:e4b`, `qwen3.6:35b-a3b-mtp`, `inkling-2-mini`) pull their paired `mmproj` projector automatically. Speculative drafters are downloaded automatically alongside `gemma-4:e4b-it-qat` (~60 MB MTP sidecar) and `nvidia-nemotron-3.5-bolt:e4b` (DFlash Q8_0) and are never registered as standalone models. Other local GGUFs (such as custom/unlisted fine-tunes or larger MoEs) keep their profiles in `model_configs/models/` and can still be registered via `[R]` or `[C]`.
+Text-only models (`lfm3`) download GGUF weights. Multimodal models (`gemma-4:e4b-it-qat`, `qwen3.5:4b-mtp`, `qwen3.5:9b-mtp`, `lfm3-omni:2b`, `nvidia-nemotron-3.5-bolt:e4b`, `qwen3.6:35b-a3b-mtp`, `qwen4:35b-a3b`, `inkling-2-mini`) pull their paired `mmproj` projector automatically. Speculative drafters are downloaded automatically alongside `gemma-4:e4b-it-qat` (~60 MB MTP sidecar) and `nvidia-nemotron-3.5-bolt:e4b` (DFlash Q8_0) and are never registered as standalone models. Other local GGUFs (such as custom/unlisted fine-tunes or larger MoEs) keep their profiles in `model_configs/models/` and can still be registered via `[R]` or `[C]`.
 
 GGUFs already on disk can be registered without downloading anything
 (`setup_models.bat` -> `[R]`) or given a full config via `[C]`.
 
-Multimodal: `gemma-4`, `qwen3.5`, `qwen3.6`, `inkling-2-mini`, and `lfm3-omni` load their paired
+Multimodal: `gemma-4`, `qwen3.5`, `qwen3.6`, `qwen4`, `inkling-2-mini`, and `lfm3-omni` load their paired
 `mmproj` projector (auto-downloaded with vision models) on demand when images
 are attached. Non-multimodal models use the `Describe first` Vision-Agent path.
 

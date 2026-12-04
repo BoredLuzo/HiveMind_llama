@@ -389,6 +389,24 @@ SPECS: list[dict] = [
         ],
         "mmproj_dest": "mmproj-Inkling-2-Mini-F16.gguf",
     },
+    {
+        "key": "qwen4:35b-a3b",
+        "tag": "qwen4:35b-a3b",
+        "tier": "Flagship MoE / 32+ GB VRAM or 8 GB+48-64 GB RAM (35B Qwen4 Coder + Vision)",
+        "disk_gb": "~33.0 GB",
+        "hw_req": "32+ GB VRAM  OR  8-16 GB VRAM + 48-64 GB RAM (CPU-MoE RAM-Offload)",
+        "role_hint": "Upgrade: Qwen4 35B-A3B Flagship Agentic Coder + Vision (1M ctx)",
+        "desc": "Qwen4 35B A3B UD-IQ4_XS (Flagship MoE coder/reasoning + vision, ~32.0GB 2-shard + mmproj)",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "file_regex": [
+            r"(?i)^qwen4-35b-a3b-ud-iq4_xs(?:-00001-of-\d{5})?\.gguf$",
+        ],
+        "mmproj_regex": [
+            r"(?i)^mmproj[-_.]bf16\.gguf$",
+            r"(?i)^mmproj[-_.]f16\.gguf$",
+        ],
+        "mmproj_dest": "mmproj-Qwen4-35B-A3B-F16.gguf",
+    },
 ]
 
 # Hardware-tier recommendation plan (VRAM x System RAM) shared by
@@ -427,7 +445,7 @@ HARDWARE_TIERS: list[dict] = [
         "label": "8 GB VRAM + 32+ GB RAM (Hybrid CPU-MoE Capable)",
         "summary": "8 GB defaults run 100% in GPU VRAM (fast). Heavy MoEs work ONLY because your 32+ GB System RAM holds CPU-offloaded experts.",
         "essential": ["gemma-4:e4b-it-qat", "qwen3.5:4b-mtp", "lfm3:1.7b-qad"],
-        "upgrades": ["nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp", "qwen3.6:35b-a3b-mtp", "inkling-2-mini"],
+        "upgrades": ["nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b"],
         "roles": {
             "direct / vision": "gemma-4:e4b-it-qat (+MTP) [Recommended Default, 100% GPU]",
             "duo_coder / planner": "qwen3.5:4b-mtp (+MTP) [Recommended Default, 100% GPU]",
@@ -441,7 +459,7 @@ HARDWARE_TIERS: list[dict] = [
         "label": "12-16 GB VRAM",
         "summary": "Heavy 4B-9B models stay 100% GPU-resident with huge context; large MoEs offload minimally.",
         "essential": ["gemma-4:e4b-it-qat", "qwen3.5:4b-mtp", "lfm3:1.7b-qad"],
-        "upgrades": ["nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp", "qwen3.6:35b-a3b-mtp", "inkling-2-mini"],
+        "upgrades": ["nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b"],
         "roles": {
             "direct / vision": "gemma-4:e4b-it-qat (+MTP) [Recommended Default] or nvidia-nemotron-3.5-bolt:e4b",
             "duo_coder / planner": "qwen3.5:4b-mtp (fast GPU) or qwen3.6:35b-a3b-mtp",
@@ -455,7 +473,7 @@ HARDWARE_TIERS: list[dict] = [
         "label": "24+ GB VRAM",
         "summary": "Flagship MoEs run with maximum GPU offload alongside fast dense defaults.",
         "essential": ["gemma-4:e4b-it-qat", "qwen3.5:4b-mtp", "lfm3:1.7b-qad"],
-        "upgrades": ["qwen3.6:35b-a3b-mtp", "inkling-2-mini", "nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp"],
+        "upgrades": ["qwen3.6:35b-a3b-mtp", "qwen4:35b-a3b", "inkling-2-mini", "nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp"],
         "roles": {
             "direct / vision": "gemma-4:e4b-it-qat (+MTP) or nvidia-nemotron-3.5-bolt:e4b",
             "duo_coder / planner": "qwen3.6:35b-a3b-mtp (or qwen3.5:4b-mtp for max speed)",
@@ -511,7 +529,7 @@ def model_fit_badge(spec: dict, vram_gb: float, ram_gb: float) -> str:
     """Return a clear ASCII fit/guidance badge for a catalog model on this hardware."""
     key = str(spec.get("key") or "")
     is_ess = key in ESSENTIAL_KEYS
-    if key in ("air:26b-a4b", "qwen3.6:35b-a3b-mtp", "inkling-2-mini"):
+    if key in ("air:26b-a4b", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b"):
         if vram_gb >= 16.0:
             return "[FITS VRAM / HIGH-VRAM MOE]"
         if vram_gb >= 6.8 and ram_gb >= 28.0:
@@ -616,6 +634,34 @@ def pick_file(files: list[dict], regexes: list[str], exclude_mmproj: bool = True
             if pat.search(name):
                 return f
     return None
+
+
+_SPLIT_SHARD_NAME_RE = re.compile(r"^(.*)-(\d{5})-of-(\d{5})$", re.IGNORECASE)
+
+
+def collect_split_shards(files: list[dict], main_file: dict) -> list[dict]:
+    """Return all shards belonging to a split GGUF (sorted 00001..NNNNN), or [main_file]."""
+    m_path = Path(str(main_file.get("path") or ""))
+    m = _SPLIT_SHARD_NAME_RE.match(m_path.stem)
+    if not m:
+        return [main_file]
+    prefix_low = m.group(1).lower()
+    total_str = m.group(3)
+    parent_key = m_path.parent.as_posix().lower()
+    shards: list[tuple[int, dict]] = []
+    for f in files:
+        if f.get("type") != "file":
+            continue
+        fp = Path(str(f.get("path") or ""))
+        if fp.parent.as_posix().lower() != parent_key:
+            continue
+        sm = _SPLIT_SHARD_NAME_RE.match(fp.stem)
+        if sm and sm.group(1).lower() == prefix_low and sm.group(3) == total_str:
+            shards.append((int(sm.group(2)), f))
+    if not shards:
+        return [main_file]
+    shards.sort(key=lambda item: item[0])
+    return [item[1] for item in shards]
 
 
 def disk_space_free_gb(path: Path) -> float:
@@ -1156,7 +1202,7 @@ def main() -> int:
             ("--- [C] 8-12 GB DENSE POWER UPGRADES (100% GPU VRAM) ---",
              lambda s: s["key"] in ("nvidia-nemotron-3.5-bolt:e4b", "twil:8b", "qwen3.5:9b-mtp")),
             ("--- [D] HYBRID CPU-MoE FLAGSHIPS (Work on 8 GB GPU ONLY via 32+ GB System RAM) ---",
-             lambda s: s["key"] in ("air:26b-a4b", "qwen3.6:35b-a3b-mtp", "inkling-2-mini")),
+             lambda s: s["key"] in ("air:26b-a4b", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b")),
         ]
         for banner, pred in groups:
             print(f"  {banner}")
@@ -1321,50 +1367,106 @@ def main() -> int:
         repo = str(repo or "")
         print(f"    Repo: {repo}")
 
-        _main_dest = spec.get("file_dest") or Path(main_file["path"]).name
-        if spec.get("file_dest"):
-            main_file = {**main_file, "dest_name": _main_dest}
-        _existing_complete = False
-        if args.only_missing and have:
-            _existing_path = local_files[have[0]]
-            _expected_bytes = int(main_file.get("size") or 0)
-            _on_disk = _existing_path.stat().st_size if _existing_path.exists() else 0
-            if _on_disk > 0 and (not _expected_bytes or _on_disk == _expected_bytes):
-                _existing_complete = True
-                print(f"    Already present: {have[0]} — skipping (--only-missing)")
-                if not args.list_only:
-                    _seed_spec_default_profile(spec)
-            elif _on_disk > 0:
-                print(f"    Partial file found ({have[0]}: {_on_disk}/{_expected_bytes} bytes) — resuming...")
-        if _existing_complete:
-            _main_ok = True
-        elif args.list_only:
-            if spec.get("file_dest"):
-                print(f"    Would download: {main_file['path']} -> {_main_dest}")
+        shards = collect_split_shards(files, main_file)
+        if len(shards) > 1:
+            if args.list_only:
+                for _si, _sh in enumerate(shards, 1):
+                    print(f"    Would download (shard {_si}/{len(shards)}): {_sh['path']}")
             else:
-                print(f"    Would download: {main_file['path']}")
+                _pending_shards: list[dict] = []
+                for _sh in shards:
+                    _sh_name = Path(_sh["path"]).name
+                    _sh_key = _sh_name.lower()
+                    _sh_exp = int(_sh.get("size") or 0)
+                    _sh_path = local_files.get(_sh_key)
+                    _sh_on_disk = _sh_path.stat().st_size if (_sh_path and _sh_path.exists()) else 0
+                    if args.only_missing and _sh_on_disk > 0 and (not _sh_exp or _sh_on_disk == _sh_exp):
+                        print(f"    Already present: {_sh_name} — skipping (--only-missing)")
+                    else:
+                        if _sh_on_disk > 0 and _sh_exp and _sh_on_disk < _sh_exp:
+                            print(f"    Partial shard found ({_sh_name}: {_sh_on_disk}/{_sh_exp} bytes) — resuming...")
+                        _pending_shards.append(_sh)
+                _shards_ok = True
+                if _pending_shards:
+                    _pending_gb = sum(int(s.get("size") or 0) for s in _pending_shards) / (1024 ** 3)
+                    if _pending_gb > 8.0 and not args.yes:
+                        try:
+                            _ans = input(
+                                f"    {spec['key']} ({len(_pending_shards)}/{len(shards)} shards) is "
+                                f"{_pending_gb:.1f} GB large. Download? [Y/n] "
+                            ).strip().lower()
+                        except EOFError:
+                            print("    [WARNING] no interactive stdin - skipping the large split model (use --yes)")
+                            _ans = "n"
+                        if _ans in ("n", "no"):
+                            _shards_ok = False
+                    if _shards_ok:
+                        for _si, _sh in enumerate(_pending_shards, 1):
+                            print(f"    Shard {_si}/{len(_pending_shards)}: {Path(_sh['path']).name}")
+                            try:
+                                _ok = download_file(repo, _sh, mdir, auto_yes=True)
+                            except (OSError, http.client.HTTPException) as _dl_err:
+                                print(f"    [ERROR] shard download failed: {_dl_err}")
+                                _ok = False
+                            if not _ok:
+                                _shards_ok = False
+                                break
+                            _sh_name = Path(_sh["path"]).name
+                            local_files[_sh["path"].lower()] = mdir / _sh_name
+                            local_files[_sh_name.lower()] = mdir / _sh_name
+                if not _shards_ok:
+                    print("    Skipped - split model incomplete "
+                          "(projector/drafter/registration skipped too)")
+                    continue
+                _first_shard_name = Path(shards[0]["path"]).name
+                if spec.get("tag"):
+                    _record_known_filename(_first_shard_name, spec["tag"])
+                _seed_spec_default_profile(spec)
         else:
-            # Declining a large GGUF must skip the WHOLE spec: the projector
-            # and the models.json entry belong to a model that is not on disk.
-            # The old path downloaded the projector anyway and registered it.
-            # main file now skips the whole spec.
-            # NET-ERROR (2026-11-04): a mid-body reset raised out of
-            # download_file and killed the whole batch before models.json was
-            # written. Treat it as a failed download and continue.
-            try:
-                _main_ok = download_file(repo, main_file, mdir, args.yes)
-            except (OSError, http.client.HTTPException) as _dl_err:
-                print(f"    [ERROR] download failed: {_dl_err}")
-                _main_ok = False
-            if not _main_ok:
-                print("    Skipped - model not downloaded "
-                      "(projector/drafter/registration skipped too)")
-                continue
-            local_files[main_file["path"].lower()] = mdir / _main_dest
-            local_files[_main_dest.lower()] = mdir / _main_dest
-            if spec.get("tag"):
-                _record_known_filename(_main_dest, spec["tag"])
-            _seed_spec_default_profile(spec)
+            _main_dest = spec.get("file_dest") or Path(main_file["path"]).name
+            if spec.get("file_dest"):
+                main_file = {**main_file, "dest_name": _main_dest}
+            _existing_complete = False
+            if args.only_missing and have:
+                _existing_path = local_files[have[0]]
+                _expected_bytes = int(main_file.get("size") or 0)
+                _on_disk = _existing_path.stat().st_size if _existing_path.exists() else 0
+                if _on_disk > 0 and (not _expected_bytes or _on_disk == _expected_bytes):
+                    _existing_complete = True
+                    print(f"    Already present: {have[0]} — skipping (--only-missing)")
+                    if not args.list_only:
+                        _seed_spec_default_profile(spec)
+                elif _on_disk > 0:
+                    print(f"    Partial file found ({have[0]}: {_on_disk}/{_expected_bytes} bytes) — resuming...")
+            if _existing_complete:
+                _main_ok = True
+            elif args.list_only:
+                if spec.get("file_dest"):
+                    print(f"    Would download: {main_file['path']} -> {_main_dest}")
+                else:
+                    print(f"    Would download: {main_file['path']}")
+            else:
+                # Declining a large GGUF must skip the WHOLE spec: the projector
+                # and the models.json entry belong to a model that is not on disk.
+                # The old path downloaded the projector anyway and registered it.
+                # main file now skips the whole spec.
+                # NET-ERROR (2026-11-04): a mid-body reset raised out of
+                # download_file and killed the whole batch before models.json was
+                # written. Treat it as a failed download and continue.
+                try:
+                    _main_ok = download_file(repo, main_file, mdir, args.yes)
+                except (OSError, http.client.HTTPException) as _dl_err:
+                    print(f"    [ERROR] download failed: {_dl_err}")
+                    _main_ok = False
+                if not _main_ok:
+                    print("    Skipped - model not downloaded "
+                          "(projector/drafter/registration skipped too)")
+                    continue
+                local_files[main_file["path"].lower()] = mdir / _main_dest
+                local_files[_main_dest.lower()] = mdir / _main_dest
+                if spec.get("tag"):
+                    _record_known_filename(_main_dest, spec["tag"])
+                _seed_spec_default_profile(spec)
 
         if spec["mmproj_regex"]:
             # RE-RUN GUARD (2026-10-03): an earlier install may already have
