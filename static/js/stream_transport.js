@@ -961,7 +961,7 @@ function _pbbEnsure() {
           + '<span class="ctx-perf-item live" id="pbb-decode" data-tip-title="Decode rate" data-tip="Tokens per second while the model is writing, prompt processing excluded. This is the number the model itself reports." role="note" tabindex="0">decode: --</span>'
         + '</div>'
         + '<div class="ctx-perf">'
-          + '<span class="ctx-perf-item ok" id="pbb-in" data-tip-title="Prompt tokens (last request)" data-tip="Tokens sent with the most recent request, whole conversation included." role="note" tabindex="0">in: --</span>'
+          + '<span class="ctx-perf-item ok" id="pbb-in" data-tip-title="Prompt tokens (run total)" data-tip="Total prompt tokens sent across completed requests in this run. Updates when each request finishes." role="note" tabindex="0">in: --</span>'
           + '<span class="ctx-perf-item ok" id="pbb-cached" data-tip-title="Cached tokens" data-tip="Tokens the server served from its prompt cache instead of computing them again." role="note" tabindex="0">cached: --</span>'
           + '<span class="ctx-perf-item ok" id="pbb-new" data-tip-title="Recomputed tokens" data-tip="Prompt tokens the server had to process again. Large values after a compression or an edited earlier message: that is what makes a round slow." role="note" tabindex="0">recomputed: --</span>'
           + '<span class="ctx-perf-item live" id="pbb-reqs" data-tip-title="Requests" data-tip="Model requests made in this run." role="note" tabindex="0">reqs: --</span>'
