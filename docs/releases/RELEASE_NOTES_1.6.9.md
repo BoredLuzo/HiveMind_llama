@@ -38,6 +38,8 @@ and `.venv` are kept).
 
 - **Filtered `inkling-2-mini` sampling defaults (`model_configs/models/inkling-2-mini.json`):**
   - Replaced unfiltered `T=1.0, top_p=1.0, min_p=0.0, top_k=0` defaults with `temperature: 0.7–0.75`, `top_p: 0.95`, `min_p: 0.05`, `top_k: 40` for higher thinking focus and speculative-decoding acceptance.
+- **Mode-aware compression headroom (`tools/limits.py`, `core/budgets.py`):**
+  - Retains wider `1.5×/2.0×` headroom for in-context LLM handoff/summary modes while using tighter `1.1×/1.4×` headroom for non-handoff local/mask compression (`mask_only`, `duo_compress_local_only`), unlocking more usable context and fewer premature KV-cache resets.
 - **Hardened LLM Jinja templates (`model_configs/*.jinja`, `tests/test_jinja_templates.py`):**
   - Normalized all 4 model Jinja templates to LF and hardened edge cases (null/empty arguments, non-dict tool calls, empty messages, thinking/reasoning blocks) with 31 regression checks.
 - **Pause/stop, concurrency & P1/P2 audit fixes (`core/duo_runner.py`, `tools/runner.py`, `settings.py`, `infra/mcp_server.py`, `tools/browser.py`, `core/llm_transport.py`):**

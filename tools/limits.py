@@ -72,6 +72,11 @@ AVG_LINE_CHARS = 80
 COMPRESS_RESERVE_CTX_FRAC = 0.15
 COMPRESS_TRIGGER_RESERVE_MULT = 1.5
 COMPRESS_REST_RESERVE_MULT = 2.0
+# Tighter headroom when no in-context LLM handoff/summary is generated
+# (duo_compress_mode == "mask_only" or duo_compress_local_only == True):
+# only one coder turn + per-round growth margin is needed before local compression.
+COMPRESS_TRIGGER_LOCAL_RESERVE_MULT = 1.1
+COMPRESS_REST_LOCAL_RESERVE_MULT = 1.4
 # p90 per-round growth in tokens — settings "budget_compress_growth_tokens"
 # overrides; once telemetry has enough data this becomes a measured EMA.
 COMPRESS_GROWTH_TOKENS_DEFAULT = 800

@@ -54,6 +54,8 @@ Pyright + silent-except hygiene waves.
   - `task_complete` no longer reports `Build: passing` when blockers are open: the badge becomes `tests_only` plus an explicit "Verification: tests only" line (checkpoint marker and `blocked`/`failing` reports unchanged).
 
 ### Changed
+- **Mode-aware compression headroom (`tools/limits.py`, `core/budgets.py`, `tests/test_budgets.py`):**
+  - Keeps the wider `1.5×/2.0×` reserve headroom when in-context LLM handoff/summary modes (`auto`/`partial`/`full`) are active, while tightening trigger/rest to `1.1×/1.4×` when no in-context handoff is generated (`duo_compress_mode == "mask_only"` or `duo_compress_local_only == True`), unlocking ~3.2k more usable context at 70k without overflow risk.
 - **Clear Direct vs. Coder toolset separation in Auto mode (`index.html`, `static/js/settings_io.js`, `static/style.css`):**
   - Visually separated Direct Chat Tools from Code-Duo Coder tool tiers when Auto routing is active.
 - **Documentation, `setup_models.bat`, and `AGENTS.md` sync (Audit Package 3):** Updated `README.md`, `docs/guide.md`, `setup_models.bat`, `deploy/fetch_models.py`, `docs/mcp.md`, `docs/mcp_client.md`, `docs/gateway_setup.md`, `docs/lsp.md`, `docs/voice_setup.md`, `docs/architecture.md`, `docs/privacy.md`, `docs/settings.md`, and `AGENTS.md` to match current 3-essential / 9-catalog model counts, tool-tier counts, Telegram commands, MCP security defaults, and 16 active Ruff rules.
