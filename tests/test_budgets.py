@@ -136,6 +136,33 @@ b_small_out = resolve(16384, 3.92, 1024, {})
 check("smaller max_out -> later trigger",
       b_small_out.compress_trigger_tokens >= b16.compress_trigger_tokens)
 
+# ── 5b. mode-aware compression headroom (handoff vs mask_only/local_only) ─
+b70_auto = resolve(70000, 2.87, 7300, {"duo_compress_mode": "auto"})
+b70_partial = resolve(70000, 2.87, 7300, {"duo_compress_mode": "partial"})
+b70_full = resolve(70000, 2.87, 7300, {"duo_compress_mode": "full"})
+b70_mask = resolve(70000, 2.87, 7300, {"duo_compress_mode": "mask_only"})
+b70_local = resolve(70000, 2.87, 7300, {"duo_compress_mode": "auto", "duo_compress_local_only": True})
+check("handoff modes (auto/partial/full) keep wider 1.5x/2.0x headroom at 70k",
+      b70_auto.compress_trigger_tokens == 57850
+      and b70_auto.compress_rest_tokens == 53800
+      and b70_partial.compress_trigger_tokens == b70_auto.compress_trigger_tokens
+      and b70_full.compress_trigger_tokens == b70_auto.compress_trigger_tokens,
+      f"(auto={b70_auto.compress_trigger_tokens}/{b70_auto.compress_rest_tokens})")
+check("mask_only and local_only use tighter 1.1x/1.4x headroom while keeping >=1 full turn + growth free",
+      b70_mask.compress_trigger_tokens == b70_local.compress_trigger_tokens
+      and b70_mask.compress_rest_tokens == b70_local.compress_rest_tokens
+      and b70_mask.compress_trigger_tokens > b70_auto.compress_trigger_tokens
+      and b70_mask.compress_rest_tokens > b70_auto.compress_rest_tokens
+      and b70_mask.compress_rest_tokens < b70_mask.compress_trigger_tokens
+      and (70000 - b70_mask.compress_trigger_tokens) >= (7300 + 800),
+      f"(mask={b70_mask.compress_trigger_tokens}/{b70_mask.compress_rest_tokens}, "
+      f"local={b70_local.compress_trigger_tokens}/{b70_local.compress_rest_tokens})")
+_m_seq = [resolve(c, 3.92, 8000, {"duo_compress_mode": "mask_only"}).compress_trigger_tokens
+          for c in (8192, 16384, 32768, 70000)]
+check("mask_only compress_trigger_tokens is monotone across 8k/16k/32k/70k",
+      _m_seq[0] <= _m_seq[1] <= _m_seq[2] <= _m_seq[3],
+      f"({_m_seq})")
+
 # ── 6. cpt EMA ───────────────────────────────────────────────────────────
 first = update_cpt_ema("test-model-x", 3000, 1000)
 check("ema sample accepted", first is not None and first < 3.92,

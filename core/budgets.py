@@ -28,7 +28,8 @@ from tools.limits import (
     INJECTION_FRAC, INJECTION_MIN, INJECTION_MAX,
     ANCHOR_MIN, ANCHOR_MAX, OUTLINE_PER_ANCHOR, AVG_LINE_CHARS,
     COMPRESS_RESERVE_CTX_FRAC, COMPRESS_TRIGGER_RESERVE_MULT,
-    COMPRESS_REST_RESERVE_MULT, COMPRESS_GROWTH_TOKENS_DEFAULT,
+    COMPRESS_REST_RESERVE_MULT, COMPRESS_TRIGGER_LOCAL_RESERVE_MULT,
+    COMPRESS_REST_LOCAL_RESERVE_MULT, COMPRESS_GROWTH_TOKENS_DEFAULT,
     PREFILL_RESULT_MAX_SECONDS, PREFILL_TPS_DEFAULT,
     PREFILL_MIN_PROMPT_TOKENS,
 )
@@ -63,6 +64,16 @@ class Budgets:
 
     def as_dict(self) -> dict:
         return asdict(self)
+
+
+def _needs_in_context_handoff(settings: dict) -> bool:
+    """Return True when compression may run an in-context LLM handoff/summary."""
+    mode = str(settings.get("duo_compress_mode") or "auto").strip().lower()
+    if mode == "mask_only":
+        return False
+    if bool(settings.get("duo_compress_local_only")):
+        return False
+    return True
 
 
 def resolve(n_ctx: int, cpt: float | None = None, max_out: int = 4096,
@@ -108,8 +119,19 @@ def resolve(n_ctx: int, cpt: float | None = None, max_out: int = 4096,
     growth = int(settings.get("budget_compress_growth_tokens")
                  or COMPRESS_GROWTH_TOKENS_DEFAULT)
     reserve = min(max_out, int(COMPRESS_RESERVE_CTX_FRAC * n_ctx)) + growth
-    compress_trigger = max(512, int(n_ctx - COMPRESS_TRIGGER_RESERVE_MULT * reserve))
-    compress_rest = max(512, int(n_ctx - COMPRESS_REST_RESERVE_MULT * reserve))
+    handoff_headroom = _needs_in_context_handoff(settings)
+    trig_mult = (
+        COMPRESS_TRIGGER_RESERVE_MULT
+        if handoff_headroom
+        else COMPRESS_TRIGGER_LOCAL_RESERVE_MULT
+    )
+    rest_mult = (
+        COMPRESS_REST_RESERVE_MULT
+        if handoff_headroom
+        else COMPRESS_REST_LOCAL_RESERVE_MULT
+    )
+    compress_trigger = max(512, int(n_ctx - trig_mult * reserve))
+    compress_rest = max(512, int(n_ctx - rest_mult * reserve))
 
     return Budgets(
         n_ctx=n_ctx, cpt=round(cpt, 3), max_out=max_out,
