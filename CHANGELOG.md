@@ -1,6 +1,8 @@
-## [1.6.9] - 2026-12-04
+## [1.7.0] - 2026-12-04
 
-First-run Quick-Start onboarding wizard (5 steps incl. Desktop & Voice),
+Full Qwen4-35B-A3B & Engram/PLE support (shard-aware GGUF tensor sizing,
+universal Qwen4 config inheritance, `xhigh` effort wire-mapping, and
+`llama.cpp b12969+` / `b12997` pin), 5-step Quick-Start onboarding wizard,
 burst-safe live decode telemetry (`decode_live` with activity label),
 Zero-VRAM CPU app-window launch option (with GPU-less Playwright and no CSS
 `backdrop-filter`), cached tool-free final summaries after `task_complete`,
@@ -10,8 +12,10 @@ templates, deep P1/P2 audit remediation, Performance Batch A, and 268/269
 Pyright + silent-except hygiene waves.
 
 ### Added
-- **Qwen4-35B-A3B model support, installer catalog & `xhigh` effort wire-mapping (`deploy/fetch_models.py`, `setup_models.bat`, `model_configs/models/qwen4_35b-a3b.json`, `model_configs/arch_compat.json`, `backend/gguf_meta.py`, `core/model_sampling.py`, `core/duo_helpers.py`, `tests/test_qwen4_and_compression_polish.py`, `tests/test_model_catalog.py`):**
+- **Qwen4-35B-A3B support, Engram/MoE VRAM sizing, universal profile inheritance & installer catalog (`deploy/fetch_models.py`, `setup_models.bat`, `model_configs/models/qwen4.json`, `model_configs/models/qwen4_35b-a3b.json`, `model_configs/models_registry.py`, `model_configs/arch_compat.json`, `backend/gguf_meta.py`, `backend/llama_vram_table.py`, `backend/llama_start_phases.py`, `backend/manager_load.py`, `backend/llama_models.py`, `deploy/llama_build_pin.txt`, `core/model_sampling.py`, `core/duo_helpers.py`, `tests/test_qwen4_and_compression_polish.py`, `tests/test_qwen4_vram_and_engram.py`, `tests/test_model_catalog.py`):**
   - Added `qwen4:35b-a3b` (`unsloth/Qwen4-35B-A3B-GGUF`, `UD-IQ4_XS` 2-shard split GGUF + `mmproj-Qwen4-35B-A3B-F16.gguf`) to the installer/model downloader with automatic multi-shard GGUF download support (`collect_split_shards`), official Thinking (`T=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=0.0, reasoning_effort=high, preserve_thinking=true`) and Non-Thinking (`T=0.7, top_p=0.80, top_k=20, presence_penalty=1.5`) defaults, native GGUF Jinja template, and `qwen4exp` KV/MoE metadata (`5760 B/tok`, `ncmoe=40`, Vision enabled).
+  - Added shard-aware GGUF tensor category breakdown (`moe_experts_gb`, `engram_gb`, `non_expert_gb`, `has_engram`) so lazy Engram/PLE tables (`per_layer_token_embd.weight`) are excluded from GPU VRAM guards, MoE CPU-expert step-up scaling, and all-GPU lift calculations, while automatically enforcing `--load-mode mmap` and `--lazy-mode auto` when an Engram table is detected.
+  - Added the `qwen4.json` family base profile plus alias and GGUF-architecture (`qwen4exp` / `qwen4`) fallback in `models_registry` so all detected Qwen4 models automatically inherit Qwen4's official defaults; added `binary_min_build["qwen4"] = 12969` and updated `deploy/llama_build_pin.txt` to `b12997`.
   - Extended `inspect_template_reasoning` + `clamp_reasoning_effort_for_model` with `wire_map` translation so UI `Max` sends `"xhigh"` to Qwen4's Jinja template without crashing, and disabling thinking strips `reasoning_effort` cleanly (`enable_thinking=false` -> `effort='off'`).
 - **5-Step Quick-Start onboarding wizard (`index.html`, `static/js/quickstart.js`, `static/style.css`, `static/js/settings_io.js`, `static/js/core_state.js`, `static/js/panels_feature_search.js`, `install.bat`, `tests/test_duo_inner_pause_and_quickstart.py`):**
   - Guided first-run modal (Overview, Models & VRAM, Workspace & Mode, Desktop & Voice — browser mode, STT/TTS, Keep Awake, Auto-Save — and Tools & Tips), reopenable via the compact `?` header button, with interactive VRAM prompting removed from `install.bat`.

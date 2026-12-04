@@ -107,12 +107,14 @@ check(
 )
 
 # ── 2. Optional real local Qwen4 GGUF sanity ─────────────────────────────────
-_real_q4 = Path(r"C:\Users\NtheP\Desktop\Models\Qwen4-35B-A3B\UD-IQ4_XS\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
-if _real_q4.is_file():
+import backend.llama_models as LM  # noqa: E402
+
+_real_q4 = LM.resolve_model_path("qwen4:35b-a3b", quiet=True)
+if _real_q4 and _real_q4.is_file():
     GM.clear_cache()
     _rm = GM.read_gguf_metadata(_real_q4)
     check(
-        "2a real local Qwen4-35B-A3B UD-IQ4_XS breakdown matches (~16.8G MoE, ~10.7G Engram, ~2.3G backbone)",
+        "2a real local Qwen4-35B-A3B breakdown matches (~16.8G MoE, ~10.7G Engram, ~2.3G backbone)",
         _rm.get("has_engram") is True
         and 10.5 <= float(_rm.get("engram_gb") or 0) <= 11.0
         and 16.3 <= float(_rm.get("moe_experts_gb") or 0) <= 17.2
