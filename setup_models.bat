@@ -70,8 +70,8 @@ echo  HOW TO PROCEED
 echo  ====================================================================
 echo.
 echo    [E]  essential set - the 3 recommended default models above (~8.6 GB + sidecars)
-echo    [S]  pick single models from the full catalog [1]-[9] (any model can be tried)
-echo    [D]  everything missing from the catalog (all 9 models, ~51.3 GB)
+echo    [S]  pick single models from the full catalog [1]-[10] (any model can be tried)
+echo    [D]  everything missing from the catalog (all 10 models, ~84.3 GB)
 echo    [C]  add your own model, with a config
 echo    [R]  register an existing models folder, no download
 echo    [A]  abort

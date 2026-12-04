@@ -196,6 +196,7 @@
   "vision_capable_bases": [
     "qwen3.5",
     "qwen3.6",
+    "qwen4",
     "hermes3.6",
     "hermes",
     "minicpm-v-4-7",
@@ -214,6 +215,7 @@
     "internvl",
     "qwen3.5",
     "qwen3.6",
+    "qwen4",
     "hermes3.6",
     "hermes",
     "gemma-4"
@@ -222,7 +224,7 @@
     "qwen3.5": {"thinking": true, "vision": true, "tool_call": true},
     "qwen3-d": {"thinking": true, "vision": false, "tool_call": false},
     "qwen3.6": {"thinking": true, "vision": true, "tool_call": true},
-    "qwen4": {"thinking": true, "vision": false, "tool_call": true},
+    "qwen4": {"thinking": true, "vision": true, "tool_call": true},
     "hermes3.6": {"thinking": true, "vision": true, "tool_call": true},
     "lfm2.5": {"thinking": false, "vision": false, "tool_call": true},
     "lfm3": {"thinking": true, "vision": false, "tool_call": true},

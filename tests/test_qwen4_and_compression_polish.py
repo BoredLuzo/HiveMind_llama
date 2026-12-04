@@ -91,9 +91,11 @@ _q4_smp_code = MS.get_sampling_profile("qwen4:35b-a3b-ud", True, {}, mode="sampl
 _q4_smp_nt = MS.get_sampling_profile("qwen4:35b-a3b-ud", False, {}, mode="sampling_text")
 
 check(
-    "qwen4:35b-a3b-ud resolves shipped profile with kv=5760, ncmoe=40, native GGUF template & explore tolerance",
+    "qwen4:35b-a3b-ud resolves shipped profile with kv=5760, ncmoe=40, Vision mmproj, native GGUF template & explore tolerance",
     MR.get_profile_source("qwen4:35b-a3b-ud") == "shipped"
     and _q4_prof.get("chat_template") is None
+    and (_q4_prof.get("capabilities") or {}).get("vision") is True
+    and _q4_prof.get("mmproj_filename") == "mmproj-Qwen4-35B-A3B-F16.gguf"
     and _q4_prof.get("moe") is True
     and _q4_prof.get("moe_cpu_experts") == 40
     and _q4_prof.get("kv_bytes_per_token") == 5760
