@@ -300,6 +300,19 @@ check("inkling-2-mini profile shipped with moe_cpu_experts=15, moe_cache_mib=0, 
       and _ink_prof.get("mmproj_filename") == "mmproj-Inkling-2-Mini-F16.gguf",
       repr(_ink_prof))
 
+_ink_samp = _ink_prof.get("sampling") or {}
+_ink_modes = ("sampling_text", "sampling_thinking_text", "sampling_thinking_code", "thinking", "non_thinking")
+check("inkling-2-mini profile uses filtered sampling across all modes (T=0.6..0.8, top_p<=0.95, min_p>=0.05, top_k>0)",
+      all(
+          isinstance(_ink_samp.get(k), dict)
+          and 0.6 <= float(_ink_samp[k].get("temperature", 1.0)) <= 0.8
+          and float(_ink_samp[k].get("top_p", 1.0)) <= 0.95
+          and float(_ink_samp[k].get("min_p", 0.0)) >= 0.05
+          and int(_ink_samp[k].get("top_k", 0)) > 0
+          for k in _ink_modes
+      ),
+      repr(_ink_samp))
+
 _ac = json.loads((_ROOT / "model_configs" / "arch_compat.json").read_text(encoding="utf-8"))
 check("arch_compat registers inkling-2-mini (ncmoe=15, active_gpu_gb=5.4) and qwen3.6-mtp at ncmoe=40",
       _ac["moe_expert_counts"].get("inkling-2-mini") == 15
