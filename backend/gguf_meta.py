@@ -106,8 +106,47 @@ def _read_str(f: BinaryIO, *, max_len: int = 16 * 1024 * 1024) -> str:
 
 
 _MAX_KV_COUNT = 250_000
+_MAX_TENSOR_COUNT = 200_000
+_MAX_TENSOR_DIMS = 8
 _MAX_ARRAY_COUNT = 2_000_000
 _MAX_STR_LEN = 16 * 1024 * 1024
+_ENGRAM_MIN_BYTES = 50 * 1024 * 1024
+# GGML tensor type ID -> (block_size, bytes_per_block) for exact shard-aware
+# tensor category sizing (MoE experts, Engram/PLE tables, resident backbone).
+_GGML_TYPE_BLOCK_BYTES: dict[int, tuple[int, int]] = {
+    0: (1, 4),      # F32
+    1: (1, 2),      # F16
+    2: (32, 18),    # Q4_0
+    3: (32, 20),    # Q4_1
+    6: (32, 22),    # Q5_0
+    7: (32, 24),    # Q5_1
+    8: (32, 34),    # Q8_0
+    9: (32, 36),    # Q8_1
+    10: (256, 84),  # Q2_K
+    11: (256, 110), # Q3_K
+    12: (256, 144), # Q4_K
+    13: (256, 176), # Q5_K
+    14: (256, 210), # Q6_K
+    15: (256, 292), # Q8_K
+    16: (256, 66),  # IQ2_XXS
+    17: (256, 74),  # IQ2_XS
+    18: (256, 98),  # IQ3_XXS
+    19: (256, 50),  # IQ1_S
+    20: (32, 18),   # IQ4_NL
+    21: (256, 110), # IQ3_S
+    22: (256, 82),  # IQ2_S
+    23: (256, 136), # IQ4_XS
+    24: (1, 1),     # I8
+    25: (1, 2),     # I16
+    26: (1, 4),     # I32
+    27: (1, 8),     # I64
+    28: (1, 8),     # F64
+    29: (256, 56),  # IQ1_M
+    30: (1, 2),     # BF16
+    34: (256, 54),  # TQ1_0
+    35: (256, 66),  # TQ2_0
+    39: (32, 17),   # MXFP4
+}
 _SPLIT_SHARD_RE = re.compile(r'^(?P<base>.+)-(?P<idx>\d{5})-of-(?P<total>\d{5})$', re.IGNORECASE)
 _MMPROJ_DTYPE_TOKENS = frozenset({
     "mmproj", "f16", "f32", "bf16", "q8", "q8_0", "q4", "q5", "q6", "vision", "projector",
@@ -384,9 +423,117 @@ def _derive_kv_bytes(
     return round(elems_per_tok * (18.0 / 32.0)), round(elems_per_tok * 2.0)
 
 
+def _list_split_shards(path: Path) -> list[Path]:
+    """Return sorted sibling shard paths for a split GGUF, or `[path]` for single files."""
+    m = _SPLIT_SHARD_RE.match(path.stem)
+    if not m:
+        return [path]
+    base = m.group("base")
+    total_sfx = m.group("total")
+    try:
+        shards = sorted(
+            path.parent.glob(f"{glob.escape(base)}-*-of-{glob.escape(total_sfx)}{glob.escape(path.suffix)}"),
+            key=lambda p: p.name.lower(),
+        )
+    except OSError:
+        return [path]
+    return shards if len(shards) > 1 else [path]
+
+
+def _scan_shard_tensor_bytes(f: BinaryIO, tensor_count: int) -> tuple[int, int, int]:
+    """Scan GGUF tensor headers from current file position.
+
+    Returns `(total_bytes, moe_expert_bytes, engram_bytes)`.
+    """
+    if tensor_count <= 0 or tensor_count > _MAX_TENSOR_COUNT:
+        return 0, 0, 0
+    total_b = 0
+    moe_b = 0
+    engram_b = 0
+    for _ in range(tensor_count):
+        tname = _read_str(f)
+        (ndims,) = struct.unpack("<I", _read_exact(f, 4))
+        if ndims > _MAX_TENSOR_DIMS:
+            raise ValueError(f"GGUF tensor ndims exceeds guard ({ndims})")
+        ne = 1
+        if ndims > 0:
+            dims = struct.unpack(f"<{ndims}Q", _read_exact(f, 8 * ndims))
+            for d in dims:
+                ne *= d
+        ttype, _toff = struct.unpack("<IQ", _read_exact(f, 12))
+        bs, bpb = _GGML_TYPE_BLOCK_BYTES.get(ttype, (1, 1))
+        nbytes = ((ne + bs - 1) // bs) * bpb
+        total_b += nbytes
+        low = tname.lower()
+        if "exps" in low:
+            moe_b += nbytes
+        elif "per_layer_token_embd" in low or "engram" in low:
+            engram_b += nbytes
+    return total_b, moe_b, engram_b
+
+
+def _scan_all_shards_tensor_breakdown(
+    path: Path,
+    first_f: BinaryIO,
+    first_tensor_count: int,
+) -> dict[str, Any]:
+    """Return shard-aggregated tensor breakdown (MoE experts, Engram/PLE, non-expert)."""
+    zero: dict[str, Any] = {
+        "moe_experts_gb": 0.0,
+        "engram_gb": 0.0,
+        "non_expert_gb": 0.0,
+        "has_engram": False,
+    }
+    try:
+        total_b, moe_b, engram_b = _scan_shard_tensor_bytes(first_f, first_tensor_count)
+        resolved_first = path.resolve()
+        for shard in _list_split_shards(path):
+            try:
+                if shard.resolve() == resolved_first:
+                    continue
+            except OSError:
+                if shard == path:
+                    continue
+            with shard.open("rb") as sf:
+                if _read_exact(sf, 4) != _GGUF_MAGIC:
+                    continue
+                (sver,) = struct.unpack("<I", _read_exact(sf, 4))
+                if sver not in (2, 3):
+                    continue
+                s_tcount, s_kvcount = struct.unpack("<QQ", _read_exact(sf, 16))
+                if s_kvcount > _MAX_KV_COUNT:
+                    continue
+                for _ in range(s_kvcount):
+                    _read_str(sf)
+                    (svtype,) = struct.unpack("<I", _read_exact(sf, 4))
+                    _skip_value(sf, svtype)
+                st_b, sm_b, se_b = _scan_shard_tensor_bytes(sf, s_tcount)
+                total_b += st_b
+                moe_b += sm_b
+                engram_b += se_b
+    except (OSError, EOFError, struct.error, ValueError, OverflowError) as exc:
+        _logger.debug("[GGUF-META] tensor breakdown skipped for %s: %s", path.name, exc)
+        return zero
+    if total_b <= 0:
+        return zero
+    gib = float(1024 ** 3)
+    return {
+        "moe_experts_gb": round(moe_b / gib, 3),
+        "engram_gb": round(engram_b / gib, 3),
+        "non_expert_gb": round(max(0, total_b - moe_b - engram_b) / gib, 3),
+        "has_engram": bool(engram_b > _ENGRAM_MIN_BYTES),
+    }
+
+
 def _parse_gguf_file(path: Path, size_bytes: int) -> dict[str, Any]:
     raw: dict[str, Any] = {}
     think_token_found = False
+    tensor_breakdown: dict[str, Any] = {
+        "moe_experts_gb": 0.0,
+        "engram_gb": 0.0,
+        "non_expert_gb": 0.0,
+        "has_engram": False,
+    }
     with path.open("rb") as f:
         if _read_exact(f, 4) != _GGUF_MAGIC:
             return {}
@@ -407,6 +554,7 @@ def _parse_gguf_file(path: Path, size_bytes: int) -> dict[str, Any]:
                     raw[key] = val
             else:
                 _skip_value(f, vtype)
+        tensor_breakdown = _scan_all_shards_tensor_breakdown(path, f, tensor_count)
 
     arch = str(raw.get("general.architecture") or "").strip().lower()
 
@@ -516,21 +664,17 @@ def _parse_gguf_file(path: Path, size_bytes: int) -> dict[str, Any]:
         "has_vision": has_vision,
         "siblings": siblings,
         "is_moe": expert_count > 0,
+        "moe_experts_gb": tensor_breakdown["moe_experts_gb"],
+        "engram_gb": tensor_breakdown["engram_gb"],
+        "non_expert_gb": tensor_breakdown["non_expert_gb"],
+        "has_engram": tensor_breakdown["has_engram"],
         "kv_bytes_per_token_q4": kv_q4,
         "kv_bytes_per_token_f16": kv_f16,
     }
 
 
 def _total_gguf_size_bytes(path: Path, single_size: int) -> int:
-    m = _SPLIT_SHARD_RE.match(path.stem)
-    if not m:
-        return single_size
-    base = m.group("base")
-    total_sfx = m.group("total")
-    try:
-        shards = list(path.parent.glob(f"{glob.escape(base)}-*-of-{glob.escape(total_sfx)}{glob.escape(path.suffix)}"))
-    except OSError:
-        return single_size
+    shards = _list_split_shards(path)
     if len(shards) <= 1:
         return single_size
     total = 0

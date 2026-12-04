@@ -18,6 +18,7 @@
   "moe_cpu_experts": 40,
   "ubatch": 512,
   "load_mode": "mmap",
+  "lazy_mode": "auto",
   "cache_ram_mib": 2048,
   "kv_bytes_per_token": 5760,
   "mtp": false,

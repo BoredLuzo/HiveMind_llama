@@ -14,7 +14,8 @@
     "lfm3-omni": 12001,
     "ling-3.0-tiny": 10488,
     "minicpm-v-4-7": 11574,
-    "inkling-2-mini": 12600
+    "inkling-2-mini": 12600,
+    "qwen4": 12969
   },
   "gpu_layers_table": {
     "lfm2.5:8b-a1b": 24,
@@ -33,6 +34,7 @@
     "qwen3.6:35b-a3b-uncensored": 35,
     "qwen4:35b-a3b": 40,
     "qwen4:35b-a3b-ud": 40,
+    "qwen4:35b": 40,
     "cyber-tiel-coder:35b-a3b": 35,
     "cyber-tiel-coder:35b-a3b-mtp-ud": 35,
     "minicpm-v-4.7:35b-a3b": 35,
@@ -162,7 +164,8 @@
     }
   },
   "moe_table_aliases": {
-    "lfm2.5:24b-a2b": "lfm2.5:24b"
+    "lfm2.5:24b-a2b": "lfm2.5:24b",
+    "qwen4:35b": "qwen4:35b-a3b"
   },
   "finetune_to_base": {
     "omnicoder": "qwen3.5"

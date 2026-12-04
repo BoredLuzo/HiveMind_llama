@@ -39,6 +39,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -268,6 +269,69 @@ def _normalize_model_key(model_name: str) -> tuple[str, str]:
     return canonical, base
 
 
+_ARCH_PROFILE_MAP: dict[str, str] = {
+    "qwen4exp": "qwen4",
+    "qwen4": "qwen4",
+}
+_ARCH_PROBE_STATE = threading.local()
+_QWEN4_FAMILY_RE = re.compile(r"(?:^|[-_/:])qwen4(?:$|[-_/:])", re.IGNORECASE)
+_QWEN4_PREFIX_RE = re.compile(r"^.*?(qwen4(?:[-_:]|$).*)$", re.IGNORECASE)
+
+
+def _normalize_qwen4_alias(canonical: str, base: str) -> tuple[str, str] | None:
+    """Normalize Qwen4 naming variants (publisher prefixes, hyphenated sizes, short 35b)."""
+    raw = str(canonical or "").strip()
+    if not raw or not _QWEN4_FAMILY_RE.search(raw):
+        return None
+    m = _QWEN4_PREFIX_RE.match(raw)
+    tail = (m.group(1) if m else raw).lower()
+    if tail.startswith("qwen4:"):
+        tag = tail[len("qwen4:"):]
+    elif tail.startswith(("qwen4-", "qwen4_")):
+        rest = tail[len("qwen4-"):]
+        if ":" in rest:
+            p1, p2 = rest.split(":", 1)
+            tag = f"{p1}-{p2}" if p2 else p1
+        else:
+            tag = rest
+    elif tail == "qwen4":
+        return "qwen4", "qwen4"
+    else:
+        return None
+    tag = re.sub(r"[_]+", "-", tag).strip("-")
+    if tag == "35b" or re.match(r"^35b-(?!a3b\b)", tag):
+        return "qwen4:35b-a3b", "qwen4"
+    return (f"qwen4:{tag}", "qwen4") if tag else ("qwen4", "qwen4")
+
+
+def _resolve_arch_fallback_keys(canonical: str) -> tuple[str, str] | None:
+    """Inspect GGUF architecture once (re-entrancy guarded) to map unknown names to a family profile."""
+    if getattr(_ARCH_PROBE_STATE, "active", False):
+        return None
+    _ARCH_PROBE_STATE.active = True
+    try:
+        from backend.gguf_meta import read_gguf_metadata as _read_gguf_meta
+        meta = _read_gguf_meta(canonical)
+        if not meta:
+            return None
+        arch = str(meta.get("architecture") or "").strip().lower()
+        fam = _ARCH_PROFILE_MAP.get(arch)
+        if not fam:
+            return None
+        if (
+            arch == "qwen4exp"
+            and int(meta.get("block_count") or 0) == 41
+            and int(meta.get("expert_count") or 0) == 256
+        ):
+            return "qwen4:35b-a3b", "qwen4"
+        return fam, fam
+    except (ImportError, OSError, ValueError, TypeError, AttributeError) as _e:
+        logger.debug("models_registry: GGUF arch fallback skipped for %s: %s", canonical, _e)
+        return None
+    finally:
+        _ARCH_PROBE_STATE.active = False
+
+
 def _resolve_layer(reg: dict[str, dict], canonical: str, base: str) -> tuple[dict, bool]:
     """Resolve (merged_profile, matched) within a single registry layer dict."""
     if not reg:
@@ -291,6 +355,14 @@ def _resolve_layer(reg: dict[str, dict], canonical: str, base: str) -> tuple[dic
             _norm_sc += "-sharp"
         _norm_sb = _norm_sc.split(":")[0]
         direct, fallback = _resolve_pair(_norm_sc, _norm_sb)
+    if direct is None:
+        _q4_alias = _normalize_qwen4_alias(canonical, base)
+        if _q4_alias is not None and _q4_alias != (canonical.lower(), base.lower()):
+            _q4_d, _q4_f = _resolve_pair(_q4_alias[0], _q4_alias[1])
+            if _q4_d is not None:
+                direct = _q4_d
+            if not fallback and _q4_f:
+                fallback = _q4_f
 
     if direct and fallback is not None and direct is not fallback:
         return _merge(fallback, direct), True
@@ -320,6 +392,10 @@ def _get_profile_readonly(model_name: str) -> dict:
         return cached
 
     shipped_prof, has_shipped = _resolve_layer(_shipped_cache, canonical, base)
+    if not has_shipped:
+        _arch_keys = _resolve_arch_fallback_keys(canonical)
+        if _arch_keys is not None:
+            shipped_prof, has_shipped = _resolve_layer(_shipped_cache, _arch_keys[0], _arch_keys[1])
     user_prof, has_user = _resolve_layer(_user_cache, canonical, base)
 
     if has_user and has_shipped:
@@ -374,6 +450,11 @@ def get_profile_source(model_name: str) -> str:
     _, has_shipped = _resolve_layer(_shipped_cache, canonical, base)
     if has_shipped:
         return "shipped"
+    _arch_keys = _resolve_arch_fallback_keys(canonical)
+    if _arch_keys is not None:
+        _, has_arch_shipped = _resolve_layer(_shipped_cache, _arch_keys[0], _arch_keys[1])
+        if has_arch_shipped:
+            return "shipped"
 
     try:
         from backend.gguf_meta import read_gguf_metadata as _read_gguf_meta

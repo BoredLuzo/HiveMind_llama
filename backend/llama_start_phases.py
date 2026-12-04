@@ -865,6 +865,16 @@ async def _phase_flags(self, model: str, gpu_layers_override) -> _FlagsPhase:
     _build = type(self)._binary_build_number
     _model_base = _strip_alias(model).split(":")[0].lower()
     _min_build = BINARY_MIN_BUILD.get(_model_base, 0)
+    if _min_build == 0:
+        if "qwen4" in _model_base:
+            _min_build = BINARY_MIN_BUILD.get("qwen4", 12969)
+        else:
+            try:
+                from backend.gguf_meta import read_gguf_metadata as _read_gguf_meta_mb
+                if str((_read_gguf_meta_mb(model) or {}).get("architecture") or "").lower() == "qwen4exp":
+                    _min_build = BINARY_MIN_BUILD.get("qwen4", 12969)
+            except (ImportError, OSError, ValueError, TypeError):
+                pass
     if _build > 0 and _min_build > 0 and _build < _min_build:
         raise RuntimeError(
             f"Binary too old for '{model}':\n"
@@ -1107,15 +1117,18 @@ def _moe_full_gpu_vram_mib(
     Returns (None, 0.0) when GGUF file size cannot be resolved (fail-closed).
     """
     file_gb = 0.0
+    engram_gb = 0.0
     try:
         from backend.gguf_meta import _total_gguf_size_bytes, read_gguf_metadata as _read_gguf_meta
 
         probe_target = str(gguf_path) if gguf_path else model_key
         meta = _read_gguf_meta(probe_target) or {}
         file_gb = float(meta.get("file_size_gb") or 0.0)
+        engram_gb = float(meta.get("engram_gb") or 0.0)
         if file_gb <= 0.0 and gguf_path:
             meta2 = _read_gguf_meta(model_key) or {}
             file_gb = float(meta2.get("file_size_gb") or 0.0)
+            engram_gb = float(meta2.get("engram_gb") or 0.0)
         if file_gb <= 0.0 and gguf_path:
             p = Path(str(gguf_path))
             if p.is_file():
@@ -1125,6 +1138,8 @@ def _moe_full_gpu_vram_mib(
 
     if file_gb <= 0.0:
         return None, 0.0
+
+    gpu_weight_gb = max(0.5, file_gb - engram_gb) if engram_gb > 0.0 else file_gb
 
     from .llama_vram_table import moe_cfg_for as _moe_cfg_for
 
@@ -1136,7 +1151,7 @@ def _moe_full_gpu_vram_mib(
         if _moe_cfg_for(model_key)
         else 0.0
     )
-    full_gb = max(vram_zero_gb, file_gb * 1.08 + kv_gb)
+    full_gb = max(vram_zero_gb, gpu_weight_gb * 1.08 + kv_gb)
     return round(full_gb * 1024.0, 1), round(cal_gb * 1024.0, 1)
 
 
