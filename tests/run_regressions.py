@@ -521,6 +521,7 @@ SUITES = [
     ("quickfix_pause_sigs_settings", "tests/test_quickfix_pause_sigs_settings.py", 30),
     ("jinja_templates", "tests/test_jinja_templates.py", 30),
     ("qwen4_and_compression_polish", "tests/test_qwen4_and_compression_polish.py", 30),
+    ("qwen4_vram_and_engram", "tests/test_qwen4_vram_and_engram.py", 30),
 
 ]
 

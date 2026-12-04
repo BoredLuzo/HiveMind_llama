@@ -206,9 +206,104 @@ def _is_user_profile(model_name: str) -> bool:
     return False
 
 
+def _normalize_moe_alias(key: str) -> str | None:
+    """Normalize publisher-prefixed or hyphenated Qwen4 keys to canonical table keys."""
+    try:
+        from model_configs.models_registry import _normalize_qwen4_alias as _norm_q4
+        base = key.split(":", 1)[0] if ":" in key else key
+        res = _norm_q4(key, base)
+        if res is not None:
+            return res[0].lower()
+    except (ImportError, AttributeError, TypeError, ValueError):
+        return None
+    return None
+
+
+def _gguf_moe_cfg(model_name: str) -> dict | None:
+    """Derive a conservative MoE/Engram VRAM sizing config from GGUF headers."""
+    try:
+        from backend.gguf_meta import read_gguf_metadata as _read_meta
+        meta = _read_meta(model_name) or {}
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+        return None
+    if not meta.get("is_moe"):
+        return None
+
+    file_gb = float(meta.get("file_size_gb") or 0.0)
+    engram_gb = float(meta.get("engram_gb") or 0.0)
+    moe_experts_gb = float(meta.get("moe_experts_gb") or 0.0)
+    non_expert_gb = float(meta.get("non_expert_gb") or 0.0)
+    total_blocks = int(meta.get("block_count") or 0)
+
+    eff_n_cpu = 0
+    kv_type = KV_CACHE_TYPE
+    try:
+        from backend import llama_config as _lc
+        eff_n_cpu = int(_lc.detect_moe_count(model_name) or 0)
+        if eff_n_cpu <= 0 and file_gb >= 12.0 and total_blocks > 0:
+            eff_n_cpu = total_blocks
+        kv_type = _lc.moe_kv_cache_types(model_name)
+    except (ImportError, AttributeError, TypeError, ValueError):
+        if file_gb >= 12.0 and total_blocks > 0:
+            eff_n_cpu = total_blocks
+
+    if non_expert_gb > 0.0 and (moe_experts_gb > 0.0 or engram_gb > 0.0):
+        if total_blocks > 0:
+            gpu_exp_gb = moe_experts_gb * max(0, total_blocks - eff_n_cpu) / float(total_blocks)
+        else:
+            gpu_exp_gb = 0.0 if eff_n_cpu > 0 else moe_experts_gb
+        runtime_overhead_gb = max(0.8, round(non_expert_gb * 0.25 + 0.7, 2))
+        active_gpu_gb = round(non_expert_gb + gpu_exp_gb + runtime_overhead_gb, 2)
+    elif file_gb > 0.0:
+        gpu_pool_gb = max(0.01, file_gb - engram_gb) if engram_gb > 0.0 else file_gb
+        if eff_n_cpu > 0 and total_blocks > 0:
+            exp_frac = max(0.0, (total_blocks - eff_n_cpu) / float(total_blocks))
+            active_gpu_gb = round(max(2.5, gpu_pool_gb * (0.25 + 0.75 * exp_frac)), 2)
+        elif eff_n_cpu > 0:
+            active_gpu_gb = round(max(2.5, gpu_pool_gb * 0.25), 2)
+        else:
+            active_gpu_gb = round(gpu_pool_gb * 1.08, 2)
+    else:
+        return None
+
+    cfg: dict = {
+        "active_gpu_gb": active_gpu_gb,
+        "source": "gguf_moe",
+        "n_cpu_moe": eff_n_cpu,
+        "calibrated_n_cpu_moe": eff_n_cpu,
+    }
+    kv_q4 = meta.get("kv_bytes_per_token_q4")
+    kv_f16 = meta.get("kv_bytes_per_token_f16")
+    if kv_q4 and kv_f16:
+        if kv_type in ("f16", "bf16"):
+            cfg["measured_bytes_per_token"] = int(round(float(kv_f16)))
+        elif kv_type == "q8_0":
+            cfg["measured_bytes_per_token"] = int(round(float(kv_f16) * (34.0 / 64.0)))
+        else:
+            cfg["measured_bytes_per_token"] = int(round(float(kv_q4)))
+    return cfg
+
+
+def _lookup_moe_table(key: str, cands: list[str]) -> dict | None:
+    """Resolve `key`/`cands` against `_MOE_TABLE` (exact, -ud-stripped, then prefix)."""
+    for _cand in cands:
+        hit = _MOE_TABLE.get(_cand)
+        if hit is not None:
+            return hit
+    for table_key in sorted(_MOE_TABLE, key=len, reverse=True):
+        if table_key == key:
+            continue
+        if not (any(m in table_key for m in ("a3b", "a2b", "a2.5b", "35b"))
+                or table_key in _MOE_PREFIX_EXTRA):
+            continue
+        if key.startswith(table_key):
+            return _MOE_TABLE[table_key]
+    return None
+
+
 def moe_cfg_for(model_name: str) -> dict | None:
     """_MOE_TABLE resolution shared by vram_of_moe and the /vram/estimate route:
-    user override > exact, -ud-stripped, then prefix > shipped/local profile."""
+    user override > exact, -ud-stripped, prefix/alias > shipped profile > GGUF MoE."""
     cands = [c.lower() for c in _ud_candidates(model_name) if c]
     if not cands:
         return None
@@ -220,20 +315,12 @@ def moe_cfg_for(model_name: str) -> dict | None:
             if user_cfg is not None:
                 return user_cfg
 
-    cfg = None
-    for _cand in cands:
-        cfg = _MOE_TABLE.get(_cand)
-        if cfg is not None:
-            break
-    if not cfg:
-        for table_key in sorted(_MOE_TABLE, key=len, reverse=True):
-            if table_key == key:
-                continue
-            if not (any(m in table_key for m in ("a3b", "a2b", "a2.5b", "35b"))
-                    or table_key in _MOE_PREFIX_EXTRA):
-                continue
-            if key.startswith(table_key):
-                return _MOE_TABLE[table_key]
+    cfg = _lookup_moe_table(key, cands)
+    if cfg is None:
+        _alias_key = _normalize_moe_alias(key)
+        if _alias_key and _alias_key != key:
+            _alias_cands = [c.lower() for c in _ud_candidates(_alias_key) if c]
+            cfg = _lookup_moe_table(_alias_key, _alias_cands)
     if cfg is None:
         for _cand in cands:
             cfg = _profile_moe_cfg(_cand)
@@ -247,6 +334,8 @@ def moe_cfg_for(model_name: str) -> dict | None:
                              key, cfg["active_gpu_gb"], cfg.get("n_cpu_moe"))
             else:
                 _logger.debug("moe_cfg_for(%s): profile repeat", key)
+    if cfg is None:
+        cfg = _gguf_moe_cfg(model_name)
     return cfg
 
 
@@ -293,20 +382,34 @@ def moe_base_gb_for_experts(
     except (ImportError, OSError, RuntimeError, ValueError, TypeError):
         meta = {}
     file_gb = float(meta.get("file_size_gb") or 0.0)
-    if file_gb <= base or file_gb <= 0.0:
+    engram_gb = float(meta.get("engram_gb") or 0.0)
+    moe_experts_gb = float(meta.get("moe_experts_gb") or 0.0)
+    non_expert_gb = float(meta.get("non_expert_gb") or 0.0)
+    effective_file_gb = max(0.0, file_gb - engram_gb)
+    if effective_file_gb <= base and moe_experts_gb <= 0.0:
         return base
 
     total_blocks = int(meta.get("block_count") or 0)
     eff_clamped = min(max(0, eff_n), total_blocks) if total_blocks > 0 else max(0, eff_n)
     if eff_clamped == cal_n:
         return base
-    per_block_gb = (file_gb - base) / float(cal_n)
+    if moe_experts_gb > 0.0 and total_blocks > 0:
+        per_block_gb = moe_experts_gb / float(total_blocks)
+    elif effective_file_gb > base:
+        per_block_gb = (effective_file_gb - base) / float(cal_n)
+    else:
+        return base
     if eff_clamped > cal_n:
-        floor_gb = max(2.2, round(file_gb * 0.21, 2))
+        if non_expert_gb > 0.0:
+            raw_floor = max(2.2, round(non_expert_gb + 0.8, 2))
+        else:
+            raw_floor = max(2.2, round(effective_file_gb * 0.21, 2))
+        floor_gb = min(base, raw_floor)
         adjusted = base - (eff_clamped - cal_n) * (per_block_gb * 0.80)
         return round(max(floor_gb, adjusted), 2)
+    cap_gb = effective_file_gb if effective_file_gb > base else file_gb
     adjusted = base + (cal_n - eff_clamped) * per_block_gb
-    return round(min(file_gb, adjusted), 2)
+    return round(min(cap_gb, adjusted), 2)
 
 
 def vram_of_moe(
@@ -473,7 +576,9 @@ def vram_of(model_name: str) -> float:
         _meta = _read_gguf_meta(model_name)
         _fsize = float(_meta.get("file_size_gb") or 0)
         if _fsize > 0:
-            return round(_fsize * 1.08, 2)
+            _engram = float(_meta.get("engram_gb") or 0)
+            _eff_gb = max(0.5, _fsize - _engram) if _engram > 0 else _fsize
+            return round(_eff_gb * 1.08, 2)
     except (ImportError, OSError, TypeError, ValueError) as _e:
         _logger.debug("[VRAM] gguf_meta base size skipped for %r: %s", model_name, _e)
 
@@ -1071,5 +1176,7 @@ def estimate_vram_gb_for_model(model_name: str) -> float | None:
     _meta = _gguf_meta(model_name)
     _fsize = float((_meta or {}).get("file_size_gb") or 0)
     if _fsize > 0:
-        return round(_fsize * 1.08, 2)
+        _engram = float((_meta or {}).get("engram_gb") or 0)
+        _eff_gb = max(0.5, _fsize - _engram) if _engram > 0 else _fsize
+        return round(_eff_gb * 1.08, 2)
     return None

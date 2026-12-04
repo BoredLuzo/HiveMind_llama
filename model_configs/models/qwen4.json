@@ -1,0 +1,79 @@
+{
+  "model": "qwen4",
+  "capabilities": {
+    "thinking": true,
+    "vision": true,
+    "tool_call": true
+  },
+  "vision_preprocessing": true,
+  "num_ctx": 16384,
+  "num_ctx_analyst": 16384,
+  "num_ctx_duo_coder": 16384,
+  "num_ctx_vision": 8192,
+  "chat_template": null,
+  "jinja": true,
+  "reasoning": "on",
+  "distilled": false,
+  "moe": true,
+  "ubatch": 512,
+  "load_mode": "mmap",
+  "lazy_mode": "auto",
+  "cache_ram_mib": 2048,
+  "mtp": false,
+  "gpu_layers": null,
+  "vram_gb_override": null,
+  "sampling": {
+    "sampling_thinking_text": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 0.0,
+      "repetition_penalty": 1.0,
+      "reasoning_effort": "high",
+      "preserve_thinking": true,
+      "cache_prompt": true
+    },
+    "sampling_thinking_code": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 0.0,
+      "repetition_penalty": 1.0,
+      "reasoning_effort": "high",
+      "preserve_thinking": true,
+      "cache_prompt": true
+    },
+    "sampling_text": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 1.5,
+      "repetition_penalty": 1.0,
+      "cache_prompt": true
+    },
+    "thinking": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 0.0,
+      "repetition_penalty": 1.0,
+      "reasoning_effort": "high",
+      "preserve_thinking": true,
+      "cache_prompt": true
+    },
+    "non_thinking": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 1.5,
+      "repetition_penalty": 1.0,
+      "cache_prompt": true
+    }
+  },
+  "_notes": "Qwen4 family base profile (qwen4exp architecture). Applied automatically to all Qwen4 models detected by name or GGUF architecture: native Jinja template, official Thinking/Non-Thinking sampling, mmap + lazy-mode auto for Engram/PLE tables."
+}

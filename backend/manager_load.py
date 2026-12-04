@@ -39,12 +39,12 @@ logger = logging.getLogger("llama_manager")
 
 # ── Load-path family sets (module level so tests can pin them) ─────────────
 # --jinja fallback when the registry JSON sets no explicit "jinja" key.
-_JINJA_BASES = {"qwen3.5", "qwen3-vl", "qwen3", "qwen3.6", "qwen3.8", "omnicoder", "hermes3.6", "lfm2.5", "lfm3", "lfm3-omni", "minicpm-v", "minicpm-v-4.7", "twil", "air"}
+_JINJA_BASES = {"qwen3.5", "qwen3-vl", "qwen3", "qwen3.6", "qwen3.8", "qwen4", "omnicoder", "hermes3.6", "lfm2.5", "lfm3", "lfm3-omni", "minicpm-v", "minicpm-v-4.7", "twil", "air"}
 # Server <think>-Inhalte in reasoning_content → split_thinking +
 # thinking_budget greifen. Fallback when the registry sets no "reasoning".
 # NOTE: "lfm2.5" stays OUT on purpose — the small LFM models are
 # non-thinking; the 24B opts in per-model via registry reasoning:"on".
-_REASONING_ON_BASES = {"qwen3.6", "hermes3.6", "hermes", "minicpm-v", "minicpm-v-4.7",
+_REASONING_ON_BASES = {"qwen3.6", "qwen4", "hermes3.6", "hermes", "minicpm-v", "minicpm-v-4.7",
                          # Spark-X2.x: the chat template enables thinking by default
                          # (model card); per-request off via enable_thinking.
                          "spark-x2.6", "spark-x2.5",
@@ -1845,6 +1845,19 @@ class LlamaLoadMixin:
                 model, spec_planned=_spec_planned, mlock_now=_mlock_now,
                 profile_lm=_profile_lm, free_ram_gb=_free_ram_gb(),
                 large_moe=_large_moe, moe_cpu_offload=_moe_cpu_offload)
+            _has_engram = False
+            try:
+                from backend.gguf_meta import read_gguf_metadata as _read_engram_meta
+                _engram_target = str(gguf_path) if gguf_path else model
+                _has_engram = bool((_read_engram_meta(_engram_target) or {}).get("has_engram"))
+            except (ImportError, OSError, ValueError, TypeError):
+                _has_engram = False
+            if _has_engram and not _profile_lm and _load_mode in ("none", "mmap+mlock"):
+                _load_mode = "mmap"
+                logger.info(
+                    "--load-mode mmap (Engram/PLE table detected in %s; keeps lazy-mode auto active)",
+                    model,
+                )
             if _load_mode == _profile_lm and _profile_lm:
                 # LOAD-MODE-OVERRIDE (2026-10-28, speed bench): mmap costs 4.7x
                 # decode on the 35B (llama-bench tg128: 2.92 t/s with mmap+mlock
@@ -1939,12 +1952,14 @@ class LlamaLoadMixin:
                 "mtp_planned": self._speculation_planned(model, include_external=False),
                 "lazy_mode": _lazy_mode,
             }
-            if not _lazy_mode and _load_mode.startswith("mmap") and not _large_moe:
+            if _has_engram and not _lazy_mode:
+                _lazy_mode = "auto"
+            if not _lazy_mode and _load_mode.startswith("mmap") and not _large_moe and not _has_engram:
                 _lazy_mode = "off"
             if _lazy_mode and await _help_supports("--lazy-mode"):
                 cmd += ["--lazy-mode", _lazy_mode]
-                logger.info("--lazy-mode %s (load_mode=%s, large_moe=%s)",
-                            _lazy_mode, _load_mode, bool(_large_moe))
+                logger.info("--lazy-mode %s (load_mode=%s, large_moe=%s, engram=%s)",
+                            _lazy_mode, _load_mode, bool(_large_moe), _has_engram)
             # log line already emitted above (profile-override vs normal path)
         elif (type(self)._binary_build_number or 0) >= NO_MMAP_MIN_BUILD:
             cmd += ["--no-mmap"]
