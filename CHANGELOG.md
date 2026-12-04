@@ -21,6 +21,8 @@ Pyright + silent-except hygiene waves.
   - `Temp` isolates Direct runs to `default_workspace`; `UI Workspace` surfaces the Workspace input directly in Direct Tools so you can set/edit the target path without leaving Direct mode; `No Lock` disables the workspace containment check (`workspace_lock=None`) while keeping HiveMind internal files, secret files, directory junctions, and Action Approval enforced (Telegram/phone runs clamp `unlocked` to `temp`).
 
 ### Fixed
+- **Filtered sampling defaults for `inkling-2-mini` (`model_configs/models/inkling-2-mini.json`, `tests/test_b12631_inkling_loop_and_qwen36.py`):**
+  - Replaced unfiltered `T=1.0, top_p=1.0, min_p=0.0, top_k=0` defaults with focused filtered sampling (`temperature: 0.7` for thinking-code / `0.75` for text/thinking, `top_p: 0.95`, `min_p: 0.05`, `top_k: 40`) to improve long-thinking focus and speculative-decoding acceptance.
 - **Hardened LLM Jinja chat templates (`model_configs/chat_template22.5.jinja`, `model_configs/chat_template_sharp_v22.5.0.jinja`, `model_configs/qwen3.6_chat_template.jinja`, `model_configs/sharp_minicpm5_chat_template.jinja`, `tests/test_jinja_templates.py`):**
   - Normalized all 4 templates to LF, guarded edge cases (null/empty arguments, non-dict tool calls, empty messages, thinking/reasoning blocks), and added 31 regression checks.
 - **Pause/stop, per-run `_read_signatures` isolation & locked settings cache (`core/duo_runner.py`, `tools/runner.py`, `settings.py`, `tests/test_duo_inner_pause_and_quickstart.py`, `tests/test_quickfix_pause_sigs_settings.py`):**

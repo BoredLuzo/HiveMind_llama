@@ -36,6 +36,8 @@ and `.venv` are kept).
 
 ## Hardening, Jinja Templates, Performance & Quality Gates
 
+- **Filtered `inkling-2-mini` sampling defaults (`model_configs/models/inkling-2-mini.json`):**
+  - Replaced unfiltered `T=1.0, top_p=1.0, min_p=0.0, top_k=0` defaults with `temperature: 0.7–0.75`, `top_p: 0.95`, `min_p: 0.05`, `top_k: 40` for higher thinking focus and speculative-decoding acceptance.
 - **Hardened LLM Jinja templates (`model_configs/*.jinja`, `tests/test_jinja_templates.py`):**
   - Normalized all 4 model Jinja templates to LF and hardened edge cases (null/empty arguments, non-dict tool calls, empty messages, thinking/reasoning blocks) with 31 regression checks.
 - **Pause/stop, concurrency & P1/P2 audit fixes (`core/duo_runner.py`, `tools/runner.py`, `settings.py`, `infra/mcp_server.py`, `tools/browser.py`, `core/llm_transport.py`):**

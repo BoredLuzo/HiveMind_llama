@@ -30,20 +30,20 @@
   "dspark_draft_n_max": 0,
   "sampling": {
     "sampling_text": {
-      "temperature": 1.0,
-      "top_p": 1.0,
-      "top_k": 0,
-      "min_p": 0.0,
+      "temperature": 0.75,
+      "top_p": 0.95,
+      "top_k": 40,
+      "min_p": 0.05,
       "presence_penalty": 0.0,
       "repetition_penalty": 1.0,
       "reasoning_effort": "none",
       "cache_prompt": true
     },
     "sampling_thinking_text": {
-      "temperature": 1.0,
-      "top_p": 1.0,
-      "top_k": 0,
-      "min_p": 0.0,
+      "temperature": 0.75,
+      "top_p": 0.95,
+      "top_k": 40,
+      "min_p": 0.05,
       "presence_penalty": 0.0,
       "repetition_penalty": 1.0,
       "reasoning_effort": "low",
@@ -51,10 +51,10 @@
       "cache_prompt": true
     },
     "sampling_thinking_code": {
-      "temperature": 1.0,
-      "top_p": 1.0,
-      "top_k": 0,
-      "min_p": 0.0,
+      "temperature": 0.7,
+      "top_p": 0.95,
+      "top_k": 40,
+      "min_p": 0.05,
       "presence_penalty": 0.0,
       "repetition_penalty": 1.0,
       "reasoning_effort": "low",
@@ -62,10 +62,10 @@
       "cache_prompt": true
     },
     "thinking": {
-      "temperature": 1.0,
-      "top_p": 1.0,
-      "top_k": 0,
-      "min_p": 0.0,
+      "temperature": 0.75,
+      "top_p": 0.95,
+      "top_k": 40,
+      "min_p": 0.05,
       "presence_penalty": 0.0,
       "repetition_penalty": 1.0,
       "reasoning_effort": "low",
@@ -73,10 +73,10 @@
       "cache_prompt": true
     },
     "non_thinking": {
-      "temperature": 1.0,
-      "top_p": 1.0,
-      "top_k": 0,
-      "min_p": 0.0,
+      "temperature": 0.75,
+      "top_p": 0.95,
+      "top_k": 40,
+      "min_p": 0.05,
       "presence_penalty": 0.0,
       "repetition_penalty": 1.0,
       "reasoning_effort": "none",
