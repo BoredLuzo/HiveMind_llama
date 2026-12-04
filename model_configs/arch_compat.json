@@ -31,6 +31,8 @@
     "qwen3.6:35b-a3b-ud": 35,
     "qwen3.6:35b-a3b-mtp": 40,
     "qwen3.6:35b-a3b-uncensored": 35,
+    "qwen4:35b-a3b": 40,
+    "qwen4:35b-a3b-ud": 40,
     "cyber-tiel-coder:35b-a3b": 35,
     "cyber-tiel-coder:35b-a3b-mtp-ud": 35,
     "minicpm-v-4.7:35b-a3b": 35,
@@ -113,6 +115,16 @@
       "active_gpu_gb": 4.66,
       "measured_bytes_per_token": 6272,
       "calibrated_n_cpu_moe": 35
+    },
+    "qwen4:35b-a3b": {
+      "active_gpu_gb": 4.7,
+      "measured_bytes_per_token": 5760,
+      "calibrated_n_cpu_moe": 40
+    },
+    "qwen4:35b-a3b-ud": {
+      "active_gpu_gb": 4.7,
+      "measured_bytes_per_token": 5760,
+      "calibrated_n_cpu_moe": 40
     },
     "hermes3.6:35b-a3b": {
       "active_gpu_gb": 4.66,
@@ -210,6 +222,7 @@
     "qwen3.5": {"thinking": true, "vision": true, "tool_call": true},
     "qwen3-d": {"thinking": true, "vision": false, "tool_call": false},
     "qwen3.6": {"thinking": true, "vision": true, "tool_call": true},
+    "qwen4": {"thinking": true, "vision": false, "tool_call": true},
     "hermes3.6": {"thinking": true, "vision": true, "tool_call": true},
     "lfm2.5": {"thinking": false, "vision": false, "tool_call": true},
     "lfm3": {"thinking": true, "vision": false, "tool_call": true},

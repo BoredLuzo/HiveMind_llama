@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import httpx
 import re
@@ -692,6 +693,7 @@ async def _compress_tool_context(
     aggressive_retry: bool = False,
     tail_tool_max_chars: int = 0,
     target_tokens: int = 0,
+    ctx_tokens: int = 0,
 ) -> tuple[list, set, dict]:
 
 
@@ -713,6 +715,26 @@ async def _compress_tool_context(
         # aufgebaut).
         _older_msgs = list(messages[:_cut])
         _recent_tail_msgs = list(messages[_cut:])
+    elif _keep_recent > 0 and int(ctx_tokens or 0) > 0 and len(_history_msgs) >= 4:
+        # CTX-SCALED TAIL (5% of ctx, clamped 1k..8k tokens): scales recent
+        # verbatim messages with context size and keeps at least the newest turn
+        # even on short high-token runs (instead of dropping the entire tail).
+        _tail_tok_budget = max(1024, min(8192, int(int(ctx_tokens) * 0.05)))
+        _max_tail_msgs = min(_keep_recent, len(_history_msgs) - 2)
+        _tail_acc: list = []
+        _tail_toks = 0
+        for _cand_m in reversed(_history_msgs):
+            if len(_tail_acc) >= _max_tail_msgs:
+                break
+            _cm_tok = max(1, _estimate_ctx_tokens([_cand_m]))
+            if len(_tail_acc) >= 2 and (_tail_toks + _cm_tok) > _tail_tok_budget:
+                break
+            _tail_acc.append(_cand_m)
+            _tail_toks += _cm_tok
+        _tail_acc.reverse()
+        _split_i = len(_history_msgs) - len(_tail_acc)
+        _older_msgs = list(_history_msgs[:_split_i])
+        _recent_tail_msgs = _tail_acc
     elif _keep_recent > 0 and len(_history_msgs) > _keep_recent:
         _older_msgs = list(_history_msgs[:-_keep_recent])
         _recent_tail_msgs = list(_history_msgs[-_keep_recent:])
@@ -744,6 +766,31 @@ async def _compress_tool_context(
                 p.get("text", "") if isinstance(p, dict) else str(p)
                 for p in content
             )
+        if role == "assistant":
+            _tc_list = m.get("tool_calls") or []
+            if _tc_list and isinstance(_tc_list, list):
+                _tc_parts: list[str] = []
+                for _tc in _tc_list:
+                    if not isinstance(_tc, dict):
+                        continue
+                    _fn_obj = _tc.get("function") or {}
+                    _fn_name = str(_fn_obj.get("name") or _tc.get("name") or "").strip()
+                    if not _fn_name:
+                        continue
+                    _raw_a = _fn_obj.get("arguments", _tc.get("arguments", ""))
+                    if isinstance(_raw_a, dict):
+                        try:
+                            _arg_s = json.dumps(_raw_a, ensure_ascii=False)
+                        except (TypeError, ValueError):
+                            _arg_s = str(_raw_a)
+                    else:
+                        _arg_s = str(_raw_a or "")
+                    _arg_s = " ".join(_arg_s.split())
+                    if len(_arg_s) > 140:
+                        _arg_s = _arg_s[:140] + "..."
+                    _tc_parts.append(f"{_fn_name}({_arg_s})" if _arg_s else f"{_fn_name}()")
+                if _tc_parts:
+                    _history_text.append(f"[ASSISTANT TOOL_CALLS]: {', '.join(_tc_parts)}")
         if role in ("assistant", "tool") and content:
             _limit = 1500 if role == "tool" else 800
             _history_text.append(f"[{role.upper()}]: {content[:_limit]}")
@@ -809,6 +856,32 @@ async def _compress_tool_context(
             )
             _compress_prompt += _anchor
 
+    if _recent_tail_msgs:
+        _tail_items: list[str] = []
+        for _tm in _recent_tail_msgs:
+            _tr = str(_tm.get("role") or "")
+            if _tr == "assistant" and isinstance(_tm.get("tool_calls"), list):
+                for _ttc in _tm["tool_calls"]:
+                    if isinstance(_ttc, dict):
+                        _tfn = str((_ttc.get("function") or {}).get("name") or _ttc.get("name") or "").strip()
+                        if _tfn:
+                            _tail_items.append(f"call:{_tfn}")
+            elif _tr == "tool":
+                _tname = str(_tm.get("name") or "tool").strip()
+                _tail_items.append(f"result:{_tname}")
+            elif _tr in ("assistant", "user"):
+                _tc_txt = str(_tm.get("content") or "").strip()
+                if _tc_txt:
+                    _tail_items.append(f"{_tr}:{' '.join(_tc_txt.split())[:80]}")
+        if _tail_items:
+            _tail_preview = "; ".join(_tail_items)
+            if len(_tail_preview) > 400:
+                _tail_preview = _tail_preview[:397] + "..."
+            _compress_prompt += (
+                "\n\nKEPT VERBATIM TAIL (already preserved right after your summary — "
+                "do not repeat in detail):\n" + _tail_preview
+            )
+
     if plan_anchor_text:
         _compress_prompt += (
             "\n\n## NON-COMPRESSIBLE PLAN ANCHOR\n"
@@ -830,18 +903,21 @@ async def _compress_tool_context(
     else:
         try:
             _c_gen_t0 = time.monotonic()  # GEN-TIME: Compression-POST-Dauer
+            _comp_req_payload = {
+                "model":          model,
+                "messages":       [{"role": "user", "content": _compress_prompt}],
+                "stream":         False,
+                "temperature":    0.1,
+                "max_tokens":     800,
+                "thinking": False, "thinking_budget": 0,
+                "reasoning_format": "none",
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            from core.model_sampling import set_disabled_reasoning_effort as _set_comp_re
+            _set_comp_re(_comp_req_payload, model, empty_keeps_none=False)
             _resp = await client.post(
                 f"http://127.0.0.1:{port}/v1/chat/completions",
-                json={
-                    "model":          model,
-                    "messages":       [{"role": "user", "content": _compress_prompt}],
-                    "stream":         False,
-                    "temperature":    0.1,
-                    "max_tokens":     800,
-                    "thinking": False, "thinking_budget": 0,
-                    "reasoning_format": "none",
-                    "chat_template_kwargs": {"enable_thinking": False},
-                },
+                json=_comp_req_payload,
                 timeout=httpx.Timeout(connect=10.0, read=float(read_timeout or 180.0), write=10.0, pool=5.0),
             )
             _data = _resp.json()

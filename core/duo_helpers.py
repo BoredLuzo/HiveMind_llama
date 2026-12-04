@@ -588,7 +588,7 @@ def _apply_thinking_fields(
                     payload["reasoning_effort"] = _clamped
                 else:
                     payload.pop("reasoning_effort", None)
-            elif reasoning_effort in ("minimal", "low", "medium", "high", "max"):
+            elif reasoning_effort in ("minimal", "low", "medium", "high", "max", "xhigh"):
                 payload["reasoning_effort"] = reasoning_effort
             else:
                 payload.pop("reasoning_effort", None)
@@ -619,6 +619,7 @@ _EXPLORE_SIZE_TOLERANCE: dict[str, int] = {
     "qwen3.5":     1,   # 2B/4B/9B-Basis — live belegt
     "granite-4.1": 1,
     "qwen3.6":     1,
+    "qwen4":       1,
     "ling-3.0-tiny": 1,  # 1.3B-active MoE (7.9B total) — small family, same read prewarm as qwen3.5
 }
 

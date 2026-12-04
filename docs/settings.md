@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**316 settings keys.**
+**315 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -59,7 +59,6 @@ its comment) in either file, then re-run the generator.
 | `duo_coder_tool_tier` | str | `core` | yes | CORE CODER TIER: default "core" (19 base tools incl. read/edit/apply_patch/ write/run/tests/lsp_diagnostics + optional subagent) instead of "full" (33 base + git/web/MCP/browser/LSP extras). Full is opt-in. |
 | `duo_coder_ttl_seconds` | int | `0` | yes | 0 = auto (420s), >0 = Override |
 | `duo_coding_mode` | bool | `True` | yes |  |
-| `duo_compress_auto_floor` | float | `0.7` | yes |  |
 | `duo_compress_llm_timeout_s` | int | `180` | yes |  |
 | `duo_compress_local_only` | bool | `False` | yes |  |
 | `duo_compress_mode` | str | `auto` | yes | Context compression strategy ("auto", "mask_only", "partial", or "full"). |

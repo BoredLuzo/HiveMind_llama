@@ -103,8 +103,9 @@ def set_disabled_reasoning_effort(
 ) -> bool:
     """Apply 'none' or strip payload['reasoning_effort'] safely for model_name."""
     if model_name:
-        if clamp_reasoning_effort_for_model(model_name, "none") == "none":
-            payload["reasoning_effort"] = "none"
+        _clamped_off = clamp_reasoning_effort_for_model(model_name, "none")
+        if _clamped_off:
+            payload["reasoning_effort"] = _clamped_off
             return True
         payload.pop("reasoning_effort", None)
         return False
@@ -128,18 +129,22 @@ def clamp_reasoning_effort_for_model(model_name: str, effort: str) -> str:
     if str(info.get("mode") or "none") != "effort":
         return ""
     levels: list[str] = list(info.get("levels") or [])
+    wire_map: dict[str, str] = dict(info.get("wire_map") or {})
     if eff == "none":
-        return "none" if info.get("accepts_none_effort") else ""
+        if info.get("accepts_none_effort"):
+            return str(wire_map.get("none", "none"))
+        return ""
     if eff == "on":
         return ""
     if eff in levels:
-        return eff
+        return str(wire_map.get(eff, eff))
     pos = [lvl for lvl in ("minimal", "low", "medium", "high", "max") if lvl in levels]
     if not pos:
         return ""
     scale = {"minimal": 0, "low": 1, "medium": 2, "high": 3, "max": 4}
     target_rank = scale.get(eff, 2)
-    return min(pos, key=lambda cand: (abs(scale[cand] - target_rank), -scale[cand]))
+    best = min(pos, key=lambda cand: (abs(scale[cand] - target_rank), -scale[cand]))
+    return str(wire_map.get(best, best))
 
 
 def resolve_reasoning_effort(

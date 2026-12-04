@@ -185,8 +185,9 @@ for a safe tool round. The threshold comes from `resolve_compress_threshold`
 `ctx - overflow_reserve`, with the reserve defaulting to 1024. It sizes the
 threshold only; `max_tokens` is handled separately.
 
-The threshold sits on a dynamic output reserve: compression normally kicks in
-at about 70 percent of ctx (`duo_compress_auto_floor`), and as the context
+The threshold sits on a dynamic headroom reserve (`core/budgets.py`: `n_ctx - mult * reserve`,
+using `1.5x` when in-context LLM handoff is active and `1.1x` for `mask_only` / `duo_compress_local_only`,
+or an explicit `duo_compress_threshold > 0`), and as the context
 approaches it, the per-round output budget is shrunk to the remaining free
 space instead of letting the request overflow. A budget under 1024 then takes
 the `[CTX-FULL]` path.
