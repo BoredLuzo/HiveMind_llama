@@ -470,6 +470,22 @@ def get_model_capabilities(model_name: str) -> dict:
     profile = MODEL_PROFILES.get(model_name.lower(), MODEL_PROFILES.get(base.lower(), {}))
     if profile:
         return dict(profile)
+    # FAMILY-FALLBACK (2026-12-05): MODEL_PROFILES keys are FAMILIES ("qwen4"),
+    # but callers pass sized names ("qwen4-35b-a3b:custom" -> base
+    # "qwen4-35b-a3b"). The family profile was never found, so the add-model
+    # wizard defaulted Vision=No for Qwen4 although arch_compat marks qwen4
+    # vision-capable - the user then launched the engine with --no-mmproj.
+    # Shrink on the last -, _ or . boundary (rightmost first, so "qwen3.5-0.8b"
+    # becomes "qwen3.5" and not "qwen3").
+    _fam_key = base.lower()
+    while True:
+        _cut = max(_fam_key.rfind("-"), _fam_key.rfind("_"), _fam_key.rfind("."))
+        if _cut <= 0:
+            break
+        _fam_key = _fam_key[:_cut]
+        _fam_profile = MODEL_PROFILES.get(_fam_key)
+        if _fam_profile:
+            return dict(_fam_profile)
     # GGUF header metadata for arbitrary dropped models (thinking/vision/has_tool_call)
     try:
         from backend.gguf_meta import read_gguf_metadata as _read_gguf_meta

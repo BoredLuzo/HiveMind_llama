@@ -79,6 +79,15 @@ check("lfm3-omni:2b capabilities are non-thinking vision + tool_call",
       MA.get_model_capabilities("lfm3-omni:2b") == {"thinking": False, "vision": True, "tool_call": True})
 check("gemma-4:e4b-it-obliterated capabilities reflect text-only obliterated GGUF",
       MA.get_model_capabilities("gemma-4:e4b-it-obliterated") == {"thinking": True, "vision": False, "tool_call": True})
+# FAMILY-FALLBACK (2026-12-05): sized names ("qwen4-35b-a3b") must inherit the
+# family profile ("qwen4"). Without it the add-model wizard defaulted Vision=No
+# for a Qwen4 install, which then started the engine with --no-mmproj.
+check("qwen4-35b-a3b capabilities inherit the vision-capable qwen4 family profile",
+      MA.get_model_capabilities("qwen4-35b-a3b") == {"thinking": True, "vision": True, "tool_call": True})
+check("qwen4 sized custom tag inherits the family profile too",
+      MA.get_model_capabilities("qwen4-35b-a3b:custom") == {"thinking": True, "vision": True, "tool_call": True})
+check("sized names still resolve the size-specific family (qwen3.5-9b -> qwen3.5, not qwen3)",
+      MA.get_model_capabilities("qwen3.5-9b-ud").get("vision") is True)
 
 # ── (c) models_registry variant walkback & (d) llama_config/VRAM table ──────
 from backend import llama_config as LC, llama_vram_table as LVT  # noqa: E402
