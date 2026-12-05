@@ -44,9 +44,13 @@ check("1b the skip happens before registration",
       "continue" in FM[_i:_j], "(continue before local_files)")
 check("1c the skip is announced",
       "projector/drafter/registration skipped" in FM[_i:_i + 700])
-# the mmproj block must stay behind that continue
+# the mmproj block must stay behind that continue. Only the download block
+# counts: the plan preview above the loop also names spec["mmproj_regex"]
+# (PROJECTOR-PLAN, 2026-12-05) without downloading anything.
+_mm_block = FM.find("\n        if spec[\"mmproj_regex\"]:\n", _i)
 check("1d mmproj download is guarded by the main-file decision",
-      FM.index(_needle) < FM.index("spec[\"mmproj_regex\"]"))
+      _mm_block > FM.index("continue", _i),
+      f"(mmproj block at {_mm_block}, continue at {FM.index('continue', _i)})")
 
 # ── 2. essential set is a small whitelist, not everything-but-one ───────────
 from deploy.fetch_models import ESSENTIAL_KEYS, SPECS  # noqa: E402
