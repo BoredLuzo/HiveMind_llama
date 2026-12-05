@@ -401,9 +401,13 @@ SPECS: list[dict] = [
         "file_regex": [
             r"(?i)^qwen4-35b-a3b-ud-iq4_xs(?:-00001-of-\d{5})?\.gguf$",
         ],
+        # F16 FIRST (2026-12-05): the repo ships F16 + BF16 + F32. `mmproj_dest`
+        # says F16, so the F16 file must win - the old order downloaded the BF16
+        # and stored it under an F16 name (same vision, but a lying filename and
+        # 4 MB more than needed).
         "mmproj_regex": [
-            r"(?i)^mmproj[-_.]bf16\.gguf$",
             r"(?i)^mmproj[-_.]f16\.gguf$",
+            r"(?i)^mmproj[-_.]bf16\.gguf$",
         ],
         "mmproj_dest": "mmproj-Qwen4-35B-A3B-F16.gguf",
     },
@@ -1366,6 +1370,15 @@ def main() -> int:
         # normalize once so both download calls below take a plain str
         repo = str(repo or "")
         print(f"    Repo: {repo}")
+
+        # PROJECTOR-PLAN (2026-12-05): the vision projector belongs to the model
+        # but downloads LAST - after a 32 GB split set it looked like the model
+        # came without one. Name it up front, before the long download starts.
+        if spec.get("mmproj_regex") and not args.list_only:
+            _mm_plan = pick_file(files, spec["mmproj_regex"], exclude_mmproj=False)
+            if _mm_plan is not None:
+                _mm_plan_dest = spec.get("mmproj_dest") or Path(_mm_plan["path"]).name
+                print(f"    Projector (Vision): {_mm_plan['path']} -> {_mm_plan_dest}")
 
         shards = collect_split_shards(files, main_file)
         if len(shards) > 1:
