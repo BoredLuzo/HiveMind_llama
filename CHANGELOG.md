@@ -1,3 +1,16 @@
+## [1.7.2] - 2026-12-06
+
+Audit follow-up hotfix: tightens capability family-fallback matching so
+semantic/prefixed model names keep reading GGUF header metadata instead of
+collapsing onto broad legacy family rows, and guards `tool_choice="none"` in
+the final summary turn when `tools` is absent/empty.
+
+### Fixed
+- **Restrict capability family-shrink fallback to trailing size/quant segments (`routing/model_automap.py`, `tests/test_tts_and_model_wiring_fixes.py`):**
+  - Limited the `get_model_capabilities` family-shrink loop to `-`/`_` boundaries with trailing size/quant/packaging tokens (`35b`, `a3b`, `0.8b`, `ud`, `q4_k_m`, etc.) and excluded bare legacy `"qwen"`, preventing semantic or prefixed model names (`qwen-qwen3:14b-iq4-nl`, `qwen-2.5-coder:7b`, `lfm2.5-thinking:1.2b`, `gemma-4-e4b-it-obliterated:custom`, `hermes-3-llama:8b`) from being shadowed before GGUF header inspection while preserving sized family lookup (`qwen4-35b-a3b`, `qwen3.5-0.8b`, `qwen3.5-9b-ud`).
+- **Guard `tool_choice="none"` on non-empty `tools` in final summary turn (`core/duo_runner.py`, `tests/test_task_complete_summary.py`):**
+  - `_duo_final_summary_turn` now sets `tool_choice="none"` only when `tools` is present and non-empty (and omits `tool_choice` otherwise), avoiding HTTP 400 rejections on strict OpenAI-compatible servers.
+
 ## [1.7.1] - 2026-12-05
 
 Hotfix release: the final summary turn after `task_complete` now reuses the
