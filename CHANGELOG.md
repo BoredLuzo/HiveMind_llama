@@ -1,3 +1,17 @@
+## [1.7.1] - 2026-12-05
+
+Hotfix release: the final summary turn after `task_complete` now reuses the
+KV cache instead of re-prefilling the whole conversation, and one regression
+pin that had been failing since `v1.7.0` measures what it protects again.
+
+### Fixed
+- **Final summary turn after `task_complete` no longer re-prefills the whole run (`core/duo_runner.py`, `tests/test_task_complete_summary.py`):**
+  - The tool-free summary request used to drop `tools` from the payload. The tools block is rendered into the system-prompt prefix, so that changed the prefix and gave 0 % KV-cache reuse: every completion paid a full re-prefill of the conversation before the summary appeared (live on `qwen4-35b-a3b`: 164 s and 316 s of prefill at 18.9k and 30k prompt tokens, which looked like a hung run).
+  - The summary payload now stays identical to the tool rounds (`tools` kept) and forbids calls with `tool_choice: "none"` instead. Measured on `llama-server b12676`: the same request went from 0 cached tokens to 973 of 977. The custom HIP engines ignore `tool_choice`, keep the tools in the prompt, and rely on the existing "Do not call tools" instruction; a stray call is never executed.
+- **Regression pin `installer_download_skip` 1d measures the download block (`tests/test_installer_download_skip.py`):**
+  - The pin compared the first text occurrence of `spec["mmproj_regex"]` with the main-file download call. Since `e3b517c` (shipped in `v1.7.0`) the download-plan preview names the projector above the loop, so the suite failed although the skip guard is intact: declining the main file still skips the projector download.
+  - The check now requires the function-level mmproj block to sit behind that `continue`, and fails when the block is moved above the decision, removed, or replaced by the plan line. Test-only, no runtime change.
+
 ## [1.7.0] - 2026-12-04
 
 Full Qwen4-35B-A3B & Engram/PLE support (shard-aware GGUF tensor sizing,
