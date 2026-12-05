@@ -172,6 +172,40 @@ def test_final_summary_turn_helper() -> None:
     check("2c transient ConnectError in final summary turn is swallowed cleanly",
           out_err == {} and parts_err == [])
 
+    # Guard: when tool_payload carries no/empty tools, tool_choice must be omitted
+    # so strict OpenAI-compatible servers never reject with HTTP 400.
+    seen_no_tools: list[dict] = []
+
+    async def _fake_post_no_tools(ctx, ps, **kw):
+        seen_no_tools.append(dict(kw.get("_tool_payload") or {}))
+        ps.dr_msg = {"role": "assistant", "content": "Done."}
+        yield {"type": "token", "content": "Done."}
+
+    async def _run_no_tools():
+        ctx = SimpleNamespace(settings={})
+        with patch.object(dr, "_duo_coder_post_wait", side_effect=_fake_post_no_tools):
+            async for _ in dr._duo_final_summary_turn(
+                ctx,
+                duo_loop=None,
+                tool_payload={"model": "m", "tools": [], "tool_choice": "auto"},
+                dtool_msgs=[{"role": "system", "content": "sys"}],
+                parts=[],
+                coder_event_q=asyncio.Queue(),
+                exec_mdl="m",
+                dport=8101,
+                hb_interval=5.0,
+                duo_state=None,
+                ld_setter=lambda _code: None,
+                max_tokens=1024,
+                out={},
+            ):
+                pass
+
+    asyncio.run(_run_no_tools())
+    check("2c2 omits tool_choice when tools list is empty/absent",
+          len(seen_no_tools) == 1 and "tool_choice" not in seen_no_tools[0],
+          repr(seen_no_tools))
+
     src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
     check("2d duo_runner wires _duo_final_summary_turn inside task_complete break branch",
           "async for _fs_ev in _duo_final_summary_turn(" in src

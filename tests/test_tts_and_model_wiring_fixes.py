@@ -87,7 +87,25 @@ check("qwen4-35b-a3b capabilities inherit the vision-capable qwen4 family profil
 check("qwen4 sized custom tag inherits the family profile too",
       MA.get_model_capabilities("qwen4-35b-a3b:custom") == {"thinking": True, "vision": True, "tool_call": True})
 check("sized names still resolve the size-specific family (qwen3.5-9b -> qwen3.5, not qwen3)",
-      MA.get_model_capabilities("qwen3.5-9b-ud").get("vision") is True)
+      MA.get_model_capabilities("qwen3.5-9b-ud").get("vision") is True
+      and MA.get_model_capabilities("qwen3.5-0.8b").get("vision") is True)
+import backend.gguf_meta as _GM_CAPS  # noqa: E402
+from unittest import mock as _mock_caps  # noqa: E402
+_GGUF_MOCK_CAPS = {"has_thinking": True, "has_vision": False, "has_tool_call": True}
+with _mock_caps.patch.object(_GM_CAPS, "read_gguf_metadata", return_value=_GGUF_MOCK_CAPS):
+    for _non_shrink in (
+        "qwen-qwen3:14b-iq4-nl",
+        "qwen-2.5-coder:7b",
+        "lfm2.5-thinking:1.2b",
+        "gemma-4-e4b-it-obliterated:custom",
+        "hermes-3-llama:8b",
+    ):
+        _got_caps = MA.get_model_capabilities(_non_shrink)
+        check(
+            f"semantic/prefixed name {_non_shrink} is not shadowed by broad family shrink",
+            _got_caps == {"thinking": True, "vision": False, "tool_call": True},
+            repr(_got_caps),
+        )
 
 # ── (c) models_registry variant walkback & (d) llama_config/VRAM table ──────
 from backend import llama_config as LC, llama_vram_table as LVT  # noqa: E402

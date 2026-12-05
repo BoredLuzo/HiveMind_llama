@@ -3161,7 +3161,10 @@ async def _duo_final_summary_turn(
     # rely on the "Do not call tools" instruction - a stray call is parsed
     # into dr_msg["tool_calls"], never executed, and only the content is used.
     _sum_payload = dict(tool_payload or {})
-    _sum_payload["tool_choice"] = "none"
+    if _sum_payload.get("tools"):
+        _sum_payload["tool_choice"] = "none"
+    else:
+        _sum_payload.pop("tool_choice", None)
     _sum_payload["messages"] = dtool_msgs
     _sum_payload["stream"] = True
     _cap = int(max_tokens or 2048)

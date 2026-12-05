@@ -26,6 +26,16 @@ MODEL_PROFILES: dict[str, dict] = {}
 # Boundary regex avoids substring collisions ("35b-a3b" != 5B, "24b-a2b" != 4B,
 # "1.7b" != 7B, "0.8b" != 8B) and handles Gemma edge tags ("e4b" -> 4.0B).
 _PARAM_TOKEN_RE = re.compile(r"(?<![a0-9.])(?:e)?(\d+(?:\.\d+)?)b(?![a-z0-9])")
+_FAMILY_SHRINK_TAIL_RE = re.compile(
+    r"^(?:"
+    r"e?\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|\d+x\d+(?:\.\d+)?b|"
+    r"i?q\d+(?:_(?:[kmsl01]|xs|xl|xxl|nl|xxs|im))*|mxfp\d+|ptq\d+(?:_\d+)?|bf16|fp?16|fp?32|"
+    r"ud|qat|qad|im|imatrix|moe|mtp|gsq|rco|custom|\d+gb|"
+    r"[kmsl]|xs|xl|xxl|nl|[01]"
+    r")$",
+    re.IGNORECASE,
+)
+_FAMILY_SHRINK_EXCLUDE: frozenset[str] = frozenset({"qwen"})
 
 _SIZE_PATTERNS: list[tuple[str, float]] = [
     ("70b", 70), ("35b", 35), ("32b", 32), ("27b", 27), ("26b", 26),
@@ -470,19 +480,24 @@ def get_model_capabilities(model_name: str) -> dict:
     profile = MODEL_PROFILES.get(model_name.lower(), MODEL_PROFILES.get(base.lower(), {}))
     if profile:
         return dict(profile)
-    # FAMILY-FALLBACK (2026-12-05): MODEL_PROFILES keys are FAMILIES ("qwen4"),
-    # but callers pass sized names ("qwen4-35b-a3b:custom" -> base
-    # "qwen4-35b-a3b"). The family profile was never found, so the add-model
-    # wizard defaulted Vision=No for Qwen4 although arch_compat marks qwen4
-    # vision-capable - the user then launched the engine with --no-mmproj.
-    # Shrink on the last -, _ or . boundary (rightmost first, so "qwen3.5-0.8b"
-    # becomes "qwen3.5" and not "qwen3").
+    # FAMILY-FALLBACK (2026-12-05, hardened 2026-12-06): MODEL_PROFILES keys
+    # are FAMILIES ("qwen4", "qwen3.5"), while callers may pass sized names
+    # ("qwen4-35b-a3b:custom" -> base "qwen4-35b-a3b"). Only strip trailing
+    # size/quant/packaging segments on '-'/'_' boundaries so decimal sizes
+    # ("0.8b") and family versions ("qwen3.5") stay intact, semantic variant
+    # names ("-thinking", "-obliterated", "-coder", "-qwen3") fall through to
+    # GGUF metadata, and bare legacy "qwen" never shadows newer Qwen models.
     _fam_key = base.lower()
     while True:
-        _cut = max(_fam_key.rfind("-"), _fam_key.rfind("_"), _fam_key.rfind("."))
+        _cut = max(_fam_key.rfind("-"), _fam_key.rfind("_"))
         if _cut <= 0:
             break
+        _tail = _fam_key[_cut + 1:]
+        if not _FAMILY_SHRINK_TAIL_RE.match(_tail):
+            break
         _fam_key = _fam_key[:_cut]
+        if _fam_key in _FAMILY_SHRINK_EXCLUDE:
+            continue
         _fam_profile = MODEL_PROFILES.get(_fam_key)
         if _fam_profile:
             return dict(_fam_profile)
