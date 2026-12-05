@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 fetch_models.py
 ===============
@@ -9,8 +10,8 @@ Essential Starter Set (`--essential`, 3 models, ~8.6 GB, fits any 8 GB GPU):
   qwen3.5:4b-mtp              Q4_K_M     — Duo Coder / Planner (MTP + Vision)
   lfm3:1.7b-qad               Q4_0       — Tool-calling subagent / Judge (~1 GB, lowest latency)
 
-Usage:
-  python deploy\\fetch_models.py --models-dir <path> [options]
+Usage (any OS; on Linux the script also runs directly as ./deploy/fetch_models.py):
+  python deploy/fetch_models.py --models-dir <path> [options]
 
   --models-dir     Target folder (default: env HIVEMIND_MODELS_DIR or <repo>/models)
   --only-missing   Do not re-download existing GGUFs

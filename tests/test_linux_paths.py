@@ -136,6 +136,34 @@ def test_installer_is_executable():
     (ok if mode & 0o111 or os.name == "nt" else fail)("install_linux.sh executable on disk (or Windows)")
 
 
+def test_fetch_scripts_are_directly_runnable():
+    """`./deploy/fetch_models.py` on Linux (live 2026-12-05): the file was
+    executable there but carried no shebang, so the shell ran the Python
+    source as a shell script (the `import` lines hit ImageMagick's `import`).
+    A python3 shebang plus the executable bit make the direct call work. The
+    shebang is checked in the COMMITTED blob: a trailing CR makes the kernel
+    look for an interpreter named "python3\\r"."""
+    import subprocess
+    root = Path(__file__).parent.parent
+    for rel in ("deploy/fetch_models.py", "deploy/fetch_llamacpp.py",
+                "deploy/hardware_autofit.py"):
+        src = (root / rel).read_text(encoding="utf-8")
+        (ok if src.startswith("#!/usr/bin/env python3\n") else fail)(
+            f"{rel} starts with a python3 shebang")
+        r = subprocess.run(["git", "ls-files", "-s", rel],
+                           cwd=str(root), capture_output=True, text=True)
+        out = (r.stdout or "").strip()
+        (ok if out.startswith("100755") else fail)(
+            f"{rel} git mode {out[:6] or '?'} (want 100755)")
+        b = subprocess.run(["git", "show", f":{rel}"], cwd=str(root), capture_output=True)
+        first = (b.stdout or b"").split(b"\n", 1)[0]
+        (ok if b.returncode != 0 or first == b"#!/usr/bin/env python3" else fail)(
+            f"{rel} committed shebang is LF-terminated ({first[:30]!r})")
+    fm = (root / "deploy" / "fetch_models.py").read_text(encoding="utf-8")
+    (ok if "deploy\\fetch_models.py" not in fm else fail)(
+        "fetch_models usage carries no Windows backslash path")
+
+
 def test_shell_mode_is_posix_on_unix():
     """A bash-less distro (Alpine: /bin/sh only) must not be labelled
     'powershell' - execution already falls back to /bin/sh, the label lied."""
@@ -170,6 +198,7 @@ if __name__ == "__main__":
     test_proc_net_parser()
     test_source_guards()
     test_installer_is_executable()
+    test_fetch_scripts_are_directly_runnable()
     test_shell_mode_is_posix_on_unix()
     test_fetch_llamacpp_documents_linux()
     print(f"\n=== {passed} passed, {failed} failed ===")
