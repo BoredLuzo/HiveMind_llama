@@ -80,6 +80,14 @@ def test_final_summary_turn_helper() -> None:
         ps.dr_msg = {"role": "assistant", "content": "Hier ist die Bugliste:\n1. Kollision in game.js"}
         yield {"type": "token", "content": "Hier ist die Bugliste:\n1. Kollision in game.js"}
 
+    tool_payload = {
+        "model": "inkling-2-mini-qat-v2:custom",
+        "tools": [{"type": "function", "function": {"name": "read_file"}}],
+        "tool_choice": "auto",
+        "cache_prompt": True,
+        "max_tokens": 7300,
+    }
+
     async def _run_ok():
         ctx = SimpleNamespace(settings={})
         msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "find bugs"}]
@@ -90,13 +98,7 @@ def test_final_summary_turn_helper() -> None:
             async for ev in dr._duo_final_summary_turn(
                 ctx,
                 duo_loop=None,
-                tool_payload={
-                    "model": "inkling-2-mini-qat-v2:custom",
-                    "tools": [{"type": "function", "function": {"name": "read_file"}}],
-                    "tool_choice": "auto",
-                    "cache_prompt": True,
-                    "max_tokens": 7300,
-                },
+                tool_payload=tool_payload,
                 dtool_msgs=msgs,
                 parts=parts,
                 coder_event_q=asyncio.Queue(),
@@ -112,13 +114,27 @@ def test_final_summary_turn_helper() -> None:
         return evts, parts, out, msgs
 
     evts, parts, out, msgs = asyncio.run(_run_ok())
-    check("2a strips tools & tool_choice while preserving cache_prompt and capping max_tokens<=2048",
+    # CACHE-PRESERVING (2026-12-05): the tools block is part of the prompt
+    # prefix. Stripping it gave 0 % KV-cache reuse and a 3-6 min re-prefill
+    # after task_complete on a 30k context, so the payload must stay
+    # identical to the tool rounds except for tool_choice.
+    check("2a keeps tools in the payload (prompt prefix identical to the tool rounds)",
           len(seen_payloads) == 1
-          and "tools" not in seen_payloads[0]
-          and "tool_choice" not in seen_payloads[0]
+          and seen_payloads[0].get("tools") == tool_payload["tools"],
+          repr(seen_payloads))
+    check("2a2 forbids calls via tool_choice=none while preserving cache_prompt and capping max_tokens<=2048",
+          seen_payloads[0].get("tool_choice") == "none"
           and seen_payloads[0].get("cache_prompt") is True
           and seen_payloads[0].get("max_tokens") == 2048,
           repr(seen_payloads))
+    check("2a3 does not mutate the caller's tool payload",
+          tool_payload["tool_choice"] == "auto"
+          and "messages" not in tool_payload,
+          repr(tool_payload))
+    check("2a4 appends the summary request as the LAST message (nothing before it changes)",
+          msgs[-1]["role"] == "user" and "Do not call tools" in msgs[-1]["content"]
+          and msgs[0] == {"role": "system", "content": "sys"},
+          repr(msgs[-1]))
     check("2b streams token events and populates parts + out['summary']",
           len(evts) == 1
           and "Bugliste" in out.get("summary", "")
