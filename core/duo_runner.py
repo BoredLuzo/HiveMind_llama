@@ -3152,9 +3152,16 @@ async def _duo_final_summary_turn(
             "or recommendations. Do not call tools."
         ),
     })
+    # CACHE-PRESERVING (2026-12-05): `tools` is rendered into the system
+    # prompt prefix, so dropping it changed the prefix and forced a full
+    # re-prefill of the whole conversation after every task_complete (live:
+    # 0 % cache, 164 s and 316 s of prefill on qwen4-35b). Keep the payload
+    # identical to the tool rounds and forbid calls via tool_choice instead.
+    # llama.cpp honours "none"; the custom HIP engines ignore the field and
+    # rely on the "Do not call tools" instruction - a stray call is parsed
+    # into dr_msg["tool_calls"], never executed, and only the content is used.
     _sum_payload = dict(tool_payload or {})
-    _sum_payload.pop("tools", None)
-    _sum_payload.pop("tool_choice", None)
+    _sum_payload["tool_choice"] = "none"
     _sum_payload["messages"] = dtool_msgs
     _sum_payload["stream"] = True
     _cap = int(max_tokens or 2048)
