@@ -46,7 +46,9 @@ _PROTECTED_DIRS = frozenset({
 })
 _PROTECTED_ROOT_FILES = frozenset({
     "index.html", "gateway.toml", "gateway.toml.example", "build_info.txt",
-    "update.bat", "install.bat", "start_hivemind.bat", "run.py", "server.py",
+    "update.bat", "install.bat", "start_hivemind.bat",
+    "update.sh", "install.sh", "start_hivemind.sh",
+    "run.py", "server.py",
     "memory.json", "automations.json", "presets.json", "runtime_models.json",
     "vision_model.json", "pyproject.toml", "uv.lock", "requirements.txt",
     "agents.md", "token_stats.json", "run_counter.json",

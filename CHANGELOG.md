@@ -1,9 +1,16 @@
 ## [1.7.2] - 2026-12-06
 
-Audit follow-up hotfix: tightens capability family-fallback matching so
-semantic/prefixed model names keep reading GGUF header metadata instead of
-collapsing onto broad legacy family rows, and guards `tool_choice="none"` in
-the final summary turn when `tools` is absent/empty.
+Full Linux installer, model downloader, self-updater, and companion script
+parity with Windows, plus audit follow-up hotfixes for capability
+family-fallback matching and `tool_choice="none"` guarding in the final
+summary turn.
+
+### Added
+- **Full Linux CLI & installer parity (`install.sh`, `setup_models.sh`, `start_hivemind.sh`, `update.sh`, `update_llama.sh`, `stop_llama.sh`, `start_gateway.sh`, `searxng.sh`, `start_mcp.sh`, `deploy/setup_voice.sh`, `deploy/install_lsp_packs.sh`, `deploy/check_optionals.sh`, `tests/test_linux_parity.py`):**
+  - Added interactive 9-step local-user Linux installer `install.sh` matching `install.bat` (`[Y/N/O/L/1-9]` menu, `uv` + Python 3.14 + `.venv` + Playwright Chromium, GPU backend selection for `cuda`/`vulkan`/`rocm`/`cpu` + VRAM/port/Auto-Fit vs. 8 GB profile, `llama.cpp`, Linux/Playwright system deps check, `.desktop` launcher, models + Routing Decider + LSP packs, SearXNG, Voice STT + Underdog Woof / Pocket TTS, Telegram gateway, plus `--systemd` delegation to `sudo deploy/install_linux.sh`).
+  - Added `setup_models.sh` with 1:1 parity to `setup_models.bat` (`models_dir` prompt, live catalog preview, `[E/S/D/C/R/A]` menu, `add_model.py`, and `apply_model_defaults.py`).
+  - Ported `deploy/updater.py` and `tools/update_check.py` to POSIX (`update.sh` with atomic self-swap, socket port probe, `/proc` process guard, POSIX backup/apply/prune with full user-data protection and Unix `+x` permission restore on zip extraction, and `deploy/check_optionals.sh`).
+  - Added Linux companion scripts (`start_hivemind.sh`, `update_llama.sh`, `stop_llama.sh`, `start_gateway.sh`, `searxng.sh`, `start_mcp.sh`, `deploy/setup_voice.sh`, `deploy/install_lsp_packs.sh`), `--woof` support in `deploy/install_linux.sh`, `#!/usr/bin/env python3` shebangs + LF + `100755` executable git modes on CLI scripts, OS-aware hints, updated `README.md` / `docs/guide.md`, and 117 regression checks in `tests/test_linux_parity.py`.
 
 ### Fixed
 - **Restrict capability family-shrink fallback to trailing size/quant segments (`routing/model_automap.py`, `tests/test_tts_and_model_wiring_fixes.py`):**

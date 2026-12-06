@@ -645,9 +645,10 @@ def resolve_model_path(model_name: str, *, quiet: bool = False) -> Path | None:
             f"Available models in the index: {sorted(index.keys())}"
         )
     if not Path(MODELS_DIR).exists():
+        _setup_hint = "setup_models.bat" if os.name == "nt" else "./setup_models.sh"
         (_logger.debug if quiet else _logger.error)(
             f"MODELS_DIR missing: {MODELS_DIR} — set HIVEMIND_MODELS_DIR "
-            f"to your models folder or run setup_models.bat."
+            f"to your models folder or run {_setup_hint}."
         )
     return None
 

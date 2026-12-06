@@ -314,9 +314,10 @@ def main() -> int:
     print("  1. Check the lines above: a 0-byte _pydantic_core*.pyd (antivirus")
     print("     quarantine, half-written install) or a second 'pydantic_core'")
     print("     marked SHADOWED (PYTHONPATH / user site) are the usual causes.")
+    _start_hint = "start_hivemind.bat" if os.name == "nt" else "./start_hivemind.sh"
     print("  1b. Antivirus/quarantine: the compiled module may have been")
     print("     removed right after install. Check the AV log, exclude the")
-    print("     install folder, then re-run start_hivemind.bat.")
+    print(f"     install folder, then re-run {_start_hint}.")
     print("  2. Reinstall the PAIR by hand (a mismatch between pydantic and")
     print("     pydantic-core is the other usual cause; the versions must fit):")
     if _run([sys.executable, "-m", "pip", "--version"]) == 0:

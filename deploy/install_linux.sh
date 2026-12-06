@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# HiveMind Linux installer: system deps + venv + llama.cpp + systemd service.
-# Usage: sudo deploy/install_linux.sh [--autofit|--8gb] [--voice|--tts|--both]   (env: HIVEMIND_GPU_BACKEND=vulkan|cuda|rocm|cpu, HIVEMIND_PROFILE=autofit|8gb, HIVEMIND_VOICE=1, HIVEMIND_TTS=1)
+# HiveMind Linux systemd installer: system deps + venv + llama.cpp + systemd service.
+# For an interactive local user install (no sudo), run ./install.sh instead.
+# Usage: sudo deploy/install_linux.sh [--autofit|--8gb] [--voice|--tts|--woof|--both]   (env: HIVEMIND_GPU_BACKEND=vulkan|cuda|rocm|cpu, HIVEMIND_PROFILE=autofit|8gb, HIVEMIND_VOICE=1, HIVEMIND_TTS=1, HIVEMIND_WOOF=1)
 set -euo pipefail
 
 INSTALL_DIR="/opt/hivemind"
@@ -16,6 +17,7 @@ fi
 # + model (English, CPU only, ~420 MB). Default: skip.
 VOICE="${HIVEMIND_VOICE:-0}"
 TTS="${HIVEMIND_TTS:-0}"
+WOOF="${HIVEMIND_WOOF:-0}"
 PROFILE="${HIVEMIND_PROFILE:-}"
 PROFILE_EXPLICIT=0
 if [ -n "$PROFILE" ]; then
@@ -25,6 +27,7 @@ for _arg in "$@"; do
   case "$_arg" in
     --voice) VOICE=1 ;;
     --tts) TTS=1 ;;
+    --woof) WOOF=1 ;;
     --both) VOICE=1; TTS=1 ;;
     --autofit) PROFILE="autofit"; PROFILE_EXPLICIT=1 ;;
     --8gb|--reference-8gb) PROFILE="8gb"; PROFILE_EXPLICIT=1 ;;
@@ -54,7 +57,7 @@ fi
 echo "=== HiveMind Linux Installation (backend: $LLAMA_BACKEND, profile: $PROFILE) ==="
 
 if [ "$(id -u)" -ne 0 ]; then
-  echo "Error: run as root (sudo $0)"
+  echo "Error: run as root (sudo $0) - or run ./install.sh for a local user installation."
   exit 1
 fi
 
@@ -311,8 +314,16 @@ else
     echo "  (text to speech skipped - add later from Settings -> Voice)"
 fi
 
+if [ "${WOOF}" = "1" ]; then
+    echo "[tts] fetching Underdog Woof CPU TTS (~41 MB, no Hugging Face login)..."
+    if ! "$INSTALL_DIR/.venv/bin/python" deploy/fetch_woof.py; then
+        echo "[tts] Underdog Woof download failed - retry later via Settings -> Voice" >&2
+    fi
+fi
+
 echo "[6/8] Creating log directory..."
 mkdir -p "$LOG_DIR"
+find "$INSTALL_DIR" -maxdepth 2 -name '*.sh' -exec chmod +x {} +
 chown -R hivemind:hivemind "$INSTALL_DIR" "$LOG_DIR"
 
 echo "[7/8] Installing systemd service..."
@@ -363,6 +374,6 @@ echo "Configuration ($SERVICE_FILE):"
 echo "  - Environment=HIVEMIND_GPU_BACKEND=$LLAMA_BACKEND  (vulkan | cuda | rocm | cpu)"
 echo "  - MemoryMax=48G (adjust in $SERVICE_FILE for your RAM)"
 echo ""
-echo "Models: copy GGUFs into the models folder or run, as hivemind:"
-echo "  sudo -u hivemind bash -lc 'cd $INSTALL_DIR && ./.venv/bin/python deploy/fetch_models.py'"
+echo "Models: copy GGUFs into the models folder or run the interactive menu as hivemind:"
+echo "  sudo -u hivemind bash -lc 'cd $INSTALL_DIR && ./setup_models.sh'"
 echo "After editing the unit: sudo systemctl daemon-reload && sudo systemctl restart hivemind"

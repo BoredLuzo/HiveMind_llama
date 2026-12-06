@@ -1,7 +1,8 @@
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Wire the agent roles to the models that are actually installed.
 
-Run by setup_models.bat after a download, and by install.bat at the end.
+Run by setup_models.bat / setup_models.sh after a download, and by install.bat / install.sh.
 Fresh installs ship with empty model names on purpose (a hardcoded name that
 is not on disk fails at the first run); this script fills them from
 models.json, so a default install is configured the moment the models land.
@@ -203,8 +204,9 @@ def main(argv: list[str] | None = None) -> int:
     installed = _installed_models(root)
     print(f"Models found     : {len(installed)}")
     if not installed:
+        _setup_cmd = "setup_models.bat" if os.name == "nt" else "./setup_models.sh"
         print("Nothing to do - models.json is missing or empty. Run the model")
-        print("download first (setup_models.bat), then this script again.")
+        print(f"download first ({_setup_cmd}), then this script again.")
         return 0
 
     changes = apply(root, dry_run=args.dry_run)

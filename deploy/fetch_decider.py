@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 r"""Holt das optionale Decider-Modell (GLiNER2.5-Decide) in den models-Ordner.
 
 Der Encoder ist **optional**: ohne ihn entscheidet der LLM-Judge (wie bisher).

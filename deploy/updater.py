@@ -33,14 +33,18 @@ Safety invariants (pinned by tests/test_update_flow_audit.py):
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import logging
 import os
 import re
 import shutil
+import socket
+import stat
 import subprocess
 import sys
+import textwrap
 import time
 import zipfile
 from pathlib import Path
@@ -64,6 +68,15 @@ if str(_ROOT) not in sys.path:
 REPO = "BoredLuzo/HiveMind_llama"
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 TMPDIR_NAME = "_update_tmp"
+_IS_WIN = (os.name == "nt")
+_POSIX_SELF_EXCLUDES = frozenset({"update.sh"})
+_POSIX_PROTECTED_SUBDIRS = (
+    "models",
+    "context/projects",
+    "learning/sessions",
+    "model_configs/learned",
+    "model_configs/user",
+)
 
 # ── apply excludes (user data + the running updater) ────────────────────────
 # /XF: overwriting the RUNNING update.bat mid-execution makes cmd resume at
@@ -191,14 +204,22 @@ def resolve_port(base: Path) -> int:
 def port_listener(port: int) -> bool:
     """True when something is listening on the port.
 
-    Get-NetTCPConnection is locale-proof (the old netstat findstr broke on
-    localized Windows output) and already proven — keep calling it."""
-    r = subprocess.run(
-        ["powershell", "-NoProfile", "-Command",
-         f"if (Get-NetTCPConnection -LocalPort {port} -State Listen "
-         f"-ErrorAction SilentlyContinue) {{ exit 1 }} else {{ exit 0 }}"],
-        capture_output=True, timeout=60)
-    return r.returncode == 1
+    Windows keeps Get-NetTCPConnection (locale-proof); POSIX probes loopback
+    directly via socket (no external tools required)."""
+    if _IS_WIN:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             f"if (Get-NetTCPConnection -LocalPort {port} -State Listen "
+             f"-ErrorAction SilentlyContinue) {{ exit 1 }} else {{ exit 0 }}"],
+            capture_output=True, timeout=60)
+        return r.returncode == 1
+    for host in ("127.0.0.1", "::1"):
+        try:
+            with socket.create_connection((host, port), timeout=1.0):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _numeric_triple(v: str) -> list[int] | None:
@@ -288,6 +309,19 @@ def extract_release(zip_path: Path, dest: Path) -> tuple[int, Path | None]:
     dest.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path) as z:
         z.extractall(dest)
+        if not _IS_WIN:
+            for zinfo in z.infolist():
+                if zinfo.is_dir():
+                    continue
+                unix_mode = (zinfo.external_attr >> 16) & 0o777
+                if (unix_mode & 0o111) or zinfo.filename.endswith(".sh"):
+                    target = dest / zinfo.filename
+                    if target.is_file():
+                        try:
+                            cur = target.stat().st_mode
+                            target.chmod(cur | (unix_mode if unix_mode else 0o755) | stat.S_IXUSR)
+                        except OSError:
+                            pass
     roots = [p for p in dest.iterdir() if p.is_dir()]
     return len(roots), (roots[0] if len(roots) == 1 else None)
 
@@ -316,6 +350,50 @@ def running_install_processes(base: Path) -> list[str]:
     found: list[str] = []
     # Check heartbeat PID (handles fallback server ports 8002..8031)
     hb = base / "logs" / "engine_heartbeat.json"
+    if not _IS_WIN:
+        _proc_re = re.compile(r"hivemind_gateway|mcp_server|run\.py|server\.py|llama-server")
+        if hb.is_file():
+            try:
+                data = json.loads(hb.read_text(encoding="utf-8"))
+                pid = int((data or {}).get("pid") or 0)
+                if pid > 0 and pid != os.getpid():
+                    cmd_p = Path(f"/proc/{pid}/cmdline")
+                    if cmd_p.is_file():
+                        cmdline = cmd_p.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace")
+                        if re.search(r"run\.py|server\.py|hivemind", cmdline):
+                            port = (data or {}).get("port") or "?"
+                            found.append(f"engine pid {pid} on port {port}")
+            except (OSError, ValueError):
+                pass
+        base_str = str(base.resolve()).rstrip("/")
+        proc_root = Path("/proc")
+        if proc_root.is_dir():
+            my_pid = os.getpid()
+            for entry in proc_root.iterdir():
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                if pid == my_pid:
+                    continue
+                try:
+                    cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+                except OSError:
+                    continue
+                if not cmdline or not _proc_re.search(cmdline):
+                    continue
+                in_base = base_str in cmdline
+                if not in_base:
+                    try:
+                        cwd_str = os.readlink(entry / "cwd")
+                        in_base = (cwd_str == base_str or cwd_str.startswith(base_str + "/"))
+                    except OSError:
+                        in_base = False
+                if in_base:
+                    exe_name = Path(cmdline.split()[0]).name if cmdline.split() else "proc"
+                    desc = f"{exe_name} (pid {pid})"
+                    if desc not in found:
+                        found.append(desc)
+        return found
     if hb.is_file():
         try:
             data = json.loads(hb.read_text(encoding="utf-8"))
@@ -396,6 +474,117 @@ def _run_rc(cmd: list[str]) -> int:
     return r.returncode
 
 
+def _matches_any_glob(name: str, patterns: list[str] | frozenset[str]) -> bool:
+    for pat in patterns:
+        if fnmatch.fnmatch(name, pat):
+            return True
+    return False
+
+
+def run_backup_posix(base: Path, bk_name: str) -> int:
+    """POSIX equivalent of backup_cmd (mirrors robocopy /E + BACKUP_XD + anchored models)."""
+    dst_root = base / bk_name
+    try:
+        dst_root.mkdir(parents=True, exist_ok=True)
+        for root_s, dirs, files in os.walk(base):
+            rel_dir = Path(root_s).relative_to(base)
+            rel_posix = "" if rel_dir == Path(".") else rel_dir.as_posix()
+            kept_dirs: list[str] = []
+            for d in dirs:
+                if not rel_posix and d == "models":
+                    continue
+                if not rel_posix and d == bk_name:
+                    continue
+                if _matches_any_glob(d, BACKUP_XD):
+                    continue
+                kept_dirs.append(d)
+            dirs[:] = kept_dirs
+            out_dir = dst_root / rel_dir if rel_posix else dst_root
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for fname in files:
+                src = Path(root_s) / fname
+                if src.is_symlink() or not src.is_file():
+                    continue
+                shutil.copy2(src, out_dir / fname)
+        return 0
+    except OSError as exc:
+        print(f"    | backup error: {exc}")
+        return 8
+
+
+def run_apply_posix(exroot: Path, base: Path) -> int:
+    """POSIX equivalent of apply_cmd (mirrors robocopy /E overlay + all user excludes)."""
+    try:
+        for root_s, dirs, files in os.walk(exroot):
+            rel_dir = Path(root_s).relative_to(exroot)
+            rel_posix = "" if rel_dir == Path(".") else rel_dir.as_posix()
+            kept_dirs: list[str] = []
+            for d in dirs:
+                sub_posix = f"{rel_posix}/{d}" if rel_posix else d
+                if sub_posix in _POSIX_PROTECTED_SUBDIRS:
+                    continue
+                if d in APPLY_XD:
+                    continue
+                kept_dirs.append(d)
+            dirs[:] = kept_dirs
+            out_dir = base / rel_dir if rel_posix else base
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for fname in files:
+                if _matches_any_glob(fname, APPLY_XF):
+                    continue
+                if fname in APPLY_SUB_XF or fname in _POSIX_SELF_EXCLUDES:
+                    continue
+                src = Path(root_s) / fname
+                if not src.is_file():
+                    continue
+                dst = out_dir / fname
+                shutil.copy2(src, dst)
+                if fname.endswith(".sh"):
+                    try:
+                        dst.chmod(dst.stat().st_mode | 0o755)
+                    except OSError:
+                        pass
+        return 0
+    except OSError as exc:
+        print(f"    | apply error: {exc}")
+        return 8
+
+
+def run_backup(base: Path, bk_name: str) -> int:
+    if _IS_WIN:
+        return _run_rc(backup_cmd(base, bk_name))
+    return run_backup_posix(base, bk_name)
+
+
+def run_apply(exroot: Path, base: Path) -> int:
+    if _IS_WIN:
+        return _run_rc(apply_cmd(exroot, base))
+    return run_apply_posix(exroot, base)
+
+
+def render_release_notes_posix(json_path: Path, title: str, width: int = 61) -> None:
+    """Render boxed release notes from release.json on POSIX (no PowerShell)."""
+    try:
+        rel = json.loads(json_path.read_text(encoding="utf-8"))
+        body = str(rel.get("body") or "").strip()
+    except (OSError, ValueError):
+        return
+    if not body:
+        return
+    bar = "+" + "-" * width + "+"
+    print(f"  {bar}")
+    print(f"  | {title[:width - 2].ljust(width - 2)} |")
+    print(f"  {bar}")
+    for raw_line in body.splitlines()[:40]:
+        line = raw_line.rstrip()
+        if not line:
+            print(f"  | {' ' * (width - 2)} |")
+            continue
+        for chunk in textwrap.wrap(line, width=width - 2) or [""]:
+            print(f"  | {chunk.ljust(width - 2)} |")
+    print(f"  {bar}")
+
+
 # ── flow steps ──────────────────────────────────────────────────────────────
 
 def fetch_latest_release(tmpdir: Path) -> tuple[str, str, str] | None:
@@ -428,6 +617,8 @@ def fetch_latest_release(tmpdir: Path) -> tuple[str, str, str] | None:
 
 def stop_watchdog(base: Path) -> bool:
     """Stop the watchdog for the apply; True when it was actively running (<90s marker)."""
+    if not _IS_WIN:
+        return False
     marker = Path(os.environ.get("LOCALAPPDATA", "")) / "HiveMindGateway" / "watchdog.marker"
     wd_was = False
     try:
@@ -464,15 +655,28 @@ def refresh_deps(base: Path) -> None:
     print("  Refreshing deps  : requirements.txt into .venv")
     uv = shutil.which("uv")
     if not uv:
-        for cand in (
-            Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin" / "uv.exe",
-            Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links" / "uv.exe",
-        ):
+        cands = (
+            (
+                Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin" / "uv.exe",
+                Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links" / "uv.exe",
+            )
+            if _IS_WIN
+            else (
+                Path.home() / ".local" / "bin" / "uv",
+                Path("/usr/local/bin/uv"),
+            )
+        )
+        for cand in cands:
             if cand.exists():
                 uv = str(cand)
                 break
-    venv_py = base / ".venv" / "Scripts" / "python.exe"
+    venv_py = (
+        (base / ".venv" / "Scripts" / "python.exe")
+        if _IS_WIN
+        else (base / ".venv" / "bin" / "python")
+    )
     target_py = venv_py if venv_py.exists() else Path(sys.executable)
+    inst_hint = "install.bat" if _IS_WIN else "./install.sh"
     if not uv:
         req = base / "requirements.txt"
         if req.exists():
@@ -484,7 +688,7 @@ def refresh_deps(base: Path) -> None:
                 info("Dependencies current (pip).")
                 return
         print("  [WARN] uv not found - dependencies were NOT refreshed.")
-        print("         If the new release needs new packages, run install.bat once.")
+        print(f"         If the new release needs new packages, run {inst_hint} once.")
         return
     env = dict(os.environ, UV_NO_DEV="1")
     if (base / "uv.lock").exists() and (base / "pyproject.toml").exists() and venv_py.exists():
@@ -499,13 +703,15 @@ def refresh_deps(base: Path) -> None:
         print("  [WARN] Dependency refresh failed. HiveMind may miss new imports.")
         for line in ((r.stderr or r.stdout or "").strip().splitlines()[-4:]):
             print(f"         {line}")
-        print("         Run: install.bat  (it repairs the venv)")
+        print(f"         Run: {inst_hint}  (it repairs the venv)")
     else:
         info("Dependencies current.")
 
 
 def refresh_uv_path() -> None:
     """Keep uv's python shim on the user PATH (idempotent, new terminals)."""
+    if not _IS_WIN:
+        return
     bindir = Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin"
     if not bindir.exists():
         return
@@ -533,6 +739,20 @@ def stage_new_bat(exroot: Path, base: Path) -> bool:
     return True
 
 
+def stage_new_sh(exroot: Path, base: Path) -> bool:
+    """POSIX self-update staging: stage incoming update.sh as .update_new.sh."""
+    src = exroot / "update.sh"
+    if not src.exists():
+        return False
+    dst = base / ".update_new.sh"
+    shutil.copyfile(src, dst)
+    try:
+        dst.chmod(0o755)
+    except OSError:
+        pass
+    return True
+
+
 def write_build_info_fallback(base: Path, newver: str, tagnum: str) -> None:
     """BUILD_INFO.txt is NOT in git — package_release.bat embeds it into the
     zip. Older release zips carry none, which is how an install could report
@@ -557,9 +777,10 @@ def _prune_legacy_orphans(base: Path, exroot: Path, trash: Path) -> int:
             if not (exroot / p.name).exists():
                 cands.append(p.name)
     for rel in cands:
-        src = base / rel
-        if src.is_file() and not (exroot / rel).exists():
-            dst = trash / rel
+        rel_path = Path(*rel.replace("\\", "/").split("/"))
+        src = base / rel_path
+        if src.is_file() and not (exroot / rel_path).exists():
+            dst = trash / rel_path
             try:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), str(dst))
@@ -569,8 +790,117 @@ def _prune_legacy_orphans(base: Path, exroot: Path, trash: Path) -> int:
     return moved
 
 
+def run_prune_posix(base: Path, exroot: Path, tagnum: str) -> tuple[int, bool]:
+    """Pure-Python POSIX equivalent of deploy/update_prune.ps1."""
+    trash = base / f"update_removed_{tagnum}"
+    manifest = base / "update_manifest_installed.txt"
+    had_manifest = manifest.exists()
+    prot_files = frozenset({
+        "settings.json", "models.json", "vision_model.json", "presets.json",
+        "memory.json", "routing_weights.json", "soul.json", "automations.json",
+        "memories_db.json", "runtime_models.json", "token_stats.json",
+        "run_counter.json", "gateway.toml", "gateway.pid",
+        "gateway_state.json", "gateway_state.json.corrupt", "gateway.disabled",
+        "gateway.lock", "gateway_audit.jsonl", "gateway_state.tmp",
+        "model_configs/gguf_filename_tags.json",
+        "context/last_workspace.json", "context/decider_cache.json",
+        "searxng-config/settings.yml", "searxng-config/docker-compose.yml",
+        "update.bat", "update.sh",
+    })
+    prot_dirs = frozenset({
+        "sessions", "logs", "custom_prompts", ".hive_uploads",
+        "learning_logs", ".venv", "llama", "models", "voice_models",
+        "stt", "tts-venv", "default_workspace",
+    })
+    prot_sub = (
+        "context/projects", "learning/sessions",
+        "model_configs/learned", "model_configs/user",
+    )
+    base_res = base.resolve()
+    ex_res = exroot.resolve()
+    trash_res = trash.resolve()
+
+    pruned = 0
+    pruned_dirs: set[Path] = set()
+    if had_manifest:
+        try:
+            raw_lines = manifest.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            raw_lines = []
+        for raw in raw_lines:
+            rel_norm = raw.replace("\\", "/").strip()
+            if not rel_norm or rel_norm.startswith("/") or Path(rel_norm).is_absolute():
+                continue
+            try:
+                src = (base_res / rel_norm).resolve()
+                rel_clean = src.relative_to(base_res).as_posix()
+            except (OSError, ValueError):
+                continue
+            if not rel_clean or rel_clean in prot_files:
+                continue
+            if rel_clean.startswith("gateway_audit.jsonl."):
+                continue
+            top_dir = rel_clean.split("/", 1)[0]
+            if top_dir in prot_dirs:
+                continue
+            if any(rel_clean == p or rel_clean.startswith(p + "/") for p in prot_sub):
+                continue
+            if not src.is_file():
+                continue
+            try:
+                ex_target = (ex_res / rel_clean).resolve()
+                ex_target.relative_to(ex_res)
+            except (OSError, ValueError):
+                continue
+            if ex_target.exists():
+                continue
+            try:
+                dst = (trash_res / rel_clean).resolve()
+                dst.relative_to(trash_res)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+                pruned += 1
+                if src.parent != base_res:
+                    pruned_dirs.add(src.parent)
+            except (OSError, ValueError):
+                continue
+        for pdir in sorted(pruned_dirs, key=lambda p: len(str(p)), reverse=True):
+            cur = pdir
+            while cur != base_res:
+                try:
+                    cur.relative_to(base_res)
+                except ValueError:
+                    break
+                if not cur.is_dir():
+                    break
+                try:
+                    if not any(cur.iterdir()):
+                        cur.rmdir()
+                        cur = cur.parent
+                    else:
+                        break
+                except OSError:
+                    break
+
+    new_entries: list[str] = []
+    for root_s, _, files in os.walk(ex_res):
+        for fname in files:
+            fp = Path(root_s) / fname
+            new_entries.append(fp.relative_to(ex_res).as_posix())
+    new_entries.sort()
+    try:
+        manifest.write_text("\n".join(new_entries) + ("\n" if new_entries else ""), encoding="utf-8")
+    except OSError:
+        pass
+    if not had_manifest:
+        pruned += _prune_legacy_orphans(base, exroot, trash)
+    return pruned, had_manifest
+
+
 def run_prune(base: Path, exroot: Path, tagnum: str, tmpdir: Path) -> tuple[int, bool]:
     r"""Prune files the PREVIOUS release shipped but this one dropped."""
+    if not _IS_WIN:
+        return run_prune_posix(base, exroot, tagnum)
     trash = base / f"update_removed_{tagnum}"
     manifest = base / "update_manifest_installed.txt"
     had_manifest = manifest.exists()
@@ -641,8 +971,12 @@ def main(argv: list[str] | None = None) -> int:
 
     # -- 0. curl present? (required for GitHub release mode) ---------------
     if local_zip is None and shutil.which("curl") is None:
-        print("  [ERROR] curl.exe not found. HiveMind updates need Windows 10 1803+")
-        print("         or a curl.exe on PATH.")
+        if _IS_WIN:
+            print("  [ERROR] curl.exe not found. HiveMind updates need Windows 10 1803+")
+            print("         or a curl.exe on PATH.")
+        else:
+            print("  [ERROR] curl not found. Install curl (e.g. sudo apt install curl)")
+            print("         and try again.")
         return 1
 
     # -- 1. Is an instance or companion process running? ---------------------
@@ -749,13 +1083,16 @@ def main(argv: list[str] | None = None) -> int:
             shutil.rmtree(tmpdir, ignore_errors=True)
             return 0
 
-        # -- 4a. Render the release notes (probe-verified PS renderer) -------
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-             "-File", str(base / "deploy" / "render_release_notes.ps1"),
-             "-JsonPath", str(tmpdir / "release.json"),
-             "-Width", "61", "-Title", f"RELEASE NOTES - {tag}"],
-            timeout=300)
+        # -- 4a. Render the release notes (probe-verified PS renderer on Win) -
+        if _IS_WIN:
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", str(base / "deploy" / "render_release_notes.ps1"),
+                 "-JsonPath", str(tmpdir / "release.json"),
+                 "-Width", "61", "-Title", f"RELEASE NOTES - {tag}"],
+                timeout=300)
+        else:
+            render_release_notes_posix(tmpdir / "release.json", f"RELEASE NOTES - {tag}", width=61)
         print()
 
         # -- 4b. Warnings from the release notes -----------------------------
@@ -787,7 +1124,7 @@ def main(argv: list[str] | None = None) -> int:
     if (base / bk).exists():
         bk = f"update_backup_{tagnum}_{int(time.time())}"
     print(f"  Backing up code   : {bk}\\")
-    if _run_rc(backup_cmd(base, bk)) >= 8:
+    if run_backup(base, bk) >= 8:
         print("  [ERROR] Backup failed - nothing was changed.")
         shutil.rmtree(tmpdir, ignore_errors=True)
         return 1
@@ -882,7 +1219,7 @@ def main(argv: list[str] | None = None) -> int:
         print("         applied. Close the HiveMind console window, then run this")
         print(f"         update again. The backup folder {bk} can be deleted.")
         return 1
-    if _run_rc(apply_cmd(exroot, base)) >= 8:
+    if run_apply(exroot, base) >= 8:
         print("  [ERROR] Applying the update failed. Restore by copying the")
         print(f"         contents of {bk}\\ back over this folder.")
         print("         The engine watchdog is STOPPED - after restoring, run")
@@ -901,6 +1238,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     info("9 done: verify passed.")
     stage_new_bat(exroot, base)
+    if not _IS_WIN:
+        stage_new_sh(exroot, base)
     write_build_info_fallback(base, newver, tagnum)
 
     # -- 9a. Prune files the PREVIOUS release dropped -------------------------
@@ -914,10 +1253,11 @@ def main(argv: list[str] | None = None) -> int:
     shutil.rmtree(tmpdir, ignore_errors=True)
 
     # -- 9a-3. Desktop shortcut refresh (ICON-FIX 2026-11-01) -----------------
-    cs = base / "create_shortcut.bat"
-    if cs.exists():
-        subprocess.run(["cmd", "/c", str(cs), "--quiet"],
-                       capture_output=True, timeout=300)
+    if _IS_WIN:
+        cs = base / "create_shortcut.bat"
+        if cs.exists():
+            subprocess.run(["cmd", "/c", str(cs), "--quiet"],
+                           capture_output=True, timeout=300)
 
     # -- 9b. Refresh Python dependencies (.venv) ------------------------------
     refresh_deps(base)
@@ -929,9 +1269,14 @@ def main(argv: list[str] | None = None) -> int:
     # Y/N choice prompt must be visible; capture would hide them (the
     # choice silently waited forever). No timeout: decider/voice downloads
     # can take longer than any fixed bound.
-    co = base / "deploy" / "check_optionals.bat"
-    if co.exists():
-        subprocess.run(["cmd", "/c", str(co)], timeout=None)
+    if _IS_WIN:
+        co = base / "deploy" / "check_optionals.bat"
+        if co.exists():
+            subprocess.run(["cmd", "/c", str(co)], timeout=None)
+    else:
+        co_sh = base / "deploy" / "check_optionals.sh"
+        if co_sh.exists():
+            subprocess.run(["bash", str(co_sh)], timeout=None)
     info("optional components checked.")
 
     # WATCHDOG RE-ARM: only after every post-apply step is done (deps,
@@ -946,10 +1291,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Updated  : {current}  ->  {newver}")
     print("  Kept     : settings.json, models.json, .venv, llama\\, logs\\,")
     print("             sessions\\ (untouched)")
+    _start_cmd = "start_hivemind.bat" if _IS_WIN else "./start_hivemind.sh"
     print(f"  Rollback : copy the CONTENTS of {bk}\\ back over this")
-    print("             folder, then start_hivemind.bat")
+    print(f"             folder, then {_start_cmd}")
     print()
-    print("  Start HiveMind with start_hivemind.bat. New settings keys")
+    print(f"  Start HiveMind with {_start_cmd}. New settings keys")
     print("  pick up their defaults automatically.")
     print()
     print("  What changed / further questions:")

@@ -410,29 +410,36 @@ def _print_box(result: CheckResult) -> None:
 
 
 def install_update(result: CheckResult, root: Path = ROOT) -> int:
-    update_bat = root / "update.bat"
-    if not update_bat.is_file():
-        print("  [update] update.bat not found - install manually.")
+    is_win = (os.name == "nt")
+    updater_script = (root / "update.bat") if is_win else (root / "update.sh")
+    updater_label = "update.bat" if is_win else "update.sh"
+    if not updater_script.is_file():
+        print(f"  [update] {updater_label} not found - install manually.")
         return 0
     zip_path = _download_asset(result, root)
     if zip_path is None:
         return 0
-    print(f"  [update] applying {result.latest} (backup is kept by update.bat) ...")
+    print(f"  [update] applying {result.latest} (backup is kept by {updater_label}) ...")
     env = dict(os.environ, HIVEMIND_NO_PAUSE="1")
+    cmd = (
+        ["cmd", "/c", str(updater_script), "--zip", str(zip_path)]
+        if is_win
+        else ["bash", str(updater_script), "--zip", str(zip_path)]
+    )
     try:
-        rc = subprocess.call(["cmd", "/c", str(update_bat), "--zip", str(zip_path)],
-                             cwd=str(root), env=env)
+        rc = subprocess.call(cmd, cwd=str(root), env=env)
     except OSError as exc:
-        print(f"  [update] could not start update.bat: {exc}")
+        print(f"  [update] could not start {updater_label}: {exc}")
         return 0
     if rc != 0:
-        print(f"  [update] update.bat failed (exit {rc}) - aborting startup.")
+        print(f"  [update] {updater_label} failed (exit {rc}) - aborting startup.")
         return 11
     try:
         zip_path.unlink()   # audit: the verified zip is no longer needed
     except OSError:
         pass
-    print("  [update] installed. Please start start_hivemind.bat again.")
+    start_cmd = "start_hivemind.bat" if is_win else "./start_hivemind.sh"
+    print(f"  [update] installed. Please start {start_cmd} again.")
     return 10
 
 

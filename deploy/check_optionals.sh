@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# ==============================================================================
+#  deploy/check_optionals.sh - offer optional components after an update
+#  1:1 parity with deploy/check_optionals.bat (Linux / POSIX).
+# ==============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$SCRIPT_DIR"
+
+DRY_RUN=0
+if [ "${1:-}" = "--dry-run" ]; then
+  DRY_RUN=1
+fi
+
+PY=""
+if [ -x "$SCRIPT_DIR/.venv/bin/python" ]; then
+  PY="$SCRIPT_DIR/.venv/bin/python"
+elif command -v python3.14 >/dev/null 2>&1; then
+  PY="$(command -v python3.14)"
+elif command -v python3 >/dev/null 2>&1; then
+  PY="$(command -v python3)"
+fi
+
+UV_EXE=""
+if command -v uv >/dev/null 2>&1; then
+  UV_EXE="$(command -v uv)"
+elif [ -x "$HOME/.local/bin/uv" ]; then
+  UV_EXE="$HOME/.local/bin/uv"
+elif [ -x "/usr/local/bin/uv" ]; then
+  UV_EXE="/usr/local/bin/uv"
+fi
+
+MISS_STT=0
+MISS_TTS=0
+MISS_DEC=0
+MISS_BROWSER=0
+
+# --- speech to text: binaries + at least one model ---
+HAVE_STT_BIN=0
+HAVE_STT_MODEL=0
+if [ -d "stt/bin" ] && [ -n "$(find stt/bin -maxdepth 2 -type f -executable 2>/dev/null | head -n 1)" ]; then
+  HAVE_STT_BIN=1
+fi
+if [ -d "stt/models" ] && [ -n "$(find stt/models -maxdepth 2 -type f 2>/dev/null | head -n 1)" ]; then
+  HAVE_STT_MODEL=1
+fi
+if [ "$HAVE_STT_BIN" -eq 0 ] || [ "$HAVE_STT_MODEL" -eq 0 ]; then
+  MISS_STT=1
+fi
+
+# --- text to speech: Pocket TTS cache OR Underdog Woof weights ---
+HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}/hub"
+HAVE_TTS=0
+if compgen -G "$HF_CACHE/models--kyutai--pocket-tts*" >/dev/null 2>&1; then
+  HAVE_TTS=1
+elif [ -f "voice_models/underdog_woof/woof_int8.npz" ]; then
+  HAVE_TTS=1
+fi
+if [ "$HAVE_TTS" -eq 0 ]; then
+  MISS_TTS=1
+fi
+
+# --- routing decider ---
+HAVE_DEC=0
+if [ -d "models/decider/gliner25-decide" ] && [ -n "$(ls -A models/decider/gliner25-decide 2>/dev/null)" ]; then
+  HAVE_DEC=1
+elif compgen -G "$HF_CACHE/models--fastino--GLiNER2.5-Decide*" >/dev/null 2>&1; then
+  HAVE_DEC=1
+fi
+HAVE_DEC_PKG=0
+if [ -n "$PY" ] && "$PY" -c "import torch, gliner2; from gliner2 import AutoExtractor" >/dev/null 2>&1; then
+  HAVE_DEC_PKG=1
+fi
+if [ "$HAVE_DEC" -eq 0 ] || [ "$HAVE_DEC_PKG" -eq 0 ]; then
+  MISS_DEC=1
+fi
+
+# --- browser tool (Playwright Chromium) ---
+HAVE_BROWSER=0
+if [ -n "$PY" ] && "$PY" -c "import os; import playwright.sync_api as sa; p = sa.sync_playwright().start(); ok = os.path.exists(p.chromium.executable_path); p.stop(); raise SystemExit(0 if ok else 1)" >/dev/null 2>&1; then
+  HAVE_BROWSER=1
+elif compgen -G "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/chromium*" >/dev/null 2>&1; then
+  HAVE_BROWSER=1
+fi
+if [ "$HAVE_BROWSER" -eq 0 ]; then
+  MISS_BROWSER=1
+fi
+
+MISS_COUNT=$((MISS_STT + MISS_TTS + MISS_DEC + MISS_BROWSER))
+
+echo ""
+echo "  =========================================================="
+echo "   Optional components"
+echo "  =========================================================="
+echo ""
+if [ "$MISS_COUNT" -eq 0 ]; then
+  echo "   Everything optional is already installed:"
+  echo "     speech to text, text to speech, routing decider, browser tool."
+  echo ""
+  echo "   Tip: refresh llama.cpp anytime with ./update_llama.sh"
+  echo ""
+  exit 0
+fi
+
+[ "$MISS_STT" -eq 1 ]     && echo "   [missing] speech to text    - local Whisper/Parakeet binaries + model"
+[ "$MISS_TTS" -eq 1 ]     && echo "   [missing] text to speech    - Underdog Woof (~41 MB) or Pocket TTS"
+[ "$MISS_DEC" -eq 1 ]     && echo "   [missing] routing decider   - GLiNER2 model + gliner2[local]/PyTorch (~2.5 GB)"
+[ "$MISS_BROWSER" -eq 1 ] && echo "   [missing] browser tool      - Playwright Chromium"
+echo ""
+echo "   Tip: refresh llama.cpp anytime with ./update_llama.sh"
+echo ""
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "   [dry run] nothing installed, $MISS_COUNT component(s) missing."
+  echo ""
+  exit 0
+fi
+
+ans=""
+read -r -p "Install the missing optional components now? [y/N] " ans || ans="n"
+ans="$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+if [ "$ans" != "y" ] && [ "$ans" != "yes" ]; then
+  echo ""
+  echo "   Skipped. Add them later with ./install.sh --optionals"
+  echo ""
+  exit 0
+fi
+
+if [ "$MISS_STT" -eq 1 ]; then
+  echo ""
+  echo "  --- speech to text -----------------------------------------"
+  HIVEMIND_NO_PAUSE=1 bash "$SCRIPT_DIR/deploy/setup_voice.sh" || true
+fi
+
+if [ "$MISS_TTS" -eq 1 ]; then
+  echo ""
+  echo "  --- text to speech -----------------------------------------"
+  echo "   [W] Underdog Woof (recommended, ~41 MB, no Hugging Face login)"
+  echo "   [P] Pocket TTS    (gated Hugging Face model)"
+  tts_ans=""
+  read -r -p "   Provider [W/P, default W]: " tts_ans || tts_ans="W"
+  tts_ans="$(printf '%s' "${tts_ans:-W}" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+  if [ "$tts_ans" = "P" ]; then
+    HIVEMIND_NO_PAUSE=1 bash "$SCRIPT_DIR/deploy/setup_voice.sh" --tts || true
+  else
+    HIVEMIND_NO_PAUSE=1 bash "$SCRIPT_DIR/deploy/setup_voice.sh" --woof || true
+  fi
+fi
+
+if [ "$MISS_DEC" -eq 1 ] && [ -n "$PY" ]; then
+  echo ""
+  echo "  --- routing decider ----------------------------------------"
+  if [ "$HAVE_DEC_PKG" -eq 0 ] && [ -n "$UV_EXE" ] && [ -f "requirements-decider.txt" ]; then
+    "$UV_EXE" pip install --python "$PY" --index-url https://download.pytorch.org/whl/cpu torch --quiet \
+      || "$UV_EXE" pip install --python "$PY" torch --quiet || true
+    "$UV_EXE" pip install --python "$PY" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match -r requirements-decider.txt \
+      || "$UV_EXE" pip install --python "$PY" -r requirements-decider.txt || true
+  fi
+  if [ "$HAVE_DEC" -eq 0 ] && [ -f "deploy/fetch_decider.py" ]; then
+    "$PY" deploy/fetch_decider.py || true
+  fi
+fi
+
+if [ "$MISS_BROWSER" -eq 1 ] && [ -n "$PY" ]; then
+  echo ""
+  echo "  --- browser tool -------------------------------------------"
+  "$PY" -m playwright install chromium || echo "   [WARN] Chromium install failed - retry manually."
+fi
+echo ""
+exit 0

@@ -54,6 +54,21 @@ Manual installation:
 
 ## Linux details
 
+Linux ships with full CLI parity to the Windows `.bat` scripts:
+
+```bash
+./install.sh          # interactive 9-step local user install (no sudo required)
+./setup_models.sh     # interactive model downloader / GGUF scanner / custom HF models
+./start_hivemind.sh   # start HiveMind (with port guard, env check, update check)
+./update.sh           # self-updating release installer (backup + prune + deps refresh)
+./update_llama.sh     # refresh llama.cpp binaries (CUDA / Vulkan / ROCm / CPU)
+./stop_llama.sh       # stop HiveMind and all llama-server processes
+./start_gateway.sh    # Telegram gateway (setup | stop | run)
+./searxng.sh          # SearXNG Docker container (install | start | stop | external)
+./start_mcp.sh        # MCP HTTP server on 127.0.0.1:8090
+./install.sh --systemd  # headless system-wide systemd service in /opt/hivemind
+```
+
 Environment variables (all optional; where they overlap, they beat
 settings.json):
 

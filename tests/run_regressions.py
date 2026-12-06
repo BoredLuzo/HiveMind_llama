@@ -224,6 +224,7 @@ SUITES = [
     ("installer_settings_writer", "tests/test_installer_settings_writer.py", 30),
     ("installer_sim", "tests/test_installer_sim.py",                 180),
     ("installer_hardening", "tests/test_installer_hardening.py",      60),
+    ("linux_parity",        "tests/test_linux_parity.py",             30),
     ("shell_env",           "tests/test_shell_env.py",               20),
     ("follow_ui",           "tests/test_follow_ui.py",               30),
     ("post_run_model",      "tests/test_post_run_model.py",          20),

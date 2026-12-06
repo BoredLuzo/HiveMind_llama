@@ -57,16 +57,13 @@ start_hivemind.bat   REM start the server on http://localhost:8001
 ### Linux
 
 ```bash
-# One-shot installer: uv + Python 3.14, venv, llama.cpp, systemd -> /opt/hivemind
-sudo deploy/install_linux.sh                    # HIVEMIND_GPU_BACKEND=vulkan|cuda|rocm|cpu
+./install.sh          # interactive installer (Python, uv, deps, GPU backend, llama.cpp, optionals)
+./setup_models.sh     # download, register, or add custom GGUF models
+./start_hivemind.sh   # start the server on http://localhost:8001
+./update.sh           # update from the latest GitHub release (keeps settings/models/.venv)
 
-# Or manual setup:
-uv python install 3.14
-uv sync --all-extras --frozen --inexact
-./.venv/bin/playwright install chromium
-./.venv/bin/python deploy/fetch_llamacpp.py --backend vulkan   # vulkan | cuda | cpu | rocm
-./.venv/bin/python deploy/fetch_models.py                      # optional preset catalog
-./.venv/bin/python run.py
+# Headless systemd service into /opt/hivemind:
+./install.sh --systemd    # or: sudo deploy/install_linux.sh (HIVEMIND_GPU_BACKEND=vulkan|cuda|rocm|cpu)
 ```
 
 Open `http://localhost:8001`, set a project directory in **Workspace**, and send

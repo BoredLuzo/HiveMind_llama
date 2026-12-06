@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Download ConwayResearch/Underdog-Woof into <HiveMind>/voice_models/underdog_woof/.
 
 Underdog Woof is an English CPU text-to-speech model (~40.6 MB int8 weights +

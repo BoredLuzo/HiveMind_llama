@@ -872,7 +872,7 @@ async def _run_direct_inner(ctx):
             yield await ctx.emit({"type": "error",
                                   "content": "No model is downloaded or "
                                              "configured. Download a GGUF "
-                                             "(setup_models.bat) or pick "
+                                             f"({'setup_models.bat' if os.name == 'nt' else './setup_models.sh'}) or pick "
                                              "one in the UI."})
             return
 

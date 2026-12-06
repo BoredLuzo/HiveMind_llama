@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 add_model.py - interactive assistant: add your own model + config
 ==========================================================================

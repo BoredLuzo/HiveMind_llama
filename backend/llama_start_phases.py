@@ -146,11 +146,12 @@ async def _phase_claim(self, slot, model: str, num_ctx: int) -> _ClaimPhase:
     if not gguf_path:
         from .llama_config import MODELS_DIR as _MDIR
         if not Path(_MDIR).exists():
+            _setup_hint = "setup_models.bat" if os.name == "nt" else "./setup_models.sh"
             raise FileNotFoundError(
                 f"GGUF for '{model}' not found.\n"
                 f"  → Models folder missing: {_MDIR}\n"
                 f"  → Set HIVEMIND_MODELS_DIR (environment variable) to your models folder\n"
-                f"    or run setup_models.bat to download the recommended models."
+                f"    or run {_setup_hint} to download the recommended models."
             )
         raise FileNotFoundError(
             f"GGUF for '{model}' not found.\n"
@@ -2766,7 +2767,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                         f"  uses rope.dimension_sections with 3 elements, but llama.cpp{_build_hint}\n"
                         f"  expects 4 elements (qwen3.5 VL blob vs. text-only GGUF).\n"
                         f"  Cause: models.json override path doesn't exist → fallback to the broken Ollama blob.\n"
-                        f"  Fix A: download a compatible Unsloth UD-GGUF (setup_models.bat)\n"
+                        f"  Fix A: download a compatible Unsloth UD-GGUF ({'setup_models.bat' if os.name == 'nt' else './setup_models.sh'})\n"
                         f"    or: python -c \"from huggingface_hub import snapshot_download; "
                         f"snapshot_download('unsloth/Qwen3.5-2B-GGUF', "
                         f"local_dir=r'<models-dir>', "
@@ -2823,7 +2824,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                     f"Common causes:\n"
                     f"  1. Binary version incompatible with the GGUF (e.g. new qwen3.5 → b8300+ needed)\n"
                     f"  2. GGUF file damaged, moved, or wrong format\n"
-                    f"  3. Port {slot.port} already in use (taskkill /F /IM llama-server.exe)\n"
+                    f"  3. Port {slot.port} already in use ({'taskkill /F /IM llama-server.exe' if os.name == 'nt' else 'pkill -9 llama-server'})\n"
                     f"  4. Insufficient VRAM/RAM (vision models + image: at least 8192 ctx)"
                 )
             else:
