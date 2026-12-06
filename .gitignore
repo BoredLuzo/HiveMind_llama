@@ -227,3 +227,6 @@ tests/_tmp_*
 tests/**/_tmp_*
 *_tmp_*.gguf
 /tmp_test/
+
+# Linux installation runtime cache
+/.cache/
