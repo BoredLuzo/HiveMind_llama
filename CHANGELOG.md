@@ -1,3 +1,26 @@
+## [1.7.3] - 2026-12-07
+
+Linux parity and runtime hardening release fixing `setup_models.sh` CLI flags,
+`llama-server` `LD_LIBRARY_PATH` probing, updater `.cache/` protection, Linux
+AMD/Intel VRAM probing, headless Telegram gateway token setup, POSIX process
+isolation, and Linux CI coverage.
+
+### Fixed
+- **`setup_models.sh` CLI flags & full `setup_models.bat` parity (`setup_models.sh`, `tests/test_linux_parity.py`):**
+  - Replaced `--dir "$MODELS_DIR"` with `--models-dir "$MODELS_DIR"` for `deploy/fetch_models.py` and positional `"$MODELS_DIR"` for `deploy/add_model.py`, added `$1` directory override, `mkdir -p` guard, `--print-essential` / `--print-catalog`, `--only-missing`, and the `[M]`/`[P]` loop.
+- **`llama-server` `LD_LIBRARY_PATH` during capability/build probing (`backend/manager_load.py`, `backend/llama_manager_utils.py`):**
+  - Added `_build_llama_spawn_env(llama_bin)` in `backend/llama_manager_utils.py` and passed it to `--version`, `-v`, `--help`, and `--list-devices` probes on POSIX so Ubuntu `llama.cpp` tarballs without `RPATH` report build numbers and flags reliably.
+- **Updater & Git `.cache/` protection (`deploy/updater.py`, `.gitignore`):**
+  - Added `".cache"` to `APPLY_XD`, `BACKUP_XD`, and `run_prune_posix` `prot_dirs` so `./update.sh` never copies or prunes runtime caches, and ignored `/.cache/` in `.gitignore`.
+- **Linux AMD/Intel VRAM probing (`deploy/fetch_models.py`):**
+  - Wired `probe_linux_sysfs_vram()` into `probe_hardware()` when `nvidia-smi` returns `0.0`.
+- **Gateway headless Linux keyring handling & POSIX detach (`hivemind_gateway/main.py`, `routers/gateway.py`):**
+  - Caught `NoKeyringError` / `KeyringError` in `perform_token_setup()` with `HIVEMIND_TG_TOKEN` guidance; added `start_new_session=True` on POSIX in `routers/gateway.py`.
+- **Installer, LSP, TTS, systemd & POSIX process hardening (`start_hivemind.sh`, `install.sh`, `deploy/install_lsp_packs.sh`, `deploy/install_linux.sh`, `deploy/check_optionals.sh`, `deploy/fetch_llamacpp.py`, `stop_llama.sh`, `infra/lsp_registry.py`, `deploy/lsp_selftest.py`, `core/tts_engine.py`, `backend/llama_start_phases.py`, `backend/llama_slots.py`, `backend/manager_health.py`, `backend/llama_preflight.py`, `backend/custom_engine.py`, `backend/llama_manager_utils.py`, `backend/llama_models.py`, `routers/vram.py`, `deploy/fetch_decider.py`, `tools/browser.py`, `tools/env_check.py`, `deploy/recommend_models.py`, `tools/scan_models.py`):**
+  - Removed Windows-only `keyring`/`tzdata` from `start_hivemind.sh`'s startup import check; added `posix_extra_bin_dirs()` in `infra/lsp_registry.py` and `~/.local/bin/uvx` fallback in `core/tts_engine.py`; fixed nested Ubuntu `llama.cpp` tarball discovery (`rglob`, sibling `../lib/`, versioned `.so.*`, no 90 s Defender wait on Linux); tightened `pgrep`/`pkill` to exact `-x` across `manager_health.py`, `llama_preflight.py`, and `routers/vram.py`; added POSIX `start_new_session=True` & `LD_LIBRARY_PATH` to `custom_engine.py` and guarded `killpg` to `llama_slots.py`/`llama_preflight.py`; fixed `.desktop` icon (`static/favicon.ico`) & quote-safe `Exec=` in `install.sh`; added `npm_install_global` in `deploy/install_lsp_packs.sh`; updated `deploy/install_linux.sh` (`/usr/local/bin/uv` when root-private, `playwright install-deps chromium`, ROCm/CPU auto-detect, `--woof` + `tts_backend`); added `/proc/net/tcp` fallback + systemd hint in `stop_llama.sh`; guarded `os.name == "nt"` path checks and OS-aware hints.
+- **CI coverage (`.github/workflows/linux-core.yml`, `tests/test_linux_parity.py`):**
+  - Added `tests/test_linux_parity.py` and `tests/test_linux_paths.py` to `.github/workflows/linux-core.yml` and expanded regression tests.
+
 ## [1.7.2] - 2026-12-06
 
 Full Linux installer, model downloader, self-updater, and companion script

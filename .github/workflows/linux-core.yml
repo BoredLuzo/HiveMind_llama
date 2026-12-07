@@ -58,6 +58,8 @@ jobs:
           python tests/test_cron_proxy.py
           python tests/test_multi_quant_models.py
           python tests/test_model_registry_audit.py
+          python tests/test_linux_parity.py
+          python tests/test_linux_paths.py
 
   types:
     # pyright baseline: existing typing debt is frozen; NEW errors fail.

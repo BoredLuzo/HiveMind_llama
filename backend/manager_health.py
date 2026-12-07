@@ -16,8 +16,11 @@ from .llama_manager_utils import (
 from .llama_vram_table import slot_effective_vram_gb, vram_of_with_ctx as _vram_of_ctx
 import asyncio
 from .llama_models import list_available_models
+import os
 import platform
 import random
+import re
+import signal
 import subprocess
 import time
 import logging
@@ -245,9 +248,21 @@ class LlamaHealthMixin:
                         capture_output=True, text=True, timeout=10,
                         encoding="utf-8", errors="replace")
                 else:
-                    await asyncio.to_thread(
-                        subprocess.run, ["kill", "-9", str(_pid)],
-                        capture_output=True, timeout=5)
+                    _sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+                    _killpg = getattr(os, "killpg", None)
+                    _getpgid = getattr(os, "getpgid", None)
+                    _getpgrp = getattr(os, "getpgrp", None)
+                    _killed_pg = False
+                    if callable(_killpg) and callable(_getpgid) and callable(_getpgrp):
+                        try:
+                            _pgid = _getpgid(int(_pid))
+                            if _pgid > 0 and _pgid != _getpgrp():
+                                _killpg(_pgid, _sigkill)
+                                _killed_pg = True
+                        except OSError:
+                            _killed_pg = False
+                    if not _killed_pg:
+                        os.kill(int(_pid), _sigkill)
                 killed.append(f"pid:{_pid}")
             except Exception as _e:      # already gone / no permission
                 logger.debug("force_kill_all: pid %s not killed (%s)", _pid, _e)
@@ -296,9 +311,18 @@ class LlamaHealthMixin:
                     except (OSError, subprocess.SubprocessError):
                         pass
             else:
+                def _pkill_cmd(name: str) -> list[str]:
+                    # Linux /proc/<pid>/comm is max 15 bytes: use exact -x match
+                    # for <=15-char names (e.g. "llama-server"), otherwise anchor
+                    # -f to the executable basename so editors/shells with the
+                    # name in arguments are never killed.
+                    if len(name) <= 15:
+                        return ["pkill", "-9", "-x", name]
+                    return ["pkill", "-9", "-f", rf"(^|/){re.escape(name)}([[:space:]]|$)"]
+
                 try:
                     await asyncio.to_thread(
-                        subprocess.run, ["pkill", "-9", "-f", "llama-server"],
+                        subprocess.run, _pkill_cmd("llama-server"),
                         timeout=5)
                     killed.append("pkill:llama-server")
                 except Exception:    # pkill missing/denied: the HTTP path still runs
@@ -306,7 +330,7 @@ class LlamaHealthMixin:
                 for _stem in _extra_stems:
                     try:
                         await asyncio.to_thread(
-                            subprocess.run, ["pkill", "-9", "-f", _stem],
+                            subprocess.run, _pkill_cmd(_stem),
                             timeout=5)
                         killed.append(f"pkill:{_stem}")
                     except (OSError, subprocess.SubprocessError):

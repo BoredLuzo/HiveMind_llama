@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import platform
+import signal
 import subprocess
 import time
 from typing import Optional
@@ -328,44 +330,73 @@ class ModelSlot:
                     logger.warning(f"kill(): orphan-port cleanup failed for port {self._orphan_port}: {e}")
             proc = self.process
             if proc and proc.poll() is None:
-                if platform.system() == "Windows" and getattr(proc, "pid", None):
+                _pid = getattr(proc, "pid", None)
+                if platform.system() == "Windows" and _pid:
                     try:
                         subprocess.run(
-                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            ["taskkill", "/F", "/T", "/PID", str(_pid)],
                             capture_output=True, timeout=5,
                             creationflags=_WIN_CNF,
                         )
                     except Exception as e:
-                        logger.warning(f"kill(): taskkill failed for {self.model} (pid={proc.pid}): {e}")
+                        logger.warning(f"kill(): taskkill failed for {self.model} (pid={_pid}): {e}")
                 # Re-check: taskkill /T on Windows kills process tree incl. this process.
-                # If process already dead, skip terminate/kill to avoid ProcessLookupError.
+                # On POSIX, signal the child's own process group (when isolated via
+                # start_new_session=True) so child/helper processes die together,
+                # strictly guarding against ever signaling our own process group.
                 if proc.poll() is None:
+                    _killpg = getattr(os, "killpg", None)
+                    _getpgid = getattr(os, "getpgid", None)
+                    _getpgrp = getattr(os, "getpgrp", None)
+                    _use_pg = False
+                    _pgid: int | None = None
+                    if (
+                        platform.system() != "Windows"
+                        and _pid
+                        and callable(_killpg)
+                        and callable(_getpgid)
+                        and callable(_getpgrp)
+                    ):
+                        try:
+                            _cand = _getpgid(int(_pid))
+                            if _cand > 0 and _cand != _getpgrp():
+                                _pgid = _cand
+                                _use_pg = True
+                        except OSError:
+                            _use_pg = False
                     try:
-                        proc.terminate()
+                        if _use_pg and _pgid is not None and callable(_killpg):
+                            _killpg(_pgid, signal.SIGTERM)
+                        else:
+                            proc.terminate()
                     except (OSError, ValueError, RuntimeError) as e:
                         logger.warning(
-                            f"kill(): terminate failed for {self.model} (pid={getattr(proc, 'pid', None)}): {e}"
+                            f"kill(): terminate failed for {self.model} (pid={_pid}): {e}"
                         )
                     try:
                         proc.wait(timeout=3)
                     except subprocess.TimeoutExpired:
                         try:
-                            proc.kill()
+                            if _use_pg and _pgid is not None and callable(_killpg):
+                                _sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+                                _killpg(_pgid, _sigkill)
+                            else:
+                                proc.kill()
                         except (OSError, ValueError, RuntimeError) as e:
                             logger.warning(
-                                f"kill(): process.kill failed for {self.model} (pid={getattr(proc, 'pid', None)}): {e}"
+                                f"kill(): process.kill failed for {self.model} (pid={_pid}): {e}"
                             )
                         try:
                             proc.wait(timeout=2)
                         except Exception as e:
                             logger.warning(
-                                f"kill(): process for '{self.model}' (pid={getattr(proc, 'pid', None)}, slot={self.slot_id}) "
+                                f"kill(): process for '{self.model}' (pid={_pid}, slot={self.slot_id}) "
                                 f"did not confirm exit after kill() — possible zombie, VRAM may not be released. "
                                 f"Slot will be marked free regardless. ({e})"
                             )
                     except (OSError, ValueError, RuntimeError) as e:
                         logger.warning(
-                            f"kill(): wait failed for {self.model} (pid={getattr(proc, 'pid', None)}): {e}"
+                            f"kill(): wait failed for {self.model} (pid={_pid}): {e}"
                         )
         finally:
             self.process        = None

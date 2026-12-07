@@ -89,16 +89,27 @@ async def _probe(lang: str, timeout_s: float = 20.0) -> tuple[bool, str]:
             # (npm global bin under %APPDATA%\npm, ~/.cargo/bin, ...)
             from infra.lsp_registry import SERVER_CANDIDATES
             import shutil as _sh
-            _extra = [Path.home() / "AppData" / "Roaming" / "npm",
-                      Path.home() / ".cargo" / "bin",
-                      Path.home() / ".local" / "bin"]
+            if sys.platform == "win32":
+                _extra = [Path(sys.executable).parent,
+                          Path.home() / "AppData" / "Roaming" / "npm",
+                          Path.home() / ".cargo" / "bin",
+                          Path.home() / ".local" / "bin"]
+                _suffixes = ("", ".cmd", ".exe")
+            else:
+                _extra = [Path(sys.executable).parent,
+                          Path.home() / ".npm-global" / "bin",
+                          Path.home() / ".local" / "bin",
+                          Path.home() / ".cargo" / "bin",
+                          Path.home() / "go" / "bin",
+                          Path("/usr/local/bin")]
+                _suffixes = ("",)
             _hit = ""
             for _cmd in SERVER_CANDIDATES.get(lang, []):
                 _bin = _cmd[0]
                 if _sh.which(_bin):
                     continue
                 for _d in _extra:
-                    for _suffix in ("", ".cmd", ".exe"):
+                    for _suffix in _suffixes:
                         _cand = _d / (_bin + _suffix)
                         if _cand.exists():
                             _hit = str(_cand)

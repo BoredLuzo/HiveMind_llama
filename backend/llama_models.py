@@ -492,10 +492,14 @@ def _find_ollama_root() -> Path | None:
             return p
     candidates = [
         Path.home() / ".ollama" / "models",
-        Path(os.environ.get("USERPROFILE", "")) / ".ollama" / "models",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Ollama" / "models",
-        Path("/usr/share/ollama/.ollama/models"),
     ]
+    if os.name == "nt":
+        if os.environ.get("USERPROFILE"):
+            candidates.append(Path(os.environ["USERPROFILE"]) / ".ollama" / "models")
+        if os.environ.get("LOCALAPPDATA"):
+            candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Ollama" / "models")
+    else:
+        candidates.append(Path("/usr/share/ollama/.ollama/models"))
     for c in candidates:
         try:
             if c and (c / "manifests").exists() and (c / "blobs").exists():

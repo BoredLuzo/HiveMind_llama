@@ -245,14 +245,21 @@ async def start_custom_engine_process(
                     f"Model load for '{model}' aborted while waiting for GPU-init semaphore."
                 )
 
+            from backend.llama_manager_utils import _build_llama_spawn_env
+            _custom_env = _build_llama_spawn_env(bin_path)
+
             def _spawn_custom_proc():
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=log_file,
-                    stderr=log_file,
-                    cwd=str(bin_path.parent),
-                    creationflags=_WIN_CNF,
-                )
+                _popen_kw: dict = {
+                    "stdout": log_file,
+                    "stderr": log_file,
+                    "cwd": str(bin_path.parent),
+                    "env": _custom_env,
+                }
+                if sys.platform == "win32":
+                    _popen_kw["creationflags"] = _WIN_CNF
+                else:
+                    _popen_kw["start_new_session"] = True
+                proc = subprocess.Popen(cmd, **_popen_kw)
                 log_file.close()
                 return proc
 

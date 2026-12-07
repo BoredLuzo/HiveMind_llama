@@ -494,12 +494,14 @@ def probe_hardware() -> tuple[float, float, str]:
     """Return (vram_gb, ram_gb, gpu_name) without external packages."""
     try:
         from deploy._common import (
+            probe_linux_sysfs_vram as _plinux,
             probe_nvidia_smi_vram as _pnv,
             probe_ram_gb as _pram,
             probe_windows_registry_vram as _pwin,
         )
     except ImportError:
         from _common import (  # type: ignore[import-not-found]
+            probe_linux_sysfs_vram as _plinux,
             probe_nvidia_smi_vram as _pnv,
             probe_ram_gb as _pram,
             probe_windows_registry_vram as _pwin,
@@ -508,6 +510,10 @@ def probe_hardware() -> tuple[float, float, str]:
     vram_gb, gpu_name = _pwin()
     if vram_gb <= 0:
         vram_gb, gpu_name = _pnv()
+    if vram_gb <= 0:
+        vram_gb = _plinux()
+        if vram_gb > 0 and not gpu_name:
+            gpu_name = "Linux DRM GPU"
     try:
         cfg = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
         cfg_vram = float(cfg.get("vram_budget_gb") or 0.0)

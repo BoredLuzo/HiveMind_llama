@@ -104,7 +104,7 @@ APPLY_SUB_XF = [
 # also matched model_configs\models, silently skipping the tracked
 # model-config JSONs on every update (XD-ANCHOR, audit 2026-11-04).
 APPLY_XD = [
-    "sessions", ".hive_uploads", "learning_logs", "logs", ".venv",
+    "sessions", ".hive_uploads", "learning_logs", "logs", ".venv", ".cache",
     "llama", "voice_models", "stt", "tts-venv", "custom_prompts",
     "default_workspace",
 ]
@@ -114,7 +114,7 @@ APPLY_XD = [
 # wants in a backup. The exclude is ANCHORED to the install root at call
 # time. update_backup_* is excluded so backups never nest.
 BACKUP_XD = [
-    ".venv", "llama", "logs", "sessions", "learning_logs",
+    ".venv", ".cache", "llama", "logs", "sessions", "learning_logs",
     "voice_models", "stt", "tts-venv", ".hive_uploads",
     "default_workspace",
     "__pycache__", TMPDIR_NAME, "update_backup_*", "update_removed_*",
@@ -809,7 +809,7 @@ def run_prune_posix(base: Path, exroot: Path, tagnum: str) -> tuple[int, bool]:
     })
     prot_dirs = frozenset({
         "sessions", "logs", "custom_prompts", ".hive_uploads",
-        "learning_logs", ".venv", "llama", "models", "voice_models",
+        "learning_logs", ".venv", ".cache", "llama", "models", "voice_models",
         "stt", "tts-venv", "default_workspace",
     })
     prot_sub = (

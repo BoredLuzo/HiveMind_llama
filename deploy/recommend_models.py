@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -270,7 +271,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"No models registered yet ({MODELS_JSON}).\n")
             if plan_txt:
                 print(plan_txt)
-            print("\nRun setup_models.bat to install your starter set or tier upgrades.")
+            _setup_cmd = "setup_models.bat" if os.name == "nt" else "./setup_models.sh"
+            print(f"\nRun {_setup_cmd} to install your starter set or tier upgrades.")
         return 0 if tier else 1
 
     roles_rec = _pick_roles_from_rows(rows, vram_total, vram_free, ram, tier)

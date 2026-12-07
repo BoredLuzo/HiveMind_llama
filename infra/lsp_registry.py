@@ -202,18 +202,47 @@ def windows_extra_bin_dirs() -> list[str]:
     return out
 
 
+def posix_extra_bin_dirs() -> list[str]:
+    """Standard tool locations on Linux/macOS for freshly installed LSP binaries.
+
+    start_hivemind.sh, hivemind.desktop, and hivemind.service invoke
+    `.venv/bin/python run.py` directly without activating `.venv` or loading
+    interactive shell rc files, so `.venv/bin`, `~/.npm-global/bin`,
+    `~/.local/bin`, `~/.cargo/bin`, and `~/go/bin` may not be on PATH.
+    """
+    if sys.platform == "win32":
+        return []
+    home = Path.home()
+    candidates = [
+        Path(sys.executable).parent,
+        home / ".npm-global" / "bin",
+        home / ".local" / "bin",
+        Path(os.environ.get("CARGO_HOME", home / ".cargo")) / "bin",
+        Path(os.environ.get("GOPATH", home / "go")) / "bin",
+        Path("/usr/local/bin"),
+    ]
+    out: list[str] = []
+    seen: set[str] = set()
+    for p in candidates:
+        s = str(p)
+        if s not in seen and p.is_dir():
+            seen.add(s)
+            out.append(s)
+    return out
+
+
 def _find_exe(name: str) -> str | None:
     """Resolve one executable: absolute paths are used as-is, anything else
     goes through shutil.which (PATH + PATHEXT on Windows), falling back to
-    standard Windows language-server install directories."""
+    standard platform language-server install directories."""
     p = Path(name)
     if p.is_absolute():
         return str(p) if p.exists() else None
     hit = shutil.which(name)
     if hit is not None:
         return hit
-    if sys.platform == "win32" and "/" not in name and "\\" not in name:
-        extra = windows_extra_bin_dirs()
+    if "/" not in name and "\\" not in name:
+        extra = windows_extra_bin_dirs() if sys.platform == "win32" else posix_extra_bin_dirs()
         if extra:
             return shutil.which(name, path=os.pathsep.join(extra))
     return None

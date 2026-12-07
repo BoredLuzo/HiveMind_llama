@@ -48,13 +48,23 @@ def _hf_cli() -> list[str] | None:
         if exe:
             return [exe] + candidate[1:]
     # Probe well-known user uv/uvx install locations when PATH was not reloaded.
-    user_dirs = [
-        Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links",
-    ]
+    user_dirs: list[Path] = []
+    try:
+        user_dirs.append(Path.home() / ".local" / "bin")
+    except RuntimeError:
+        pass
+    if os.name == "nt":
+        if os.environ.get("USERPROFILE"):
+            user_dirs.append(Path(os.environ["USERPROFILE"]) / ".local" / "bin")
+        if os.environ.get("LOCALAPPDATA"):
+            user_dirs.append(Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links")
+    else:
+        user_dirs.extend([Path("/usr/local/bin"), Path("/usr/bin")])
+    seen: set[Path] = set()
     for d in user_dirs:
-        if not d.is_dir():
+        if d in seen or not d.is_dir():
             continue
+        seen.add(d)
         uvx = d / ("uvx.exe" if os.name == "nt" else "uvx")
         if uvx.is_file():
             return [str(uvx), "--from", "huggingface_hub", "hf"]
@@ -83,10 +93,12 @@ def main(argv: list[str] | None = None) -> int:
             raise ImportError("gliner2.AutoExtractor missing")
         print("gliner2: installed")
     except (ImportError, OSError):
+        _venv_py = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
+        _installer = "install.bat" if os.name == "nt" else "./install.sh"
         print("gliner2: MISSING - the model download alone is not enough.")
         print("         Install gliner2[local] + CPU PyTorch with uv:")
-        print("           uv pip install --python .venv\\Scripts\\python.exe --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match -r requirements-decider.txt")
-        print("         If uv is missing, run install.bat once to provision it.")
+        print(f"           uv pip install --python {_venv_py} --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match -r requirements-decider.txt")
+        print(f"         If uv is missing, run {_installer} once to provision it.")
 
     cli = _hf_cli()
     if cli is None:

@@ -39,10 +39,10 @@ MISS_BROWSER=0
 # --- speech to text: binaries + at least one model ---
 HAVE_STT_BIN=0
 HAVE_STT_MODEL=0
-if [ -d "stt/bin" ] && [ -n "$(find stt/bin -maxdepth 2 -type f -executable 2>/dev/null | head -n 1)" ]; then
+if [ -d "stt/bin" ] && [ -n "$({ find stt/bin -maxdepth 2 -type f -executable 2>/dev/null || true; } | head -n 1)" ]; then
   HAVE_STT_BIN=1
 fi
-if [ -d "stt/models" ] && [ -n "$(find stt/models -maxdepth 2 -type f 2>/dev/null | head -n 1)" ]; then
+if [ -d "stt/models" ] && [ -n "$({ find stt/models -maxdepth 2 -type f 2>/dev/null || true; } | head -n 1)" ]; then
   HAVE_STT_MODEL=1
 fi
 if [ "$HAVE_STT_BIN" -eq 0 ] || [ "$HAVE_STT_MODEL" -eq 0 ]; then

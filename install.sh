@@ -74,9 +74,9 @@ done
 
 if [ "$USE_SYSTEMD" -eq 1 ]; then
   if [ "$(id -u)" -eq 0 ]; then
-    exec bash "$SCRIPT_DIR/deploy/install_linux.sh" "${PASSTHROUGH_ARGS[@]}"
+    exec bash "$SCRIPT_DIR/deploy/install_linux.sh" ${PASSTHROUGH_ARGS[@]+"${PASSTHROUGH_ARGS[@]}"}
   else
-    exec sudo bash "$SCRIPT_DIR/deploy/install_linux.sh" "${PASSTHROUGH_ARGS[@]}"
+    exec sudo bash "$SCRIPT_DIR/deploy/install_linux.sh" ${PASSTHROUGH_ARGS[@]+"${PASSTHROUGH_ARGS[@]}"}
   fi
 fi
 
@@ -517,18 +517,27 @@ step_5() {
   if ask_yn "Create a Desktop application entry (hivemind.desktop)? [Y/N] " "N"; then
     local app_dir="$HOME/.local/share/applications"
     local icon_line=""
-    if [ -f "$SCRIPT_DIR/static/favicon.svg" ]; then
+    if [ -f "$SCRIPT_DIR/static/favicon.ico" ]; then
+      icon_line="Icon=$SCRIPT_DIR/static/favicon.ico"
+    elif [ -f "$SCRIPT_DIR/static/favicon-32x32.png" ]; then
+      icon_line="Icon=$SCRIPT_DIR/static/favicon-32x32.png"
+    elif [ -f "$SCRIPT_DIR/static/favicon.svg" ]; then
       icon_line="Icon=$SCRIPT_DIR/static/favicon.svg"
     elif [ -f "$SCRIPT_DIR/static/icon.png" ]; then
       icon_line="Icon=$SCRIPT_DIR/static/icon.png"
     fi
+    local exec_dir_esc
+    exec_dir_esc="${SCRIPT_DIR//\\/\\\\}"
+    exec_dir_esc="${exec_dir_esc//\"/\\\"}"
+    exec_dir_esc="${exec_dir_esc//\$/\\\$}"
+    exec_dir_esc="${exec_dir_esc//\`/\\\`}"
     mkdir -p "$app_dir"
     cat > "$app_dir/hivemind.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=HiveMind
 Comment=Local-first AI Coding Assistant
-Exec=bash -lc 'cd "$SCRIPT_DIR" && exec ./start_hivemind.sh'
+Exec=bash -lc 'cd "\$1" && exec ./start_hivemind.sh' _ "${exec_dir_esc}"
 Path=$SCRIPT_DIR
 Terminal=true
 Categories=Development;Utility;

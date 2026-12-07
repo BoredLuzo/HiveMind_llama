@@ -543,12 +543,19 @@ def _verify_backend_dlls(exe: Path, backend: str) -> list[str]:
     if backend in ("cpu", "rocm"):
         return []  # CPU/ROCm: keine gesonderten Runtime-DLLs neben dem Binary erwartet
     dll_dir = Path(exe).parent
+    _search_dirs = [dll_dir]
+    if not _IS_WIN:
+        # Ubuntu tarballs can place llama-server under bin/ and libs under sibling lib/
+        _sib_lib = dll_dir.parent / "lib"
+        if _sib_lib.is_dir() and _sib_lib != dll_dir:
+            _search_dirs.append(_sib_lib)
     _so = ".dll" if _IS_WIN else ".so"
+    _so_pat = ".dll" if _IS_WIN else ".so*"
     missing: list[str] = []
     if backend == "cuda":
-        # SO-LAYOUT (2026-09-13): ubuntu tarballs ship lib/libggml-cuda.so —
-        # rglob covers lib prefix + lib/ subdir; Windows keeps flat .dll.
-        if not list(dll_dir.rglob(f"*ggml-cuda{_so}")):
+        # SO-LAYOUT (2026-09-13): ubuntu tarballs ship lib/libggml-cuda.so (or versioned .so.0) —
+        # rglob across dll_dir and sibling ../lib covers flat, lib/, and bin/ + lib/ layouts.
+        if not any(list(d.rglob(f"*ggml-cuda{_so_pat}")) for d in _search_dirs):
             missing.append(f"*ggml-cuda{_so}")
         if _IS_WIN:
             for base in ("cudart64", "cublas64", "cublasLt64"):
@@ -561,7 +568,7 @@ def _verify_backend_dlls(exe: Path, backend: str) -> list[str]:
         # SO-LAYOUT (2026-09-13): ubuntu tarballs ship lib/libggml-vulkan.so —
         # a flat glob for "ggml-vulkan.so" next to the binary never matched and
         # the installer hung in the "DLL check pending" loop forever.
-        if not list(dll_dir.rglob(f"*ggml-vulkan{_so}")):
+        if not any(list(d.rglob(f"*ggml-vulkan{_so_pat}")) for d in _search_dirs):
             missing.append(f"*ggml-vulkan{_so}")
     return missing
 
@@ -694,8 +701,11 @@ def main(argv: list[str] | None = None) -> int:
 
     exe = target / SERVER_NAME
     if not exe.exists():
-        # Some archives extract a subfolder
-        nested = list(target.glob(f"*/{SERVER_NAME}"))
+        # Archives may nest binaries 1 or 2 levels deep (e.g. llama-bXXXX/ or build/bin/)
+        nested = sorted(
+            p for p in target.rglob(SERVER_NAME)
+            if p.is_file() and not any(part.endswith((".staging", ".old")) for part in p.parts)
+        )
         exe = nested[0] if nested else exe
     if not _IS_WIN and exe.exists():
         exe.chmod(exe.stat().st_mode | 0o755)
@@ -780,11 +790,12 @@ def main(argv: list[str] | None = None) -> int:
     # hits the same scanner. Only a ZIP that genuinely lacks the DLL is deleted.
     _missing = []
     _t_verify0 = time.time()
-    for _attempt in range(10):
+    _verify_attempts = 10 if _IS_WIN else 1
+    for _attempt in range(_verify_attempts):
         _missing = _verify_backend_dlls(exe, args.backend)
         if not _missing:
             break
-        if _attempt < 9:
+        if _attempt < _verify_attempts - 1:
             print(f"       DLL check pending ({_m if (_m := _missing[0]) else ''}) — "
                   f"waiting (antivirus scanning, {int(time.time() - _t_verify0)}s elapsed)...",
                   flush=True)
@@ -829,7 +840,7 @@ def main(argv: list[str] | None = None) -> int:
     _ggml_present += sorted(p.name for p in exe.parent.rglob("libggml*.so")) if exe.parent.exists() else []
     if _ggml_present:
         print(f"  ggml DLLs actually on disk: {', '.join(_ggml_present) or '(none)'}")
-    if _av_suspected:
+    if _av_suspected and _IS_WIN:
         print()
         print("  The downloaded archive is COMPLETE - antivirus/Defender most likely")
         print("  quarantined the DLL right after extraction. Fix:")
@@ -838,7 +849,8 @@ def main(argv: list[str] | None = None) -> int:
         print("    2. Re-extract manually from the temp ZIP, or run again with --force")
         print(f"       (archive kept at: {tmp_zip})")
     else:
-        print("  The ZIP seems incomplete. Try again (--force) or download")
+        _arc_kind = "ZIP" if _IS_WIN else "archive"
+        print(f"  The {_arc_kind} seems incomplete. Try again (--force) or download")
         print(f"  the {args.backend} asset manually from:")
         print("  https://github.com/ggml-org/llama.cpp/releases")
         shutil.rmtree(target, ignore_errors=True)
@@ -855,12 +867,19 @@ if __name__ == "__main__":
     except Exception as e:
         # Never die with a raw traceback in the installer — print a clear,
         # actionable message and suggest the manual path.
+        _py_cmd = "python deploy\\fetch_llamacpp.py" if _IS_WIN else "python3 deploy/fetch_llamacpp.py"
+        _arc_example = (
+            "llama-bXXXX-bin-win-vulkan-x64.zip"
+            if _IS_WIN
+            else "llama-bXXXX-bin-ubuntu-vulkan-x64.tar.gz"
+        )
+        _llama_folder = "llama\\" if _IS_WIN else "llama/"
         print()
         print(f"[ERROR] llama.cpp downloader crashed: {type(e).__name__}: {e}")
         print("  This is usually transient (network/API) — just run the command again:")
-        print("    python deploy\\fetch_llamacpp.py --backend vulkan --force")
+        print(f"    {_py_cmd} --backend vulkan --force")
         print("  Or download the matching build manually from:")
         print("    https://github.com/ggml-org/llama.cpp/releases")
-        print("  (pick the newest `llama-bXXXX-bin-win-vulkan-x64.zip`, extract it into")
-        print("   a folder under `llama\\` — auto-discovery picks the highest build).")
+        print(f"  (pick the newest `{_arc_example}`, extract it into")
+        print(f"   a folder under `{_llama_folder}` — auto-discovery picks the highest build).")
         sys.exit(1)

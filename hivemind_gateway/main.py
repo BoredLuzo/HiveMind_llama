@@ -1813,26 +1813,56 @@ async def perform_token_setup(token: str, store=None) -> str:
     finally:
         await api.close()
     username = str(me.get("username") or "?")
+    _no_keyring_exc: tuple[type[BaseException], ...] = ()
     if store is None:
         try:
             from importlib import import_module as _import_module
             _keyring = _import_module("keyring")
         except ImportError:
+            _venv_py = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
             raise StartupError(
                 "keyring not installed — install it into the SAME "
                 "interpreter that runs the gateway:  python -m pip "
                 "install keyring   (project-venv installs, which ship "
-                "without pip:  uv pip install --python "
-                ".venv\\Scripts\\python.exe keyring)") from None
+                f"without pip:  uv pip install --python {_venv_py} keyring)"
+            ) from None
+        try:
+            _ke = _import_module("keyring.errors")
+            _no_keyring_exc = tuple(
+                c for c in (getattr(_ke, "NoKeyringError", None),
+                            getattr(_ke, "KeyringError", None))
+                if isinstance(c, type) and issubclass(c, BaseException)
+            )
+        except ImportError:
+            _no_keyring_exc = ()
         store = _keyring.set_password
-    store("hivemind_gateway", "bot_token", token)
+    else:
+        try:
+            from importlib import import_module as _import_module
+            _ke = _import_module("keyring.errors")
+            _no_keyring_exc = tuple(
+                c for c in (getattr(_ke, "NoKeyringError", None),
+                            getattr(_ke, "KeyringError", None))
+                if isinstance(c, type) and issubclass(c, BaseException)
+            )
+        except ImportError:
+            _no_keyring_exc = ()
+    try:
+        store("hivemind_gateway", "bot_token", token)
+    except _no_keyring_exc as exc:
+        raise StartupError(
+            f"no system keyring backend available ({exc}) — on headless Linux, "
+            f"set {TOKEN_ENV_VAR} in the environment (or systemd service) "
+            "instead of using setup-token."
+        ) from None
     return username
 
 
 def _setup_token_cli() -> int:
     import getpass
-    print("Telegram bot token setup — validates the token and stores it "
-          "in the Windows Credential Manager (hivemind_gateway / "
+    _store_name = "Windows Credential Manager" if os.name == "nt" else "system keyring"
+    print(f"Telegram bot token setup — validates the token and stores it "
+          f"in the {_store_name} (hivemind_gateway / "
           "bot_token). Nothing is written to disk, history or logs.")
     try:
         tok = getpass.getpass("Bot token (input hidden): ")
@@ -1855,7 +1885,10 @@ def _setup_token_cli() -> int:
         cfg_note = f"gateway.toml write failed ({exc}) — enable it manually"
     print(f"OK — token validated and stored. Bot: @{username}")
     print(cfg_note)
-    print("Start the gateway with start_gateway.bat (double-click) or:")
+    if os.name == "nt":
+        print("Start the gateway with start_gateway.bat (double-click) or:")
+    else:
+        print("Start the gateway with ./start_gateway.sh or:")
     print("  python -m hivemind_gateway.main")
     return 0
 

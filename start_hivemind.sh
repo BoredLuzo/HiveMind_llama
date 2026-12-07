@@ -137,8 +137,8 @@ fi
 echo "  [OK] Python: $PY"
 echo ""
 
-# Quick dependency check
-if ! "$PY" -c "import httpx, fastapi, uvicorn, rich, pydantic, pypdf, keyring, tzdata" >/dev/null 2>&1; then
+# Quick dependency check (only cross-platform core deps; keyring & tzdata are win32-only in pyproject.toml)
+if ! "$PY" -c "import httpx, fastapi, uvicorn, rich, pydantic, pypdf, watchfiles" >/dev/null 2>&1; then
   echo "  [..] Installing missing packages..."
   HM_UV=""
   if command -v uv >/dev/null 2>&1; then
@@ -149,10 +149,10 @@ if ! "$PY" -c "import httpx, fastapi, uvicorn, rich, pydantic, pypdf, keyring, t
     HM_UV="/usr/local/bin/uv"
   fi
   if [ -n "$HM_UV" ]; then
-    "$HM_UV" pip install --python "$PY" httpx fastapi uvicorn rich pydantic pypdf keyring tzdata watchfiles --quiet \
+    "$HM_UV" pip install --python "$PY" httpx fastapi uvicorn rich pydantic pypdf watchfiles --quiet \
       || echo "  [WARN] Package install failed - trying to continue with a check."
   else
-    "$PY" -m pip install httpx fastapi uvicorn rich pydantic pypdf keyring tzdata watchfiles --quiet \
+    "$PY" -m pip install httpx fastapi uvicorn rich pydantic pypdf watchfiles --quiet \
       || echo "  [WARN] Package install failed - trying to continue with a check."
   fi
   if ! "$PY" "$SCRIPT_DIR/tools/env_check.py" --repair; then

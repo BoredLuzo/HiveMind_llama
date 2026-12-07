@@ -28,7 +28,7 @@ for _arg in "$@"; do
     --voice) VOICE=1 ;;
     --tts) TTS=1 ;;
     --woof) WOOF=1 ;;
-    --both) VOICE=1; TTS=1 ;;
+    --both) VOICE=1; WOOF=1 ;;
     --autofit) PROFILE="autofit"; PROFILE_EXPLICIT=1 ;;
     --8gb|--reference-8gb) PROFILE="8gb"; PROFILE_EXPLICIT=1 ;;
   esac
@@ -42,16 +42,16 @@ fi
 
 if [ -n "${HIVEMIND_GPU_BACKEND:-}" ]; then
   LLAMA_BACKEND="$HIVEMIND_GPU_BACKEND"
-elif command -v nvidia-smi >/dev/null 2>&1; then
-  _nv_gpus=""
-  if _nv_gpus="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null)" \
+elif command -v nvidia-smi >/dev/null 2>&1 \
+     && _nv_gpus="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null)" \
      && [[ "$_nv_gpus" =~ [[:alnum:]] ]]; then
-    LLAMA_BACKEND="cuda"
-  else
-    LLAMA_BACKEND="vulkan"
-  fi
-else
+  LLAMA_BACKEND="cuda"
+elif [ -e /dev/kfd ] || command -v rocminfo >/dev/null 2>&1; then
+  LLAMA_BACKEND="rocm"
+elif compgen -G "/dev/dri/renderD*" >/dev/null 2>&1; then
   LLAMA_BACKEND="vulkan"
+else
+  LLAMA_BACKEND="cpu"
 fi
 
 echo "=== HiveMind Linux Installation (backend: $LLAMA_BACKEND, profile: $PROFILE) ==="
@@ -102,8 +102,16 @@ else
   echo "  (unknown package manager — install curl manually)"
 fi
 
-command -v uv >/dev/null 2>&1 || {
-  echo "  Installing uv (astral.sh)..."
+_UV_BIN=""
+if command -v uv >/dev/null 2>&1; then
+  _UV_BIN="$(command -v uv)"
+fi
+if [ -x "/usr/local/bin/uv" ]; then
+  _UV_BIN="/usr/local/bin/uv"
+  export PATH="/usr/local/bin:$PATH"
+fi
+if [ -z "$_UV_BIN" ] || [[ "$_UV_BIN" == /root/* ]]; then
+  echo "  Installing uv (astral.sh) into /usr/local/bin (accessible to hivemind user)..."
   # OFFLINE (audit r4): a failed curl|sh used to abort the whole installer
   # (pipefail + set -e). Fall through instead - step [4/8] has a
   # python3+pip fallback.
@@ -111,7 +119,7 @@ command -v uv >/dev/null 2>&1 || {
     echo "  [WARN] uv could not be installed (offline?) - step [4/8] falls back to python3+pip." >&2
   fi
   export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
-}
+fi
 # UV-PATH (2026-10-17): uv is installed to /usr/local/bin, which a normal
 # login shell has on PATH - but a sudo session with a hardened secure_path, a
 # container, or a shell that was already open before the install may not see
@@ -211,11 +219,6 @@ if command -v uv >/dev/null 2>&1 && [ -f pyproject.toml ]; then
   if UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.cache/uv/python" uv python install 3.14 \
      && UV_NO_DEV=1 UV_PYTHON=3.14 UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.cache/uv/python" uv sync --all-extras --frozen --inexact; then
     _uv_sync_ok=1
-    if [ -x "$INSTALL_DIR/.venv/bin/playwright" ]; then
-      HOME="$INSTALL_DIR" PLAYWRIGHT_BROWSERS_PATH="$INSTALL_DIR/.cache/ms-playwright" \
-        "$INSTALL_DIR/.venv/bin/playwright" install chromium \
-        || echo "  [WARN] playwright chromium install failed - browser tool stays off" >&2
-    fi
   else
     # OFFLINE (audit r4): a uv failure (no network, lock mismatch) used to
     # abort the whole install via set -e even though the pip fallback works.
@@ -234,6 +237,13 @@ if [ "$_uv_sync_ok" != "1" ]; then
     echo "Error: neither pyproject.toml nor requirements.txt found in $INSTALL_DIR"
     exit 1
   fi
+fi
+if [ -x "$INSTALL_DIR/.venv/bin/playwright" ]; then
+  "$INSTALL_DIR/.venv/bin/playwright" install-deps chromium \
+    || echo "  [WARN] playwright install-deps chromium failed (non-Debian distro or offline?) - continuing" >&2
+  HOME="$INSTALL_DIR" PLAYWRIGHT_BROWSERS_PATH="$INSTALL_DIR/.cache/ms-playwright" \
+    "$INSTALL_DIR/.venv/bin/playwright" install chromium \
+    || echo "  [WARN] playwright chromium install failed - browser tool stays off" >&2
 fi
 
 echo "[4b/8] Configuring hardware settings profile ($PROFILE)..."
@@ -319,6 +329,30 @@ if [ "${WOOF}" = "1" ]; then
     if ! "$INSTALL_DIR/.venv/bin/python" deploy/fetch_woof.py; then
         echo "[tts] Underdog Woof download failed - retry later via Settings -> Voice" >&2
     fi
+fi
+
+_TTS_BACKEND=""
+if [ "${WOOF}" = "1" ]; then
+    _TTS_BACKEND="woof"
+elif [ "${TTS}" = "1" ]; then
+    _TTS_BACKEND="pocket"
+fi
+if [ -n "$_TTS_BACKEND" ] && [ -x "$INSTALL_DIR/.venv/bin/python" ]; then
+    "$INSTALL_DIR/.venv/bin/python" -c "
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+data = {}
+if p.is_file():
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+data['tts_backend'] = sys.argv[2]
+p.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+" "$INSTALL_DIR/settings.json" "$_TTS_BACKEND" \
+      || echo "  [WARN] could not persist tts_backend=$_TTS_BACKEND in settings.json" >&2
 fi
 
 echo "[6/8] Creating log directory..."

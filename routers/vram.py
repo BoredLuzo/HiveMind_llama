@@ -182,7 +182,7 @@ async def vram_status(req: Request):
                                if "llama-server.exe" in _l)
         else:
             _r = await asyncio.to_thread(
-                _sp.run, ["pgrep", "-c", "-f", "llama-server"],
+                _sp.run, ["pgrep", "-c", "-x", "llama-server"],
                 capture_output=True, text=True, timeout=8)
             _llama_procs = int((_r.stdout or "0").strip() or 0)
     except Exception:

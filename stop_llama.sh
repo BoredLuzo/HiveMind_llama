@@ -53,12 +53,43 @@ if [ -f "$SCRIPT_DIR/settings.json" ] && [ -n "$PY" ]; then
   fi
 fi
 
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet hivemind 2>/dev/null; then
+  echo "  [HINT] systemd unit 'hivemind.service' is active and may auto-restart the server."
+  echo "         To stop the service cleanly, run: sudo systemctl stop hivemind"
+  echo ""
+fi
+
 # 1) Stop HiveMind server listening on HM_PORT (verified via /proc cmdline)
 SRV_PID=""
 if command -v lsof >/dev/null 2>&1; then
   SRV_PID="$(lsof -tiTCP:"$HM_PORT" -sTCP:LISTEN 2>/dev/null | head -n 1 || true)"
 elif command -v ss >/dev/null 2>&1; then
   SRV_PID="$(ss -ltnp "sport = :$HM_PORT" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -n 1 || true)"
+fi
+if [ -z "$SRV_PID" ] && [ -n "$PY" ]; then
+  SRV_PID="$("$PY" -c "
+import os, glob, re
+port = int('$HM_PORT')
+want = f'{port:04X}'
+inodes = set()
+for pf in ('/proc/net/tcp', '/proc/net/tcp6'):
+    try:
+        for ln in open(pf).read().splitlines()[1:]:
+            parts = ln.split()
+            if len(parts) >= 10 and parts[3] == '0A' and parts[1].split(':')[-1].upper() == want:
+                inodes.add(parts[9])
+    except OSError:
+        pass
+for fd in glob.glob('/proc/[0-9]*/fd/*'):
+    try:
+        t = os.readlink(fd)
+        m = re.match(r'socket:\[(\d+)\]', t)
+        if m and m.group(1) in inodes:
+            print(fd.split('/')[2])
+            break
+    except OSError:
+        pass
+" 2>/dev/null || true)"
 fi
 
 SRV_STOPPED=0

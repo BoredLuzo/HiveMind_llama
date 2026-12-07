@@ -877,13 +877,18 @@ async def _phase_flags(self, model: str, gpu_layers_override) -> _FlagsPhase:
             except (ImportError, OSError, ValueError, TypeError):
                 pass
     if _build > 0 and _min_build > 0 and _build < _min_build:
+        _arc_hint = (
+            f"llama-bXXXX-bin-win-{GPU_BACKEND}-x64.zip"
+            if platform.system() == "Windows"
+            else f"llama-bXXXX-bin-ubuntu-{GPU_BACKEND}-x64.tar.gz"
+        )
         raise RuntimeError(
             f"Binary too old for '{model}':\n"
             f"  Installed: build {_build}\n"
             f"  Required:  build {_min_build}+\n\n"
             f"  → Download a new binary:\n"
-            f"    https://github.com/ggerganov/llama.cpp/releases\n"
-            f"    File: llama-bXXXX-bin-win-vulkan-x64.zip\n"
+            f"    https://github.com/ggml-org/llama.cpp/releases\n"
+            f"    File: {_arc_hint}\n"
             f"  → Then update llama_config.py → LLAMA_BIN"
         )
     elif _build == 0 and _min_build > 0:
@@ -1041,9 +1046,9 @@ async def _phase_capabilities(self, cmd, _all_flags_uncached: bool) -> _CapsPhas
                if not _posix_dll else "lib/libggml-vulkan.so (or flat ggml-vulkan.so)")
             + "\n"
             f"  Binary folder: {LLAMA_BIN.parent}\n\n"
-            f"  Fix A: re-download llama.cpp — the official ZIPs bundle "
-            f"the matching DLLs:\n"
-            f"    python deploy\\fetch_llamacpp.py --backend {GPU_BACKEND} --force\n"
+            f"  Fix A: re-download llama.cpp — the official archives bundle "
+            f"the matching runtime libraries:\n"
+            f"    {'python deploy\\fetch_llamacpp.py' if not _posix_dll else 'python3 deploy/fetch_llamacpp.py'} --backend {GPU_BACKEND} --force\n"
             f"    (fetches the CUDA version matching the driver via nvidia-smi)\n"
             f"  Fix B: check folder {LLAMA_BIN.parent} — is it a "
             f"{_be_upper} build (name contains '{GPU_BACKEND}')?\n"
@@ -1084,7 +1089,7 @@ async def _phase_capabilities(self, cmd, _all_flags_uncached: bool) -> _CapsPhas
             f"(e.g. cuda-12.4 build on 13.x driver → GPU not detected).\n"
             f"  Fix A: re-download llama.cpp — it fetches the CUDA version "
             f"matching the driver automatically (nvidia-smi):\n"
-            f"    python deploy\\fetch_llamacpp.py --backend {GPU_BACKEND} --force\n"
+            f"    {'python deploy\\fetch_llamacpp.py' if platform.system() == 'Windows' else 'python3 deploy/fetch_llamacpp.py'} --backend {GPU_BACKEND} --force\n"
             f"  Fix B: chose a different binary? check the llama\\ folder — it must be a\n"
             f"    {_be_upper} build (folder contains '{GPU_BACKEND}').\n"
             f"  Fix C: point the backend in settings.json at the actually installed "
@@ -2058,11 +2063,17 @@ def _build_llama_spawn_env() -> dict[str, str] | None:
     """
     if platform.system() != "Windows":
         # POSIX-LIB-PATH (2026-09-13): ubuntu tarballs ship shared libs in
-        # lib/ next to the binary without rpath — prepend to LD_LIBRARY_PATH.
+        # lib/ next to the binary (or sibling ../lib for bin/llama-server)
+        # without rpath — prepend to LD_LIBRARY_PATH.
         spawn_env = dict(os.environ)
-        bin_dir = str(LLAMA_BIN.parent)
-        # X2 (audit r2): ubuntu tarballs ship the shared libs in lib/.
-        ldp = f"{bin_dir}:{bin_dir}/lib"
+        bin_dir = LLAMA_BIN.parent
+        ld_parts = [str(bin_dir), f"{bin_dir}/lib"]
+        sib_lib = bin_dir.parent / "lib"
+        if bin_dir.name == "bin" or sib_lib.is_dir():
+            sib_str = str(sib_lib)
+            if sib_str not in ld_parts:
+                ld_parts.append(sib_str)
+        ldp = ":".join(ld_parts)
         existing = spawn_env.get("LD_LIBRARY_PATH")
         spawn_env["LD_LIBRARY_PATH"] = f"{ldp}:{existing}" if existing else ldp
         return spawn_env
@@ -2608,14 +2619,17 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                 )
 
             def _spawn_proc():
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=_log_file,
-                    stderr=_log_file,
-                    cwd=str(LLAMA_BIN.parent),  # WIN-FIX: DLLs (ggml-vulkan.dll etc.) relativ zur Binary finden
-                    creationflags=_WIN_CNF,
-                    env=_spawn_env,
-                )
+                _popen_kw: dict = {
+                    "stdout": _log_file,
+                    "stderr": _log_file,
+                    "cwd": str(LLAMA_BIN.parent),  # WIN-FIX: DLLs (ggml-vulkan.dll etc.) relativ zur Binary finden
+                    "env": _spawn_env,
+                }
+                if platform.system() == "Windows":
+                    _popen_kw["creationflags"] = _WIN_CNF
+                else:
+                    _popen_kw["start_new_session"] = True
+                proc = subprocess.Popen(cmd, **_popen_kw)
                 _log_file.close()
                 return proc
 

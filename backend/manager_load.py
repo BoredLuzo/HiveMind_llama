@@ -16,7 +16,7 @@ from .llama_config import (
 from .llama_manager_utils import (
     CanFitResult, _WIN_CNF, VRAM_BUDGET_GB,
     _OLLAMA_ONLY_BASES, needs_vision_reload, SlotAbortedError, _kill_slot_async,
-    _needs_mmproj, _gguf_path_to_model_name,
+    _needs_mmproj, _gguf_path_to_model_name, _build_llama_spawn_env,
     _nm, resolve_default_idle_timeout,
 )
 from .llama_slots import ModelSlot
@@ -184,6 +184,7 @@ def _probe_all(llama_bin: str) -> tuple[int, bool, bool, bool, bool, bool]:
     moe_ok    = False
     load_mode_ok = False
     dspark_ok = False
+    _probe_env = _build_llama_spawn_env(llama_bin)
     for flag in ["--version", "-v"]:
         try:
             r = subprocess.run(
@@ -191,6 +192,7 @@ def _probe_all(llama_bin: str) -> tuple[int, bool, bool, bool, bool, bool]:
                 capture_output=True, text=True, timeout=10,
                 encoding="utf-8", errors="replace",
                 creationflags=_WIN_CNF,
+                env=_probe_env,
             )
             text = (r.stdout or "") + (r.stderr or "")
             for pat in [r'build[:\s]+(\d{4,})', r'\bb(\d{4,})\b']:
@@ -208,6 +210,7 @@ def _probe_all(llama_bin: str) -> tuple[int, bool, bool, bool, bool, bool]:
             capture_output=True, text=True, timeout=10,
             encoding="utf-8", errors="replace",
             creationflags=_WIN_CNF,
+            env=_probe_env,
         )
         help_text = (r.stdout or "") + (r.stderr or "")
         if build_num == 0:

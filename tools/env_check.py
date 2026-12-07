@@ -328,15 +328,21 @@ def main() -> int:
         print(f"     uv pip install --python {sys.executable} --reinstall "
               "--no-cache-dir --only-binary :all: pydantic pydantic-core")
         print("     (this venv has no pip - it was created by uv)")
-    print("  3. Deterministic fix for a broken/partial pydantic_core (PowerShell):")
-    _sp = _site_packages()[0] if _site_packages() else "<venv>\\Lib\\site-packages"
-    print(f"     Remove-Item -Recurse -Force '{_sp}\\pydantic_core', "
-          f"'{_sp}\\pydantic'")
-    print(f"     Remove-Item -Force '{_sp}\\_pydantic_core*'")
+    _inst_hint = "install.bat" if os.name == "nt" else "./install.sh"
+    if os.name == "nt":
+        print("  3. Deterministic fix for a broken/partial pydantic_core (PowerShell):")
+        _sp = _site_packages()[0] if _site_packages() else "<venv>\\Lib\\site-packages"
+        print(f"     Remove-Item -Recurse -Force '{_sp}\\pydantic_core', "
+              f"'{_sp}\\pydantic'")
+        print(f"     Remove-Item -Force '{_sp}\\_pydantic_core*'")
+    else:
+        print("  3. Deterministic fix for a broken/partial pydantic_core:")
+        _sp = _site_packages()[0] if _site_packages() else "<venv>/lib/python3.14/site-packages"
+        print(f"     rm -rf '{_sp}/pydantic_core' '{_sp}/pydantic' '{_sp}/'_pydantic_core*")
     print(f"     uv pip install --python {sys.executable} --no-cache-dir "
           "--only-binary :all: pydantic pydantic-core")
-    print("  4. Only if that fails: delete .venv and run install.bat again.")
-    print("  5. As a last resort install into a FRESH folder with install.bat -")
+    print(f"  4. Only if that fails: delete .venv and run {_inst_hint} again.")
+    print(f"  5. As a last resort install into a FRESH folder with {_inst_hint} -")
     print("     the installer provisions its own interpreter and a clean venv,")
     print("     which rules out a half-written package from an earlier attempt.")
     return 1

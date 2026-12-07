@@ -12,7 +12,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$SCRIPT_DIR"
 
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/bin:$PATH"
 
 PY=""
 if [ -x "$SCRIPT_DIR/.venv/bin/python" ]; then
@@ -69,6 +69,23 @@ fi
 NPM_OK=0
 command -v npm >/dev/null 2>&1 && NPM_OK=1
 
+npm_install_global() {
+  local prefix=""
+  prefix="$(npm prefix -g 2>/dev/null || true)"
+  if [ "$(id -u)" -eq 0 ] || { [ -n "$prefix" ] && { [ -w "$prefix/lib/node_modules" ] || [ -w "$prefix" ]; }; }; then
+    npm install -g "$@"
+  elif command -v sudo >/dev/null 2>&1; then
+    echo "   [INFO] Global npm prefix ($prefix) is not writable - using sudo npm install -g..."
+    sudo npm install -g "$@"
+  else
+    local user_prefix="$HOME/.npm-global"
+    mkdir -p "$user_prefix"
+    echo "   [INFO] Global npm prefix ($prefix) is not writable - installing into $user_prefix"
+    echo "   [HINT] Add $user_prefix/bin to your shell PATH if not already present."
+    npm install -g --prefix "$user_prefix" "$@"
+  fi
+}
+
 echo ""
 echo "  Installing language-server packs: ${EXPANDED[*]}"
 echo ""
@@ -78,7 +95,7 @@ for p in "${EXPANDED[@]}"; do
     1)
       echo "  --- [1] Python -----------------------------------------------"
       if [ "$NPM_OK" -eq 1 ]; then
-        if npm install -g pyright; then
+        if npm_install_global pyright; then
           continue
         fi
         echo "   [WARN] npm pyright install failed - trying Python-native pyright/pylsp via uv."
@@ -97,7 +114,7 @@ for p in "${EXPANDED[@]}"; do
       if [ "$NPM_OK" -eq 0 ]; then
         echo "   [SKIP] npm not found - install Node.js first."
       else
-        npm install -g "typescript@5" typescript-language-server || echo "   [WARN] TypeScript pack install failed."
+        npm_install_global "typescript@5" typescript-language-server || echo "   [WARN] TypeScript pack install failed."
       fi
       ;;
     3)
@@ -105,7 +122,7 @@ for p in "${EXPANDED[@]}"; do
       if [ "$NPM_OK" -eq 0 ]; then
         echo "   [SKIP] npm not found - install Node.js first."
       else
-        npm install -g vscode-langservers-extracted yaml-language-server || echo "   [WARN] Web pack install failed."
+        npm_install_global vscode-langservers-extracted yaml-language-server || echo "   [WARN] Web pack install failed."
       fi
       ;;
     4)
@@ -113,7 +130,7 @@ for p in "${EXPANDED[@]}"; do
       if [ "$NPM_OK" -eq 0 ]; then
         echo "   [SKIP] npm not found - install Node.js first."
       else
-        npm install -g bash-language-server || echo "   [WARN] bash-language-server install failed."
+        npm_install_global bash-language-server || echo "   [WARN] bash-language-server install failed."
       fi
       ;;
     5)

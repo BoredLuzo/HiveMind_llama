@@ -18,8 +18,11 @@ pause_if_interactive() {
 echo ""
 echo "  +=============================================================+"
 echo "  |    HIVEMIND - MODEL SETUP                                   |"
-echo "  |    Download or register GGUF models for llama.cpp           |"
+echo "  |    Download / register GGUF models                          |"
 echo "  +=============================================================+"
+echo ""
+echo "  Registers and downloads the GGUF models used by HiveMind."
+echo "  Target folder: argument 1 > env HIVEMIND_MODELS_DIR > default ./models"
 echo ""
 
 # Resolve Python: project .venv first, then python3.14 / python3
@@ -33,108 +36,177 @@ elif command -v python3 >/dev/null 2>&1; then
 fi
 
 if [ -z "$PY" ]; then
-  echo "  [ERROR] Python not found. Run ./install.sh first."
+  echo "  [ERROR] Python not found. Please run ./install.sh first."
   pause_if_interactive
   exit 1
 fi
 
-# Resolve default models folder: settings.json models_dir > HIVEMIND_MODELS_DIR > ./models
-DEFAULT_DIR="$SCRIPT_DIR/models"
-if [ -n "${HIVEMIND_MODELS_DIR:-}" ]; then
-  DEFAULT_DIR="$HIVEMIND_MODELS_DIR"
+# Resolve models folder: $1 > HIVEMIND_MODELS_DIR > interactive prompt (default: settings.json models_dir > ./models)
+MODELS_DIR="${1:-}"
+if [ -z "$MODELS_DIR" ] && [ -n "${HIVEMIND_MODELS_DIR:-}" ]; then
+  MODELS_DIR="$HIVEMIND_MODELS_DIR"
 fi
-if [ -f "$SCRIPT_DIR/settings.json" ]; then
-  _cfg_dir="$("$PY" -c "import json; d=json.load(open('settings.json', encoding='utf-8')); print((d.get('models_dir') or '').strip())" 2>/dev/null || true)"
-  if [ -n "$_cfg_dir" ]; then
-    DEFAULT_DIR="$_cfg_dir"
+
+if [ -z "$MODELS_DIR" ]; then
+  DEFAULT_DIR="$SCRIPT_DIR/models"
+  if [ -f "$SCRIPT_DIR/settings.json" ]; then
+    _cfg_dir="$("$PY" -c "import json; d=json.load(open('settings.json', encoding='utf-8')); print((d.get('models_dir') or '').strip())" 2>/dev/null || true)"
+    if [ -n "$_cfg_dir" ]; then
+      DEFAULT_DIR="$_cfg_dir"
+    fi
   fi
+  echo "  Where should models be downloaded / searched?"
+  echo "  Existing GGUFs in that folder get registered automatically."
+  echo ""
+  read -r -p "  Folder [Enter = $DEFAULT_DIR]: " DIR_IN || DIR_IN=""
+  MODELS_DIR="${DIR_IN:-$DEFAULT_DIR}"
 fi
 
-echo "  Where should models be stored / scanned?"
-echo "  (Existing .gguf files in this folder are registered automatically.)"
-echo ""
-read -r -p "  Models folder [Enter = $DEFAULT_DIR]: " DIR_IN || DIR_IN=""
-MODELS_DIR="${DIR_IN:-$DEFAULT_DIR}"
-# Expand leading ~ if typed
+# Strip accidental surrounding quotes and expand leading ~
+MODELS_DIR="${MODELS_DIR%\"}"
+MODELS_DIR="${MODELS_DIR#\"}"
 MODELS_DIR="${MODELS_DIR/#\~/$HOME}"
-echo ""
+
 echo "  Target folder: $MODELS_DIR"
+if [ ! -d "$MODELS_DIR" ]; then
+  echo "  Folder does not exist - it will be created."
+  mkdir -p "$MODELS_DIR" 2>/dev/null || true
+fi
+if [ ! -d "$MODELS_DIR" ]; then
+  echo "  [ERROR] Could not create the models folder: $MODELS_DIR"
+  echo "  Check the path and permissions."
+  pause_if_interactive
+  exit 1
+fi
 echo ""
 
-# Show hardware tier + numbered catalog
-"$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --list-only
-echo ""
-echo "  Options:"
-echo "    [E] Essential starter models (recommended for first setup)"
-echo "    [S] Select individual models by number (e.g. 1,4,7)"
-echo "    [D] Download ALL catalog models"
-echo "    [C] Custom - add a Hugging Face GGUF model (deploy/add_model.py)"
-echo "    [R] Register existing GGUFs in folder only (no download)"
-echo "    [A] Abort"
-echo ""
+STEP_OK=1
 
-PICK=""
-read -r -p "  Choose [E/S/D/C/R/A]: " PICK || PICK="A"
-PICK="$(printf '%s' "$PICK" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
-echo ""
+while true; do
+  echo ""
+  echo "  WHAT CAN BE INSTALLED"
+  echo "  ===================================================================="
+  echo ""
+  "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --print-essential
+  echo "  HOW TO PROCEED"
+  echo "  ===================================================================="
+  echo ""
+  echo "    [E]  essential set - recommended starter default models"
+  echo "    [S]  pick single models from the full catalog"
+  echo "    [D]  everything missing from the catalog"
+  echo "    [C]  add your own model, with a config (deploy/add_model.py)"
+  echo "    [R]  register an existing models folder, no download"
+  echo "    [A]  abort"
+  echo ""
+  echo "    Vision projectors and MTP drafters are downloaded with their model."
+  echo ""
 
-RC=0
-case "$PICK" in
-  E)
-    "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --essential --dir "$MODELS_DIR"
-    RC=$?
-    ;;
-  S)
-    SEL=""
-    read -r -p "  Model numbers (e.g. 1,4,7): " SEL || SEL=""
-    SEL="$(printf '%s' "$SEL" | tr ' ' ',' | tr -s ',' | sed 's/^,//;s/,$//')"
-    if [ -z "$SEL" ]; then
-      echo "  No models selected - aborted."
+  PICK=""
+  read -r -p "  Your choice [E/S/D/C/R/A]: " PICK || PICK="A"
+  PICK="$(printf '%s' "$PICK" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+  echo ""
+
+  case "$PICK" in
+    D)
+      if ! "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --models-dir "$MODELS_DIR" --only-missing; then
+        STEP_OK=0
+        echo "  [WARN] Model download returned errors - see above."
+      fi
+      ;;
+    E)
+      echo "  Essential set only. Answering \"n\" to a model skips it completely."
+      echo ""
+      if ! "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --models-dir "$MODELS_DIR" --only-missing --essential; then
+        STEP_OK=0
+        echo "  [WARN] Essential model download returned errors - see above."
+      fi
+      ;;
+    S)
+      echo "  SINGLE MODELS"
+      echo "  ===================================================================="
+      echo ""
+      "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --print-catalog
+      echo "  Enter the numbers, comma-separated (e.g. 1,4)."
+      echo "  Empty input = register the folder only, no download."
+      echo ""
+      SEL=""
+      read -r -p "  Numbers: " SEL || SEL=""
+      SEL="$(printf '%s' "$SEL" | tr ' ' ',' | tr -s ',' | sed 's/^,//;s/,$//')"
+      if [ -z "$SEL" ]; then
+        if ! "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --models-dir "$MODELS_DIR" --scan-only; then
+          STEP_OK=0
+          echo "  [WARN] Model folder scan returned errors - see above."
+        fi
+      else
+        if ! "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --models-dir "$MODELS_DIR" --only "$SEL"; then
+          STEP_OK=0
+          echo "  [WARN] Model download returned errors - see above."
+        fi
+      fi
+      ;;
+    C)
+      echo "  --------------------------------------------------------------"
+      echo "   Custom model: interactive assistant for adding your own model"
+      echo "   WITH a config (capabilities, context, launch settings)."
+      echo "   Writes: models.json + model_configs/models/<name>.json"
+      echo "   Optional: assign it to an agent role in settings.json."
+      echo "  --------------------------------------------------------------"
+      echo ""
+      if ! "$PY" "$SCRIPT_DIR/deploy/add_model.py" "$MODELS_DIR"; then
+        STEP_OK=0
+        echo "  [WARN] Custom model setup returned errors or was aborted."
+      fi
+      ;;
+    R)
+      if ! "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --models-dir "$MODELS_DIR" --scan-only; then
+        STEP_OK=0
+        echo "  [WARN] Model folder scan returned errors - see above."
+      fi
+      ;;
+    A|"")
+      echo "  Aborted - nothing was downloaded."
       pause_if_interactive
       exit 0
-    fi
-    "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --only "$SEL" --dir "$MODELS_DIR"
-    RC=$?
-    ;;
-  D)
-    "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --dir "$MODELS_DIR"
-    RC=$?
-    ;;
-  C)
-    "$PY" "$SCRIPT_DIR/deploy/add_model.py" --dir "$MODELS_DIR"
-    RC=$?
-    ;;
-  R)
-    "$PY" "$SCRIPT_DIR/deploy/fetch_models.py" --scan-only --dir "$MODELS_DIR"
-    RC=$?
-    ;;
-  A|"")
-    echo "  Aborted - nothing was downloaded."
-    pause_if_interactive
-    exit 0
-    ;;
-  *)
-    echo "  [WARN] Unknown choice '$PICK' - aborted."
-    pause_if_interactive
-    exit 1
-    ;;
-esac
+      ;;
+    *)
+      echo "  [WARN] Unknown choice '$PICK' - please pick E, S, D, C, R, or A."
+      continue
+      ;;
+  esac
 
-if [ "$RC" -ne 0 ]; then
   echo ""
-  echo "  [WARN] Model setup finished with exit code $RC."
-  pause_if_interactive
-  exit "$RC"
-fi
+  echo "  --------------------------------------------------------------------"
+  echo "   Step finished. What now?"
+  echo ""
+  echo "     [M]  download more models (back to the list)"
+  echo "     [P]  proceed (finish this step)"
+  echo "  --------------------------------------------------------------------"
+  echo ""
+  NEXT_ACT=""
+  read -r -p "  Your choice [M/P]: " NEXT_ACT || NEXT_ACT="P"
+  NEXT_ACT="$(printf '%s' "$NEXT_ACT" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+  if [ "$NEXT_ACT" != "M" ]; then
+    break
+  fi
+done
 
 if [ -f "$SCRIPT_DIR/deploy/apply_model_defaults.py" ]; then
   echo ""
   echo "  [..] Updating default model slots in settings.json..."
-  "$PY" "$SCRIPT_DIR/deploy/apply_model_defaults.py" \
-    || echo "  [WARN] Could not apply model defaults automatically."
+  if ! "$PY" "$SCRIPT_DIR/deploy/apply_model_defaults.py"; then
+    echo "  [WARN] apply_model_defaults.py failed - agent roles were not"
+    echo "         auto-configured. Models are still usable; pick them in"
+    echo "         Settings -> Models or run ./setup_models.sh again."
+  fi
 fi
 
 echo ""
-echo "  [OK] Model setup finished."
+if [ "$STEP_OK" = "0" ]; then
+  echo "  Finished with warnings. Check messages above before starting HiveMind."
+else
+  echo "  Done. models.json was populated from the models folder."
+fi
+echo "  Then start HiveMind with ./start_hivemind.sh"
+echo ""
 pause_if_interactive
 exit 0

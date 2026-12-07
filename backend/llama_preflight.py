@@ -118,9 +118,10 @@ def llama_process_count() -> int:
                         encoding="utf-8", errors="replace")
                     count += (out.stdout or "").count(image.split(".")[0])
             else:
-                out = subprocess.run(["pgrep", "-f", "llama-(server|bench)"],
-                                     capture_output=True, text=True, timeout=30)
-                count += len([x for x in out.stdout.splitlines() if x.strip()])
+                for image in ("llama-server", "llama-bench"):
+                    out = subprocess.run(["pgrep", "-x", image],
+                                         capture_output=True, text=True, timeout=30)
+                    count += len([x for x in out.stdout.splitlines() if x.strip()])
             return count
         except (OSError, subprocess.SubprocessError) as _pc_err:
             if attempt == 1:
@@ -145,18 +146,35 @@ def kill_process_tree(pid: int, timeout_s: float = 10.0) -> bool:
         except (OSError, subprocess.SubprocessError):
             return False
     else:
-        # Linux audit 2026-11-03: pkill -P reaches only direct children; the
-        # root was never signalled, so the verify loop saw it alive forever.
-        try:
-            import signal as _sig
-            os.kill(pid, _sig.SIGTERM)
-        except (OSError, AttributeError):
-            pass
-        try:
-            subprocess.run(["pkill", "-TERM", "-P", str(pid)],
-                           capture_output=True, timeout=timeout_s)
-        except (OSError, subprocess.SubprocessError):
-            return False
+        # Linux audit: prefer signaling an isolated process group (when the
+        # child was spawned with start_new_session=True, strictly guarding
+        # against signaling our own process group) so grandchildren also die.
+        # Fall back to direct PID + pkill -P (ignoring missing pkill).
+        import signal as _sig
+        _killpg = getattr(os, "killpg", None)
+        _getpgid = getattr(os, "getpgid", None)
+        _getpgrp = getattr(os, "getpgrp", None)
+        _signaled_pg = False
+        if callable(_killpg) and callable(_getpgid) and callable(_getpgrp):
+            try:
+                _pgid = _getpgid(int(pid))
+                if _pgid > 0 and _pgid != _getpgrp():
+                    _killpg(_pgid, _sig.SIGTERM)
+                    _signaled_pg = True
+            except OSError:
+                _signaled_pg = False
+        if not _signaled_pg:
+            try:
+                os.kill(pid, _sig.SIGTERM)
+            except (OSError, AttributeError):
+                pass
+            try:
+                subprocess.run(["pkill", "-TERM", "-P", str(pid)],
+                               capture_output=True, timeout=timeout_s)
+            except FileNotFoundError:
+                pass
+            except (OSError, subprocess.SubprocessError):
+                return False
     # VERIFY-FIX (2026-10-30, audit): the wait loop ran the invalid form
     # "tasklist -FI <pid>" — tasklist exits 1 on bad arguments exactly like
     # on "no such process", so the check returned True immediately while the

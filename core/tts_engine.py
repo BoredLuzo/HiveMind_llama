@@ -208,8 +208,36 @@ def resolve_idle_stop(settings: dict | None = None) -> float:
     return max(60.0, min(7200.0, val))
 
 
-def _uvx() -> str:
+def _find_uvx() -> str | None:
+    """Locate uvx on PATH or standard user/system install directories."""
     exe = shutil.which("uvx")
+    if exe:
+        return exe
+    from pathlib import Path
+    cands: list[Path] = []
+    try:
+        home = Path.home()
+    except RuntimeError:
+        home = None
+    if os.name == "nt":
+        if os.environ.get("USERPROFILE"):
+            cands.append(Path(os.environ["USERPROFILE"]) / ".local" / "bin" / "uvx.exe")
+        if home is not None:
+            cands.append(home / ".local" / "bin" / "uvx.exe")
+        if os.environ.get("LOCALAPPDATA"):
+            cands.append(Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links" / "uvx.exe")
+    else:
+        if home is not None:
+            cands.append(home / ".local" / "bin" / "uvx")
+        cands.extend([Path("/usr/local/bin/uvx"), Path("/usr/bin/uvx")])
+    for cand in cands:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _uvx() -> str:
+    exe = _find_uvx()
     if not exe:
         raise TtsError("TTS_NO_UV",
                        "uv is not installed - install it from https://docs.astral.sh/uv/ "
@@ -658,7 +686,7 @@ def status(settings: dict | None = None) -> dict:
         "voice": resolve_voice(settings, backend=backend),
         "default_voice": default_v,
         "speed": resolve_speed(settings),
-        "uv": bool(shutil.which("uvx")),
+        "uv": bool(_find_uvx()),
         "woof_installed": tts_woof.is_installed(),
         "woof_fetch": tts_woof.fetch_state(),
         "voices": [{"key": k, "label": label, "note": note, "license": lic,

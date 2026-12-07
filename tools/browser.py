@@ -460,10 +460,11 @@ def _ensure_page():
                 headless=True, channel="chromium", args=_chromium_cpu_args)
         except Exception:            # the fallback failed too - explain it
             _cleanup_failed_launch()
+            _venv_py = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
             raise RuntimeError(
                 "The Playwright browser build does not match the installed "
                 "playwright package. Fix once with: "
-                + ".venv\\Scripts\\python.exe -m playwright install chromium "
+                + f"{_venv_py} -m playwright install chromium "
                 + f"(original error: {_msg.splitlines()[0][:160]})"
             ) from None
     _page_ok = False

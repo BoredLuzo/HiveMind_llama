@@ -343,13 +343,20 @@ def _gguf_path_to_model_name(gguf_path: str) -> str | None:
     if not gguf_path:
         return None
     from pathlib import Path as _P
-    gguf_norm = str(_P(gguf_path).resolve()).lower().replace("\\", "/")
+    _is_win = os.name == "nt"
+    gguf_norm = str(_P(gguf_path).resolve()).replace("\\", "/")
+    if _is_win:
+        gguf_norm = gguf_norm.lower()
 
     try:
         for name in list_available_models():
             p = resolve_model_path(name)
-            if p and str(_P(p).resolve()).lower().replace("\\", "/") == gguf_norm:
-                return name
+            if p:
+                p_norm = str(_P(p).resolve()).replace("\\", "/")
+                if _is_win:
+                    p_norm = p_norm.lower()
+                if p_norm == gguf_norm:
+                    return name
     except Exception as exc:
         logger.debug("_gguf_path_to_model_name exact lookup skipped: %s", exc)
 
@@ -369,10 +376,45 @@ def _gguf_path_to_model_name(gguf_path: str) -> str | None:
 
     return best if best_score > 0 else None
 
+def _build_llama_spawn_env(llama_bin: str | Path | None = None) -> dict[str, str] | None:
+    """Return child env overrides for llama-server (spawn + probes) or None.
+
+    On POSIX, Ubuntu llama.cpp tarballs ship shared libraries (libllama.so,
+    libggml-*.so) next to the binary or in lib/ without rpath — prepend both
+    to LD_LIBRARY_PATH so startup and --version/--help/--list-devices probes
+    can load them reliably.
+    """
+    from . import llama_config as _llama_cfg
+    if platform.system() != "Windows":
+        spawn_env = dict(os.environ)
+        bin_path = Path(llama_bin) if llama_bin else Path(_llama_cfg.LLAMA_BIN)
+        bin_dir = bin_path.parent
+        ld_parts = [str(bin_dir), f"{bin_dir}/lib"]
+        sib_lib = bin_dir.parent / "lib"
+        if bin_dir.name == "bin" or sib_lib.is_dir():
+            sib_str = str(sib_lib)
+            if sib_str not in ld_parts:
+                ld_parts.append(sib_str)
+        ldp = ":".join(ld_parts)
+        existing = spawn_env.get("LD_LIBRARY_PATH")
+        spawn_env["LD_LIBRARY_PATH"] = f"{ldp}:{existing}" if existing else ldp
+        return spawn_env
+    if getattr(_llama_cfg, "GPU_BACKEND", "") == "vulkan":
+        if (
+            getattr(_llama_cfg, "VK_DISABLE_HOST_VISIBLE_VIDMEM", True)
+            and "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM" not in os.environ
+        ):
+            spawn_env = dict(os.environ)
+            spawn_env["GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM"] = "1"
+            return spawn_env
+    return None
+
+
 def _probe_binary_build(llama_bin: str) -> int:
 
 
     import re as _re
+    _probe_env = _build_llama_spawn_env(llama_bin)
 
     def _parse_build(text: str) -> int:
         for pattern in [r'build[:\s]+(\d{4,})', r'build_info[:\s]+b(\d{4,})', r'version[:\s]+(\d+)', r'\bb(\d{4,})\b']:
@@ -388,6 +430,7 @@ def _probe_binary_build(llama_bin: str) -> int:
                 capture_output=True, text=True, timeout=10,
                 encoding="utf-8", errors="replace",
                 creationflags=_WIN_CNF,
+                env=_probe_env,
             )
             text = (r.stdout or "") + (r.stderr or "")
             build = _parse_build(text)
@@ -406,12 +449,14 @@ def _probe_backend_devices(llama_bin: str, backend: str) -> bool | None:
 
 
     import re as _re_dev
+    _probe_env = _build_llama_spawn_env(llama_bin)
     try:
         r = subprocess.run(
             [llama_bin, "--list-devices"],
             capture_output=True, text=True, timeout=15,
             encoding="utf-8", errors="replace",
             creationflags=_WIN_CNF,
+            env=_probe_env,
         )
         text = (r.stdout or "") + (r.stderr or "")
         if not text.strip():
