@@ -249,6 +249,7 @@ SUITES = [
     ("audit_fixes",           "tests/test_audit_fixes_lock_debug.py",      30),
     ("deep_audit_fixes",      "tests/test_deep_audit_fixes.py",            30),
     ("custom_voice_engines",  "tests/test_custom_voice_engines.py",        30),
+    ("perf_metrics_accuracy", "tests/test_perf_metrics_accuracy.py",       30),
     ("presets_bom",            "tests/test_presets_bom.py",                     30),
     ("preset_never_keys",      "tests/test_preset_never_keys_apply.py",          30),
     ("preset_agent_merge",     "tests/test_preset_agent_merge.py",               30),

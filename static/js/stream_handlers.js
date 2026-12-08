@@ -63,7 +63,7 @@ var EVENT_HANDLERS = {
     if (d.cached_tokens) S.runCachedTokens = (S.runCachedTokens || 0) + parseInt(d.cached_tokens, 10);
     // AUDIT-R2+ (2026-08-25): request counters + live render of the perf pills —
     // in/cached/reqs are now visible DURING the run, not only in done.
-    S.runRequestCount = (S.runRequestCount || 0) + 1;
+    S.runRequestCount = (S.runRequestCount || 0) + Math.max(1, parseInt(d.requests || 1, 10) || 1);
     _perfRender(false);
     // TOKEN-DISPLAY-FIX (2026-08-31): set the thinking block to the REAL llama.cpp
     // reasoning-token count (phase=planner). Guard >0: the NT retry
@@ -2058,7 +2058,7 @@ var EVENT_HANDLERS = {
                          model: String(d.model || ''),
                          tps: (S.perfTokRate > 0 ? S.perfTokRate : 0),
                          e2e_tps: (S.perfE2eRate > 0 ? Math.round(S.perfE2eRate * 10) / 10 : 0),
-                         tps_kind: 'decode'};
+                         tps_kind: (S.perfTokRateKind || 'wall')};
       if (typeof renderRunStatsLine === 'function') renderRunStatsLine(S._lastRunStats);
     }
     S.runPromptTokens = 0;

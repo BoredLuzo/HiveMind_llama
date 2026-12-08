@@ -248,6 +248,9 @@ class ToolLoopConfig:
     # IMAGES-IN-REQUEST trace in ToolLoop.run (2026-10-04). The duo
     # tool loop (AgenticToolLoop) always traces - it bypasses ToolLoop.run.
     log_images_trace: bool = False
+    # Optional phase name (e.g. "direct_tools", "tool_agent") to emit per-round
+    # usage_meta events directly from ToolLoop.run().
+    usage_phase: str = ""
 
 
 @dataclass
@@ -266,7 +269,10 @@ class ToolLoopState:
     completion_tokens: int = 0
     cached_tokens: int = 0
     gen_ms: float = 0.0
+    e2e_ms: float = 0.0
+    prompt_ms: float = 0.0
     decode_tps: float = 0.0
+    requests: int = 0
 
     verify_mutation_serial: int = 0
     verify_last_ok_serial: int = 0
@@ -298,6 +304,8 @@ _UNSET_WS_LOCK = object()
 
 class ToolLoop:
     """Unified tool-calling loop for duo_runner, tool_agent, and openai_agent."""
+
+    _add_usage_supports_e2e: bool = True
 
     def __init__(
         self,
@@ -599,6 +607,10 @@ class ToolLoop:
                 _msg, _content_text, _tool_calls, _events = await self._post_with_retry(_payload)
                 for _ev in _events:
                     yield _ev
+            _pending_u = getattr(self, "_pending_usage_event", None)
+            if _pending_u is not None:
+                self._pending_usage_event = None
+                yield _pending_u
             _compressed_msgs = self._last_compressed_messages
             if _compressed_msgs is not None:
                 _tool_messages = _compressed_msgs
@@ -958,7 +970,14 @@ class ToolLoop:
             async for ev in _post_iter:
                 yield ev
 
-    def _add_usage(self, usage, timings=None, gen_ms: float = 0.0) -> None:
+    def _add_usage(
+        self,
+        usage,
+        timings=None,
+        gen_ms: float = 0.0,
+        e2e_ms: float = 0.0,
+        prompt_ms: float = 0.0,
+    ) -> None:
         """Sum one response's usage block into the per-run counters."""
         if not isinstance(usage, dict):
             return
@@ -967,27 +986,54 @@ class ToolLoop:
                 return int(value or 0)
             except (TypeError, ValueError):
                 return 0
-        self._usage_prompt = getattr(self, "_usage_prompt", 0) + _n(usage.get("prompt_tokens"))
-        self._usage_completion = getattr(self, "_usage_completion", 0) + _n(usage.get("completion_tokens"))
+        _pt = _n(usage.get("prompt_tokens"))
+        _ct = _n(usage.get("completion_tokens"))
         _details = usage.get("prompt_tokens_details")
-        self._usage_cached = getattr(self, "_usage_cached", 0) + (
+        _tim = timings if isinstance(timings, dict) else (usage.get("timings") if isinstance(usage.get("timings"), dict) else {})
+        _cached = (
             _n(usage.get("cached_tokens"))
             or _n((_details or {}).get("cached_tokens"))
             or _n(usage.get("cache_n"))
+            or _n((_tim or {}).get("cache_n"))
         )
-        self._usage_gen_ms = float(getattr(self, "_usage_gen_ms", 0.0) or 0.0)
-        self._usage_decode_tps = float(getattr(self, "_usage_decode_tps", 0.0) or 0.0)
-        if gen_ms and gen_ms > 0:
-            self._usage_gen_ms += float(gen_ms)
-        _tim = timings if isinstance(timings, dict) else (usage.get("timings") if isinstance(usage.get("timings"), dict) else {})
-        try:
-            _pred = float((_tim or {}).get("predicted_per_second") or 0.0)
-        except (TypeError, ValueError):
-            _pred = 0.0
-        if _pred > 0:
-            self._usage_decode_tps = _pred
-        elif self._usage_gen_ms > 0 and self._usage_completion > 0:
+        if _pt <= 0 and _ct <= 0:
+            return
+        from core.llm_transport import resolve_call_timings as _resolve_timings
+        _r_gen_ms = float(gen_ms or 0.0)
+        _r_e2e_ms = float(e2e_ms or 0.0)
+        _r_prompt_ms = float(prompt_ms or 0.0)
+        if _r_gen_ms <= 0.0 or _r_e2e_ms <= 0.0:
+            _rg, _re, _rp, _r_dtps = _resolve_timings(
+                usage, _tim, _r_e2e_ms or _r_gen_ms, fallback_gen_ms=_r_gen_ms,
+            )
+            if _r_gen_ms <= 0.0:
+                _r_gen_ms = _rg
+            if _r_e2e_ms <= 0.0:
+                _r_e2e_ms = _re
+            if _r_prompt_ms <= 0.0:
+                _r_prompt_ms = _rp
+        else:
+            try:
+                _r_dtps = float((_tim or {}).get("predicted_per_second") or 0.0)
+            except (TypeError, ValueError):
+                _r_dtps = 0.0
+            if _r_dtps <= 0.0 and _ct > 0 and _r_gen_ms > 0.0:
+                _r_dtps = _ct / (_r_gen_ms / 1000.0)
+        self._usage_prompt = getattr(self, "_usage_prompt", 0) + _pt
+        self._usage_completion = getattr(self, "_usage_completion", 0) + _ct
+        self._usage_cached = getattr(self, "_usage_cached", 0) + _cached
+        self._usage_gen_ms = float(getattr(self, "_usage_gen_ms", 0.0) or 0.0) + max(0.0, _r_gen_ms)
+        self._usage_e2e_ms = float(getattr(self, "_usage_e2e_ms", 0.0) or 0.0) + max(0.0, _r_e2e_ms)
+        self._usage_prompt_ms = float(getattr(self, "_usage_prompt_ms", 0.0) or 0.0) + max(0.0, _r_prompt_ms)
+        self._usage_requests = int(getattr(self, "_usage_requests", 0) or 0) + 1
+        if self._usage_requests == 1 and _r_dtps > 0.0:
+            self._usage_decode_tps = _r_dtps
+        elif self._usage_gen_ms > 0.0 and self._usage_completion > 0:
             self._usage_decode_tps = self._usage_completion / (self._usage_gen_ms / 1000.0)
+        elif _r_dtps > 0.0:
+            self._usage_decode_tps = _r_dtps
+        else:
+            self._usage_decode_tps = float(getattr(self, "_usage_decode_tps", 0.0) or 0.0)
         # Keep the published state in sync so a failed POST still reports the
         # tokens spent before the exception.
         _state = getattr(self, "state", None)
@@ -996,4 +1042,20 @@ class ToolLoop:
             _state.completion_tokens = self._usage_completion
             _state.cached_tokens = self._usage_cached
             _state.gen_ms = self._usage_gen_ms
+            _state.e2e_ms = self._usage_e2e_ms
+            _state.prompt_ms = self._usage_prompt_ms
             _state.decode_tps = self._usage_decode_tps
+            _state.requests = self._usage_requests
+        _u_phase = str(getattr(getattr(self, "cfg", None), "usage_phase", "") or "").strip()
+        if _u_phase:
+            self._pending_usage_event = {
+                "type": "usage_meta",
+                "phase": _u_phase,
+                "completion_tokens": _ct,
+                "prompt_tokens": _pt,
+                "cached_tokens": _cached,
+                "gen_ms": round(_r_gen_ms, 1),
+                "e2e_ms": round(_r_e2e_ms, 1),
+                "prompt_ms": round(_r_prompt_ms, 1),
+                "decode_tps": round(_r_dtps, 2),
+            }

@@ -16,6 +16,8 @@ engine CLI flag probing, and multi-phase deep audit hardening.
   - Added cached `--help` flag probing and profile overrides (`server_pass_parallel`, `server_pass_no_mmproj`) for custom inference binaries.
 
 ### Fixed
+- **Performance Metric Accuracy Audit (`core/llm_transport.py`, `core/tool_loop.py`, `core/direct_runner.py`, `core/chat_tools_route.py`, `core/chat_run.py`, `infra/token_stats.py`, `context/compression.py`, `core/duo_compress_cycle.py`, `hive_functions/pre_explore/`, `static/js/stream_transport.js`, `static/js/stream_handlers.js`, `static/js/chats_history.js`, `tests/test_perf_metrics_accuracy.py`):**
+  - Added `resolve_call_timings()` to separate pure decode (`predicted_ms`) from prefill/E2E across `ToolLoop` / `iter_tool_loop_post` (with live `decode_live`, per-round `usage_meta`, weighted multi-round `decode_tps`, and accurate `requests`), context compression, `direct_tools` / Direct-WS / `tool_agent`, and `pre_explore`; fixed `phases["direct"]` heuristic inflation in `chat_run.py` and `aggregate_by_mode`; and made frontend `tps_kind` (`decode` vs. `wall`) and request counts honest.
 - **5-Phase Deep Audit & Lifecycle Hardening (`backend/`, `core/`, `tools/`, `deploy/`, `hivemind_gateway/`, `infra/`, `tests/test_deep_audit_fixes.py`, `tests/test_gateway_run_lifecycle.py`, `tests/test_duo_compress_failure_paths.py`, `tests/test_browser_executor_lifecycle.py`, `tests/test_voice_engine_lifecycle.py`):**
   - Hardened Linux custom installation paths, POSIX process/signal isolation, concurrency/security checks, browser/gateway/duo/voice lifecycle error paths, and pure LF line endings across all shell scripts and systemd units.
 

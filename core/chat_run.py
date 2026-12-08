@@ -409,7 +409,7 @@ async def _run_stream_locked(
         if data.get("type") == "usage_meta" and (data.get("completion_tokens") or data.get("prompt_tokens")):
             _ph = str(data.get("phase") or "coder")
             _ct_n = int(data.get("completion_tokens") or 0)
-            _ledger.requests += 1
+            _ledger.requests += max(1, int(data.get("requests") or 1))
             _ledger.real_by_phase[_ph] = _ledger.real_by_phase.get(_ph, 0) + _ct_n
             _ledger.prompt_by_phase[_ph] = _ledger.prompt_by_phase.get(_ph, 0) + int(data.get("prompt_tokens") or 0)
             _ledger.cached_by_phase[_ph] = _ledger.cached_by_phase.get(_ph, 0) + int(data.get("cached_tokens") or 0)
@@ -567,9 +567,14 @@ async def _run_stream_locked(
                 for _pname, _skey in (("pre_explore", "pre_explore"), ("planner", "soft_planner"),
                                       ("coder", "coder_loop"), ("direct", "direct_chat")) + _PIPELINE_PHASES:
                     if not _phases.get(_pname):
-                        _ot = (_snap.get(_skey) or {}).get("output_tokens", 0)
-                        if _ot:
-                            _phases[_pname] = int(_ot)
+                        _ent_t = _snap.get(_skey) or {}
+                        _rt = int(_ent_t.get("real_tokens") or 0)
+                        if _rt > 0:
+                            _phases[_pname] = _rt
+                        else:
+                            _ot = int(_ent_t.get("output_tokens") or 0)
+                            if _ot:
+                                _phases[_pname] = _ot
             except Exception as _e:
                 logger.debug("[CHAT-RUN] output token parse skipped: %s", _e)
             # a chat/direct run knows its model only through the registry

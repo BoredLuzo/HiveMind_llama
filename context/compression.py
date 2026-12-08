@@ -924,16 +924,30 @@ async def _compress_tool_context(
             )
             _data = _resp.json()
             _u = _data.get("usage") or {}
+            _tim = _data.get("timings") if isinstance(_data, dict) else None
             if _u.get("completion_tokens"):
-                # TOKEN-TRACKER (2026-08-25): cached_tokens from prompt_tokens_details.
+                # TOKEN-TRACKER (2026-08-25): cached_tokens from prompt_tokens_details or timings.cache_n.
                 try:
                     _cu_cached = int((_u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
                 except (AttributeError, TypeError, ValueError, KeyError):
                     _cu_cached = 0
-                _compress_usage = {"completion_tokens": int(_u["completion_tokens"]),
-                                   "prompt_tokens": int(_u.get("prompt_tokens") or 0),
-                                   "cached_tokens": _cu_cached,
-                                   "gen_ms": int((time.monotonic() - _c_gen_t0) * 1000)}
+                if not _cu_cached and isinstance(_tim, dict):
+                    try:
+                        _cu_cached = int(_tim.get("cache_n") or 0)
+                    except (TypeError, ValueError):
+                        _cu_cached = 0
+                _c_e2e_ms = max(0.0, (time.monotonic() - _c_gen_t0) * 1000.0)
+                from core.llm_transport import resolve_call_timings as _resolve_comp_timings
+                _c_dec_ms, _c_eff_e2e, _c_pms, _c_dtps = _resolve_comp_timings(_u, _tim, _c_e2e_ms)
+                _compress_usage = {
+                    "completion_tokens": int(_u["completion_tokens"]),
+                    "prompt_tokens": int(_u.get("prompt_tokens") or 0),
+                    "cached_tokens": _cu_cached,
+                    "gen_ms": int(round(_c_dec_ms)),
+                    "e2e_ms": int(round(_c_eff_e2e)),
+                    "prompt_ms": round(_c_pms, 1) if _c_pms > 0 else 0.0,
+                    "decode_tps": round(_c_dtps, 2) if _c_dtps > 0 else 0.0,
+                }
             if "choices" in _data:
                 _summary = _data["choices"][0].get("message", {}).get("content", "").strip()
             else:

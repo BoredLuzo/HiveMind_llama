@@ -667,16 +667,73 @@ async def stream_chat_chunks(
             yield chunk
 
 
+def resolve_call_timings(
+    usage: dict | None,
+    timings: dict | None,
+    e2e_ms: float,
+    *,
+    fallback_gen_ms: float = 0.0,
+) -> tuple[float, float, float, float]:
+    """Resolve (gen_ms, e2e_ms, prompt_ms, decode_tps) for one LLM call.
+
+    Prefers server-reported ``timings.predicted_ms`` / ``predicted_per_second``
+    over wall-clock measurements so prompt prefill never pollutes pure decode.
+    """
+    _tim = timings if isinstance(timings, dict) else {}
+    _u = usage if isinstance(usage, dict) else {}
+    try:
+        _ct = int(_u.get("completion_tokens") or 0)
+    except (TypeError, ValueError):
+        _ct = 0
+    try:
+        _pred_ms = float(_tim.get("predicted_ms") or 0.0)
+    except (TypeError, ValueError):
+        _pred_ms = 0.0
+    try:
+        _pred_tps = float(_tim.get("predicted_per_second") or 0.0)
+    except (TypeError, ValueError):
+        _pred_tps = 0.0
+    try:
+        _prompt_ms = float(_tim.get("prompt_ms") or 0.0)
+    except (TypeError, ValueError):
+        _prompt_ms = 0.0
+    _raw_e2e = max(0.0, float(e2e_ms or 0.0))
+    _fb_gen = max(0.0, float(fallback_gen_ms or 0.0))
+    if _pred_ms > 0.0:
+        _gen_ms = _pred_ms
+    elif _pred_tps > 0.0 and _ct > 0:
+        _gen_ms = (_ct / _pred_tps) * 1000.0
+    elif _fb_gen > 0.0:
+        _gen_ms = _fb_gen
+    elif _prompt_ms > 0.0 and _raw_e2e > _prompt_ms:
+        _gen_ms = max(1.0, _raw_e2e - _prompt_ms)
+    else:
+        _gen_ms = _raw_e2e
+    _eff_e2e = max(_raw_e2e, _gen_ms)
+    if _pred_tps > 0.0:
+        _dtps = _pred_tps
+    elif _ct > 0 and _gen_ms > 0.0:
+        _dtps = _ct / (_gen_ms / 1000.0)
+    else:
+        _dtps = 0.0
+    return _gen_ms, _eff_e2e, _prompt_ms, _dtps
+
+
 def _record_tool_loop_usage(
     loop_obj: Any,
     usage: dict | None,
     timings: dict | None = None,
     gen_ms: float = 0.0,
+    e2e_ms: float = 0.0,
+    prompt_ms: float = 0.0,
 ) -> None:
     """Accumulate server prompt/completion/cached token counters onto ToolLoop + state."""
     add_fn = getattr(loop_obj, "_add_usage", None)
     if callable(add_fn):
-        add_fn(usage, timings=timings, gen_ms=gen_ms)
+        if getattr(loop_obj, "_add_usage_supports_e2e", False):
+            add_fn(usage, timings=timings, gen_ms=gen_ms, e2e_ms=e2e_ms, prompt_ms=prompt_ms)
+        else:
+            add_fn(usage, timings=timings, gen_ms=gen_ms)
 
 
 async def _handle_tool_loop_http_error(
@@ -835,6 +892,7 @@ async def iter_tool_loop_post(
         _last_timings: dict | None = None
         _last_usage: dict | None = None
         _aborted_mid_stream = False
+        _decode_tracker = LiveDecodeTracker()
         try:
             async with contextlib.aclosing(
                 _stream_slot_once(
@@ -864,8 +922,6 @@ async def iter_tool_loop_post(
                         _last_timings = _ctim
                     if isinstance(_cu, dict) and (_cu.get("completion_tokens") or _cu.get("prompt_tokens")):
                         _last_usage = _cu
-                    else:
-                        _record_tool_loop_usage(loop_obj, _cu, timings=_ctim)
                     choices = chunk.get("choices") or [{}]
                     first_choice = choices[0] if isinstance(choices[0], dict) else {}
                     if first_choice.get("finish_reason"):
@@ -885,6 +941,25 @@ async def iter_tool_loop_post(
                         content_parts.append(ct)
                         yield {"type": "token", "content": ct}
                         partial_stream = True
+                    _dl_txt = ""
+                    _dl_act = ""
+                    if tc_delta:
+                        _dl_txt = str(tc_delta)
+                        _dl_act = "tool"
+                    elif th:
+                        _dl_txt = th
+                        _dl_act = "thinking"
+                    elif ct:
+                        _dl_txt = ct
+                        _dl_act = "writing"
+                    if _dl_txt:
+                        _dl_ev = _decode_tracker.observe(
+                            now=time.monotonic(),
+                            delta_text=_dl_txt,
+                            activity=_dl_act,
+                        )
+                        if _dl_ev is not None:
+                            yield _dl_ev
 
             if _aborted_mid_stream:
                 if hasattr(loop_obj, "__dict__"):
@@ -914,12 +989,19 @@ async def iter_tool_loop_post(
 
             if not stream:
                 data = nonstream_data if nonstream_data is not None else {}
-                _ns_ms = (time.monotonic() - _ns_t0) * 1000.0
+                _ns_e2e_ms = max(0.0, (time.monotonic() - _ns_t0) * 1000.0)
+                _ns_u = data.get("usage") if isinstance(data, dict) else None
+                _ns_tim = data.get("timings") if isinstance(data, dict) else None
+                _ns_dec_ms, _ns_eff_e2e, _ns_pms, _ = resolve_call_timings(
+                    _ns_u, _ns_tim, _ns_e2e_ms, fallback_gen_ms=0.0,
+                )
                 _record_tool_loop_usage(
                     loop_obj,
-                    data.get("usage") if isinstance(data, dict) else None,
-                    timings=data.get("timings") if isinstance(data, dict) else None,
-                    gen_ms=_ns_ms,
+                    _ns_u,
+                    timings=_ns_tim,
+                    gen_ms=_ns_dec_ms,
+                    e2e_ms=_ns_eff_e2e,
+                    prompt_ms=_ns_pms,
                 )
                 msg, content_text, tcs = parse_nonstream_chat_response(data, strip_content=False)
                 ns_finish_reason = ""
@@ -933,8 +1015,20 @@ async def iter_tool_loop_post(
                 return
 
             if _last_usage is not None:
-                _st_ms = (time.monotonic() - (_st_first or _st_t0)) * 1000.0
-                _record_tool_loop_usage(loop_obj, _last_usage, timings=_last_timings, gen_ms=_st_ms)
+                _st_now = time.monotonic()
+                _st_e2e_ms = max(0.0, (_st_now - _st_t0) * 1000.0)
+                _st_fb_gen = max(0.0, (_st_now - _st_first) * 1000.0) if _st_first is not None else 0.0
+                _st_dec_ms, _st_eff_e2e, _st_pms, _ = resolve_call_timings(
+                    _last_usage, _last_timings, _st_e2e_ms, fallback_gen_ms=_st_fb_gen,
+                )
+                _record_tool_loop_usage(
+                    loop_obj,
+                    _last_usage,
+                    timings=_last_timings,
+                    gen_ms=_st_dec_ms,
+                    e2e_ms=_st_eff_e2e,
+                    prompt_ms=_st_pms,
+                )
 
             tcs_sorted = [tool_calls_acc[k] for k in sorted(tool_calls_acc.keys())]
             content = "".join(content_parts).strip()

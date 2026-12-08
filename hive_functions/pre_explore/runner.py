@@ -114,6 +114,10 @@ async def run_pre_explore(
     _emitted_comp = 0
     _emitted_prompt = 0
     _emitted_cached = 0
+    _emitted_gen_ms = 0.0
+    _emitted_e2e_ms = 0.0
+    _emitted_prompt_ms = 0.0
+    _emitted_reqs = 0
     try:
         while not _gather_task.done():
             await asyncio.sleep(0.5)
@@ -125,17 +129,35 @@ async def run_pre_explore(
                     _cur_comp = int(_lu.get("completion_tokens") or 0)
                     _cur_prompt = int(_lu.get("prompt_tokens") or 0)
                     _cur_cached = int(_lu.get("cached_tokens") or 0)
+                    _cur_gms = float(_lu.get("gen_ms") or 0.0)
+                    _cur_ems = float(_lu.get("e2e_ms") or 0.0)
+                    _cur_pms = float(_lu.get("prompt_ms") or 0.0)
+                    _cur_reqs = int(_lu.get("requests") or 0)
                     _d_comp = max(0, _cur_comp - _emitted_comp)
                     _d_prompt = max(0, _cur_prompt - _emitted_prompt)
                     _d_cached = max(0, _cur_cached - _emitted_cached)
+                    _d_gms = max(0.0, _cur_gms - _emitted_gen_ms)
+                    _d_ems = max(0.0, _cur_ems - _emitted_e2e_ms)
+                    _d_pms = max(0.0, _cur_pms - _emitted_prompt_ms)
+                    _d_reqs = max(0, _cur_reqs - _emitted_reqs)
                     if _d_comp or _d_prompt:
                         _emitted_comp = max(_emitted_comp, _cur_comp)
                         _emitted_prompt = max(_emitted_prompt, _cur_prompt)
                         _emitted_cached = max(_emitted_cached, _cur_cached)
+                        _emitted_gen_ms = max(_emitted_gen_ms, _cur_gms)
+                        _emitted_e2e_ms = max(_emitted_e2e_ms, _cur_ems)
+                        _emitted_prompt_ms = max(_emitted_prompt_ms, _cur_pms)
+                        _emitted_reqs = max(_emitted_reqs, _cur_reqs)
+                        _d_tps = round(_d_comp / (_d_gms / 1000.0), 2) if (_d_comp > 0 and _d_gms > 0) else 0.0
                         await emit_fn({"type": "usage_meta", "phase": "pre_explore",
                                        "completion_tokens": _d_comp,
                                        "prompt_tokens": _d_prompt,
-                                       "cached_tokens": _d_cached})
+                                       "cached_tokens": _d_cached,
+                                       "gen_ms": round(_d_gms, 1),
+                                       "e2e_ms": round(_d_ems, 1),
+                                       "prompt_ms": round(_d_pms, 1),
+                                       "decode_tps": _d_tps,
+                                       "requests": max(1, _d_reqs)})
                     if pctx and int(pctx) > 0:
                         _est = _cur_prompt + _cur_comp
                         await emit_fn({"type": "ctx_meter", "est_tokens": _est,
@@ -193,16 +215,30 @@ async def run_pre_explore(
         _fin_comp = int(_u.get("completion_tokens") or 0)
         _fin_prompt = int(_u.get("prompt_tokens") or 0)
         _fin_cached = int(_u.get("cached_tokens") or 0)
+        _fin_gms = float(_u.get("gen_ms") or 0.0)
+        _fin_ems = float(_u.get("e2e_ms") or 0.0)
+        _fin_pms = float(_u.get("prompt_ms") or 0.0)
+        _fin_reqs = int(_u.get("requests") or 0)
         _d_comp = max(0, _fin_comp - _emitted_comp)
         _d_prompt = max(0, _fin_prompt - _emitted_prompt)
         _d_cached = max(0, _fin_cached - _emitted_cached)
+        _d_gms = max(0.0, _fin_gms - _emitted_gen_ms)
+        _d_ems = max(0.0, _fin_ems - _emitted_e2e_ms)
+        _d_pms = max(0.0, _fin_pms - _emitted_prompt_ms)
+        _d_reqs = max(0, _fin_reqs - _emitted_reqs)
         if _d_comp or _d_prompt:
+            _d_tps = round(_d_comp / (_d_gms / 1000.0), 2) if (_d_comp > 0 and _d_gms > 0) else 0.0
             try:
                 await emit_fn({"type": "usage_meta", "phase": "pre_explore",
                                "completion_tokens": _d_comp,
                                "prompt_tokens": _d_prompt,
                                # TOKEN-TRACKER (2026-08-25): pass cached along — this was missing,
-                               "cached_tokens": _d_cached})
+                               "cached_tokens": _d_cached,
+                               "gen_ms": round(_d_gms, 1),
+                               "e2e_ms": round(_d_ems, 1),
+                               "prompt_ms": round(_d_pms, 1),
+                               "decode_tps": _d_tps,
+                               "requests": max(1, _d_reqs)})
             except Exception as exc:
                 logger.debug("pre-explore usage emit skipped: %s", exc)
 

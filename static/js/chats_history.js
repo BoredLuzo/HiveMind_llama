@@ -496,6 +496,7 @@ function renderRunStatsLine(stats, footEl) {
   sp.textContent = line;
   var title = line;
   if (stats.tps > 0 && stats.tps_kind === 'decode') title += ' (decode)';
+  else if (stats.tps > 0 && stats.tps_kind === 'wall') title += ' (wall)';
   if (stats.e2e_tps > 0) title += ' \u00b7 e2e ' + (Math.round(stats.e2e_tps * 10) / 10) + ' t/s';
   if (stats.model) title += (title ? ' \u00b7 ' : '') + stats.model;
   if (stats.prompt > 0) title += ' \u00b7 ' + _fmtTokens(stats.prompt) + ' prompt';

@@ -172,6 +172,7 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
                     include_git=_tool_git,
                     settings=(ps.run_settings if ps.run_settings is not None else settings),
                     read_timeout_s=_tool_read_timeout_s,
+                    usage_phase="tool_agent",
                 ),
                 http_client=_tc, port=_tool_port,
                 workspace=_ws_str,
@@ -180,17 +181,30 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
                 on_compress=_make_tool_compactor(_ta_ctx),
                 on_after_round=_repeat_guard(),
             )
+            _saw_tool_usage = False
             async for _ev in _loop.run(_tool_loop_msgs):
                 if _ev["type"] == "token":
                     _tool_out_parts.append(_ev["content"])
+                elif _ev["type"] == "usage_meta":
+                    _saw_tool_usage = True
                 yield await emit(_ev)
-            if _loop.state.completion_tokens or _loop.state.prompt_tokens:
+            if not _saw_tool_usage and (_loop.state.completion_tokens or _loop.state.prompt_tokens):
+                _ta_gms = float(getattr(_loop.state, "gen_ms", 0.0) or 0.0)
+                _ta_ems = float(getattr(_loop.state, "e2e_ms", 0.0) or 0.0)
+                _ta_pms = float(getattr(_loop.state, "prompt_ms", 0.0) or 0.0)
+                _ta_tps = float(getattr(_loop.state, "decode_tps", 0.0) or 0.0)
+                _ta_reqs = max(1, int(getattr(_loop.state, "requests", 0) or 1))
                 yield await emit({
                     "type": "usage_meta",
                     "phase": "tool_agent",
                     "completion_tokens": int(_loop.state.completion_tokens),
                     "prompt_tokens": int(_loop.state.prompt_tokens),
                     "cached_tokens": int(_loop.state.cached_tokens),
+                    "gen_ms": round(_ta_gms, 1),
+                    "e2e_ms": round(_ta_ems, 1),
+                    "prompt_ms": round(_ta_pms, 1),
+                    "decode_tps": round(_ta_tps, 2),
+                    "requests": _ta_reqs,
                 })
             _tool_stop_reason = _loop.state.stop_reason
             _tool_calls = bool(_loop.state.tool_calls_made)

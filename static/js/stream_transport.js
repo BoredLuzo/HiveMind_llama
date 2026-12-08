@@ -937,6 +937,7 @@ function _perfResetRuntimeState() {
   S.perfCtxCached = 0;
   S.perfTokRate = 0;
   S.perfTokRateEma = 0;
+  S.perfTokRateKind = '';
   S.perfE2eRate = 0;
   S.perfRunGenMs = 0;
   S.perfRunE2eMs = 0;
@@ -1243,8 +1244,10 @@ function _perfOnDone(d) {
   if (_genRate > 0) {
     S.perfTokRate = _genRate;
     S.perfDecodeEma = _genRate;
+    S.perfTokRateKind = 'decode';
   } else if (isFinite(_elapsed) && _elapsed > 0 && _finalOut > 0) {
     S.perfTokRate = _finalOut / _elapsed;
+    S.perfTokRateKind = 'wall';
   }
   if (_e2eRate > 0) {
     S.perfE2eRate = _e2eRate;

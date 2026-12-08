@@ -319,13 +319,22 @@ def aggregate_by_mode(daily: dict) -> list[dict]:
             _lsec, _ltimed = 0.0, 0
             _esec, _etimed = 0.0, 0
             if _pgm:
-                for _role, _v in _ph.items():
-                    if _role in _ROLES and float(_pgm.get(_role) or 0) > 0:
+                for _role in _ROLES:
+                    _rv = int(_ph.get(_role) or 0)
+                    if _role == "direct":
+                        _dt_real = int(_ph.get("direct_tools") or 0)
+                        if _dt_real > 0:
+                            _rv = _dt_real
+                        elif _tok > 0 and (_rv == 0 or _rv > _tok):
+                            _rv = _tok
+                    if _rv <= 0:
+                        continue
+                    if float(_pgm.get(_role) or 0) > 0:
                         _gsec += float(_pgm.get(_role) or 0) / 1000.0
-                        _gtimed += int(_v or 0)
-                    if _role in _ROLES and float(_pem.get(_role) or 0) > 0:
+                        _gtimed += _rv
+                    if float(_pem.get(_role) or 0) > 0:
                         _esec += float(_pem.get(_role) or 0) / 1000.0
-                        _etimed += int(_v or 0)
+                        _etimed += _rv
             else:
                 for _role, _v in _ph.items():
                     if _role in _ROLES and float(_pm.get(_role) or 0) > 0:

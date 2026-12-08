@@ -85,8 +85,8 @@ async def _smoke():
 try:
     same, usage = asyncio.run(_smoke())
     check("_get_llm_client returns a shared client", same is True)
-    check("usage counter is a dict with the three keys",
-          isinstance(usage, dict) and set(usage) == {"completion_tokens", "prompt_tokens", "cached_tokens"},
+    check("usage counter is a dict with the core token keys",
+          isinstance(usage, dict) and {"completion_tokens", "prompt_tokens", "cached_tokens"} <= set(usage),
           f"({sorted(usage)})")
 except (RuntimeError, ImportError, OSError, AttributeError, NameError) as exc:
     check("pre_explore llm helpers work", False, f"({type(exc).__name__}: {exc})")

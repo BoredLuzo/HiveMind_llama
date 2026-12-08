@@ -205,26 +205,44 @@ def _merge_compress_usage(u1: dict | None, u2: dict | None) -> dict | None:
         return dict(u2) if u2 else None
     if not u2:
         return dict(u1)
+    _ct = int(u1.get("completion_tokens") or 0) + int(u2.get("completion_tokens") or 0)
+    _gms = float(u1.get("gen_ms") or 0) + float(u2.get("gen_ms") or 0)
+    _ems = float(u1.get("e2e_ms") or u1.get("gen_ms") or 0) + float(u2.get("e2e_ms") or u2.get("gen_ms") or 0)
+    _pms = float(u1.get("prompt_ms") or 0) + float(u2.get("prompt_ms") or 0)
+    _dtps = round(_ct / (_gms / 1000.0), 2) if (_ct > 0 and _gms > 0) else 0.0
     return {
-        "completion_tokens": int(u1.get("completion_tokens") or 0) + int(u2.get("completion_tokens") or 0),
+        "completion_tokens": _ct,
         "prompt_tokens": int(u1.get("prompt_tokens") or 0) + int(u2.get("prompt_tokens") or 0),
         "cached_tokens": int(u1.get("cached_tokens") or 0) + int(u2.get("cached_tokens") or 0),
-        "gen_ms": float(u1.get("gen_ms") or 0) + float(u2.get("gen_ms") or 0),
+        "gen_ms": _gms,
+        "e2e_ms": _ems,
+        "prompt_ms": round(_pms, 1),
+        "decode_tps": _dtps,
     }
 
 
 def _compress_usage_event(usage: dict | None) -> dict | None:
     if not usage or not usage.get("completion_tokens"):
         return None
-    return {
+    _ev = {
         "type": "usage_meta",
         "phase": "coder",
         "completion_tokens": int(usage["completion_tokens"]),
         "prompt_tokens": int(usage.get("prompt_tokens") or 0),
         # TOKEN-TRACKER (2026-08-25): compression request
         "cached_tokens": int(usage.get("cached_tokens") or 0),
-        "gen_ms": int(usage.get("gen_ms") or 0),
+        "gen_ms": int(round(float(usage.get("gen_ms") or 0))),
     }
+    _ems = float(usage.get("e2e_ms") or 0)
+    if _ems > 0:
+        _ev["e2e_ms"] = int(round(_ems))
+    _pms = float(usage.get("prompt_ms") or 0)
+    if _pms > 0:
+        _ev["prompt_ms"] = round(_pms, 1)
+    _dtps = float(usage.get("decode_tps") or 0)
+    if _dtps > 0:
+        _ev["decode_tps"] = round(_dtps, 2)
+    return _ev
 
 
 def _evict_condensed_from_read_guard(condensed_files: Iterable | None, ws_str: str) -> None:

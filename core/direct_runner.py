@@ -544,6 +544,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                 compress_enabled=True,
                 retry_on_5xx=True, retry_on_grammar_crash=True,
                 retry_on_context_overflow=True,
+                usage_phase="direct_tools",
             ),
             http_client=_httpx.AsyncClient(timeout=_httpx.Timeout(
                 connect=10.0, read=_read_timeout + 30.0, write=10.0, pool=5.0,
@@ -567,9 +568,12 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             # nudge instead of silently burning rounds.
             on_after_round=_repeat_guard(),
         )
+        _saw_loop_usage = False
         try:
             async with contextlib.aclosing(_loop.run(msgs)) as _loop_stream:
                 async for _ev in _loop_stream:
+                    if isinstance(_ev, dict) and _ev.get("type") == "usage_meta":
+                        _saw_loop_usage = True
                     yield _ev
         finally:
             try:
@@ -585,10 +589,13 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         result.final_msgs = _final_msgs
         result.send_files = list(_send_paths)
         result.written_files = sorted(str(p) for p in _written_files)
-        # USAGE (2026-11-08): surface the loop's summed token counters so
-        # run-stats and the benchmark see real numbers for tool runs.
-        if _state is not None and (_state.prompt_tokens or _state.completion_tokens):
+        # USAGE (2026-11-08): fallback summary for mocked loops or partial state
+        # when per-round usage_meta events were not emitted by ToolLoop.
+        if not _saw_loop_usage and _state is not None and (_state.prompt_tokens or _state.completion_tokens):
             _dt_gen_ms = float(getattr(_state, "gen_ms", 0.0) or 0.0)
+            _dt_e2e_ms = float(getattr(_state, "e2e_ms", 0.0) or 0.0)
+            _dt_prompt_ms = float(getattr(_state, "prompt_ms", 0.0) or 0.0)
+            _dt_reqs = max(1, int(getattr(_state, "requests", 0) or 1))
             _dt_tps = float(getattr(_state, "decode_tps", 0.0) or 0.0)
             if _dt_tps <= 0 and _dt_gen_ms > 0 and _state.completion_tokens > 0:
                 _dt_tps = _state.completion_tokens / (_dt_gen_ms / 1000.0)
@@ -597,7 +604,10 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                    "prompt_tokens": int(_state.prompt_tokens),
                    "cached_tokens": int(_state.cached_tokens),
                    "gen_ms": round(_dt_gen_ms, 1),
-                   "decode_tps": round(_dt_tps, 2)}
+                   "e2e_ms": round(_dt_e2e_ms, 1),
+                   "prompt_ms": round(_dt_prompt_ms, 1),
+                   "decode_tps": round(_dt_tps, 2),
+                   "requests": _dt_reqs}
     except Exception as _e:
         _direct_log.warning("[Direct-Tools] tool loop failed: %s", _e)
         yield {"type": "status", "content": f"⚠ Tool loop error: {str(_e)[:120]}"}
@@ -667,10 +677,12 @@ async def _direct_websearch_tool_round(ctx, model: str, msgs: list, num_ctx: int
             if _ws_ct > 0 or _ws_pt > 0:
                 _ws_ca = int(_ws_u.get("cached_tokens") or (_ws_raw_tim.get("cache_n") if isinstance(_ws_raw_tim, dict) else 0) or 0)
                 _ws_gms = float((_ws_raw_tim.get("predicted_ms") if isinstance(_ws_raw_tim, dict) else 0.0) or _ws_u.get("gen_ms") or 0.0)
+                _ws_ems = float(_ws_u.get("e2e_ms") or 0.0)
+                _ws_pms = float((_ws_raw_tim.get("prompt_ms") if isinstance(_ws_raw_tim, dict) else 0.0) or _ws_u.get("prompt_ms") or 0.0)
                 _ws_dtps = float((_ws_raw_tim.get("predicted_per_second") if isinstance(_ws_raw_tim, dict) else 0.0) or 0.0)
                 if _ws_dtps <= 0 and _ws_gms > 0 and _ws_ct > 0:
                     _ws_dtps = _ws_ct / (_ws_gms / 1000.0)
-                events.append(await ctx.emit({
+                _ws_ev = {
                     "type": "usage_meta",
                     "phase": "direct",
                     "timer_key": "direct_chat",
@@ -679,7 +691,12 @@ async def _direct_websearch_tool_round(ctx, model: str, msgs: list, num_ctx: int
                     "cached_tokens": _ws_ca,
                     "gen_ms": round(_ws_gms, 1),
                     "decode_tps": round(_ws_dtps, 2),
-                }))
+                }
+                if _ws_ems > 0:
+                    _ws_ev["e2e_ms"] = round(_ws_ems, 1)
+                if _ws_pms > 0:
+                    _ws_ev["prompt_ms"] = round(_ws_pms, 1)
+                events.append(await ctx.emit(_ws_ev))
         except (_ws_httpx.HTTPError, ValueError, RuntimeError) as _e:
             _direct_log.debug("[Direct-WS] round %d failed: %s", _round, _e)
             break

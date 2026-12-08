@@ -7,6 +7,7 @@ import asyncio
 import httpx
 import json
 import re
+import time
 
 from .contracts import logger
 
@@ -22,7 +23,10 @@ _LLM_MAX_ATTEMPTS = 5
 # LLM-driven pre-explore ran 30 attempts into the error.
 _llm_client: "httpx.AsyncClient | None" = None
 _llm_client_lock: "asyncio.Lock | None" = None
-_pre_explore_usage: dict = {"completion_tokens": 0, "prompt_tokens": 0, "cached_tokens": 0}
+_pre_explore_usage: dict = {
+    "completion_tokens": 0, "prompt_tokens": 0, "cached_tokens": 0,
+    "gen_ms": 0.0, "e2e_ms": 0.0, "prompt_ms": 0.0, "requests": 0,
+}
 
 
 async def _get_llm_client() -> httpx.AsyncClient:
@@ -123,25 +127,49 @@ def _compress_msgs(msgs: list[dict], keep_system: bool = True, keep_tail: int = 
 
 def _reset_pre_explore_usage() -> None:
     global _pre_explore_usage
-    _pre_explore_usage = {"completion_tokens": 0, "prompt_tokens": 0, "cached_tokens": 0}
+    _pre_explore_usage = {
+        "completion_tokens": 0, "prompt_tokens": 0, "cached_tokens": 0,
+        "gen_ms": 0.0, "e2e_ms": 0.0, "prompt_ms": 0.0, "requests": 0,
+    }
 
 
 def _snapshot_pre_explore_usage() -> dict:
     return dict(_pre_explore_usage)
 
 
-def _usage_add(_u: dict) -> None:
-
-
+def _usage_add(
+    _u: dict,
+    timings: dict | None = None,
+    *,
+    gen_ms: float = 0.0,
+    e2e_ms: float = 0.0,
+    prompt_ms: float = 0.0,
+) -> None:
     if not _u or not _u.get("completion_tokens"):
         return
     try:
         _cached = int((_u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
     except (AttributeError, TypeError, ValueError, KeyError):
         _cached = 0
+    _tim = timings if isinstance(timings, dict) else (_u.get("timings") if isinstance(_u.get("timings"), dict) else None)
+    if not _cached and isinstance(_tim, dict):
+        try:
+            _cached = int(_tim.get("cache_n") or 0)
+        except (TypeError, ValueError):
+            _cached = 0
+    from core.llm_transport import resolve_call_timings as _resolve_pe_timings
+    _g_ms, _e_ms, _p_ms, _ = _resolve_pe_timings(
+        _u, _tim, e2e_ms or gen_ms, fallback_gen_ms=gen_ms,
+    )
+    if prompt_ms > 0 and _p_ms <= 0:
+        _p_ms = float(prompt_ms)
     _pre_explore_usage["completion_tokens"] += int(_u["completion_tokens"])
     _pre_explore_usage["prompt_tokens"] += int(_u.get("prompt_tokens") or 0)
     _pre_explore_usage["cached_tokens"] += _cached
+    _pre_explore_usage["gen_ms"] = float(_pre_explore_usage.get("gen_ms") or 0.0) + max(0.0, _g_ms)
+    _pre_explore_usage["e2e_ms"] = float(_pre_explore_usage.get("e2e_ms") or 0.0) + max(0.0, _e_ms)
+    _pre_explore_usage["prompt_ms"] = float(_pre_explore_usage.get("prompt_ms") or 0.0) + max(0.0, _p_ms)
+    _pre_explore_usage["requests"] = int(_pre_explore_usage.get("requests") or 0) + 1
 
 
 async def _llm(
@@ -180,7 +208,11 @@ async def _llm(
         try:
             _c = await _get_llm_client()
             _req_timeout = httpx.Timeout(connect=5.0, read=read_timeout, write=5.0, pool=2.0)
+            _t0 = time.monotonic()
+            _t_first: float | None = None
             if stream:
+                _last_u: dict | None = None
+                _last_tim: dict | None = None
                 async with _c.stream(
                     "POST", f"http://127.0.0.1:{port}/v1/chat/completions",
                     json=payload, timeout=_req_timeout,
@@ -201,14 +233,28 @@ async def _llm(
                             _chunk = json.loads(ln)
                         except json.JSONDecodeError:
                             continue
-                        _u = _chunk.get("usage") or {}
-                        _usage_add(_u)
+                        _u = _chunk.get("usage")
+                        if isinstance(_u, dict) and _u.get("completion_tokens"):
+                            _last_u = _u
+                        _ctim = _chunk.get("timings")
+                        if isinstance(_ctim, dict):
+                            _last_tim = _ctim
                         d = (_chunk.get("choices") or [{}])[0].get("delta", {})
                         t = d.get("content", "")
                         if t:
+                            if _t_first is None:
+                                _t_first = time.monotonic()
                             content += t
                             if emit_tok:
                                 await emit_tok(t)
+                if _last_u is not None:
+                    _now = time.monotonic()
+                    _usage_add(
+                        _last_u,
+                        timings=_last_tim,
+                        gen_ms=(max(0.0, (_now - _t_first) * 1000.0) if _t_first is not None else 0.0),
+                        e2e_ms=max(0.0, (_now - _t0) * 1000.0),
+                    )
             else:
                 r = await _c.post(
                     f"http://127.0.0.1:{port}/v1/chat/completions",
@@ -222,7 +268,11 @@ async def _llm(
                     return {"content": "", "tool_calls": []}
                 _rd = r.json()
                 _msg = _rd["choices"][0]["message"]
-                _usage_add(_rd.get("usage") or {})
+                _usage_add(
+                    _rd.get("usage") or {},
+                    timings=_rd.get("timings") if isinstance(_rd, dict) else None,
+                    e2e_ms=max(0.0, (time.monotonic() - _t0) * 1000.0),
+                )
                 content = _msg.get("content") or ""
                 for tc in (_msg.get("tool_calls") or []):
                     fn = tc.get("function", {})
