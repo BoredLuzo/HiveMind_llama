@@ -54,6 +54,13 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger("tool_executor")
 
+# LOOP-EXEMPT-SEARCH (2026-12-09): search_code is read-only and the coder
+# legitimately re-runs it (after a context rewrite or while narrowing a hunt).
+# Identical/periodic searches must never abort the run as a "loop" — live
+# audit runs died mid-search after 16 rounds with 0 writes. All other tools
+# keep the full loop detection.
+_LOOP_EXEMPT_TOOLS = frozenset({"search_code"})
+
 
 def _extract_apply_patch_paths(dargs: dict | None, *, existing_only: bool = False) -> list[str]:
     """Return unique target paths referenced by an apply_patch call."""
@@ -975,8 +982,9 @@ async def _handle_tool_loop_detection(
         _args_str = _raw_s
     _new_sig = _dname + "|" + hashlib.md5(_args_str.encode("utf-8", errors="replace")).hexdigest()
     _is_bg_poll = _dname in BG_POLL_TOOLS
+    _is_loop_exempt = _dname in _LOOP_EXEMPT_TOOLS
     _bg_poll_n = track_background_poll(trs.poll_state, _dname, _new_sig)
-    if not _is_bg_poll and not str(_dresult or "").startswith("[SKIP:"):
+    if not _is_bg_poll and not _is_loop_exempt and not str(_dresult or "").startswith("[SKIP:"):
         trs.call_sigs.append(_new_sig)
         trs.call_sigs[:] = trs.call_sigs[-6:]
     _last2_identical = (len(trs.call_sigs) >= 2 and len(set(trs.call_sigs[-2:])) == 1)
@@ -996,7 +1004,7 @@ async def _handle_tool_loop_detection(
         await hooks.emit({"type": "status", "content": (
             f"[background poll {_bg_poll_n}x — spacing hint injected]")})
 
-    if _last3_identical or _period2_loop or _period3_loop:
+    if (_last3_identical or _period2_loop or _period3_loop) and not _is_loop_exempt:
         _loop_label = (
             "3x identical" if _last3_identical
             else ("ABAB pattern" if _period2_loop else "ABCABC pattern")
@@ -1052,7 +1060,7 @@ async def _handle_tool_loop_detection(
         result.loop_detected = True
         return True
 
-    elif _last2_identical and _dname in ("search_code", "find_files", "git_status", "list_dir"):
+    elif _last2_identical and _dname in ("find_files", "git_status", "list_dir"):
         if not _recovery_saturated(dtool_msgs):
             _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
                 f"Same {_dname} call with identical args called twice — "

@@ -128,7 +128,7 @@ check("hint thresholds double (5, 10, 20)",
 
 # ── 2. three identical polls must not abort the run ──────────────────────
 _HANDLERS["get_background_output"] = "[background 9fdadec5cbb9 running]\n(no output yet)"
-_HANDLERS["search_code"] = "no results"
+_HANDLERS["list_dir"] = "x.py"
 _poll_state: dict = {}
 _sigs: list = []
 _aborted = False
@@ -156,12 +156,14 @@ _res, _hooks, _msgs = run_round(
 check("non-poll tool resets the poll streak", _poll_state.get("n") == 0)
 
 # ── 4. regression: real identical-call loops still abort ────────────────
+# search_code is deliberately excluded from call_sigs (read-only repeat,
+# 2026-12-09), so use list_dir as the non-poll control tool here.
 _sigs_loop: list = []
 _loop_state: dict = {}
 _aborted_real = False
 for _i in range(3):
     _res, _hooks, _msgs = run_round(
-        [tc("search_code", {"query": "same"})],
+        [tc("list_dir", {"path": "."})],
         poll_state=_loop_state, call_sigs=_sigs_loop)
     _aborted_real = _aborted_real or _res.loop_detected
 check("3x identical non-poll tool still aborts (loop protection intact)",

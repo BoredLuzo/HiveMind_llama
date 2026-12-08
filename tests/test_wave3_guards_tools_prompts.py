@@ -267,12 +267,14 @@ with tempfile.TemporaryDirectory(prefix="hm_w3_exec_", ignore_cleanup_errors=Tru
           _res_rp.task_complete_called is True)
 
     # 2g. call_sigs canonicalizes dict argument ordering
+    # (find_files, not search_code: search_code is exempt from call_sigs since
+    # 2026-12-09 — read-only repeats must not abort an audit run.)
     _trs_sig = _make_trs()
     with mock.patch.object(TEH, "_run_inline_tool", return_value="no match"):
         asyncio.run(TE.execute_tool_round(
             tool_calls=[
-                {"id": "s1", "function": {"name": "search_code", "arguments": '{"pattern":"foo","path":"."}'}},
-                {"id": "s2", "function": {"name": "search_code", "arguments": '{"path":".","pattern":"foo"}'}},
+                {"id": "s1", "function": {"name": "find_files", "arguments": '{"pattern":"*.py","path":"."}'}},
+                {"id": "s2", "function": {"name": "find_files", "arguments": '{"path":".","pattern":"*.py"}'}},
             ],
             dtool_msgs=[], round_state=DuoRoundState(), hooks=_hooks, trs=_trs_sig,
             tool_mode="duo_core", duo_ws=False, workspace_lock=str(ws),

@@ -201,6 +201,7 @@ SUITES = [
     ("ctx_guard",              "tests/test_ctx_guard.py",                       60),
     ("planner_model_persist",  "tests/test_planner_model_persist.py",           60),
     ("read_only_detect",       "tests/test_read_only_detect.py",                60),
+    ("search_code_loop_exempt", "tests/test_search_code_loop_exempt.py",         60),
     ("tool_arg_compact",       "tests/test_tool_arg_compact.py",                60),
     ("lint",                   "tests/test_lint.py",                            60),
     ("no_new_silent_excepts",  "tests/test_no_new_silent_excepts.py",           60),
