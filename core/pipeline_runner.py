@@ -1,7 +1,9 @@
 import asyncio
 import logging
-from utils.bg_tasks import spawn  # noqa: E402
 import time
+
+import httpx
+from utils.bg_tasks import spawn  # noqa: E402
 
 _pipe_log = logging.getLogger("hivemind.pipeline_runner")
 from vision.preprocess import _VISION_POISON_MARKERS
@@ -111,7 +113,7 @@ async def run_pipeline(ctx):
     yield await ctx.emit({"type": "pipeline_start", "content": ctx.user_input})
 
     _va_parallel_task = None
-    # Logik:
+    # Logic:
     _pinned_models: set[str] = set()
     _restore_keep_alive = str(ctx.settings.get("smart_preload_keep_alive", "10m"))
 
@@ -123,7 +125,7 @@ async def run_pipeline(ctx):
             if k not in ctx.skip_agents
         ))
         _judge_gb_pre   = ctx.vram_lookup_gb.get(_judge_m, 2.1)
-        _budget_eff_pre = ctx.vram_budget  # Konfigurierbares VRAM-Budget (Default: 7.5GB)
+        _budget_eff_pre = ctx.vram_budget  # configurable VRAM budget (default: 7.5GB)
 
         _judge_base = _judge_m.split(":")[0]
         _judge_in_pipeline = any(m.split(":")[0] == _judge_base for m in _pipeline_unique)
@@ -138,8 +140,8 @@ async def run_pipeline(ctx):
             if _max_pair_gb + _judge_gb_pre > _budget_eff_pre:
                 try:
                     await _bk_evict(_judge_m)
-                except Exception:
-                    pass
+                except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+                    _pipe_log.debug("pipeline judge evict skipped: %s", exc)
 
     try:
         # Release any stale pinned Direct model that is not part of this pipeline
@@ -314,7 +316,7 @@ async def run_pipeline(ctx):
                 ctx.user_input
                 + (f"\n\nPrevious analysis:\n{previous}\n\nImprove it now." if previous else "")
             )
-            # Vision-Agent Output (sequential) → Analyst bekommt strukturierte Bildanalyse
+            # Vision agent output (sequential) → the analyst gets a structured image analysis
             if _vision_agent_out and i == 0:
                 analyst_input += f"\n\n[Vision-Agent image analysis]:\n{_vision_agent_out}"
 
@@ -497,8 +499,8 @@ async def run_pipeline(ctx):
                 if _refiner_model and not _synth_needs_refiner and not _critic_needs_refiner:
                     try:
                         await _bk_evict(_refiner_model)
-                    except Exception:
-                        pass
+                    except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+                        _pipe_log.debug("pipeline refiner evict skipped: %s", exc)
 
             else:
                 refiner_out = refiner_out or analyst_out
@@ -573,7 +575,7 @@ async def run_pipeline(ctx):
                 _elapsed_critic = round(time.time() - t, 1)
                 ctx.agent_elapsed["critic"] = _elapsed_critic
                 ctx.update_prefetch_lead("critic", _elapsed_critic, state=ctx.prefetch_state)
-                # BUG-34: critic_json im agent_done → UI rendert Constraint-Cards direkt
+                # BUG-34: critic_json in agent_done → the UI renders constraint cards directly
                 _agent_done_ev: dict = {"type": "agent_done", "elapsed": _elapsed_critic}
                 if ctx.constraint_mode and critic_out:
                     _agent_done_ev["critic_tune"] = critic_out
@@ -808,7 +810,7 @@ async def run_pipeline(ctx):
 
 
 async def _pin_pipeline_models(ctx, pinned_models: set) -> None:
-    """Ersten Pipeline-Agenten im VRAM pinnen (aus run_pipeline-Closure)."""
+    """Pin the first pipeline agent in VRAM (from the run_pipeline closure)."""
     try:
         _agent_order = [k for k in ("analyst", "refiner", "critic", "synthesizer")
                         if k not in ctx.skip_agents]
@@ -820,7 +822,7 @@ async def _pin_pipeline_models(ctx, pinned_models: set) -> None:
 
         first_model = ctx.registry_get(_agent_order[0])
         first_gb    = ctx.vram_lookup_gb.get(first_model, 4.0)
-        budget_eff  = ctx.vram_budget  # Konfigurierbares VRAM-Budget (Default: 7.5GB)
+        budget_eff  = ctx.vram_budget  # configurable VRAM budget (default: 7.5GB)
 
         if first_gb > budget_eff:
             return
@@ -834,12 +836,12 @@ async def _pin_pipeline_models(ctx, pinned_models: set) -> None:
         pinned_models.add(first_model)
         ctx.vram_cache |= {first_model}
 
-    except Exception:
-        pass
+    except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+        _pipe_log.debug("pipeline model pin skipped: %s", exc)
 
 
 async def _unpin_pipeline_models(ctx, pinned_models: set, restore_keep_alive: str) -> None:
-    """Gepinnte Pipeline-Modelle zurueck auf Normal-Keep-Alive (aus Closure)."""
+    """Return pinned pipeline models to their normal keep-alive (from the closure)."""
     if not pinned_models:
         return
     try:
@@ -847,10 +849,10 @@ async def _unpin_pipeline_models(ctx, pinned_models: set, restore_keep_alive: st
             try:
                 _unpin_ctx = ctx.get_num_ctx(_m)
                 await _bk_load(_m, keep_alive=restore_keep_alive, num_ctx=_unpin_ctx)
-            except Exception:
-                pass
-    except Exception:
-        pass
+            except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+                _pipe_log.debug("pipeline unpin of %s skipped: %s", _m, exc)
+    except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+        _pipe_log.debug("pipeline unpin aborted: %s", exc)
 
 
 def _persist_pipeline_ctx_session(ctx) -> None:

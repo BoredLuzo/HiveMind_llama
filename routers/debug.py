@@ -37,7 +37,7 @@ async def debug_tasks():
                         f"{cr_frame.f_code.co_filename}:{cr_frame.f_lineno} "
                         f"in {cr_frame.f_code.co_name}"
                     )
-            except Exception:
+            except (AttributeError, TypeError, ValueError):
                 pass
         out.append({
             "name": name,
@@ -60,7 +60,7 @@ async def debug_models():
             raw = json.loads(mj.read_text(encoding="utf-8"))
             result["models_json_keys"] = [k for k in raw if not k.startswith("_")][:10]
             result["models_json_count"] = len([k for k in raw if not k.startswith("_")])
-        except Exception as e:
+        except (OSError, ValueError, TypeError, AttributeError) as e:
             result["models_json_error"] = str(e)
     result["S_models_cache"] = list(S_models_cache)[:10]
     result["S_models_cache_count"] = len(S_models_cache)
@@ -71,7 +71,7 @@ async def debug_models():
         result["registry_error"] = str(e)
     try:
         result["settings_agents"] = {k: v.get("model", "") for k, v in settings.get("agents", {}).items()}
-    except Exception as e:
+    except (AttributeError, TypeError, ValueError, KeyError) as e:
         result["settings_error"] = str(e)
     try:
         tags = await _bk_tags()

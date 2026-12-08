@@ -76,7 +76,7 @@ def append_round(row: dict) -> None:
         out = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), **row}
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(out, ensure_ascii=False) + "\n")
-    except Exception:
+    except (OSError, TypeError, ValueError):
         pass
 
 
@@ -85,7 +85,7 @@ def should_dump(settings) -> bool:
     """True only when Setting debug_dump_request is set (None/absent = off)."""
     try:
         return bool((settings or {}).get("debug_dump_request"))
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         return False
 
 

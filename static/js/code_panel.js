@@ -546,16 +546,18 @@ function _cpSyntaxHighlight(code) {
   return out.join('');
 }
 
-// Findet den _cpFiles-Key zu einem (evtl. kurzen/relativen) Pfad vom Tool-Chip.
+// Finds the _cpFiles key for a (possibly short/relative) path from the tool chip.
 function _cpFindEntry(p) {
   p = (p || '').trim();
   if (!p) return null;
   if (_cpFiles[p]) return p;
-  var norm = p.replace(/\\/g, '/');
+  var norm = p.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  var normNoLead = norm.replace(/^\/+/, '');
   var keys = Object.keys(_cpFiles);
   for (var i = 0; i < keys.length; i++) {
-    var k = keys[i].replace(/\\/g, '/');
-    if (k === norm || k.endsWith('/' + norm) || norm.endsWith('/' + k)) return keys[i];
+    var k = keys[i].replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+    var kNoLead = k.replace(/^\/+/, '');
+    if (k === norm || (normNoLead && k.endsWith('/' + normNoLead)) || (kNoLead && norm.endsWith('/' + kNoLead))) return keys[i];
   }
   return null;
 }
@@ -840,6 +842,11 @@ function _cpAddOrUpdateFile(path, content, op, render) {
 
 // Reset code panel on new session / new chat
 function _cpReset() {
+  _tgCancelPanelRaf();
+  _tgPendingCards.clear();
+  _tgCards = {};
+  _cpPaintSeq++;
+  _cpPaintJob = null;
   _cpFiles = {};
   _cpActive = null;
   _cpViewToggle = null;
@@ -942,8 +949,8 @@ function updateGitAuthStatus() {
   if (typeof updateDirectToolsTierHint === 'function') updateDirectToolsTierHint();
 }
 
-// SUBAGENT-LITE (2026-08-24): Body ausblenden wenn deaktiviert —
-// das Tool ist dann auch serverseitig unsichtbar (definitions-Filter).
+// SUBAGENT-LITE (2026-08-24): hide the body when disabled —
+// the tool is then invisible server-side too (definitions filter).
 function syncSubagentUI() {
   var tgl = document.getElementById('subagent-lite-toggle');
   var body = document.getElementById('subagent-lite-body');
@@ -1273,7 +1280,7 @@ async function loadGitConfig(s) {
     var iv = setInterval(async function() {
       n += 1;
       try { await gatewaySupervisorTick(); } catch (e) {}
-      if (n >= 12) { clearInterval(iv); supBusy = false; supStart.disabled = false; }
+      if (n >= 12) { clearInterval(iv); supBusy = false; gatewaySupervisorTick(); }
     }, 1000);
   };
   if (supStop) supStop.onclick = async function() {
@@ -1285,7 +1292,7 @@ async function loadGitConfig(s) {
     var iv = setInterval(async function() {
       n += 1;
       try { await gatewaySupervisorTick(); } catch (e) {}
-      if (n >= 3) { clearInterval(iv); supBusy = false; supStop.disabled = false; }
+      if (n >= 3) { clearInterval(iv); supBusy = false; gatewaySupervisorTick(); }
     }, 500);
   };
   window.refreshTgSupStatus = gatewaySupervisorTick;

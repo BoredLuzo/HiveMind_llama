@@ -9,10 +9,12 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")/.." && pwd -P)"
 cd "$SCRIPT_DIR"
 
-export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/bin:$PATH"
+export PATH="$SCRIPT_DIR/.venv/bin:$HOME/.npm-global/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/bin:$PATH"
 
 PY=""
 if [ -x "$SCRIPT_DIR/.venv/bin/python" ]; then
@@ -67,7 +69,15 @@ if [ "${#EXPANDED[@]}" -eq 0 ]; then
 fi
 
 NPM_OK=0
-command -v npm >/dev/null 2>&1 && NPM_OK=1
+if command -v npm >/dev/null 2>&1; then
+  NPM_OK=1
+  _npm_prefix="$(npm prefix -g 2>/dev/null || true)"
+  if [ -n "$_npm_prefix" ] && [ ! -w "$_npm_prefix" ] && [ ! -w "$_npm_prefix/lib/node_modules" ]; then
+    export NPM_CONFIG_PREFIX="$HOME/.npm-global"
+    mkdir -p "$HOME/.npm-global/bin"
+    echo "  [INFO] Global npm prefix ($_npm_prefix) is not writable - using $NPM_CONFIG_PREFIX"
+  fi
+fi
 
 npm_install_global() {
   local prefix=""

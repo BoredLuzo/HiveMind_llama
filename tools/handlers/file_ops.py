@@ -75,7 +75,7 @@ def _atomic_write(path, data: str) -> None:
     except Exception:
         try:
             os.unlink(_tmp_path)
-        except Exception:
+        except OSError:
             pass
         raise
 
@@ -127,7 +127,9 @@ _PROTECTED_FOLDER_HINTS = (
 
 
 def _protected_folder_hint(parent: str) -> str:
-    """Extra sentence for Desktop/Documents/Pictures, empty elsewhere."""
+    """Extra sentence for Desktop/Documents/Pictures on Windows, empty elsewhere."""
+    if sys.platform != "win32":
+        return ""
     p = str(parent or "").replace("\\", "/").lower()
     for marker in ("/desktop", "/documents", "/pictures", "/onedrive"):
         if marker in p:
@@ -180,7 +182,7 @@ def _mkstemp_bounded(parent: Path, suffix: str = ".tmp"):
 
 
 def _read_binary_error(p) -> str:
-    """READ-FIX helper: konsistente Binary-Fehlerantwort (sys.platform-aware)."""
+    """READ-FIX helper: consistent binary error response (sys.platform-aware)."""
     _img_hint = ""
     if Path(str(p)).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
         try:
@@ -216,11 +218,11 @@ def _read_binary_error(p) -> str:
 
 
 def _read_head_bytes(p: Path, n: int = 1024) -> bytes:
-    """READ-FIX helper: liest nur den Dateianfang (kein Voll-Read)."""
+    """READ-FIX helper: reads only the start of the file (no full read)."""
     try:
         with open(p, "rb") as f:
             return f.read(n)
-    except Exception:
+    except OSError:
         return b""
 
 
@@ -240,7 +242,7 @@ def _read_full_if_within_cap(p: Path, read_char_cap: int) -> tuple[bool, int, st
 
 
 def _looks_binary_bytes(b: bytes) -> bool:
-    """READ-FIX helper: Binary-Sniff auf Bytes (NUL + Steuerzeichen)."""
+    """READ-FIX helper: binary sniff on bytes (NUL + control characters)."""
     if not b:
         return False
     _binary = sum(1 for c in b if c == 0 or (c < 32 and c not in (10, 13, 9)))
@@ -248,11 +250,11 @@ def _looks_binary_bytes(b: bytes) -> bool:
 
 
 def _fast_newline_count(p: Path, cap: int = 401) -> tuple:
-    """READ-FIX helper: gestreamter Newline-Count.
+    """READ-FIX helper: streamed newline count.
 
-    Bricht bei cap ab -> liefert (cap, True). Liefert (count, False) sonst.
-    Verhindert, dass eine grosse Datei nur zum Zaehlen komplett als String+Liste
-    in den Speicher geladen wird.
+    Stops at cap -> returns (cap, True). Returns (count, False) otherwise.
+    Prevents a large file from being loaded into memory as a whole string+list
+    just for counting.
     """
     _count = 0
     try:
@@ -531,14 +533,14 @@ async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: st
         _rr_this_run = _rr_key in (_rr_read_set.get(None) or set())
         if _rr_this_run and _rr_prev is not None and _rr_prev == _rr_cur:
             _rr_unchanged = True
-    except Exception:
+    except (ImportError, AttributeError, OSError, TypeError, ValueError, KeyError):
         pass
     if _full and _rr_unchanged:
         try:
             _rr_nl = await asyncio.to_thread(_fast_newline_count, p, 100000)
             # returns (count, capped) — show the count, not the tuple
             _rr_disp = str(_rr_nl[0]) if isinstance(_rr_nl, tuple) else str(_rr_nl)
-        except Exception:
+        except (OSError, RuntimeError, ValueError, TypeError):
             _rr_disp = "?"
         return (f"[read_file: '{p.name}' is UNCHANGED since your last read "
                 f"({_rr_disp} lines) - the content in your context above is still "
@@ -546,7 +548,7 @@ async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: st
     try:
         # READ-EARLY-ABORT (2026-09-04, budget-driven 2026-10-14): full reads
         # (no range) are refused by ESTIMATED SIZE against the run's read
-        # budget (core/budgets — derived from n_ctx, no fixed line staffel).
+        # budget (core/budgets — derived from n_ctx, no fixed line tier).
         # Cheap stat() up front, no streaming count needed anymore.
         from core.budgets import active as _bgt_active
         _bgt = _bgt_active()
@@ -1547,6 +1549,6 @@ def _try_convert_json_edits(edits_str: str) -> str:
                         new = ""
                     blocks.append(f"<<<<<<< SEARCH\n{old}\n=======\n{new}\n>>>>>>> REPLACE")
                 return "\n\n".join(blocks)
-    except Exception:
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError):
         pass
     return edits_str

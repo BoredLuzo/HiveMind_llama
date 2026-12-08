@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Cache-freundliche Kontext-Guard-Entscheidungen (pure, testbar).
+"""Cache-friendly context guard decisions (pure, testable).
 
 Design (2026-09-04):
-- llama.cpp prefix cache braucht einen byte-/token-identischen Prompt-Verlauf.
-- Die Entscheidung "wann komprimieren vs. wann (nur als Notfall) in-place
-  evicten" wird hier als pure Funktion gekapselt, damit sie ohne den
-  duo_runner-Loop unit-getestet werden kann.
-- Schwelle (auto, wenn kein UI-Override):
-    guard_tokens > P1 (Cache-Floor: auto_floor * ctx)   ODER
-    ctx - guard_tokens < Reserve  (Overflow-Safety fuer kleine Ctx / grosse
+- The llama.cpp prefix cache needs a byte-/token-identical prompt history.
+- The decision "when to compress vs. when to evict in place (emergency
+  only)" is wrapped here as a pure function so it can be unit-tested
+  without the duo_runner loop.
+- Threshold (auto, when there is no UI override):
+    guard_tokens > P1 (cache floor: auto_floor * ctx)   OR
+    ctx - guard_tokens < reserve  (overflow safety for small ctx / large
     num_predict)
-  Effektivschwelle = min(P1, ctx - reserve) -> komprimiert wird beim
-  frueheren der beiden Ausloeser. Bei grossen Kontexten dominiert P1.
+  Effective threshold = min(P1, ctx - reserve) -> compression starts at
+  whichever trigger comes first. For large contexts P1 dominates.
 """
 from __future__ import annotations
 
@@ -22,24 +22,24 @@ from utils.token import CHARS_PER_TOKEN as _CPT
 
 logger = logging.getLogger("hivemind.ctx_guard")
 
-# ── Defaults (werden pro Aufruf ueber die Settings ueberschrieben) ──────────
+# ── Defaults (overridden per call from the settings) ──────────
 DEFAULT_COMPRESS_FLOOR = 0.70          # compress from X% context (matches settings default)
-DEFAULT_EMERGENCY_PCT = 0.90           # Notfall-Eviction erst >90%
+DEFAULT_EMERGENCY_PCT = 0.90           # emergency eviction only above 90%
 DEFAULT_EVICT_TARGET_PCT = 0.70        # in-place eviction target
 DEFAULT_EVICT_HARD_FLOOR_PCT = 0.62    # emergency eviction hard floor
-DEFAULT_OVERFLOW_RESERVE = 1024        # extra Reserve neben num_predict (P2)
-DEFAULT_MIN_FREE_TOKENS = 0            # 0 = auto (siehe resolve_compress_threshold)
-DEFAULT_PARTIAL_POST_FRACTION = 0.60   # partial-Ziel: Kontext <=60% nach Kompression
-DEFAULT_PARTIAL_MIN_TAIL_MSGS = 8      # Mindest-Raw-Tail (Nachrichten) bei partial
+DEFAULT_OVERFLOW_RESERVE = 1024        # extra reserve on top of num_predict (P2)
+DEFAULT_MIN_FREE_TOKENS = 0            # 0 = auto (see resolve_compress_threshold)
+DEFAULT_PARTIAL_POST_FRACTION = 0.60   # partial target: context <=60% after compression
+DEFAULT_PARTIAL_MIN_TAIL_MSGS = 8      # minimum raw tail (messages) for partial
 
 
 @dataclass
 class ContextDecision:
-    """Entscheidung der Guard-Logik fuer die naechste Tool-Round."""
+    """Decision of the guard logic for the next tool round."""
     action: str = "none"               # none | compress | emergency_evict
     reason: str = ""
-    compress_mode: str = "full"        # full | partial (nur bei action=compress)
-    cut_index: int = -1                # fuer partial; -1 = vom Aufrufer berechnen
+    compress_mode: str = "full"        # full | partial (only with action=compress)
+    cut_index: int = -1                # for partial; -1 = computed by the caller
     can_compress: bool = True
     threshold: int = 0
     extras: dict = field(default_factory=dict)
@@ -62,11 +62,11 @@ def resolve_compress_threshold(
     min_free_tokens: int = DEFAULT_MIN_FREE_TOKENS,
     overflow_reserve: int = DEFAULT_OVERFLOW_RESERVE,
 ) -> int:
-    """Effektive Kompressionsschwelle (guard_tokens ab der komprimiert wird).
+    """Effective compression threshold (guard_tokens at which compression starts).
 
-    - ui_threshold > 0  -> exakter UI-Override (absolute Tokens).
-    - sonst auto: min(P1 = auto_floor*ctx, P2 = ctx - reserve), wobei
-      reserve = max(num_predict + overflow_reserve, min_free_tokens).
+    - ui_threshold > 0  -> exact UI override (absolute tokens).
+    - otherwise auto: min(P1 = auto_floor*ctx, P2 = ctx - reserve), where
+          reserve = max(num_predict + overflow_reserve, min_free_tokens).
     """
     ctx_tokens = int(ctx_tokens or 0)
     if ctx_tokens <= 0:
@@ -99,14 +99,14 @@ def decide_context_action(
     swa_warn: bool = False,
     emergency_pct: float = DEFAULT_EMERGENCY_PCT,
 ) -> ContextDecision:
-    """Entscheide zwischen `compress`, `emergency_evict` und `none`.
+    """Decide between `compress`, `emergency_evict` and `none`.
 
-    Regeln:
+    Rules:
     - force_compress / swa_warn / guard > threshold / guard > 90%  -> compress,
-      sofern Kompression verfuegbar (can_compress).
-    - Ist Kompression nicht mehr verfuegbar (Cap erreicht) und guard > 90%,
-      bleibt nur noch emergency_evict (In-place, akzeptierter Cache-Bust).
-    - Unterhalb dessen: nichts tun (append-only, Cache bleibt intakt).
+      provided compression is available (can_compress).
+    - If compression is no longer available (cap reached) and guard > 90%,
+      only emergency_evict is left (in place, an accepted cache bust).
+    - Below that: do nothing (append-only, the cache stays intact).
     """
     ctx_tokens = int(ctx_tokens or 0)
     guard = int(guard_tokens or 0)
@@ -154,11 +154,11 @@ def should_use_partial(
     messages: list,
     min_tail_msgs: int = DEFAULT_PARTIAL_MIN_TAIL_MSGS,
 ) -> bool:
-    """Partial-Kompression nur, wenn genug "alte" History vor dem Tail liegt.
+    """Partial compression only when enough "old" history sits before the tail.
 
-    Der Rebuild ersetzt [.. cut ..] durch eine Summary und haelt den Tail
-    ab cut byte-identisch am Ende (-> llama.cpp --cache-reuse KV-Shift kann
-    den Suffix retten). Braucht mindestens ein paar Nachrichten vor dem Tail.
+    The rebuild replaces [.. cut ..] with a summary and keeps the tail
+    from the cut on byte-identical at the end (-> the llama.cpp --cache-reuse
+    KV shift can save the suffix). Needs at least a few messages before the tail.
     """
     if not partial_enabled:
         return False
@@ -177,14 +177,14 @@ def clamp_request_max_tokens(
     reserve_tokens: int = 768,
     min_output: int = 256,
 ) -> int:
-    """Dynamische Output-Reserve (2026-09-05).
+    """Dynamic output reserve (2026-09-05).
 
-    Klemmt max_output einer einzelnen Tool-Round so, dass selbst im Worst-Case
-    (der Char-Schätzer unterzaehlt reale prompt_tokens um Faktor bis ~1.3x wegen
-    Tool-Schema/Overhead) prompt+output <= ctx bleibt. Frueh im Run (viel freier
-    Platz) bleibt das volle Budget erhalten; je voller der Kontext, desto kleiner
-    wird der erlaubte Output - Kompression wird dadurch erst bei der Floor-Schwelle
-    noetig statt wegen einer statischen max_tokens-Reserve (P2).
+    Clamps max_output of a single tool round so that even in the worst case
+    (the char estimator undercounts real prompt_tokens by up to ~1.3x because
+    of tool-schema overhead) prompt+output <= ctx holds. Early in the run (plenty
+    of room) the full budget is kept; the fuller the context, the smaller the
+    allowed output - so compression only becomes necessary at the floor threshold
+    instead of because of a static max_tokens reserve (P2).
     """
     ctx = int(ctx_tokens or 0)
     if ctx <= 0:
@@ -253,11 +253,11 @@ def plan_partial_cut_index(
     min_tail_msgs: int = DEFAULT_PARTIAL_MIN_TAIL_MSGS,
     token_ratio: float = 1.0,
 ) -> int:
-    """Cut-Index fuer partial-Kompression.
+    """Cut index for partial compression.
 
-    Akkumuliert ab vorne geschaetzte Tokens bis der verbleibende Tail
-    (ab cut) <= target_post_fraction * ctx waere. Liefert -1, wenn kein
-    sinnvoller Cut existiert (Aufrufer faellt dann auf full zurueck).
+    Accumulates estimated tokens from the front until the remaining tail
+    (from the cut on) would be <= target_post_fraction * ctx. Returns -1 when
+    no sensible cut exists (the caller then falls back to full).
     """
     msgs = messages or []
     n = len(msgs)
@@ -268,8 +268,8 @@ def plan_partial_cut_index(
     target = int(ctx_tokens * _to_num(target_post_fraction, DEFAULT_PARTIAL_POST_FRACTION))
     target = max(1, min(target, int(guard_tokens or 0)))
 
-    # Gesamtlaenge ueber Char-Heuristik (CHARS_PER_TOKEN Zeichen/Tok), konsistent
-    # mit utils.token.estimate_ctx_tokens.
+    # Total length via the char heuristic (CHARS_PER_TOKEN chars/token), consistent
+    # with utils.token.estimate_ctx_tokens.
     total = int(guard_tokens or 0)
     if total <= 0:
         total = int(sum(_msg_chars(m) for m in msgs) / _CPT)
@@ -302,8 +302,8 @@ def plan_partial_cut_index(
             break
         if acc >= to_remove and condensable_before_cut >= 1:
             return max(1, cut)
-    # Nicht genug entfernbar, ohne den Mindest-Tail zu verletzen — oder kein
-    # kondensierbares Element vor dem Cut: Aufrufer faellt auf full zurueck.
+    # Not enough removable without violating the minimum tail — or no
+    # condensable element before the cut: the caller falls back to full.
     return -1
 
 
@@ -327,7 +327,7 @@ def allow_force_compress(round_now: int, last_force_round: int,
         return True
     return (round_now - last_force_round) >= int(min_gap)
 
-# ── Cache-Budget vs. Kompressionsschwelle ────────────────────────────────
+# ── Cache budget vs. compression threshold ────────────────────────────────
 # Measured 2026-10-30: a prompt-cache entry costs ~18 KiB per token
 # (llama.dll eviction line: 526 MiB for 29 383 tokens). The compression
 # threshold is floor*ctx (0.70 * 85000 = 59 500 tokens), so the entry that

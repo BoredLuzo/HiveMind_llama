@@ -525,13 +525,22 @@ DEFAULT_SETTINGS = {
     "stt_max_seconds":          300,
     "stt_timeout_s":            120,
     "stt_log_transcripts":      False,
-    # --- Voice: text-to-speech (Pocket TTS via uvx or Underdog Woof) ---
+    # Send recorded mic WAV directly as input_audio to an audio-capable chat
+    # model instead of running a separate STT transcription step first.
+    "stt_direct_audio":         False,
+    # Optional custom OpenAI-compatible STT HTTP server (when stt_model == "custom_http").
+    "stt_custom_url":           "",
+    "stt_custom_model":         "",
+    # --- Voice: text-to-speech (Pocket TTS, Underdog Woof, Active Audio Slot, or Custom HTTP) ---
     # Opt-in like STT: nothing starts until tts_enabled is on.
     # Default voice is anna (CC BY 4.0) at 1.08x; WSOLA applies speed factor.
     "tts_enabled":               False,
-    # TTS engine: "pocket" (Kyutai Pocket TTS via uvx, CC BY 4.0) or "woof"
-    # (ConwayResearch/Underdog-Woof CPU NumPy ~41 MB, non-commercial only).
+    # TTS engine: "pocket", "woof", "audio_slot" (active audio-capable model slot),
+    # or "custom_http" (any OpenAI-compatible /v1/audio/speech server).
     "tts_backend":               "pocket",
+    "tts_custom_url":            "",
+    "tts_custom_model":          "",
+    "tts_custom_voice":          "",
     "tts_voice":                 "anna",
     "tts_speed":                 1.08,
     "tts_timeout_s":             120,
@@ -943,7 +952,13 @@ SETTINGS_UI_META = {
     "routing_decider": {"group": "routing", "apply_mode": "live", "choices": ["off", "shadow", "on"]},
     "routing_judge": {"group": "routing", "apply_mode": "live", "choices": ["off", "shadow", "on"]},
     "routing_planner": {"group": "routing", "apply_mode": "live", "choices": ["auto", "heuristic", "decider", "judge", "always", "never"]},
-    "tts_backend": {"group": "voice", "apply_mode": "live", "choices": ["pocket", "woof"]},
+    "stt_direct_audio": {"group": "voice", "apply_mode": "live"},
+    "stt_custom_url": {"group": "voice", "apply_mode": "live"},
+    "stt_custom_model": {"group": "voice", "apply_mode": "live"},
+    "tts_backend": {"group": "voice", "apply_mode": "live", "choices": ["pocket", "woof", "audio_slot", "custom_http"]},
+    "tts_custom_url": {"group": "voice", "apply_mode": "live"},
+    "tts_custom_model": {"group": "voice", "apply_mode": "live"},
+    "tts_custom_voice": {"group": "voice", "apply_mode": "live"},
     "telegram_result_mode": {"group": "telegram", "apply_mode": "live", "choices": ["both", "text", "voice"]},
     "telegram_approval_mode": {"group": "telegram", "apply_mode": "live", "choices": ["deny", "ask", "off"]},
     "git_tools_enabled": {"group": "git", "apply_mode": "live", "choices": ["auto", "true", "false"]},

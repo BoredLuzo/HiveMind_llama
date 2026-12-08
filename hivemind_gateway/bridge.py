@@ -1101,7 +1101,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                 # mode="auto" alone does not win: chat_run short-circuits auto
                 # into the agentic loop while the PERSISTED duo_agentic_mode
                 # is true and the routing decider is off - that exact
-                # combination sent the smalltalk "was geht" through the
+                # combination sent the smalltalk "was geht" (German: "what's up") through the
                 # pathtracer planner. An explicit False keeps the phone
                 # choice in charge without touching the owner's saved
                 # preference (same pattern as the voice decider below).

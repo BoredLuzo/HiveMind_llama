@@ -1,4 +1,4 @@
-"""Skills API-Router — Liste + Toggle (C-6, Phase 1)."""
+"""Skills API router — list + toggle (C-6, phase 1)."""
 import logging
 
 from fastapi import APIRouter, Request
@@ -14,7 +14,7 @@ def _workspace() -> str:
     try:
         from core.state import settings
         _ws = settings.get("workspace", "") or ""
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         _ws = ""
     if not _ws:
         import os
@@ -31,9 +31,10 @@ def _resolve_ws_param(ws_param: str) -> tuple[str | None, str | None]:
     if not cand:
         return None, None
     from pathlib import Path as _P
-    if not _P(cand).is_dir():
+    _p = _P(cand).expanduser()
+    if not _p.is_dir():
         return None, f"workspace does not exist on this machine: {cand}"
-    return cand, None
+    return str(_p), None
 
 
 @router.get("")

@@ -22,7 +22,7 @@ class PhaseTimer:
         self._phases: dict[str, dict] = {}
         self._order:  list[str]       = []
 
-    # -- Steuerung ------------------------------------------------------------
+    # -- Control ------------------------------------------------------------
 
     def start(self, phase: str) -> None:
         """Starts a phase. A second call overwrites the start timestamp."""
@@ -68,7 +68,7 @@ class PhaseTimer:
             "skipped": True,
         }
 
-    # -- Abfragen -------------------------------------------------------------
+    # -- Queries -------------------------------------------------------------
 
     def is_ended(self, phase: str) -> bool:
         entry = self._phases.get(phase)
@@ -99,7 +99,15 @@ class PhaseTimer:
                 ph["output_tokens"] += n
                 return
 
-    def add_real(self, phase: str, tokens: int, gen_ms: float = 0.0) -> None:
+    def add_real(
+        self,
+        phase: str,
+        tokens: int,
+        gen_ms: float = 0.0,
+        *,
+        e2e_ms: float = 0.0,
+        prompt_ms: float = 0.0,
+    ) -> None:
 
 
         if phase not in self._order:
@@ -109,17 +117,24 @@ class PhaseTimer:
         })
         ph.setdefault("real_tokens", 0)
         ph.setdefault("gen_s", 0.0)
+        ph.setdefault("e2e_s", 0.0)
+        ph.setdefault("prompt_s", 0.0)
         ph["real_tokens"] += int(tokens or 0)
-        ph["gen_s"] += float(gen_ms or 0.0) / 1000.0
+        _gms = float(gen_ms or 0.0)
+        _ems = float(e2e_ms or 0.0) or _gms
+        _pms = float(prompt_ms or 0.0)
+        ph["gen_s"] += _gms / 1000.0
+        ph["e2e_s"] += _ems / 1000.0
+        ph["prompt_s"] += _pms / 1000.0
 
-    # -- Ausgabe ---------------------------------------------------------------
+    # -- Output ---------------------------------------------------------------
 
     def snapshot(self) -> dict:
         """
-        Serialisierbares Dict aller Phasen + "total"-Aggregat.
-        Rueckwaertskompatibel zu server.py (_collect_done_metrics).
+        Serializable dict of all phases + the "total" aggregate.
+        Backward compatible with server.py (_collect_done_metrics).
 
-        Beispiel:
+        Example:
         {
           "pre_explore":  {"duration_s": 8.2,   "status": "ok"},
           "soft_planner": {"duration_s": 42.1,  "status": "timeout"},
@@ -142,6 +157,8 @@ class PhaseTimer:
                 "output_tokens": entry.get("output_tokens", 0),
                 "real_tokens":   entry.get("real_tokens", 0),
                 "gen_s":         round(entry.get("gen_s", 0.0), 2),
+                "e2e_s":         round(entry.get("e2e_s", 0.0), 2),
+                "prompt_s":      round(entry.get("prompt_s", 0.0), 2),
             }
 
         total_s = sum(
@@ -149,11 +166,15 @@ class PhaseTimer:
             if v["duration_s"] is not None
         )
         total_gen_s = round(sum(v["gen_s"] for v in out.values()), 2)
+        total_e2e_s = round(sum(v["e2e_s"] for v in out.values()), 2)
+        total_prompt_s = round(sum(v["prompt_s"] for v in out.values()), 2)
         total_real = sum(int(v["real_tokens"]) for v in out.values())
         out["total"] = {
             "duration_s": round(total_s, 2),
             "status":     "aggregated",
             "gen_s":      total_gen_s,
+            "e2e_s":      total_e2e_s,
+            "prompt_s":   total_prompt_s,
             "real_tokens": total_real,
         }
         return out
@@ -162,7 +183,7 @@ class PhaseTimer:
         """
         Short one-line summary for logs + the phase_summary field in the done event.
 
-        Beispiel:
+        Example:
           "Pre-Explore 8s . Planner 42s (timeout) . Coder 3m05s"
         """
         parts: list[str] = []

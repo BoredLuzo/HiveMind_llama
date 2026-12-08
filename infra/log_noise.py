@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Uvicorn-Log-Noise-Filter (aus server.py extrahiert).
+"""Uvicorn log noise filter (extracted from server.py).
 
 Suppresses polling spam from /vram/status, /models, /vram/table.
 """
@@ -16,7 +16,7 @@ class _NoiseFilter(logging.Filter):
     def _status_int(raw) -> int | None:
         try:
             return int(raw)
-        except Exception:
+        except (TypeError, ValueError):
             return None
 
     @staticmethod

@@ -265,7 +265,7 @@ function renderCriticConstraints(bodyEl) {
   const sections = {};
   let hasTune = false;
 
-  // Tune-Format: aus bodyEl._criticTune (SSE) oder textContent
+  // Tune format: from bodyEl._criticTune (SSE) or textContent
   const raw = (bodyEl._criticTune || bodyEl.textContent || '').trim();
   raw.split('\n').forEach(function(line) {
     line = line.trim();
@@ -526,9 +526,9 @@ function _renderApprovalCard(d) {
           });
           return;
         }
-        // INSTANT-CLEAR (2026-09-19): die Entscheidung ist registriert — die
-        // Card fliegt sofort, nicht erst wenn agent_resumed/poll dazu kommen
-        // (der naechste Prefill kann auf langsamer Hardware Minuten dauern).
+        // INSTANT-CLEAR (2026-09-19): the decision is registered — the card
+        // disappears immediately, not only when agent_resumed/poll arrive
+        // (the next prefill can take minutes on slow hardware).
         var _gone = document.getElementById('approval-request-card');
         if (_gone && _gone.dataset.apLocked === '1') { _apprClearedAt = Date.now(); _gone.remove(); }
       }).catch(function(e) {
@@ -611,8 +611,8 @@ function _renderAskCard(d) {
       body: JSON.stringify({ answer: _txt, decision_id: (d.decision_id || '') })
     }).then(function() {
       stopAskUserCountdown();
-      // INSTANT-CLEAR (2026-09-19): wie bei der Approval-Card — weg sofort
-      // nach registrierter Antwort, nicht erst nach agent_resumed/poll.
+      // INSTANT-CLEAR (2026-09-19): like the approval card — gone immediately
+      // after the registered answer, not only after agent_resumed/poll.
       var _gone = document.getElementById('ask-user-card');
       if (_gone && _gone.dataset.apLocked === '1') { _askClearedAt = Date.now(); _gone.remove(); }
     }).catch(function(e) {
@@ -751,10 +751,10 @@ function _apEnsureBottomPin() {
   _pinAll();
 }
 
-// POLL-SCOPE (2026-09-19): nicht mehr an S.streaming gekoppelt — ein Reload
-// waehrend einer Pause verliert zwar den SSE-Stream, aber der Run wartet
-// serverseitig weiter. Die Run-ID ueberlebt im sessionStorage, die Card
-// re-rendert und die Entscheidung erreicht das wartende Gate.
+// POLL-SCOPE (2026-09-19): no longer coupled to S.streaming — a reload
+// during a pause loses the SSE stream, but the run keeps waiting
+// server-side. The run ID survives in sessionStorage, the card
+// re-renders and the decision reaches the waiting gate.
 if (typeof sessionStorage !== 'undefined') {
   try { S.currentRunId = S.currentRunId || sessionStorage.getItem('hm_run_id') || ''; } catch (e) {}
 }
@@ -770,10 +770,10 @@ if (typeof document !== 'undefined') {
       var existing = document.getElementById('approval-request-card');
       var existingAsk = document.getElementById('ask-user-card');
       if (d && d.active) {
-        // TOMBSTONE (2026-09-19): direkt nach einem Instant-Clear kann das
-        // Pending noch kurz aktiv sein (das Gate raeumt erst beim Aufwachen
-        // auf). 4s Grace verhindert Geister-Cards, bleibt aber self-healing:
-        // ist das Pending echte weiterhin aktiv, kommt die Card zurueck.
+        // TOMBSTONE (2026-09-19): directly after an instant-clear the pending
+        // entry can still be active for a moment (the gate only cleans up when
+        // it wakes up). A 4s grace prevents ghost cards but stays self-healing:
+        // if the pending entry really is still active, the card comes back.
         if (d.kind === 'ask') {
           if (!existingAsk && Date.now() - _askClearedAt > 4000) {
             _renderAskCard({ run_id: _pollRunId, question: d.question || d.preview, decision_id: d.decision_id });
@@ -927,7 +927,7 @@ function _perfResetRuntimeState() {
   S.perfInFlightChars = 0;
   S.perfInFlightTokens = 0;
   S.perfCtxTokens = 0;
-  // TOKEN-TRACKER UI (2026-08-25): Run-scope Akkumulatoren zuruecksetzen.
+  // TOKEN-TRACKER UI (2026-08-25): reset the run-scope accumulators.
   S.runPromptTokens = 0;
   S.runCachedTokens = 0;
   S.runRequestCount = 0;
@@ -937,6 +937,9 @@ function _perfResetRuntimeState() {
   S.perfCtxCached = 0;
   S.perfTokRate = 0;
   S.perfTokRateEma = 0;
+  S.perfE2eRate = 0;
+  S.perfRunGenMs = 0;
+  S.perfRunE2eMs = 0;
   S.perfCompressing = false;
 }
 
@@ -957,8 +960,8 @@ function _pbbEnsure() {
           + '<span class="ctx-perf-item live" id="pbb-ctx" data-tip-title="Context window" data-tip="How much of the model&#39;s context this run has used, and its share of the window. &#39;est&#39; means the number was estimated from characters before the server reported real token counts." role="note" tabindex="0">ctx: --</span>'
           + '<span class="ctx-perf-item live" id="pbb-ctxreuse" data-tip-title="Prefix cache reuse" data-tip="Share of the prompt the server could keep from its cache instead of reading it again. High values mean cheap rounds." role="note" tabindex="0">reuse: --</span>'
           + '<span class="ctx-perf-item live" id="pbb-tok" data-tip-title="Output tokens" data-tip="Tokens generated in this run so far, across all rounds." role="note" tabindex="0">out: --</span>'
-          + '<span class="ctx-perf-item live" id="pbb-rate" data-tip-title="Generation rate" data-tip="Tokens per second including prompt processing - the honest end-to-end figure." role="note" tabindex="0">tok/s: --</span>'
-          + '<span class="ctx-perf-item live" id="pbb-decode" data-tip-title="Decode rate" data-tip="Tokens per second while the model is writing, prompt processing excluded. This is the number the model itself reports." role="note" tabindex="0">decode: --</span>'
+          + '<span class="ctx-perf-item live" id="pbb-rate" data-tip-title="End-to-end LLM rate" data-tip="Output tokens per second including prompt processing and vision encode (excluding tool execution)." role="note" tabindex="0">e2e: --</span>'
+          + '<span class="ctx-perf-item live" id="pbb-decode" data-tip-title="Decode rate" data-tip="Pure decode tokens per second while the model is generating (prompt processing and tools excluded)." role="note" tabindex="0">decode: --</span>'
         + '</div>'
         + '<div class="ctx-perf">'
           + '<span class="ctx-perf-item ok" id="pbb-in" data-tip-title="Prompt tokens (run total)" data-tip="Total prompt tokens sent across completed requests in this run. Updates when each request finishes." role="note" tabindex="0">in: --</span>'
@@ -1052,7 +1055,12 @@ function _perfRender(finalized) {
         : 'reuse: --';
     }
     if ((_e = _els.tok)) _e.textContent = 'out: ' + (_outT > 0 ? _fmtTokens(_outT) : '--');
-    if ((_e = _els.rate)) _e.textContent = (_rateVal > 0 ? _rateVal.toFixed(1) : '--') + ' t/s';
+    var _e2eLive = (S.perfRealTokens > 0 && S.perfRunE2eMs > 0) ? (S.perfRealTokens / (S.perfRunE2eMs / 1000)) : 0;
+    var _e2eVal = (finalized && S.perfE2eRate > 0) ? Number(S.perfE2eRate) : (_e2eLive > 0 ? _e2eLive : 0);
+    if ((_e = _els.rate)) {
+      if (_e2eVal > 0) _e.textContent = 'e2e: ' + _e2eVal.toFixed(1) + ' t/s';
+      else _e.textContent = (_rateVal > 0 ? _rateVal.toFixed(1) : '--') + ' t/s';
+    }
     if ((_e = _els.decode)) {
       var _liveTurnDec = (!finalized && (S.perfTurnLiveServer || S.perfInFlightChars > 0)) ? Number(S.perfTurnLiveDecode || 0) : 0;
       var _dv = Number(S.perfDecodeEma || 0);
@@ -1099,7 +1107,8 @@ function _perfRender(finalized) {
       } else if (_ctx > 0) {
         _parts.push('ctx --/' + _fmtTokens(_ctx));
       }
-      if (_rateVal > 0) _parts.push(_rateVal.toFixed(1) + ' t/s');
+      var _sumRate = (finalized && S.perfDecodeEma > 0) ? Number(S.perfDecodeEma) : _rateVal;
+      if (_sumRate > 0) _parts.push(_sumRate.toFixed(1) + ' t/s');
       if (S.runPromptTokens > 0)
         _parts.push(Math.round((S.runCachedTokens / S.runPromptTokens) * 100) + '% cached');
       _sumEl.textContent = _parts.length ? _parts.join(' \u00b7 ') : '--';
@@ -1226,14 +1235,19 @@ function _perfOnDone(d) {
   if (isFinite(_pressure) && _pressure > 0) S.perfCtxPct = Math.round(_pressure * 100);
   else if (S.perfCtxLimit > 0 && S.perfCtxTokens > 0) S.perfCtxPct = Math.round((S.perfCtxTokens / S.perfCtxLimit) * 100);
   var _elapsed = parseFloat(d.elapsed || 0);
-  // GEN-TIME-FIX: globale tok/s aus echten Tokens / Generierungszeit (nicht ctx/Heuristik / Wandzeit)
+  // GEN-TIME-FIX: global tok/s from real tokens / generation time (not ctx/heuristic / wall time)
   var _ptTot = (d.phase_timings && d.phase_timings.total) || {};
   var _genRate = (_ptTot.real_tokens > 0 && _ptTot.gen_s > 0) ? (_ptTot.real_tokens / _ptTot.gen_s) : 0;
+  var _e2eRate = (_ptTot.real_tokens > 0 && _ptTot.e2e_s > 0) ? (_ptTot.real_tokens / _ptTot.e2e_s) : 0;
   var _finalOut = _perfLiveOutTokens(true);
   if (_genRate > 0) {
     S.perfTokRate = _genRate;
+    S.perfDecodeEma = _genRate;
   } else if (isFinite(_elapsed) && _elapsed > 0 && _finalOut > 0) {
     S.perfTokRate = _finalOut / _elapsed;
+  }
+  if (_e2eRate > 0) {
+    S.perfE2eRate = _e2eRate;
   }
   S.perfCompressing = false;
   _perfRender(true);
@@ -1242,8 +1256,8 @@ function _perfOnDone(d) {
   var _phEl = document.getElementById('h-phases');
   if (_phEl && d.phase_timings && typeof d.phase_timings === 'object') {
     var _timings = d.phase_timings;
-    var _labels = { pre_explore: 'Pre-Explore', soft_planner: 'Planner', coder_loop: 'Coder' };
-    var _phaseOrder = ['pre_explore', 'soft_planner', 'coder_loop'];
+    var _labels = { pre_explore: 'Pre-Explore', soft_planner: 'Planner', coder_loop: 'Coder', direct_chat: 'Direct' };
+    var _phaseOrder = ['pre_explore', 'soft_planner', 'coder_loop', 'direct_chat'];
     var _html = '';
     var _hasAny = false;
 
@@ -1268,10 +1282,15 @@ function _perfOnDone(d) {
               : (st === 'error' || st === 'aborted') ? 'hp-error'
               : 'hp-ok';
       var flag = (st !== 'ok' && st !== 'completed') ? ' <span style="font-size:10px;opacity:.75">(' + st + ')</span>' : '';
-      // GEN-TIME-FIX: tok/s = echte Completion-Tokens / Generierungszeit (ohne Tool-Latenz)
-      var _prt = p.real_tokens || 0, _pgs = p.gen_s || 0;
-      var _ptok = (_prt > 0 && _pgs > 0) ? ' <span style="font-size:10px;opacity:.75">' + Math.round(_prt / _pgs) + 't/s</span>' : '';
-      _html += '<div class="hphase ' + cls + '" title="' + lbl + ': ' + dur + 's (' + st + ')">'
+      // Pure decode rate = real completion tokens / pure decode seconds (excl. prefill & tools)
+      var _prt = p.real_tokens || 0, _pgs = p.gen_s || 0, _pes = p.e2e_s || 0;
+      var _pDecRate = (_prt > 0 && _pgs > 0) ? (_prt / _pgs) : 0;
+      var _pE2eRate = (_prt > 0 && _pes > 0) ? (_prt / _pes) : 0;
+      var _ptok = _pDecRate > 0 ? ' <span style="font-size:10px;opacity:.75">' + Math.round(_pDecRate) + 't/s</span>' : '';
+      var _pTip = lbl + ': ' + dur + 's (' + st + ')'
+        + (_pDecRate > 0 ? ' \u00b7 decode ' + _pDecRate.toFixed(1) + ' t/s' : '')
+        + (_pE2eRate > 0 ? ' \u00b7 e2e ' + _pE2eRate.toFixed(1) + ' t/s' : '');
+      _html += '<div class="hphase ' + cls + '" title="' + _pTip + '">'
              + '<span class="hp-lbl">' + lbl + '</span>' + ts + flag + _ptok + '</div>';
       _hasAny = true;
     });
@@ -1287,8 +1306,11 @@ function _perfOnDone(d) {
 
     var _tot = _timings.total || {};
     var _globalTokRate = (_tot.real_tokens > 0 && _tot.gen_s > 0) ? (_tot.real_tokens / _tot.gen_s) : 0;
+    var _globalE2eRate = (_tot.real_tokens > 0 && _tot.e2e_s > 0) ? (_tot.real_tokens / _tot.e2e_s) : 0;
     if (_hasAny && _globalTokRate > 0) {
-      _html += '<div class="hphase" style="background:var(--amber);color:#000;font-weight:700" title="' + _globalTokRate.toFixed(1) + ' tokens pro Sekunde (Generation, ohne Tool-Latenz)">'
+      var _gTip = _globalTokRate.toFixed(1) + ' tok/s pure decode'
+        + (_globalE2eRate > 0 ? ' \u00b7 ' + _globalE2eRate.toFixed(1) + ' tok/s end-to-end (incl. prefill)' : '');
+      _html += '<div class="hphase" style="background:var(--amber);color:#000;font-weight:700" title="' + _gTip + '">'
              + '<span class="hp-lbl">tok/s</span>' + _globalTokRate.toFixed(1) + '</div>';
     }
 
@@ -1336,7 +1358,8 @@ async function sendMsg() {
   if (S.agentPaused) { resumeWithAnswer(); return; }
   const inp = document.getElementById('input');
   const txt = inp.value.trim();
-  if (!txt && !S.pendingImgs.length) return;
+  const hasAudio = !!(S.pendingAudio && S.pendingAudio.length);
+  if (!txt && !S.pendingImgs.length && !hasAudio) return;
   // MID-RUN STEERING / FOLLOW-UP QUEUE: allow queueing or steering text + images.
   if (S.streaming) {
     queueFollowUp(txt, S.pendingImgs.slice());
@@ -1347,7 +1370,10 @@ async function sendMsg() {
   }
 
   const imgs = S.pendingImgs.slice();
-  S.pendingImgs = []; renderImgPreview();
+  const audioClips = (S.pendingAudio || []).slice();
+  S.pendingImgs = [];
+  S.pendingAudio = [];
+  renderImgPreview();
   inp.value = ''; inp.style.height = 'auto';
   _updateSendState();
   var _helReset = document.getElementById('h-elapsed'); if (_helReset) _helReset.style.display = 'none';
@@ -1361,7 +1387,7 @@ async function sendMsg() {
     el.id = '';
   });
   S.lastPrompt = txt;
-  addUserMsg(txt, imgs);
+  addUserMsg(txt || (audioClips.length ? '\uD83C\uDFA4 Audio clip' : ''), imgs);
 
   S.streaming = true;
   S.currentRunId = null;
@@ -1479,7 +1505,7 @@ async function sendMsg() {
     const _automapCodeDuoReq = (S.mode === 'automap' && S.automapCodeDuoEnabled);
     const _reqDuoPreExplore = _automapCodeDuoReq ? (S.automapDuoPreExplore || false) : (S.duoPreExplore || false);
 
-    // ── Settings flush: pending postSettings vor /stream synchronisieren ──
+    // ── Settings flush: sync pending postSettings before /stream ──
     if (_settingsPostTimer) {
       clearTimeout(_settingsPostTimer);
       _settingsPostTimer = null;
@@ -1505,6 +1531,7 @@ async function sendMsg() {
         flush_ok: _flushOk,
         dom_messages: _flushOk ? undefined : S.currentChatMessages,
         images: imgs.map(function(i) { return i.b64; }),
+        audio: audioClips.length ? audioClips.map(function(a) { return {data: a.data, format: a.format || 'wav'}; }) : undefined,
         mode: S.mode,
         iterations: S.iters,
         constraint_mode: S.constraintMode,
@@ -1537,7 +1564,7 @@ async function sendMsg() {
                 duo_agentic_mode:  !!S.duoAgenticMode,
                 duo_agentic_thinking:    !!S.duoAgenticThinking,
                 duo_thinking_per_chunk:  !!S.duoThinkingPerChunk,
-                // Tool-Thinking: Toggle=always → auto_mode=always, sonst segmented control
+                // Tool thinking: toggle=always → auto_mode=always, otherwise segmented control
                 duo_coder_tool_thinking: S.duoToolThinkingAlways || S.duoToolThinkingEnabled,
                 duo_coder_tool_thinking_auto_mode: S.duoToolThinkingAlways ? 'always' : (S.duoToolThinkingMode || 'off'),
                 reasoning_effort: S.reasoningEffort || 'auto',

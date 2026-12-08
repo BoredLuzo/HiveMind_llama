@@ -541,7 +541,7 @@ def _verify_backend_dlls(exe: Path, backend: str) -> list[str]:
     list of missing DLL names (empty = complete).
     """
     if backend in ("cpu", "rocm"):
-        return []  # CPU/ROCm: keine gesonderten Runtime-DLLs neben dem Binary erwartet
+        return []  # CPU/ROCm: no separate runtime DLLs expected next to the binary
     dll_dir = Path(exe).parent
     _search_dirs = [dll_dir]
     if not _IS_WIN:
@@ -555,7 +555,7 @@ def _verify_backend_dlls(exe: Path, backend: str) -> list[str]:
     if backend == "cuda":
         # SO-LAYOUT (2026-09-13): ubuntu tarballs ship lib/libggml-cuda.so (or versioned .so.0) —
         # rglob across dll_dir and sibling ../lib covers flat, lib/, and bin/ + lib/ layouts.
-        if not any(list(d.rglob(f"*ggml-cuda{_so_pat}")) for d in _search_dirs):
+        if not any(list(d.rglob(f"*ggml-cuda{_so_pat}")) for d in _search_dirs if d.is_dir()):
             missing.append(f"*ggml-cuda{_so}")
         if _IS_WIN:
             for base in ("cudart64", "cublas64", "cublasLt64"):
@@ -568,7 +568,7 @@ def _verify_backend_dlls(exe: Path, backend: str) -> list[str]:
         # SO-LAYOUT (2026-09-13): ubuntu tarballs ship lib/libggml-vulkan.so —
         # a flat glob for "ggml-vulkan.so" next to the binary never matched and
         # the installer hung in the "DLL check pending" loop forever.
-        if not any(list(d.rglob(f"*ggml-vulkan{_so_pat}")) for d in _search_dirs):
+        if not any(list(d.rglob(f"*ggml-vulkan{_so_pat}")) for d in _search_dirs if d.is_dir()):
             missing.append(f"*ggml-vulkan{_so}")
     return missing
 
@@ -756,6 +756,20 @@ def main(argv: list[str] | None = None) -> int:
                 if _cu_zip.name.lower().endswith(".tar.gz"):
                     with tarfile.open(_cu_zip) as _tf:
                         _safe_tar_extractall(_tf, exe.parent)
+                    # Flatten any nested *.so* from cudart subfolders into exe.parent
+                    for _so_cand in list(exe.parent.rglob("*.so*")):
+                        if _so_cand.parent == exe.parent:
+                            continue
+                        _dst = exe.parent / _so_cand.name
+                        if _dst.exists() or _dst.is_symlink():
+                            continue
+                        try:
+                            if _so_cand.is_symlink():
+                                _dst.symlink_to(os.readlink(_so_cand))
+                            elif _so_cand.is_file():
+                                shutil.copy2(_so_cand, _dst)
+                        except OSError:
+                            pass
                 else:
                     with zipfile.ZipFile(_cu_zip) as _zf:
                         _bad = _zf.testzip()

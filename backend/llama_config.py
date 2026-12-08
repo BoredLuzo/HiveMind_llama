@@ -38,7 +38,7 @@ def _resolve_gpu_backend(cfg: dict | None = None) -> str:
         _g = str(_src.get("gpu_backend", "") or "").strip().lower()
         if _g in ("vulkan", "cuda", "rocm", "cpu"):
             return _g
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         pass
     return "vulkan"
 
@@ -50,24 +50,40 @@ def _find_llama_server() -> Path:
     """Find llama-server (Windows: .exe, POSIX: no suffix): env > auto-discovery > fallback."""
     _env = os.environ.get("HIVEMIND_LLAMA_BIN", "").strip()
     if _env:
-        return Path(_env)
+        return Path(_env).expanduser()
 
     # Auto-Discovery: <repo>/llama/<folder>/llama-server[.exe].
-    _bin_name = "llama-server.exe" if platform.system() == "Windows" else "llama-server"
+    _is_win = platform.system() == "Windows"
+    _bin_name = "llama-server.exe" if _is_win else "llama-server"
     _backend_tag = ("cuda" if GPU_BACKEND == "cuda"
                     else "rocm" if GPU_BACKEND == "rocm"
                     else "vulkan" if GPU_BACKEND == "vulkan" else "cpu")
     _best: tuple[tuple, Path] | None = None
     if _LLAMA_ROOT.is_dir():
-        # NESTED-LAYOUT (2026-09-13): the ubuntu tarballs carry a top-level
-        # "llama-b<build>/" folder, so extraction yields
-        # <root>/<target>/<llama-b<build>>/llama-server (double nesting).
-        # A flat "*/llama-server" glob missed those entirely — search
-        # recursively; flat layouts (Windows ZIPs) still match.
-        for cand in _LLAMA_ROOT.rglob(_bin_name):
-            # score over the FULL directory path: in the nested ubuntu layout
-            # the backend tag sits in the OUTER folder (…-ubuntu-vulkan-x64),
-            # the build number in the inner one (llama-b10941).
+        # NESTED-LAYOUT (2026-09-13): ubuntu tarballs carry a top-level
+        # llama-b<build>/ folder — walk with followlinks=True so nested and
+        # symlinked Linux build folders both work, skipping staging/old/git dirs.
+        _seen_dirs: set[tuple[int, int]] = set()
+        for _dirpath, _dirnames, _filenames in os.walk(_LLAMA_ROOT, followlinks=True):
+            try:
+                _st = os.stat(_dirpath)
+                _dkey = (_st.st_dev, _st.st_ino)
+                if _dkey in _seen_dirs:
+                    _dirnames[:] = []
+                    continue
+                _seen_dirs.add(_dkey)
+            except OSError:
+                _dirnames[:] = []
+                continue
+            _dirnames[:] = [
+                d for d in _dirnames
+                if not d.startswith((".staging", ".old", ".git"))
+            ]
+            if _bin_name not in _filenames:
+                continue
+            cand = Path(_dirpath) / _bin_name
+            if not cand.is_file():
+                continue
             _name = str(cand.parent).lower()
             m = re.search(r"b(\d{4,})", _name)
             build = int(m.group(1)) if m else 0
@@ -81,7 +97,7 @@ def _find_llama_server() -> Path:
                 if m2:
                     try:
                         cuda_ver = tuple(int(x) for x in m2.group(1).split("."))
-                    except Exception:
+                    except ValueError:
                         cuda_ver = (0,)
             # Matching the configured GPU_BACKEND always outranks a higher build
             # from another backend (e.g. newer vulkan build must not shadow pinned cuda).
@@ -90,6 +106,23 @@ def _find_llama_server() -> Path:
                 _best = (key, cand)
     if _best is not None:
         return _best[1]
+
+    if not _is_win:
+        import shutil as _shutil
+        _fallbacks: list[Path] = [
+            _REPO_ROOT / "llama.cpp" / "build" / "bin" / _bin_name,
+            _REPO_ROOT / "llama.cpp" / _bin_name,
+        ]
+        _which = _shutil.which(_bin_name)
+        if _which:
+            _fallbacks.append(Path(_which))
+        _fallbacks.append(Path("/usr/local/bin") / _bin_name)
+        for _fb in _fallbacks:
+            try:
+                if _fb.is_file():
+                    return _fb
+            except OSError:
+                continue
 
     return _LLAMA_ROOT / _bin_name
 
@@ -114,19 +147,21 @@ def sync_runtime_backend(gpu_backend: str = "", llama_bin: Path | None = None) -
 
 
 def find_models_dir(cfg: dict | None = None) -> Path:
-    """Models-Ordner finden: Env > settings.json "models_dir" > <repo>/models."""
+    """Find the models folder: env > settings.json "models_dir" > <repo>/models."""
     _env = os.environ.get("HIVEMIND_MODELS_DIR", "").strip()
     if _env:
-        return Path(_env)
-    # MODELS-DIR-SETTING (2026-09-01): der Installer schreibt einen benutzerdefinierten
+        _p = Path(_env).expanduser()
+        return _p if _p.is_absolute() else (_REPO_ROOT / _p)
+    # MODELS-DIR-SETTING (2026-09-01): the installer writes a user-defined
     # models folder from settings.json — the server must find it even WITHOUT an env var.
     try:
         _src = _boot_settings() if cfg is None else cfg
         _cfg = _src.get("models_dir", "") or ""
         _cfg = str(_cfg).strip()
         if _cfg:
-            return Path(_cfg)
-    except Exception:
+            _p = Path(_cfg).expanduser()
+            return _p if _p.is_absolute() else (_REPO_ROOT / _p)
+    except (AttributeError, TypeError, ValueError, OSError):
         pass
     return _REPO_ROOT / "models"
 
@@ -145,7 +180,7 @@ BASE_PORT = int(os.environ.get("HIVEMIND_LLAMA_BASE_PORT", "").strip() or 0)
 if not BASE_PORT:
     try:
         BASE_PORT = int(_BOOT_CFG.get("server_port", 0) or 0) + 100
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         BASE_PORT = 0
 if not BASE_PORT or BASE_PORT < 1024:
     BASE_PORT = 8101
@@ -167,7 +202,7 @@ VULKAN_DEVICE = 0
 GPU_DEVICE = 0
 
 
-# ── KV-Cache Quantisierung ────────────────────────────────────────────────────
+# ── KV cache quantization ────────────────────────────────────────────────────
 
 KV_CACHE_TYPE = "q4_0"
 
@@ -180,7 +215,7 @@ SPEC_DECODE_MODE = "auto"
 # Optional VRAM cap override in MiB (<= 0 uses hardware detection / budget).
 TOTAL_VRAM_MIB_OVERRIDE = 0
 
-# 0 = aus, 256 = llama.cpp-Empfehlung. Senkt Re-Prefill-Kosten massiv bei hohen ctx.
+# 0 = off, 256 = llama.cpp recommendation. Cuts re-prefill cost massively at high ctx.
 CACHE_REUSE = 256
 
 # HOST-RAM-CAP (2026-10-14): b11456-era context features default to
@@ -324,7 +359,7 @@ MOE_CPU_EXPERTS = {}
 # Read live by the loader; pushed from settings by runtime_flags.
 MOE_CACHE_MIB = 0
 
-#   Override (moe_cpu_experts) > _MOE_EXPERT_COUNTS (kalibriert) > Autodetect.
+#   Override (moe_cpu_experts) > _MOE_EXPERT_COUNTS (calibrated) > Autodetect.
 _MOE_AUTODETECT_MIN_TOTAL_B = 30
 
 
@@ -344,7 +379,7 @@ def is_moe_model(model_key: str) -> bool:
             _pin = _reg_pin(_cand)
             if _pin is not None:
                 return _pin
-        except Exception:
+        except (ImportError, AttributeError, TypeError, ValueError, OSError):
             pass
     _ud_stripped = _strip_ud_suffix(_norm)
     if _key in _MOE_EXPERT_COUNTS or _norm in _MOE_EXPERT_COUNTS or _ud_stripped in _MOE_EXPERT_COUNTS:
@@ -624,7 +659,7 @@ CONTEXT_SIZE_DEFAULT = 4096
 
 # ── Startup ───────────────────────────────────────────────────────────────────
 
-DEFAULT_IDLE_TIMEOUT_SECONDS = 600   # 10 Minuten
+DEFAULT_IDLE_TIMEOUT_SECONDS = 600   # 10 minutes
 
 
 BINARY_MIN_BUILD: dict[str, int] = {}

@@ -454,7 +454,7 @@ async def _inline_tool_run_python(args: dict, workspace: Path, _workspace_lock: 
         if fname:
             try:
                 await asyncio.to_thread(os.unlink, fname)
-            except Exception:
+            except OSError:
                 pass
 
 
@@ -836,7 +836,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
         try:
             from core.state import settings as _hs_settings
             _build_timeout = int(_hs_settings.get("duo_run_bash_build_timeout_s", 600))
-        except Exception:
+        except (ImportError, AttributeError, TypeError, ValueError):
             _build_timeout = 600
         _build_timeout = max(90, min(3600, _build_timeout))
         _bash_timeout = _build_timeout if _is_build else 90
@@ -1050,7 +1050,7 @@ def _error_rollup_enabled() -> bool:
     try:
         from core import state as _er_st
         return bool(_er_st.settings.get("duo_error_rollup", True))
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         return True
 
 
@@ -1058,7 +1058,7 @@ def _error_rollup_state():
     """Return (run_id, RollupState) or (None, None) when no active run context."""
     try:
         from tools.runner import _current_run_id as _crid_rollup
-    except Exception:
+    except (ImportError, AttributeError):
         return None, None
     run_id = _crid_rollup.get() or ""
     if not run_id:
@@ -1113,7 +1113,7 @@ def _rollup_note_clean() -> None:
         return
     try:
         _st.mark_all_fixed()
-    except Exception:
+    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError):
         pass
 
 
@@ -1245,7 +1245,7 @@ async def _inline_tool_run_tests(args: dict, _workspace: Path, workspace_lock: s
     try:
         from tools.runner import _current_run_id as _crid_run_tests
         _chat_id = _crid_run_tests.get() or ""
-    except Exception:
+    except (ImportError, AttributeError, LookupError):
         pass
     try:
         _tr = await _shared._run_test_suite(
@@ -1314,10 +1314,18 @@ async def _inline_tool_install_package(args: dict, workspace: Path, workspace_lo
     _venv_py = None
     if manager == "pip":
         _venv_py = None
-        for _cand in (Path(_ws_s) / ".venv" / "Scripts" / "python.exe",
-                      Path(_ws_s) / ".venv" / "bin" / "python",
-                      Path(_ws_s) / "venv" / "Scripts" / "python.exe",
-                      Path(_ws_s) / "venv" / "bin" / "python"):
+        _cands = (
+            (Path(_ws_s) / ".venv" / "Scripts" / "python.exe",
+             Path(_ws_s) / "venv" / "Scripts" / "python.exe",
+             Path(_ws_s) / ".venv" / "bin" / "python",
+             Path(_ws_s) / "venv" / "bin" / "python")
+            if os.name == "nt" else
+            (Path(_ws_s) / ".venv" / "bin" / "python",
+             Path(_ws_s) / ".venv" / "bin" / "python3",
+             Path(_ws_s) / "venv" / "bin" / "python",
+             Path(_ws_s) / "venv" / "bin" / "python3")
+        )
+        for _cand in _cands:
             if _cand.exists():
                 _venv_py = _cand
                 break
@@ -1554,7 +1562,7 @@ async def _stream_proc(cmd: list[str], timeout_s: int, cwd: str, env: dict,
                 timeout=timeout_s,
             )
         except asyncio.TimeoutError:
-            # nachgelagertem /IM-Massaker auf powershell.exe.
+            # Spares the downstream /IM massacre on powershell.exe.
             if _job is not None:
                 _job.terminate()
             try:
@@ -1633,7 +1641,7 @@ def _validate_install_packages(packages: str) -> tuple[bool, str]:
     if not _PKG_RE.fullmatch(p):
         bad = "".join(sorted({ch for ch in p if not _PKG_RE.fullmatch(ch)}))
         return False, f"unsupported characters: {bad!r}"
-    # CLI-Flags durch ('-r http://evil/x.txt' → pip install -r <URL>,
+    # CLI flags through ('-r http://evil/x.txt' → pip install -r <URL>,
     for _tok in p.split():
         if _tok.startswith("-"):
             return False, f"package tokens must not start with '-' (flag injection): {_tok!r}"

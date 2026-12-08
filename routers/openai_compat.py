@@ -46,10 +46,12 @@ async def _v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_st
     # run-scoped env - the same order as the workspace resolver and
     # routers/core.py. The old env-first order pointed the v1 endpoint at
     # a stale/parallel run's directory while the UI showed another project.
-    _OPENAI_WORKSPACE_LOCK = str(Path(
-        (settings.get("workspace") or "").strip()
-        or os.environ.get("HIVEMIND_WORKSPACE") or "."
-    ).resolve())
+    from utils.workspace_resolve import get_placeholder_workspace as _get_ph_ws
+    _ws_cfg = (settings.get("workspace") or "").strip()
+    _ws_env = (os.environ.get("HIVEMIND_WORKSPACE") or "").strip()
+    _OPENAI_WORKSPACE_LOCK = str(
+        Path(_ws_cfg or _ws_env or _get_ph_ws()).expanduser().resolve()
+    )
 
     async def _execute_tool(name: str, args: dict, *, model_for_limits: str) -> str:
         if name == "hivemind_pipeline":
@@ -288,7 +290,7 @@ async def _v1_direct_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_s
 
 @router.post("/v1/chat/completions")
 async def v1_chat_completions(req: Request):
-    """OpenAI-kompatibler /v1/chat/completions Endpunkt."""
+    """OpenAI-compatible /v1/chat/completions endpoint."""
     settings = _state.settings
     body = await req.json()
     if not isinstance(body, dict):

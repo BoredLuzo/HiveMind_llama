@@ -1,4 +1,4 @@
-"""Token-Usage-Tracking (aus server.py extrahiert)."""
+"""Token usage tracking (extracted from server.py)."""
 from __future__ import annotations
 
 import json, logging, threading, time
@@ -23,8 +23,8 @@ def _empty_stats() -> dict:
 def _load_token_stats() -> dict:
     """Load token stats from disk. Returns {total_tokens, total_runs, daily: {...}}.
 
-    1.1.0: zusaetzlich total_prompt_tokens / total_cached_tokens sowie
-    prompt/cached-Felder je Day-Entry und Run (backward-compat via .get)."""
+    1.1.0: additionally total_prompt_tokens / total_cached_tokens plus
+    prompt/cached fields per day entry and run (backward-compat via .get)."""
     if _TOKEN_STATS_FILE is None or not _TOKEN_STATS_FILE.exists():
         return _empty_stats()
     try:
@@ -123,6 +123,8 @@ def _record_run(run_record: dict) -> None:
             # METRICS-EXPAND (2026-10-19): per-phase duration + run mode so the
             # UI can show "how long" and "how strong" instead of only totals.
             "phases_ms": dict(run_record.get("phases_ms") or {}),
+            "phases_gen_ms": dict(run_record.get("phases_gen_ms") or {}),
+            "phases_e2e_ms": dict(run_record.get("phases_e2e_ms") or {}),
             "ui_mode": str(run_record.get("ui_mode") or ""),
             "mode": str(run_record.get("mode") or ""),
             # EDITOR-CONTEXT (2026-10-21): did an IDE feed this run, and how much
@@ -182,6 +184,8 @@ def aggregate_by_model(daily: dict, day: str | None = None,
             models = run.get("models") or {}
             phases = run.get("phases") or {}
             ms = run.get("phases_ms") or {}
+            gen_ms_map = run.get("phases_gen_ms") or {}
+            e2e_ms_map = run.get("phases_e2e_ms") or {}
             _seen = set()
             for role in _ROLES:
                 val = models.get(role)
@@ -196,27 +200,30 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                 row = rows.setdefault((role, tag), {
                     "model": tag, "role": role, "runs": 0, "tokens": 0,
                     "timed_tokens": 0, "timed_runs": 0, "seconds": 0.0,
+                    "gen_tokens": 0, "gen_seconds": 0.0,
+                    "e2e_tokens": 0, "e2e_seconds": 0.0,
                     "stop": {}, "aborted": 0, "graceful": 0, "excluded": 0,
                     "last": "", "estimated": False,
                 })
                 row["runs"] += 1
                 _tok = int(phases.get(role) or 0)
                 _sec = float(ms.get(role) or 0) / 1000.0
+                _gen_sec = float(gen_ms_map.get(role) or 0) / 1000.0
+                _e2e_sec = float(e2e_ms_map.get(role) or 0) / 1000.0
                 if role == "direct":
                     _tok = int(run.get("tokens") or 0)
-                    # elapsed includes the model load of a cold chat run, so a
-                    # rate from it would be nonsense (0.2 tok/s for 19 tokens).
-                    # Show tokens + duration, no tok/s for this role.
+                    # Legacy direct runs only have wall-clock elapsed (includes cold load);
+                    # pure decode phases_gen_ms is clean and safe to use.
                     _sec = 0.0
                 elif role == "coder" and not _tok:
                     # record without a phase split: run total for the SIZE only
                     _tok = int(run.get("tokens") or 0)
                     row["estimated"] = True
-                if _tok <= 0 and _sec <= 0:
-                    # Rolle war nur konfiguriert (z.B. critic in 70 duo-Runs ohne
-                    # eine einzige Runde) - nicht als Run mitzaehlen
+                if _tok <= 0 and _sec <= 0 and _gen_sec <= 0:
+                    # The role was only configured (e.g. critic in 70 duo runs without
+                    # a single round) - do not count it as a run
                     row["runs"] -= 1
-                    if row["runs"] <= 0 and not row["tokens"] and not row["seconds"]:
+                    if row["runs"] <= 0 and not row["tokens"] and not row["seconds"] and not row["gen_seconds"]:
                         rows.pop((role, tag), None)
                     continue
                 row["tokens"] += _tok
@@ -224,6 +231,12 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                     row["seconds"] += _sec
                     row["timed_tokens"] += _tok
                     row["timed_runs"] += 1
+                if _gen_sec > 0 and _tok > 0:
+                    row["gen_seconds"] += _gen_sec
+                    row["gen_tokens"] += _tok
+                if _e2e_sec > 0 and _tok > 0:
+                    row["e2e_seconds"] += _e2e_sec
+                    row["e2e_tokens"] += _tok
                 sr = str(run.get("stop_reason") or "completed")
                 row["stop"][sr] = row["stop"].get(sr, 0) + 1
                 if sr == "aborted":
@@ -233,17 +246,31 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                 row["last"] = max(row["last"], str(run.get("t") or ""))
     out = []
     for row in rows.values():
-        if not row["tokens"] and not row["seconds"]:
+        if not row["tokens"] and not row["seconds"] and not row["gen_seconds"]:
             continue
-        _sec = row["seconds"]
-        row["tps"] = round(row["timed_tokens"] / _sec, 1) if _sec and row["timed_tokens"] else 0.0
-        if not row["tps"] and speeds:
-            _sp = speeds.get(row["model"]) or {}
+        _g_sec = row.pop("gen_seconds", 0.0)
+        _g_tok = row.pop("gen_tokens", 0)
+        _e_sec = row.pop("e2e_seconds", 0.0)
+        _e_tok = row.pop("e2e_tokens", 0)
+        if _g_sec > 0 and _g_tok > 0:
+            row["tps"] = round(_g_tok / _g_sec, 1)
+            row["timed_tokens"] = _g_tok
+            row["seconds"] = round(_g_sec, 3)
+            row["speed_source"] = "decode"
+            if _e_sec > 0 and _e_tok > 0:
+                row["e2e_tps"] = round(_e_tok / _e_sec, 1)
+                row["e2e_tokens"] = _e_tok
+                row["e2e_seconds"] = round(_e_sec, 3)
+        else:
+            _sp = (speeds or {}).get(row["model"]) or {}
             _log_tps = float(_sp.get("tps") or 0)
             if _log_tps > 0:
                 row["tps"] = round(_log_tps, 1)
                 row["speed_source"] = "log"
                 row["speed_samples"] = int(_sp.get("samples") or 0)
+            else:
+                _sec = row["seconds"]
+                row["tps"] = round(row["timed_tokens"] / _sec, 1) if _sec and row["timed_tokens"] else 0.0
         row["excluded"] = row["aborted"] + row["graceful"]   # you stopped it
         _judged = row["runs"] - row["excluded"]
         row["completed_share"] = round(
@@ -263,10 +290,10 @@ def _estimate_tokens_from_content(content: str) -> int:
     return max(1, len(content) // 3)
 
 def aggregate_by_mode(daily: dict) -> list[dict]:
-    """Runs je Route (code_duo / direct / pipeline), mit Tokens und Erfolgsquote.
+    """Runs per route (code_duo / direct / pipeline), with tokens and success rate.
 
-    `mode` ist seit 2026-10-20 die tatsaechlich gelaufene Route; aeltere Records
-    tragen nur den UI-Modus oder gar nichts -> "unrecorded".
+    `mode` is the route that actually ran since 2026-10-20; older records
+    carry only the UI mode or nothing at all -> "unrecorded".
     """
     rows: dict[str, dict] = {}
     for _day in sorted(daily):
@@ -276,7 +303,9 @@ def aggregate_by_mode(daily: dict) -> list[dict]:
             key = str(run.get("mode") or "unrecorded")
             row = rows.setdefault(key, {
                 "mode": key, "runs": 0, "tokens": 0, "timed_tokens": 0,
-                "seconds": 0.0, "elapsed_s": 0.0, "stop": {}, "excluded": 0,
+                "seconds": 0.0, "gen_tokens": 0, "gen_seconds": 0.0,
+                "e2e_tokens": 0, "e2e_seconds": 0.0,
+                "elapsed_s": 0.0, "stop": {}, "excluded": 0,
             })
             row["runs"] += 1
             _tok = int(run.get("tokens") or 0)
@@ -284,14 +313,33 @@ def aggregate_by_mode(daily: dict) -> list[dict]:
             row["elapsed_s"] += float(run.get("elapsed_s") or 0)
             _ph = run.get("phases") or {}
             _pm = run.get("phases_ms") or {}
-            _sec, _timed = 0.0, 0
-            for _role, _v in _ph.items():
-                if _role in _ROLES and float(_pm.get(_role) or 0) > 0:
-                    _sec += float(_pm.get(_role) or 0) / 1000.0
-                    _timed += int(_v or 0)
-            if _sec > 0:
-                row["seconds"] += _sec
-                row["timed_tokens"] += _timed
+            _pgm = run.get("phases_gen_ms") or {}
+            _pem = run.get("phases_e2e_ms") or {}
+            _gsec, _gtimed = 0.0, 0
+            _lsec, _ltimed = 0.0, 0
+            _esec, _etimed = 0.0, 0
+            if _pgm:
+                for _role, _v in _ph.items():
+                    if _role in _ROLES and float(_pgm.get(_role) or 0) > 0:
+                        _gsec += float(_pgm.get(_role) or 0) / 1000.0
+                        _gtimed += int(_v or 0)
+                    if _role in _ROLES and float(_pem.get(_role) or 0) > 0:
+                        _esec += float(_pem.get(_role) or 0) / 1000.0
+                        _etimed += int(_v or 0)
+            else:
+                for _role, _v in _ph.items():
+                    if _role in _ROLES and float(_pm.get(_role) or 0) > 0:
+                        _lsec += float(_pm.get(_role) or 0) / 1000.0
+                        _ltimed += int(_v or 0)
+            if _gsec > 0 and _gtimed > 0:
+                row["gen_seconds"] += _gsec
+                row["gen_tokens"] += _gtimed
+            if _lsec > 0 and _ltimed > 0:
+                row["seconds"] += _lsec
+                row["timed_tokens"] += _ltimed
+            if _esec > 0 and _etimed > 0:
+                row["e2e_seconds"] += _esec
+                row["e2e_tokens"] += _etimed
             sr = str(run.get("stop_reason") or "completed")
             row["stop"][sr] = row["stop"].get(sr, 0) + 1
             if sr in ("aborted", "graceful_stop"):
@@ -301,7 +349,19 @@ def aggregate_by_mode(daily: dict) -> list[dict]:
         _judged = row["runs"] - row["excluded"]
         row["completed_share"] = round(
             row["stop"].get("completed", 0) / _judged, 2) if _judged > 0 else 0.0
-        row["tps"] = round(row["timed_tokens"] / row["seconds"], 1) if row["seconds"] and row["timed_tokens"] else 0.0
+        _gs = row.pop("gen_seconds", 0.0)
+        _gt = row.pop("gen_tokens", 0)
+        if _gs > 0 and _gt > 0:
+            row["tps"] = round(_gt / _gs, 1)
+            row["timed_tokens"] = _gt
+            row["seconds"] = round(_gs, 3)
+            row["speed_source"] = "decode"
+        else:
+            row["tps"] = round(row["timed_tokens"] / row["seconds"], 1) if row["seconds"] and row["timed_tokens"] else 0.0
+        _es = row.pop("e2e_seconds", 0.0)
+        _et = row.pop("e2e_tokens", 0)
+        if _es > 0 and _et > 0:
+            row["e2e_tps"] = round(_et / _es, 1)
         row["avg_elapsed_s"] = round(row["elapsed_s"] / row["runs"], 1) if row["runs"] else 0.0
         out.append(row)
     out.sort(key=lambda r: -(r["runs"] or 0))

@@ -91,20 +91,24 @@ def _ask_float(question: str, default: float) -> float:
 
 
 def find_models_dir(arg_dir: str) -> Path:
+    def _norm(raw: str) -> Path:
+        p = Path(raw).expanduser()
+        return (p if p.is_absolute() else (ROOT / p)).resolve()
+
     if arg_dir:
-        return Path(arg_dir).expanduser()
+        return _norm(arg_dir)
     env = os.environ.get("HIVEMIND_MODELS_DIR", "").strip()
     if env:
-        return Path(env)
+        return _norm(env)
     # MODELS-DIR-SETTING (2026-09-01): persisted custom folder from settings.json.
     try:
         from settings import load_settings
         _cfg = str(load_settings().get("models_dir", "") or "").strip()
         if _cfg:
-            return Path(_cfg)
+            return _norm(_cfg)
     except Exception:
         pass
-    return ROOT / "models"
+    return (ROOT / "models").resolve()
 
 
 def _persist_models_dir(mdir: Path) -> None:

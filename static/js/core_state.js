@@ -81,6 +81,13 @@ let S = {
   iters: 2,
   activePreset: null,
   pendingImgs: [],
+  pendingAudio: [],
+  sttDirectAudio: false,
+  sttCustomUrl: '',
+  sttCustomModel: '',
+  ttsCustomUrl: '',
+  ttsCustomModel: '',
+  ttsCustomVoice: '',
   followUpQueue: [],
   streaming: false,
   curAgent: null,
@@ -132,7 +139,7 @@ let S = {
   duoTestFeedback: false,
   duoPlannerEnabled: false,
   duoCodingMode:  true,   // True=Code-Review, False=General-Review
-  duoPreExplore:  false,  // True=Coder erkundet Codebase vor erstem Run
+  duoPreExplore:  false,  // True = the coder explores the codebase before the first run
   duoPreExploreMaxTools: 20,
   duoPassFiles: true,
   duoAgenticMode: false,
@@ -175,6 +182,9 @@ let S = {
   perfCtxPct: 0,
   perfTokRate: 0,
   perfTokRateEma: 0,
+  perfE2eRate: 0,
+  perfRunGenMs: 0,
+  perfRunE2eMs: 0,
   perfCompressing: false,
   duoCtxAgentic: 16384,
   duoCtxNormal: 8192,

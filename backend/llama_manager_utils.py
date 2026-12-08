@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Reine Helfer/Konstanten aus backend/llama_server_manager.py extrahiert (M3a)."""
+"""Pure helpers/constants extracted from backend/llama_server_manager.py (M3a)."""
 from __future__ import annotations
 
 import asyncio
@@ -24,7 +24,7 @@ class SlotAbortedError(RuntimeError):
 
 _WIN_CNF = getattr(subprocess, "CREATE_NO_WINDOW", 0) if platform.system() == "Windows" else 0
 
-VRAM_BUDGET_GB: float = 7.5  # Standardbudget: real nutzbar
+VRAM_BUDGET_GB: float = 7.5  # default budget: really usable
 LLAMA_STARTUP_READY_TIMEOUT_SECONDS: float = 240.0
 
 _OLLAMA_ONLY_BASES: set[str] = set()
@@ -138,9 +138,9 @@ _VRAM_PRE_FLIGHT_GRACE_S: float = 40.0
 VRAM_PRE_FLIGHT_MARGIN_MIB: int = 768
 VRAM_PRE_FLIGHT_REDUCED_MARGIN_MIB: int = 256
 
-# Untergrenze fuer stille Degradation: Requests > CTX_DOWN_MIN werden nie
-# still unter diesen Wert gefahren (strikte Coder-Requests degradieren gar
-# nicht, sie scheitern klar).
+# Lower bound for silent degradation: requests > CTX_DOWN_MIN are never
+# silently driven below this value (strict coder requests do not degrade
+# at all, they fail clearly).
 CTX_DOWN_MIN: int = 8192
 CTX_DOWN_LADDER: tuple[int, ...] = (16384, 12288, 8192)
 
@@ -157,9 +157,9 @@ def resolve_ctx_fit(requested_ctx: int, free_mib: float | None,
     needs_at(ctx) returns the MiB required for a context (e.g.
     vram_of_moe*1024). free_mib = currently free VRAM (live or formula).
 
-    Reihenfolge:
-      1. requested_ctx mit voller Marge  → passt: (requested, margin)
-      2. requested_ctx mit reduzierter Marge → passt: (requested, reduced)
+    Order:
+    1. requested_ctx with full margin  → fits: (requested, margin)
+    2. requested_ctx with reduced margin → fits: (requested, reduced)
       3. allow_graceful=True: ladder rungs below requested_ctx (each first
          full, then reduced margin); 4096 only if requested_ctx itself was
          small (<= min_ctx).
@@ -246,23 +246,23 @@ async def _kill_slot_async(slot) -> None:
         raise cancelled
 
 def _parse_proc_meminfo(text: str) -> float:
-    """MemAvailable in GB aus /proc/meminfo-Inhalt; -1.0 wenn nicht lesbar."""
+    """MemAvailable in GB from /proc/meminfo content; -1.0 when unreadable."""
     for _line in text.splitlines():
         if _line.startswith("MemAvailable:"):
             try:
                 return float(_line.split()[1]) / (1024 * 1024)  # kB -> GB
-            except Exception:
+            except (IndexError, ValueError, TypeError):
                 return -1.0
     return -1.0
 
 
 def _available_ram_gb() -> float:
-    """Freier physischer RAM in GB (Linux: /proc/meminfo, Windows: GlobalMemoryStatusEx). -1.0 bei Fehler."""
+    """Free physical RAM in GB (Linux: /proc/meminfo, Windows: GlobalMemoryStatusEx). -1.0 on error."""
     try:
         if platform.system() != "Windows":
             with open("/proc/meminfo", "r", encoding="utf-8") as _mi:
                 return _parse_proc_meminfo(_mi.read())
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return -1.0
     try:
         import ctypes
@@ -344,7 +344,7 @@ def _gguf_path_to_model_name(gguf_path: str) -> str | None:
         return None
     from pathlib import Path as _P
     _is_win = os.name == "nt"
-    gguf_norm = str(_P(gguf_path).resolve()).replace("\\", "/")
+    gguf_norm = str(_P(gguf_path).expanduser().resolve()).replace("\\", "/")
     if _is_win:
         gguf_norm = gguf_norm.lower()
 
@@ -376,13 +376,17 @@ def _gguf_path_to_model_name(gguf_path: str) -> str | None:
 
     return best if best_score > 0 else None
 
-def _build_llama_spawn_env(llama_bin: str | Path | None = None) -> dict[str, str] | None:
+def _build_llama_spawn_env(
+    llama_bin: str | Path | None = None,
+    *,
+    for_probe: bool = False,
+) -> dict[str, str] | None:
     """Return child env overrides for llama-server (spawn + probes) or None.
 
     On POSIX, Ubuntu llama.cpp tarballs ship shared libraries (libllama.so,
-    libggml-*.so) next to the binary or in lib/ without rpath — prepend both
-    to LD_LIBRARY_PATH so startup and --version/--help/--list-devices probes
-    can load them reliably.
+    libggml-*.so) next to the binary, in lib/, ../lib/, or a nested cudart
+    subdir without rpath — prepend all to LD_LIBRARY_PATH so startup and
+    --version/--help/--list-devices probes load them reliably.
     """
     from . import llama_config as _llama_cfg
     if platform.system() != "Windows":
@@ -391,15 +395,23 @@ def _build_llama_spawn_env(llama_bin: str | Path | None = None) -> dict[str, str
         bin_dir = bin_path.parent
         ld_parts = [str(bin_dir), f"{bin_dir}/lib"]
         sib_lib = bin_dir.parent / "lib"
-        if bin_dir.name == "bin" or sib_lib.is_dir():
-            sib_str = str(sib_lib)
-            if sib_str not in ld_parts:
-                ld_parts.append(sib_str)
+        sib_str = str(sib_lib)
+        if sib_str and sib_str not in ld_parts:
+            ld_parts.append(sib_str)
+        try:
+            if bin_dir.is_dir():
+                for child in sorted(bin_dir.iterdir()):
+                    if child.is_dir() and any(child.glob("libcudart.so*")):
+                        c_str = str(child)
+                        if c_str not in ld_parts:
+                            ld_parts.append(c_str)
+        except OSError:
+            pass
         ldp = ":".join(ld_parts)
         existing = spawn_env.get("LD_LIBRARY_PATH")
         spawn_env["LD_LIBRARY_PATH"] = f"{ldp}:{existing}" if existing else ldp
         return spawn_env
-    if getattr(_llama_cfg, "GPU_BACKEND", "") == "vulkan":
+    if not for_probe and getattr(_llama_cfg, "GPU_BACKEND", "") == "vulkan":
         if (
             getattr(_llama_cfg, "VK_DISABLE_HOST_VISIBLE_VIDMEM", True)
             and "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM" not in os.environ
@@ -414,7 +426,7 @@ def _probe_binary_build(llama_bin: str) -> int:
 
 
     import re as _re
-    _probe_env = _build_llama_spawn_env(llama_bin)
+    _probe_env = _build_llama_spawn_env(llama_bin, for_probe=True)
 
     def _parse_build(text: str) -> int:
         for pattern in [r'build[:\s]+(\d{4,})', r'build_info[:\s]+b(\d{4,})', r'version[:\s]+(\d+)', r'\bb(\d{4,})\b']:
@@ -429,8 +441,8 @@ def _probe_binary_build(llama_bin: str) -> int:
                 [llama_bin, flag],
                 capture_output=True, text=True, timeout=10,
                 encoding="utf-8", errors="replace",
-                creationflags=_WIN_CNF,
                 env=_probe_env,
+                creationflags=_WIN_CNF,
             )
             text = (r.stdout or "") + (r.stderr or "")
             build = _parse_build(text)
@@ -438,9 +450,7 @@ def _probe_binary_build(llama_bin: str) -> int:
                 return build
         except Exception:
             continue
-    import os as _os2
-    _fname = _os2.path.basename(llama_bin)
-    _fm = _re.search(r'b(\d{4,})', _fname, _re.IGNORECASE)
+    _fm = _re.search(r'b(\d{4,})', str(llama_bin), _re.IGNORECASE)
     if _fm:
         return int(_fm.group(1))
     return 0
@@ -449,14 +459,14 @@ def _probe_backend_devices(llama_bin: str, backend: str) -> bool | None:
 
 
     import re as _re_dev
-    _probe_env = _build_llama_spawn_env(llama_bin)
+    _probe_env = _build_llama_spawn_env(llama_bin, for_probe=True)
     try:
         r = subprocess.run(
             [llama_bin, "--list-devices"],
             capture_output=True, text=True, timeout=15,
             encoding="utf-8", errors="replace",
-            creationflags=_WIN_CNF,
             env=_probe_env,
+            creationflags=_WIN_CNF,
         )
         text = (r.stdout or "") + (r.stderr or "")
         if not text.strip():
@@ -479,11 +489,19 @@ def _probe_backend_dlls(llama_bin: str, backend: str) -> bool | None:
     dll_dir = exe.parent
     _posix = platform.system() != "Windows"
     _so = ".so" if _posix else ".dll"
+    _search_dirs = [dll_dir]
+    if _posix and (dll_dir.parent / "lib").is_dir():
+        _search_dirs.append(dll_dir.parent / "lib")
+
+    def _has_lib(stem: str) -> bool:
+        pat = f"*{stem}{_so}*" if _posix else f"*{stem}{_so}"
+        return any(list(d.rglob(pat)) for d in _search_dirs if d.is_dir())
+
     try:
         if backend == "cuda":
             # SO-LAYOUT (2026-09-13): ubuntu tarballs ship lib/libggml-cuda.so
-            # (lib prefix + lib/ subdir) — rglob covers both layouts.
-            if not list(dll_dir.rglob(f"*ggml-cuda{_so}")):
+            # (lib prefix + lib/ or ../lib/ subdir) — rglob covers all layouts.
+            if not _has_lib("ggml-cuda"):
                 return False
             if not _posix:
                 for _base in ("cudart64", "cublas64", "cublasLt64"):
@@ -493,16 +511,12 @@ def _probe_backend_dlls(llama_bin: str, backend: str) -> bool | None:
             # ROCM-PROBE (audit 2026-11-03): llama.cpp ROCm builds ship
             # libggml-rocm.so (older releases: libggml-hip.so). Both are
             # valid HIP/ROCm runtime libraries.
-            if not (list(dll_dir.rglob(f"*ggml-rocm{_so}"))
-                    or list(dll_dir.rglob(f"*ggml-hip{_so}"))):
+            if not (_has_lib("ggml-rocm") or _has_lib("ggml-hip")):
                 return False
         else:
             # Enumerate, don't stat: while antivirus scans a fresh DLL, stat()
             # can fail while the name is still listed in the directory.
-            # SO-LAYOUT (2026-09-13): ubuntu tarballs ship lib/libggml-vulkan.so
-            # — a flat glob never matched and the backend check reported
-            # "DLLs missing" on every Linux start.
-            if not list(dll_dir.rglob(f"*ggml-vulkan{_so}")):
+            if not _has_lib("ggml-vulkan"):
                 return False
         return True
     except Exception:
@@ -544,7 +558,7 @@ def _kill_port_via_proc(port: int) -> bool:
         try:
             with open(_pf, "r", encoding="utf-8", errors="replace") as _f:
                 _inodes |= _inodes_for_port(_f.read(), port)
-        except Exception:
+        except (OSError, ValueError, TypeError, IndexError, KeyError):
             continue
     if not _inodes:
         return False
@@ -552,7 +566,7 @@ def _kill_port_via_proc(port: int) -> bool:
     for _fd_path in _g.glob("/proc/[0-9]*/fd/*"):
         try:
             _target = os.readlink(_fd_path)
-        except Exception:
+        except OSError:
             continue
         _m = _re_p.match(r"socket:\[(\d+)\]", _target)
         if not _m or _m.group(1) not in _inodes:
@@ -561,7 +575,7 @@ def _kill_port_via_proc(port: int) -> bool:
         try:
             with open(f"/proc/{_pid}/cmdline", "rb") as _cf:
                 _cmd = _cf.read().decode("utf-8", "replace")
-        except Exception:
+        except OSError:
             continue
         from backend.custom_engine import allowed_engine_bin_stems
         _allowed_bins = allowed_engine_bin_stems()
@@ -649,7 +663,7 @@ def _kill_port_sync(port: int):
                 logger.warning(f"Port-Cleanup: PID {pid} on port {port} could not be verified - skip")
                 continue
             try:
-                # Identisch zum /T beim eigenen-process kill (siehe kill()).
+                # Same as the /T in the own-process kill (see kill()).
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(pid)],
                     capture_output=True, timeout=5,

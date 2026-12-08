@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-r"""Holt das optionale Decider-Modell (GLiNER2.5-Decide) in den models-Ordner.
+r"""Fetches the optional decider model (GLiNER2.5-Decide) into the models folder.
 
-Der Encoder ist **optional**: ohne ihn entscheidet der LLM-Judge (wie bisher).
-Der Release-ZIP enthaelt keine Gewichte (er bleibt ~1,4 MB) - dieses Skript holt
-den Checkpoint einmalig, danach laeuft der Decider offline.
+The encoder is **optional**: without it the LLM judge decides (as before).
+The release ZIP contains no weights (it stays ~1.4 MB) - this script fetches
+the checkpoint once, after that the decider runs offline.
 
-Aufruf:
-    python deploy/fetch_decider.py                # holt fastino/GLiNER2.5-Decide
-    python deploy/fetch_decider.py --dry-run      # zeigt nur, was passieren wuerde
+Usage:
+    python deploy/fetch_decider.py                # fetches fastino/GLiNER2.5-Decide
+    python deploy/fetch_decider.py --dry-run      # only shows what would happen
     python deploy/fetch_decider.py --model fastino/GLiNER2.5-multi-Decide
 
-Danach in den Settings:
-    routing_decider_model = "models/decider/gliner25-decide"     (relativ zum Install)
-    routing_decider       = "shadow"                             (erst vergleichen)
+Then in the settings:
+    routing_decider_model = "models/decider/gliner25-decide"     (relative to the install)
+    routing_decider       = "shadow"                             (compare first)
 
-Die Python-Abhaengigkeit (gliner2 + torch, ~2,5 GB) ist NICHT Teil der normalen
-Installation und wird ueber uv installiert:
+The Python dependency (gliner2 + torch, ~2.5 GB) is NOT part of the normal
+installation and is installed via uv:
   uv pip install --python .venv\Scripts\python.exe -r requirements-decider.txt
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ DEFAULT_MODEL = "fastino/GLiNER2.5-Decide"
 
 
 def _hf_cli() -> list[str] | None:
-    """Bevorzugt die hf-CLI, sonst uvx / uv tool run, sonst huggingface-cli."""
+    """Prefers the hf CLI, then uvx / uv tool run, then huggingface-cli."""
     for candidate in (["hf"], ["uvx", "--from", "huggingface_hub", "hf"],
                       ["huggingface-cli"]):
         exe = shutil.which(candidate[0])
@@ -59,6 +59,10 @@ def _hf_cli() -> list[str] | None:
         if os.environ.get("LOCALAPPDATA"):
             user_dirs.append(Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links")
     else:
+        try:
+            user_dirs.append(Path.home() / ".cargo" / "bin")
+        except RuntimeError:
+            pass
         user_dirs.extend([Path("/usr/local/bin"), Path("/usr/bin")])
     seen: set[Path] = set()
     for d in user_dirs:
@@ -81,9 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="show only, download nothing")
     args = ap.parse_args(argv)
 
-    target = Path(args.dir) if args.dir else (MODELS_DIR / "gliner25-decide")
-    print(f"Modell : {args.model}")
-    print(f"Ziel   : {target}")
+    target = Path(args.dir).expanduser() if args.dir else (MODELS_DIR / "gliner25-decide")
+    print(f"Model  : {args.model}")
+    print(f"Target : {target}")
 
     try:
         import importlib
@@ -128,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         _rel = str(target)
     print(f"  routing_decider_model = \"{_rel}\"")
-    print("  routing_decider       = \"shadow\"    # erst vergleichen, dann \"on\"")
+    print("  routing_decider       = \"shadow\"    # compare first, then \"on\"")
     print("Note: the encoder runs on the CPU (~0.5-1.2 s per decision) and uses")
     print("no VRAM. Without it the LLM judge decides as before.")
     return 0

@@ -33,6 +33,10 @@ async function newChat() {
   await fetch('/memory/clear_session', {method:'POST'});
   if (S._chatSwitchEpoch !== _epoch) return;
   if (typeof _journalStopTail === 'function') _journalStopTail();
+  if (S.streaming && S.currentRunId) {
+    try { fetch('/abort/' + encodeURIComponent(S.currentRunId), {method:'POST'}).catch(function() {}); } catch (_ae) {}
+  }
+  S.followUpQueue = [];
   if (S._runAbortCtrl) { try { S._runAbortCtrl.abort(); } catch (_e) {} S._runAbortCtrl = null; }
   _cleanupLoadTimers();
   _chatFollow = true;
@@ -421,16 +425,30 @@ function _wireSavedChips(scope) {
 
 function renderImgPreview() {
   const c = document.getElementById('img-preview');
+  if (!c) return;
   c.innerHTML = '';
   S.pendingImgs.forEach(function(img, i) {
     const wrap = document.createElement('div'); wrap.className = 'pitem';
     const im = document.createElement('img'); im.src = img.preview; im.alt = '';
     const rm = document.createElement('button'); rm.className = 'rm'; rm.textContent = '\u00D7';
     rm.addEventListener('click', (function(idx) {
-      return function() { S.pendingImgs.splice(idx, 1); renderImgPreview(); };
+      return function() { S.pendingImgs.splice(idx, 1); renderImgPreview(); if (typeof _updateSendState === 'function') _updateSendState(); };
     })(i));
     _wireImgZoom(im);
     wrap.appendChild(im); wrap.appendChild(rm);
+    c.appendChild(wrap);
+  });
+  (S.pendingAudio || []).forEach(function(aud, i) {
+    const wrap = document.createElement('div'); wrap.className = 'pitem';
+    wrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:4px 8px;background:#1a2232;border:1px solid #2e3a4e;border-radius:6px;font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:#c8d4e4;';
+    const lbl = document.createElement('span');
+    const kb = aud && aud.bytes ? Math.max(1, Math.round(aud.bytes / 1024)) : 0;
+    lbl.textContent = '\uD83C\uDFA4 Audio WAV' + (kb ? ' (' + kb + ' KB)' : '');
+    const rm = document.createElement('button'); rm.className = 'rm'; rm.textContent = '\u00D7';
+    rm.addEventListener('click', (function(idx) {
+      return function() { S.pendingAudio.splice(idx, 1); renderImgPreview(); if (typeof _updateSendState === 'function') _updateSendState(); };
+    })(i));
+    wrap.appendChild(lbl); wrap.appendChild(rm);
     c.appendChild(wrap);
   });
   if (S.pendingImgs.length) {
@@ -477,6 +495,8 @@ function renderRunStatsLine(stats, footEl) {
   sp.className = 'msg-stats';
   sp.textContent = line;
   var title = line;
+  if (stats.tps > 0 && stats.tps_kind === 'decode') title += ' (decode)';
+  if (stats.e2e_tps > 0) title += ' \u00b7 e2e ' + (Math.round(stats.e2e_tps * 10) / 10) + ' t/s';
   if (stats.model) title += (title ? ' \u00b7 ' : '') + stats.model;
   if (stats.prompt > 0) title += ' \u00b7 ' + _fmtTokens(stats.prompt) + ' prompt';
   if (stats.requests > 0) title += ' \u00b7 ' + stats.requests + ' requests';

@@ -135,9 +135,20 @@ def _http_json(url: str, timeout: float) -> object:
 
 
 def _asset_url_ok(url: str) -> bool:
-    if not url.startswith("https://"):
+    if not url or not isinstance(url, str):
         return False
-    host = url.split("/", 3)[2].split(":", 1)[0].lower()
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != "https":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
     return any(host == allowed or host.endswith("." + allowed)
                for allowed in _ALLOWED_DOWNLOAD_HOSTS)
 

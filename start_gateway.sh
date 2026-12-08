@@ -8,7 +8,9 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 cd "$SCRIPT_DIR"
 
 PY=""

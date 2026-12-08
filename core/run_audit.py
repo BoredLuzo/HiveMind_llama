@@ -40,7 +40,7 @@ def load_run_audit(chat_id: str) -> list:
         from context.chat import _load_chat_context
         _audit = (_load_chat_context(chat_id) or {}).get("run_audit") or []
         return _audit if isinstance(_audit, list) else []
-    except Exception:
+    except (ImportError, OSError, AttributeError, TypeError, ValueError):
         return []
 
 

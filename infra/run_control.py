@@ -17,7 +17,7 @@ _run_abort_registry_ts: dict[str, float] = {}
 _step_skip_registry: dict[str, asyncio.Event] = {}
 
 def _get_abort_lock() -> asyncio.Lock:
-    """Lazy-Init: asyncio.Lock erst beim ersten Aufruf erzeugen (Python 3.12 safe)."""
+    """Lazy init: create the asyncio.Lock on first use (Python 3.12 safe)."""
     global _chat_abort_lock
     if _chat_abort_lock is None:
         _chat_abort_lock = asyncio.Lock()
@@ -131,8 +131,8 @@ async def _cleanup_abort_registry():
                 del _chat_abort_registry[cid]
         if stale:
             logger.debug("_abort_registry cleanup: %d orphaned events removed", len(stale))
-    except Exception:
-        pass
+    except (OSError, RuntimeError, KeyError, TypeError, AttributeError) as exc:
+        logger.debug("abort-registry cleanup skipped: %s", exc)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -148,15 +148,15 @@ _decision_ids: dict[str, str] = {}
 async def initiate_pause(run_id: str, question: str):
     _user_questions[run_id] = question
     _pause_events[run_id] = asyncio.Event()
-    # DECISION-NONCE (2026-09-19): jede Pause bekommt eine eigene ID.
-    # Entscheidungen tragen sie mit; eine alte Card (zweiter Tab, spaete
-    # Antwort) passt nicht mehr und wird gedroppt, statt die NAECHSTE
-    # Frage zu ueberschreiben.
+    # DECISION-NONCE (2026-09-19): every pause gets its own ID.
+    # Decisions carry it along; an old card (second tab, late
+    # answer) no longer matches and is dropped instead of overwriting the
+    # NEXT question.
     _decision_ids[run_id] = uuid.uuid4().hex[:12]
 
 
 def get_decision_id(run_id: str) -> str:
-    """Id der aktuell wartenden Pause (leer, wenn keine wartet)."""
+    """Id of the pause currently waiting (empty when none waits)."""
     return _decision_ids.get(run_id, "")
 
 
@@ -249,7 +249,7 @@ def cleanup_pause(run_id: str):
     if _ev is not None:
         try:
             _ev.set()
-        except Exception:
+        except (AttributeError, RuntimeError):
             pass
     _pause_events.pop(run_id, None)
     _user_answers.pop(run_id, None)

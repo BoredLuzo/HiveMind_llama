@@ -1,4 +1,4 @@
-"""Resume-Block-Management (aus server.py extrahiert)."""
+"""Resume block management (extracted from server.py)."""
 from __future__ import annotations
 import logging
 from typing import Awaitable, Callable
@@ -77,7 +77,7 @@ def _write_resume_block(
         from context.chat import _load_chat_context as _lc
         _chk = _lc(chat_id) or {}
         _persisted = bool(_chk.get("resume")) and _chk.get("halt_reason") == halt_reason
-    except Exception:
+    except (ImportError, OSError, AttributeError, TypeError, ValueError):
         _persisted = False
     if _persisted:
         logger.info("[resume] Block saved: %d/%d chunks done, halt_reason=%s, chat=%s",

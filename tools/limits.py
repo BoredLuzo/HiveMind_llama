@@ -63,7 +63,7 @@ OUTLINE_PER_ANCHOR = 6
 # average content line length used to convert char budgets to line counts
 AVG_LINE_CHARS = 80
 
-# ── compression headroom (replaces the fixed 0.75/0.70 staffel) ─────────────
+# ── compression headroom (replaces the fixed 0.75/0.70 tiers) ─────────────
 # reserve = min(max_out, COMPRESS_RESERVE_CTX_FRAC × n_ctx) + growth tokens.
 # trigger when free < COMPRESS_TRIGGER_RESERVE_MULT × reserve,
 # rest  when free > COMPRESS_REST_RESERVE_MULT × reserve.

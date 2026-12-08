@@ -60,7 +60,7 @@ async def resume_run(run_id: str, req: Request):
     try:
         body = await req.json()
     except Exception:
-        return JSONResponse({"error": "JSON-Body erwartet"}, status_code=400)
+        return JSONResponse({"error": "JSON body expected"}, status_code=400)
     answer = body.get("answer", "")
     if not answer:
         return JSONResponse({"error": "Field 'answer' is required"}, status_code=400)
@@ -74,9 +74,9 @@ async def resume_run(run_id: str, req: Request):
     if _gov_timeout_sent(run_id):
         return JSONResponse({"error": "auto_answer_already_sent"}, status_code=409)
     _gov_clear_throttle_state(run_id)
-    # DECISION-NONCE (2026-09-19): eine Entscheidung fuer eine bereits
-    # beantwortete/abgeloefte Pause wird gedroppt (stale Tab), statt die
-    # naechste Frage zu ueberschreiben.
+    # DECISION-NONCE (2026-09-19): a decision for an already
+    # answered/resolved pause is dropped (stale tab) instead of overwriting
+    # the next question.
     _d_cur = get_decision_id(run_id)
     if _d_cur and _d_sent and _d_sent != _d_cur:
         return JSONResponse({"routed": "stale", "run_id": run_id})
@@ -113,7 +113,7 @@ async def steer_run(run_id: str, req: Request):
     try:
         body = await req.json()
     except Exception:
-        return JSONResponse({"error": "JSON-Body erwartet"}, status_code=400)
+        return JSONResponse({"error": "JSON body expected"}, status_code=400)
     text = str(body.get("text", "") or "").strip()
     raw_images = body.get("images") or []
     if not isinstance(raw_images, list):
@@ -228,8 +228,8 @@ async def approval_decide(run_id: str, req: Request):
         if _gov_timeout_sent(run_id):
             return JSONResponse({"error": "auto_answer_already_sent"}, status_code=409)
         _gov_clear_throttle_state(run_id)
-        # DECISION-NONCE (2026-09-19): Mismatch = Entscheidung fuer eine
-        # bereits abgeloefte Pause (stale Tab) — droppen, nicht anwenden.
+        # DECISION-NONCE (2026-09-19): mismatch = decision for an
+        # already resolved pause (stale tab) — drop it, do not apply it.
         _d_cur = get_decision_id(run_id)
         if _d_cur and _d_sent and _d_sent != _d_cur:
             return JSONResponse({"routed": "stale", "run_id": run_id})
@@ -288,8 +288,8 @@ async def approval_decide(run_id: str, req: Request):
 
 
 # ── INTERNAL-EXEC-HARDENING (2026-10-21) ─────────────────────────────────
-# Der Endpunkt ist der Weg, den MCP/IDE nehmen. Shell-Rechte duerfen dort nicht
-# allein am Fehlen eines Tokens haengen.
+# The endpoint is the route MCP/IDE take. Shell rights must not depend
+# on the absence of a token alone.
 _INTERNAL_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 # EXEC-CLASS (2026-10-31, MCP audit S2): start_background runs the same
 # arbitrary shell as run_bash and install_package runs a package manager.
@@ -308,10 +308,10 @@ _INTERNAL_TOKEN_GATED_TOOLS = {"run_bash", "shell", "run_python",
 
 
 def _internal_host_allowed(host_header: str) -> bool:
-    """Loopback-only (wie der MCP-HTTP-Guard), um DNS-Rebinding zu blocken."""
+    """Loopback only (like the MCP HTTP guard) to block DNS rebinding."""
     h = str(host_header or "").strip().lower()
     if not h:
-        return True          # HTTP/1.0-Clients ohne Host: kein Rebinding-Vektor
+        return True          # HTTP/1.0 clients without Host: no rebinding vector
     if h.startswith("["):
         host = h.split("]", 1)[0].lstrip("[")
     elif h.count(":") > 1:
@@ -334,7 +334,7 @@ def _internal_exec_allowed(tool_name: str) -> tuple[bool, str]:
             and not _name.startswith("mcp_")):
         return True, ""
     if os.environ.get("HIVEMIND_INTERNAL_TOKEN", "").strip():
-        return True, ""      # Token wurde im Handler bereits geprueft
+        return True, ""      # the token was already checked in the handler
     return False, ("exec/mutating tools are disabled over HTTP without "
                    "HIVEMIND_INTERNAL_TOKEN (read-only tools stay available)")
 

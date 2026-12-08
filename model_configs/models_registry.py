@@ -299,7 +299,11 @@ def _normalize_qwen4_alias(canonical: str, base: str) -> tuple[str, str] | None:
     else:
         return None
     tag = re.sub(r"[_]+", "-", tag).strip("-")
-    if tag == "35b" or re.match(r"^35b-(?!a3b\b)", tag):
+    if (
+        tag == "35b"
+        or re.match(r"^35b-(?!a3b\b)", tag)
+        or re.match(r"^35b-a3b-(?:mtp|instruct)(?:$|-)", tag)
+    ):
         return "qwen4:35b-a3b", "qwen4"
     return (f"qwen4:{tag}", "qwen4") if tag else ("qwen4", "qwen4")
 

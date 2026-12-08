@@ -106,7 +106,7 @@ class StepResult:
 
 
 class Pipeline:
-    # Bei uvicorn reload=True: alte Pipeline-Instanz + neue teilen _bg_tasks → GC-Leak.
+    # With uvicorn reload=True: the old pipeline instance and the new one share _bg_tasks → GC leak.
 
     def __init__(self, memory: Memory | None = None, agent_overrides: dict | None = None):
 
@@ -129,7 +129,7 @@ class Pipeline:
             "refiner": AgentConfig(
                 key="refiner", name="Refiner",
                 model=overrides.get("refiner", MODEL_REFINER),
-                temperature=0.3, max_tokens=900,  # Refiner verarbeitet vollen Analyst-Output
+                temperature=0.3, max_tokens=900,  # The refiner processes the full analyst output
             ),
             "critic": AgentConfig(
                 key="critic", name="Kritiker",
@@ -155,7 +155,7 @@ class Pipeline:
             "vision": AgentConfig(
                 key="vision", name="Vision-Agent",
                 model=overrides.get("vision", ""),
-                temperature=0.2, max_tokens=600,    # Bildbeschreibung/Analyse: ~400-500 Tokens reicht
+                temperature=0.2, max_tokens=600,    # Image description/analysis: ~400-500 tokens are enough
             ),
             "duo_coder": AgentConfig(
                 key="duo_coder", name="Duo-Coder",
@@ -250,7 +250,7 @@ class Pipeline:
         self.steps.append(StepResult(display_label, model, content, elapsed))
         return content
 
-    # ── Klassifizierung ────────────────────────────────────────
+    # ── Classification ────────────────────────────────────────
 
     async def _check_complexity(self, user_input: str) -> str:
         self._last_judge_verdict = {}
@@ -272,8 +272,8 @@ class Pipeline:
                         "reason": "judge_cold",
                     }
                     return _lvl
-            except Exception:
-                pass
+            except (ImportError, AttributeError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError) as exc:
+                _log.debug("cold-judge rule fallback skipped: %s", exc)
 
             result = await self._call_raw(
                 self.agents["judge"].model,
@@ -281,7 +281,7 @@ class Pipeline:
                 user_input, 0.1, self.agents["judge"].max_tokens,
             )
             # TUNE-PARSER: "level=complex route=duo type=code tool=small reason=..."
-            # Fallback: altes JSON-Format
+            # Fallback: legacy JSON format
             def _parse_judge(text: str) -> dict:
                 d = {}
                 for m in re.finditer(r'(\w+)=([^\s,.:;<>]+)', text):
@@ -614,7 +614,7 @@ class Pipeline:
         try:
             SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             if console:
                 console.print(f"[dim yellow]? Session save failed: {e}[/]")
 

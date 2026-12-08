@@ -5,7 +5,9 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 cd "$SCRIPT_DIR"
 
 if [ ! -d "$SCRIPT_DIR/searxng-config" ]; then
@@ -61,7 +63,7 @@ fi
 # Resolve port: arg2 > SEARXNG_PORT env > settings.json > 8888
 HM_PORT="${ARG2:-${SEARXNG_PORT:-}}"
 if [ -z "$HM_PORT" ] && [ -f "$SCRIPT_DIR/settings.json" ] && [ -n "$PY" ]; then
-  HM_PORT="$("$PY" -c "import json, re; s=json.load(open('settings.json', encoding='utf-8')).get('searxng_host',''); m=re.search(r'localhost:(\d+)', str(s)); print(m.group(1) if m else '')" 2>/dev/null || true)"
+  HM_PORT="$("$PY" -c "import json, re; s=json.load(open('settings.json', encoding='utf-8')).get('searxng_host',''); m=re.search(r'(?:localhost|127\.0\.0\.1):(\d+)', str(s)); print(m.group(1) if m else '')" 2>/dev/null || true)"
 fi
 HM_PORT="${HM_PORT:-8888}"
 if ! printf '%s' "$HM_PORT" | grep -Eq '^[0-9]+$' || [ "$HM_PORT" -lt 1 ] || [ "$HM_PORT" -gt 65535 ]; then
@@ -136,14 +138,27 @@ if not only_ph:
 "
 }
 
+run_compose() {
+  if docker compose version >/dev/null 2>&1; then
+    docker compose "$@"
+  elif command -v docker-compose >/dev/null 2>&1; then
+    docker-compose "$@"
+  else
+    echo "  [ERROR] Neither 'docker compose' nor 'docker-compose' found."
+    return 1
+  fi
+}
+
 case "$ACTION" in
   install)
-    ans=""
-    read -r -p "Install and start SearXNG on port $HM_PORT (new secret + image rebuild)? [Y/N] " ans || ans="N"
-    ans="$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-    if [ "$ans" != "y" ] && [ "$ans" != "yes" ]; then
-      echo "  Aborted - nothing was changed."
-      exit 0
+    if [ -z "${HIVEMIND_NO_PAUSE:-}" ]; then
+      ans=""
+      read -r -p "Install and start SearXNG on port $HM_PORT (new secret + image rebuild)? [Y/N] " ans || ans="N"
+      ans="$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+      if [ "$ans" != "y" ] && [ "$ans" != "yes" ]; then
+        echo "  Aborted - nothing was changed."
+        exit 0
+      fi
     fi
     seed_templates || exit 1
     echo "  [..] Generating secrets and updating port ($HM_PORT)..."
@@ -153,7 +168,7 @@ case "$ACTION" in
         || echo "  [WARN] Could not update settings.json searxng_host."
     fi
     echo "  [..] Building image + starting container (port $HM_PORT)..."
-    docker compose -f docker-compose.yml up -d --build --renew-anon-volumes --force-recreate || exit 1
+    run_compose -f docker-compose.yml up -d --build --renew-anon-volumes --force-recreate || exit 1
     echo "  [OK] SearXNG running at http://localhost:$HM_PORT"
     ;;
   start)
@@ -161,7 +176,7 @@ case "$ACTION" in
     write_secrets_and_port "$HM_PORT" 1 || true
     if ! docker start hivemind-searxng >/dev/null 2>&1; then
       echo "  [INFO] Container does not exist - creating it..."
-      docker compose -f docker-compose.yml up -d --build --renew-anon-volumes --force-recreate || exit 1
+      run_compose -f docker-compose.yml up -d --build --renew-anon-volumes --force-recreate || exit 1
     fi
     echo "  [OK] SearXNG started."
     ;;
@@ -172,7 +187,8 @@ case "$ACTION" in
     docker restart hivemind-searxng >/dev/null 2>&1 && echo "  [OK] SearXNG restarted." || {
       echo "  [INFO] Container not found - recreating..."
       seed_templates || exit 1
-      docker compose -f docker-compose.yml up -d --build --renew-anon-volumes --force-recreate || exit 1
+      write_secrets_and_port "$HM_PORT" 1 || true
+      run_compose -f docker-compose.yml up -d --build --renew-anon-volumes --force-recreate || exit 1
     }
     ;;
   status)

@@ -133,6 +133,7 @@ async def _phase_claim(self, slot, model: str, num_ctx: int) -> _ClaimPhase:
     slot._moe_cache_used = False
     slot._moe_cache_mib = 0
     slot._moe_all_gpu_vram_gb = 0.0
+    slot._reported_vram_mib = 0.0
     if slot.is_running:
         await _kill_slot_async(slot)
         _evicted_here = True
@@ -191,8 +192,8 @@ async def _phase_claim(self, slot, model: str, num_ctx: int) -> _ClaimPhase:
         if current_vram + new_vram + _VRAM_BASE_OVERHEAD_GB > VRAM_BUDGET_GB:
             #
             #   2. Worker-2 _start_process → VRAM-Check → _unpinned=[] →
-            #      to_kill = [Worker-1-Slot] → Worker-1 gekillt
-            #   4. Worker-1 reload → VRAM-Check → killt Worker-2 → Whack-a-Mole
+            #      to_kill = [Worker-1-Slot] → Worker-1 killed
+            #   4. Worker-1 reload → VRAM check → kills Worker-2 → Whack-a-Mole
             # IN-FLIGHT-GUARD (audit 2026-11-03): this heuristic fired
             # even after the committed-VRAM guard passed, killing a peer
             # with an active round. Same rule as _evict_lru: never kill
@@ -219,7 +220,7 @@ async def _phase_claim(self, slot, model: str, num_ctx: int) -> _ClaimPhase:
                 if to_kill:
                     _evicted_here = True
                     for rs in to_kill:
-                        logger.info(f"Vulkan-Serialisierung (VRAM {current_vram:.1f}+{new_vram:.1f}>{VRAM_BUDGET_GB}GB): evicte {rs.model} (pinned={rs.pinned})")
+                        logger.info(f"Vulkan serialization (VRAM {current_vram:.1f}+{new_vram:.1f}>{VRAM_BUDGET_GB}GB): evicting {rs.model} (pinned={rs.pinned})")
                         await _kill_slot_async(rs)
                     for rs in to_kill:
                         for _ in range(20):
@@ -575,6 +576,20 @@ async def _resolve_spec_config(
         if _mtp_from_registry is not None
         else any(_cand in _MTP_MODELS for _cand in m_cands)
     )
+    if _mtp_from_registry is None and not _is_mtp:
+        try:
+            _mtp_gp = None
+            for _cand_gp in dict.fromkeys([m_alias, *m_cands]):
+                _mtp_gp = resolve_model_path(_cand_gp)
+                if _mtp_gp:
+                    break
+            if _mtp_gp:
+                from backend.gguf_meta import read_gguf_metadata as _rgm_mtp
+                _mtp_meta = _rgm_mtp(_mtp_gp)
+                if isinstance(_mtp_meta, dict) and _mtp_meta.get("has_mtp"):
+                    _is_mtp = True
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError) as _gm_err:
+            logger.debug("[MTP] GGUF header MTP probe skipped for %s: %s", m_alias, _gm_err)
     _mtp_draft_fn: str | None = None
     _mtp_draft_path: Path | None = None
     try:
@@ -587,7 +602,7 @@ async def _resolve_spec_config(
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError, ImportError) as _e:
         logger.debug("[MTP] external draft probe skipped: %s", _e)
 
-    if not _mtp_draft_fn and _mtp_from_registry is not False:
+    if not _mtp_draft_fn and not _is_mtp and _mtp_from_registry is not False:
         _sib_mtp = _get_sib("mtp")
         if _sib_mtp is not None:
             _mtp_draft_path = _sib_mtp
@@ -659,9 +674,32 @@ async def _append_spec_flags(
             model,
         )
         return
+    eff_n_max = int(spec.n_max)
+    if spec.is_mtp and spec.draft_path is None and eff_n_max > 1:
+        _n_par = 1
+        try:
+            _pi = cmd.index("--parallel")
+            if _pi + 1 < len(cmd):
+                _n_par = int(cmd[_pi + 1])
+        except (ValueError, IndexError):
+            _n_par = 1
+        if _n_par > 1:
+            _is_q4 = "qwen4" in str(model or "").lower()
+            if not _is_q4:
+                try:
+                    from backend.gguf_meta import read_gguf_metadata as _rgm_par
+                    _is_q4 = str((_rgm_par(model) or {}).get("architecture") or "").lower() == "qwen4exp"
+                except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError):
+                    _is_q4 = False
+            if _is_q4:
+                logger.info(
+                    "[MTP] Clamping --spec-draft-n-max %d -> 1 for qwen4exp with --parallel %d (llama.cpp#33673 guard)",
+                    eff_n_max, _n_par,
+                )
+                eff_n_max = 1
     cmd += [
         "--spec-type", spec.spec_type,
-        "--spec-draft-n-max", str(spec.n_max),
+        "--spec-draft-n-max", str(eff_n_max),
         "--spec-draft-n-min", str(spec.n_min),
     ]
     if spec.draft_path is not None:
@@ -684,7 +722,7 @@ async def _append_spec_flags(
             "MTP active: %s%s (draft-max=%d, draft-min=%d, draft-p-min=%s%s)",
             spec.spec_type,
             f" -> drafter {spec.draft_path.name}" if spec.draft_path is not None else "",
-            spec.n_max,
+            eff_n_max,
             spec.n_min,
             f"{spec.p_min:g}" if spec.p_min is not None else "n/a",
             "" if _draft_pmin_ok else " [flag unsupported - omitted]",
@@ -898,7 +936,7 @@ async def _phase_flags(self, model: str, gpu_layers_override) -> _FlagsPhase:
             f"If the server crashes: update the binary to b{_min_build}+."
         )
 
-    # ── Befehlszeile aufbauen ─────────────────────────────────────────────
+    # ── Build the command line ─────────────────────────────────────────────
     # B3 (audit): resolve_gpu_layers returns None in auto mode = omit the
     # flag so llama.cpp fits the layers to free VRAM itself.
     _fit_on = False
@@ -1101,8 +1139,8 @@ async def _phase_capabilities(self, cmd, _all_flags_uncached: bool) -> _CapsPhas
     # Binaries without --load-mode died with UnboundLocalError AFTER a
     # successful spawn.
     _load_mode = "none"
-    # (2026-08-17, Hermes-35B-MoE auf Windows-Vulkan):
-    #   --load-mode mlock      → GGML_ASSERT(addr) in llama-mmap.cpp (crasht)
+    # (2026-08-17, Hermes-35B-MoE on Windows-Vulkan):
+    #   --load-mode mlock      → GGML_ASSERT(addr) in llama-mmap.cpp (crashes)
 
     return _CapsPhase(cmd=cmd, load_mode=_load_mode)
 
@@ -1291,7 +1329,7 @@ async def _phase_moe(self, slot, cmd, model: str, num_ctx: int,
     from . import llama_config as _llama_cfg
     _moe_model_key = _strip_alias(model)
     _moe_cands = _ud_candidates(_moe_model_key)
-    # Per-Model-Override (dict {model_key: n_cpu_moe}) > Registry-Config > Tabellen-Default.
+    # Per-model override (dict {model_key: n_cpu_moe}) > registry config > table default.
     _moe_count = 0
     # MOE-PIN (2026-10-14): profile "moe": false forces dense — no expert
     # offload even when another source (table/autodetect) suggests MoE.
@@ -1364,7 +1402,7 @@ async def _phase_moe(self, slot, cmd, model: str, num_ctx: int,
                 if any(_cand.startswith(_ek) for _cand in _moe_cands):
                     _moe_count = _MOE_EXPERT_COUNTS[_ek]
                     break
-    # Modellnamen ableiten (Xb-aYb → X, ab 30B). Kleine MoE bleiben komplett
+    # Derive from the model name (Xb-aYb → X, from 30B up). Small MoEs stay on the GPU entirely.
     if _moe_count <= 0 and not _moe_explicit and _moe_model_key:
         try:
             from .llama_config import detect_moe_count as _moe_autodetect
@@ -1607,7 +1645,7 @@ async def _phase_moe(self, slot, cmd, model: str, num_ctx: int,
                     logger.warning(
                         "--moe-cache-mib is not supported by %s - ignored",
                         LLAMA_BIN.name)
-            # MoE-spezifische Optimierungen
+            # MoE-specific optimizations
             cmd += ["--no-warmup"]
             # LARGE-MOE MLOCK SKIP: same rule as the --load-mode path in
             # manager_load (llama_mlock must not force mmap+mlock for large
@@ -1724,10 +1762,10 @@ async def _phase_model_flags(self, cmd, model: str, _model_base: str,
         _gguf_meta = {}
 
     #
-    # Per-Request-Kontrolle via /no_think Token im System-Prompt (server.py Tool-Calls).
+    # Per-request control via the /no_think token in the system prompt (server.py tool calls).
     #
     _DISTILLED_MODELS = {"qwen3.5:2b-d", "qwen3.5:4b-d", "qwen3.5:9b-d", "qwen3.5:4b-ud-v3", "qwen3.5:9b-ud"}
-    # Server <think>-Inhalte in reasoning_content → split_thinking + thinking_budget greifen.
+    # Server <think> content goes to reasoning_content → split_thinking + thinking_budget apply.
     # (Bases: module-level _REASONING_ON_BASES — registry "reasoning" wins.)
     # Per-model override (duo tool-thinking toggle): the flag is bound to a
     # specific server instance, so it must only fire for the model it was
@@ -1774,7 +1812,7 @@ async def _phase_model_flags(self, cmd, model: str, _model_base: str,
         cmd += ["--reasoning", "on"]
         logger.info(f"--reasoning on for dropped GGUF with think tokens: {model}")
 
-    # ── mmproj (Vision-Projektor) ─────────────────────────────────────────
+    # ── mmproj (vision projector) ─────────────────────────────────────────
     # TEST SWITCH (2026-10-04): the negative test for the
     # /props vision gate needs a server that RUNS without the projector
     # while the plan, the profile and the file on disk all say vision.
@@ -2052,41 +2090,23 @@ def _auto_step_moe_cpu_offload(
     return fit, moe_cache_used, ub_delta_mib, cur_moe
 
 
-def _build_llama_spawn_env() -> dict[str, str] | None:
-    """Return child env overrides for llama-server or None to inherit os.environ.
+def build_llama_subprocess_env(
+    llama_bin: str | Path | None = None,
+    *,
+    for_probe: bool = False,
+) -> dict[str, str] | None:
+    """Return child env overrides for llama-server (or probes) or None to inherit os.environ.
 
-    POSIX tarballs ship libggml-vulkan.so next to the binary without rpath.
-    Windows Vulkan discrete GPUs risk WDDM demoting HOST_VISIBLE|DEVICE_LOCAL
-    ReBAR allocations to shared RAM under commit pressure (measured 15-21x
-    decode slowdown on RX 6600); GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1 forces
-    pure DEVICE_LOCAL VRAM allocations unless explicitly opted out.
+    POSIX-LIB-PATH (2026-09-13): delegates to llama_manager_utils._build_llama_spawn_env
+    so probes and spawns share one canonical LD_LIBRARY_PATH builder.
     """
-    if platform.system() != "Windows":
-        # POSIX-LIB-PATH (2026-09-13): ubuntu tarballs ship shared libs in
-        # lib/ next to the binary (or sibling ../lib for bin/llama-server)
-        # without rpath — prepend to LD_LIBRARY_PATH.
-        spawn_env = dict(os.environ)
-        bin_dir = LLAMA_BIN.parent
-        ld_parts = [str(bin_dir), f"{bin_dir}/lib"]
-        sib_lib = bin_dir.parent / "lib"
-        if bin_dir.name == "bin" or sib_lib.is_dir():
-            sib_str = str(sib_lib)
-            if sib_str not in ld_parts:
-                ld_parts.append(sib_str)
-        ldp = ":".join(ld_parts)
-        existing = spawn_env.get("LD_LIBRARY_PATH")
-        spawn_env["LD_LIBRARY_PATH"] = f"{ldp}:{existing}" if existing else ldp
-        return spawn_env
-    if GPU_BACKEND == "vulkan":
-        from . import llama_config as _llama_cfg
-        if (
-            getattr(_llama_cfg, "VK_DISABLE_HOST_VISIBLE_VIDMEM", True)
-            and "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM" not in os.environ
-        ):
-            spawn_env = dict(os.environ)
-            spawn_env["GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM"] = "1"
-            return spawn_env
-    return None
+    from .llama_manager_utils import _build_llama_spawn_env as _shared_env
+    return _shared_env(llama_bin or LLAMA_BIN, for_probe=for_probe)
+
+
+def _build_llama_spawn_env() -> dict[str, str] | None:
+    """Return child env overrides for llama-server or None to inherit os.environ."""
+    return build_llama_subprocess_env(LLAMA_BIN, for_probe=False)
 
 
 async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
@@ -2157,7 +2177,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                 "[PRE-FLIGHT] VRAM reclaimed after wait - re-checking fit for %s @ctx=%d",
                 model, num_ctx,
             )
-    #      gepinnte Slots bleiben unantastbar).
+    #      pinned slots stay untouchable).
     if not _fit.ok:
         _recovered = False
         _scan_actions = 0
@@ -2170,7 +2190,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
             )
         if _scan_actions:
             logger.info(
-                "[PRE-FLIGHT] %d ungetrackte Port-Aktion(en) (adopt/kill) nach Block",
+                "[PRE-FLIGHT] %d untracked port action(s) (adopt/kill) after block",
                 _scan_actions,
             )
             _fit = self.can_fit(model, num_ctx, exclude_slot_id=slot.slot_id,
@@ -2299,8 +2319,8 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                     _fit, _moe_cache_used, ub_base, ub_eff, ub_src, ub_delta_mib,
                 )
     if not _fit.ok:
-        # AUDIT-FIX 2026-08-03: Diagnose-Attribute + Zeitreihen-Log.
-        # external_usage_est = Total - frei - eigene geladene Slots (Fremdbelegung).
+        # AUDIT-FIX 2026-08-03: diagnostic attributes + time series log.
+        # external_usage_est = Total - free - own loaded slots (foreign usage).
         _current_own = sum(
             slot_effective_vram_gb(s, vram_fn=lambda m, c: vram_of_moe(_strip_alias(m), c)) * 1024
             + slot_mmproj_vram_mib(s.model, bool(getattr(s, "_vision", False)))
@@ -2521,7 +2541,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                     ),
                 )
 
-    # ── Log-Datei ─────────────────────────────────────────────────────────
+    # ── Log file ─────────────────────────────────────────────────────────
     # SLOT-LOG-ROTATION (2026-10-09): timestamped filename - the fixed name
     # was opened "w" on every start, destroying the previous run's server
     # log (the night-run qwen log died exactly this way on restart).
@@ -2532,7 +2552,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
         return open(_log_path, "w", encoding="utf-8", errors="replace")
 
     _log_file = await asyncio.to_thread(_open_slot_log)
-    # SLOT-LOG-CLEANUP (2026-10-10): keep the newest 10 datiert logs
+    # SLOT-LOG-CLEANUP (2026-10-10): keep the newest 10 dated logs
     # per port (one file per start accumulates). 2026-10-29: older logs
     # are MOVED to logs/archive/ - no deletion without an archive copy.
     try:
@@ -2622,7 +2642,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                 _popen_kw: dict = {
                     "stdout": _log_file,
                     "stderr": _log_file,
-                    "cwd": str(LLAMA_BIN.parent),  # WIN-FIX: DLLs (ggml-vulkan.dll etc.) relativ zur Binary finden
+                    "cwd": str(LLAMA_BIN.parent),  # WIN-FIX: find DLLs (ggml-vulkan.dll etc.) relative to the binary
                     "env": _spawn_env,
                 }
                 if platform.system() == "Windows":
@@ -2723,7 +2743,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                         or self._load_seq != _entry_seq
                     )
                     if _peers_active and _successor_pending:
-                        # Formel: ctx=4096 → 2.0s | ctx=8192 → 4.0s | ctx=12800 → 6.0s (cap)
+                        # Formula: ctx=4096 → 2.0s | ctx=8192 → 4.0s | ctx=12800 → 6.0s (cap)
                         _vk_commit_s = round(min(6.0, max(2.0, 2.0 * (num_ctx / 4096))), 1)
                         logger.info(
                             f"AMD Vulkan commit wait: {model} loaded, waiting {_vk_commit_s}s "
@@ -2899,6 +2919,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
             # reload). Stored separately from the requested slot._vision
             # so the duo gate can compare plan vs reality.
             slot.vision_active = bool((_p.get("modalities") or {}).get("vision"))
+            slot.audio_active = bool((_p.get("modalities") or {}).get("audio"))
         except (OSError, RuntimeError, ValueError, TypeError, KeyError,
                 AttributeError, IndexError, httpx.HTTPError):
             slot.swa_window = 0

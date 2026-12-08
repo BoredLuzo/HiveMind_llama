@@ -438,7 +438,7 @@ def test_script_hardening_guards() -> None:
           'set "HIVEMIND_CALL_CWD=%CD%"' in upd_bat)
     check("install_linux.sh: configures render/video groups + excludes voice_models + patches backend",
           "for _grp in render video" in sh
-          and 'usermod -aG "$_grp" hivemind' in sh
+          and 'usermod -aG "$_grp" "$SVC_USER"' in sh
           and "--exclude '/voice_models'" in sh
           and "--exclude '/stt'" in sh
           and "--exclude '/tts-venv'" in sh

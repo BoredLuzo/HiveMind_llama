@@ -1227,12 +1227,26 @@ def main() -> int:
                 print()
         return 0
 
-    mdir = Path(args.models_dir).expanduser() if args.models_dir else \
-        Path(os.environ.get("HIVEMIND_MODELS_DIR", "") or (ROOT / "models"))
+    if args.models_dir:
+        mdir = Path(args.models_dir).expanduser()
+    elif os.environ.get("HIVEMIND_MODELS_DIR", "").strip():
+        mdir = Path(os.environ.get("HIVEMIND_MODELS_DIR", "").strip()).expanduser()
+    else:
+        _cfg_mdir = ""
+        try:
+            _cfg_mdir = str(
+                json.loads((ROOT / "settings.json").read_text(encoding="utf-8")).get("models_dir") or ""
+            ).strip()
+        except (OSError, ValueError, TypeError):
+            _cfg_mdir = ""
+        mdir = Path(_cfg_mdir).expanduser() if _cfg_mdir else (ROOT / "models")
+    if not mdir.is_absolute():
+        mdir = ROOT / mdir
+    mdir = mdir.resolve()
     if not args.list_only:
         mdir.mkdir(parents=True, exist_ok=True)
         _persist_models_dir(mdir)
-    local_files = {g.name.lower(): g for g in mdir.rglob("*.gguf")} if mdir.is_dir() else {}
+    local_files = {g.name.lower(): g for g in mdir.rglob("*") if g.is_file() and g.suffix.lower() == ".gguf"} if mdir.is_dir() else {}
     print(f"Models folder: {mdir}")
     if local_files:
         print(f"Existing GGUFs: {len(local_files)}")

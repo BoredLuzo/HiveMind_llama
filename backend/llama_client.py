@@ -20,6 +20,24 @@ def _port_lock(port: int):
     return get_port_lock(port)
 
 
+def find_active_audio_slot():
+    """Return ``(port, model_name, slot)`` for the best running audio slot, or ``None``.
+
+    Generic helper used by TTS/STT ``omni_slot`` backends and direct chat audio
+    routing without hardcoding any model family.
+    """
+    fn = getattr(manager, "find_audio_slot", None)
+    if not callable(fn):
+        return None
+    slot = fn()
+    if slot is None:
+        return None
+    port = getattr(slot, "port", None)
+    if not isinstance(port, int) or port <= 0:
+        return None
+    return port, str(getattr(slot, "model", "") or ""), slot
+
+
 class LlamaError(Exception):
     pass
 
@@ -108,8 +126,8 @@ class LlamaClient:
 
 
     def __init__(self):
-        # Localhost-Calls: spart TCP-Handshake (~0.5-2ms) pro Agent-Call.
-        # limits: max 4 gleichzeitige Connections (MAX_SLOTS=2, je 1 chat+health reicht).
+        # Localhost calls: saves the TCP handshake (~0.5-2ms) per agent call.
+        # limits: max 4 concurrent connections (MAX_SLOTS=2, 1 chat+health each is enough).
         self._client = httpx.AsyncClient(
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
             timeout=httpx.Timeout(connect=10.0, read=300.0, write=10.0, pool=5.0),
@@ -136,6 +154,37 @@ class LlamaClient:
                     for _p in _content):
                 return True
         return False
+
+    @staticmethod
+    def _has_audio(messages: list) -> bool:
+        for _m in messages:
+            if not isinstance(_m, dict):
+                continue
+            if _m.get("audio"):
+                return True
+            _content = _m.get("content")
+            if isinstance(_content, list) and any(
+                isinstance(_p, dict) and _p.get("type") in ("input_audio", "audio", "audio_url")
+                for _p in _content
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _strip_audio_parts(messages: list) -> list:
+        cleaned = [dict(_m) if isinstance(_m, dict) else _m for _m in messages]
+        for _m in cleaned:
+            if isinstance(_m, dict):
+                _m.pop("audio", None)
+                if isinstance(_m.get("content"), list):
+                    _m["content"] = [
+                        _p for _p in _m["content"]
+                        if not (
+                            isinstance(_p, dict)
+                            and _p.get("type") in ("input_audio", "audio", "audio_url")
+                        )
+                    ]
+        return cleaned
 
     @staticmethod
     def _slot_for_port(port: int):
@@ -175,7 +224,8 @@ class LlamaClient:
         def _same_m(a: str, b: str) -> bool:
             if callable(same_fn):
                 return bool(same_fn(a, b))
-            return str(a or "") == str(b or "")
+            from backend.llama_manager_utils import _nm
+            return _nm(str(a or "")) == _nm(str(b or ""))
 
         if isinstance(slots, (list, tuple)):
             for s in slots:
@@ -184,6 +234,8 @@ class LlamaClient:
                     s_port is not None
                     and s_port != old_port
                     and getattr(s, "is_running", False)
+                    and not getattr(s, "_loading", False)
+                    and (not vision or bool(getattr(s, "_vision", False)))
                     and _same_m(getattr(s, "model", ""), model)
                 ):
                     self._log.info(
@@ -265,14 +317,28 @@ class LlamaClient:
                    max_tokens: int = 600, ctx: int = CONTEXT_SIZE_DEFAULT,
                    think: bool | None = None,
                    thinking_budget: int | None = None) -> str:
-        """Non-streaming Chat. Entspricht OllamaClient.chat()."""
+        """Non-streaming chat. Equivalent to OllamaClient.chat()."""
         req_id = self._req_id("chat")
         t0 = time.perf_counter()
+        _vision = self._has_images(messages)
+        _audio = self._has_audio(messages)
+        port = await manager.ensure_loaded(model, num_ctx=ctx, vision=_vision)
+        if _audio:
+            try:
+                _slot = manager.get_slot_by_port(port)
+                _aa = getattr(_slot, "audio_active", None) if _slot is not None else None
+                if _aa is False:
+                    messages = self._strip_audio_parts(messages)
+                    self._log.warning(
+                        "req=%s model='%s': server runs WITHOUT audio support "
+                        "(audio_active=False) - audio dropped, request goes text-only",
+                        req_id, model)
+            except (ImportError, AttributeError, TypeError, ValueError) as _at_err:
+                self._log.debug("req=%s audio-truth check skipped: %s", req_id, _at_err)
         payload = _build_payload(messages, temperature, max_tokens, stream=False,
+                                 cache_prompt=False,
                                  thinking=think, thinking_budget=thinking_budget,
                                  sampler=SIDE_CALL_SAMPLING, model=model)
-        _vision = self._has_images(messages)
-        port = await manager.ensure_loaded(model, num_ctx=ctx, vision=_vision)
         # SAMPLER-PROOF (2026-10-30): log what really goes on the wire - the
         # only way to show top_k/min_p/presence_penalty arrive at the server.
         self._log.info(
@@ -296,7 +362,7 @@ class LlamaClient:
                         )
                     if r.status_code >= 400:
                         self._log.error(
-                            "req=%s llama-server %s fuer '%s' (chat) | body: %s",
+                            "req=%s llama-server %s for '%s' (chat) | body: %s",
                             req_id,
                             r.status_code,
                             model,
@@ -365,7 +431,7 @@ class LlamaClient:
                 except httpx.HTTPStatusError as e:
                     # the 404/transient retries already ran pre-raise_for_status();
                     # every path reaching here is final
-                    raise LlamaError(f"[{req_id}] HTTP {e.response.status_code} von llama-server")
+                    raise LlamaError(f"[{req_id}] HTTP {e.response.status_code} from llama-server")
             raise LlamaError(f"[{req_id}] llama-server chat failure for '{model}' after retry")
         finally:
             self._release_slot(_slot_ref[0])
@@ -383,6 +449,7 @@ class LlamaClient:
         req_id = self._req_id("stream")
         t0 = time.perf_counter()
         _vision = self._has_images(messages)
+        _audio = self._has_audio(messages)
         port = await manager.ensure_loaded(model, num_ctx=ctx, vision=_vision)
         # VISION TRUTH (2026-10-04): direct mode used to trust the
         # profile flag + the requested load flag only. If the loaded server
@@ -409,6 +476,18 @@ class LlamaClient:
                         req_id, model)
             except (ImportError, AttributeError, TypeError, ValueError) as _vt_err:
                 self._log.debug("req=%s vision-truth check skipped: %s", req_id, _vt_err)
+        if _audio:
+            try:
+                _slot = manager.get_slot_by_port(port)
+                _aa = getattr(_slot, "audio_active", None) if _slot is not None else None
+                if _aa is False:
+                    messages = self._strip_audio_parts(messages)
+                    self._log.warning(
+                        "req=%s model='%s': server runs WITHOUT audio support "
+                        "(audio_active=False) - audio dropped, request goes text-only",
+                        req_id, model)
+            except (ImportError, AttributeError, TypeError, ValueError) as _at_err:
+                self._log.debug("req=%s audio-truth check skipped: %s", req_id, _at_err)
         _eff_temp = temperature
         if _eff_temp is None:
             if isinstance(sampler, dict) and sampler.get("temperature") is not None:
@@ -420,8 +499,8 @@ class LlamaClient:
                                  cache_prompt=not no_cache, thinking=think,
                                  thinking_budget=thinking_budget,
                                  sampler=sampler, model=model)
-        # USAGE-REPORT (2026-10-20): nur wenn der Aufrufer es anfordert, damit
-        # bestehende Pfade (direct, duo) unveraendert bleiben.
+        # USAGE-REPORT (2026-10-20): only when the caller asks for it, so that
+        # existing paths (direct, duo) stay unchanged.
         if usage_out is not None:
             payload["stream_options"] = {"include_usage": True}
         from core.llm_transport import _SlotStreamError, _stream_slot_once
@@ -481,7 +560,7 @@ class LlamaClient:
                         r = err_info.response
                         body = err_info.body_bytes
                         self._log.error(
-                            "req=%s llama-server %s fuer '%s' | payload-keys: %s | msg-roles: %s | body: %s",
+                            "req=%s llama-server %s for '%s' | payload-keys: %s | msg-roles: %s | body: %s",
                             req_id,
                             r.status_code,
                             model,
@@ -522,7 +601,7 @@ class LlamaClient:
                 except httpx.HTTPStatusError as e:
                     # the 404/transient retries already ran pre-raise_for_status();
                     # every path reaching here is final
-                    raise LlamaError(f"[{req_id}] HTTP {e.response.status_code} von llama-server")
+                    raise LlamaError(f"[{req_id}] HTTP {e.response.status_code} from llama-server")
             raise LlamaError(f"[{req_id}] llama-server stream failure for '{model}' after retry")
         finally:
             self._release_slot(_slot_ref[0])
@@ -532,41 +611,81 @@ class LlamaClient:
         """Called on app shutdown."""
         try:
             await self._client.aclose()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._log.debug("aclose() during shutdown failed: %s", exc)
         await manager.shutdown()
 
 
 # ── Payload Builder ───────────────────────────────────────────────────────────
 
+def _normalize_audio_part(item) -> dict | None:
+    """Normalize a raw base64/data-URL string or dict into an OpenAI input_audio part."""
+    fmt = "wav"
+    if isinstance(item, dict):
+        raw = str(item.get("data") or "").strip()
+        f_cand = str(item.get("format") or "wav").strip().lower()
+        if f_cand in ("wav", "mp3", "ogg", "flac"):
+            fmt = f_cand
+    elif isinstance(item, str):
+        raw = item.strip()
+    else:
+        return None
+    if not raw:
+        return None
+    if raw.startswith("data:") and "," in raw:
+        header, raw = raw.split(",", 1)
+        raw = raw.strip()
+        if "audio/" in header:
+            h_fmt = header.split("audio/", 1)[1].split(";", 1)[0].strip().lower()
+            if h_fmt in ("wav", "mp3", "ogg", "flac"):
+                fmt = h_fmt
+    if not raw:
+        return None
+    return {
+        "type": "input_audio",
+        "input_audio": {"data": raw, "format": fmt},
+    }
+
+
 def _convert_messages(messages: list) -> list:
-
-
-    if not any("images" in m for m in messages):
+    if not any(isinstance(m, dict) and ("images" in m or "audio" in m) for m in messages):
         return messages
 
     result = []
     for msg in messages:
+        if not isinstance(msg, dict):
+            result.append(msg)
+            continue
         images = msg.get("images")
-        if not images:
-            if "images" in msg:
-                result.append({k: v for k, v in msg.items() if k != "images"})
+        audio = msg.get("audio")
+        if not images and not audio:
+            if "images" in msg or "audio" in msg:
+                result.append({k: v for k, v in msg.items() if k not in ("images", "audio")})
             else:
                 result.append(msg)
             continue
 
         content_parts: list = []
-        for b64 in images:
+        for b64 in (images or []):
+            if not isinstance(b64, str) or not b64.strip():
+                continue
             if not b64.startswith("data:"):
                 b64 = f"data:image/jpeg;base64,{b64}"
             content_parts.append({
                 "type": "image_url",
-                "image_url": {"url": b64}
+                "image_url": {"url": b64},
             })
 
-        text = msg.get("content", "")
-        if text:
-            content_parts.append({"type": "text", "text": text})
+        for a_item in (audio or []):
+            part = _normalize_audio_part(a_item)
+            if part is not None:
+                content_parts.append(part)
+
+        existing = msg.get("content", "")
+        if isinstance(existing, list):
+            content_parts.extend(existing)
+        elif existing:
+            content_parts.append({"type": "text", "text": existing})
 
         result.append({"role": msg["role"], "content": content_parts})
     return result
@@ -617,6 +736,22 @@ def _build_payload(messages: list, temperature: float, max_tokens: int,
             payload["repeat_penalty"] = sampler["repetition_penalty"]
         elif "repeat_penalty" in sampler and "repetition_penalty" not in sampler:
             payload["repetition_penalty"] = sampler["repeat_penalty"]
+    # Keep repeat_penalty=1.0 for Qwen4 / custom engines unless explicitly set:
+    # values != 1.0 disable Qwen4HIP's fast GPU logits filter.
+    _has_explicit_rep = bool(
+        sampler and ("repeat_penalty" in sampler or "repetition_penalty" in sampler)
+    )
+    if not _has_explicit_rep and model:
+        _is_qwen4_or_ce = "qwen4" in model.lower()
+        if not _is_qwen4_or_ce:
+            try:
+                from backend.custom_engine import is_custom_engine_model as _is_ce_m
+                _is_qwen4_or_ce = bool(_is_ce_m(model))
+            except ImportError:
+                _is_qwen4_or_ce = False
+        if _is_qwen4_or_ce:
+            payload["repeat_penalty"] = 1.0
+            payload["repetition_penalty"] = 1.0
     # Explicit cache_prompt=False (e.g. no_cache=True) must never be clobbered by profile defaults.
     if not cache_prompt:
         payload["cache_prompt"] = False

@@ -2,8 +2,8 @@
 
 Jobs live in the gateway state, fire as NORMAL phone runs (result
 relays to the phone, transcript persists to the web UI), and the
-prompt is free text — e.g. "lies die Datei X im Workspace und arbeite
-an den Resten des letzten Laufs weiter" continues a previous agent's
+prompt is free text — e.g. "read the file X in the workspace and carry
+on with what is left of the last run" continues a previous agent's
 work.
 
 Spec formats (all local time):

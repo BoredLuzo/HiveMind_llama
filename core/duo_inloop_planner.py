@@ -149,6 +149,8 @@ async def _duo_inloop_planner(ctx, ps):
             )
             # Event-Bridge: run_inloop_planner emit_fn → asyncio.Queue → yield await ctx.emit
             _inloop_event_q: asyncio.Queue = asyncio.Queue(maxsize=50)
+            _inloop_plan_task: asyncio.Task | None = None
+            _inloop_interrupted = False
             try:
                 _inloop_plan_task = asyncio.create_task(
                     run_inloop_planner(
@@ -171,6 +173,7 @@ async def _duo_inloop_planner(ctx, ps):
                 # Yield events from the bridge while planner runs
                 while not _inloop_plan_task.done() or not _inloop_event_q.empty():
                     if is_ctx_aborted(ctx):
+                        _inloop_interrupted = True
                         _inloop_plan_task.cancel()
                         try:
                             await asyncio.wait_for(_inloop_plan_task, timeout=2.0)
@@ -179,6 +182,7 @@ async def _duo_inloop_planner(ctx, ps):
                         break
                     if _duo_deadline_at and time.monotonic() >= _duo_deadline_at:
                         _duo_timed_out = True
+                        _inloop_interrupted = True
                         logger.warning(
                             "[INLOOP-PLANNER] Run deadline exceeded - planner aborted (run timeout %ss)",
                             _duo_run_timeout_s,
@@ -237,6 +241,17 @@ async def _duo_inloop_planner(ctx, ps):
                         + (f": {_plan_err_msg[:90]}" if _plan_err_msg else "")
                         + " - fallback plan active"
                     )})
+            finally:
+                if _inloop_plan_task is not None and not _inloop_plan_task.done():
+                    _inloop_plan_task.cancel()
+                    try:
+                        await asyncio.wait_for(_inloop_plan_task, timeout=2.0)
+                    except (asyncio.CancelledError, asyncio.TimeoutError):
+                        pass
+            if _inloop_interrupted or is_ctx_aborted(ctx) or _duo_timed_out:
+                ps._run_thinking_now = _run_thinking_now
+                ps._duo_timed_out = _duo_timed_out
+                return
         else:
             _inloop_plan_text = _fallback_planner_steps(
                 _goal_summary or ctx.user_input,

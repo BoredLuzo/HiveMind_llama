@@ -281,7 +281,7 @@ def _registry_sampling(model_name: str) -> dict:
         from model_configs.models_registry import get_sampling as _reg_sampling
         entry = _reg_sampling(model_name)
         return entry if isinstance(entry, dict) else {}
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError, OSError, KeyError):
         return {}
 
 
@@ -447,7 +447,7 @@ def _model_profile(model: str) -> dict:
         _user_caps = _reg_caps(model)
         if _user_caps:
             result.update(_user_caps)
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError, OSError):
         pass
     _ovr = (
         _model_cap_overrides.get(model)
@@ -456,7 +456,7 @@ def _model_profile(model: str) -> dict:
         or _model_cap_overrides.get(_prefix_low)
     )
     if _ovr:
-        for _k in ("thinking", "tool_call", "vision"):
+        for _k in ("thinking", "tool_call", "vision", "audio"):
             if _k in _ovr:
                 result[_k] = bool(_ovr[_k])
     return result

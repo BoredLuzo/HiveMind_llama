@@ -109,4 +109,115 @@ check("checkpoint keeps its marker, badge is still tests_only",
       _checkpoint.startswith("[task_complete: CHECKPOINT")
       and "Build: tests_only" in _checkpoint)
 
+# ── 4. SwiftShader CPU guard: rAF pause/resume, close without launch, idle auto-close ─
+import os as _os  # noqa: E402
+import time as _time  # noqa: E402
+from unittest import mock as _mock  # noqa: E402
+import tools.browser as _tb  # noqa: E402
+
+_ensure_called = []
+_tb._reset_state()
+with _mock.patch.object(_tb, "_ensure_page", side_effect=lambda: _ensure_called.append(1)):
+    _close_res = _tb._dispatch({"action": "close"}, Path("."), None)
+check("action='close' when already closed does not launch Chromium",
+      _close_res == "[browser] closed" and not _ensure_called)
+
+
+class _FakePage:
+    def __init__(self):
+        self.raf_calls = []
+
+    def evaluate(self, expr, arg=None):
+        if "__hmSetRafPaused" in expr:
+            self.raf_calls.append(arg)
+            return None
+        return "ok"
+
+    def inner_text(self, _sel):
+        return "hello"
+
+
+class _FakeBrowser:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class _FakePW:
+    def __init__(self):
+        self.stopped = False
+
+    def stop(self):
+        self.stopped = True
+
+
+_fp = _FakePage()
+_fb = _FakeBrowser()
+_fpw = _FakePW()
+_tb._browser = _fb
+_tb._playwright = _fpw
+_tb._page = _fp
+_tb._raf_is_paused = True
+try:
+    with _mock.patch.dict(_os.environ, {"HIVEMIND_BROWSER_IDLE_CLOSE_S": "0"}, clear=False):
+        _snap = _tb._dispatch({"action": "snapshot"}, Path("."), None)
+    check("_dispatch unpauses rAF before action and pauses rAF in finally",
+          _fp.raf_calls == [False, True] and _snap == "hello",
+          f"raf_calls={_fp.raf_calls}")
+    check("is_browser_open returns True while browser alive", _tb.is_browser_open())
+
+    # Test idle-close timer closes mock browser automatically
+    with _mock.patch.dict(_os.environ, {"HIVEMIND_BROWSER_IDLE_CLOSE_S": "0.12"}, clear=False):
+        _tb._arm_idle_timer()
+        _deadline = _time.monotonic() + 2.0
+        while _tb.is_browser_open() and _time.monotonic() < _deadline:
+            _time.sleep(0.05)
+    check("idle auto-close terminates mock browser and resets state",
+          _fb.closed and _fpw.stopped and not _tb.is_browser_open())
+finally:
+    _tb._cancel_idle_timer()
+    _tb._reset_state()
+
+_chat_run_src = (Path(__file__).parent.parent / "core" / "chat_run.py").read_text(encoding="utf-8")
+check("core/chat_run.py closes open browser in run_stream finally with asyncio.shield",
+      "is_browser_open" in _chat_run_src and "close_browser" in _chat_run_src
+      and "asyncio.shield" in _chat_run_src)
+
+# Generation guard prevents stale idle shutdown from closing a newer browser
+_fb2 = _FakeBrowser()
+_fpw2 = _FakePW()
+_fp2 = _FakePage()
+_tb._browser = _fb2
+_tb._playwright = _fpw2
+_tb._page = _fp2
+try:
+    _old_gen = _tb._get_browser_gen()
+    with _tb._idle_lock:
+        _tb._last_activity_ts = _time.monotonic() - 999.0
+    _tb._shutdown_if_idle(0.1, gen=_old_gen - 1)
+    check("stale gen does NOT close newer browser instance",
+          not _fb2.closed and _tb.is_browser_open())
+finally:
+    _tb._cancel_idle_timer()
+    _tb._reset_state()
+
+# _pw_exc includes Playwright Error when playwright is installed
+_exc_tuple = _tb._pw_exc()
+check("_pw_exc returns tuple including RuntimeError and OSError",
+      isinstance(_exc_tuple, tuple) and RuntimeError in _exc_tuple and OSError in _exc_tuple)
+try:
+    from playwright.sync_api import Error as _PwErr
+    check("_pw_exc includes playwright.sync_api.Error", _PwErr in _exc_tuple)
+except ImportError:
+    check("_pw_exc skips Playwright Error when package absent", True)
+
+# Closed page triggers cleanup & relaunch check in _ensure_page
+_tb_src = (Path(__file__).parent.parent / "tools" / "browser.py").read_text(encoding="utf-8")
+check("_ensure_page checks is_closed and is_connected",
+      "is_closed" in _tb_src and "is_connected" in _tb_src)
+check("_dispatch unpauses rAF inside try block and skips unpause on navigate",
+      'if was_paused and action != "navigate":' in _tb_src)
+
 sys.exit(h.finish("browser_local_and_honesty"))

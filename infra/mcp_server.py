@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import url2pathname
 
-# ── Sys.path-Bootstrap (MCP-Audit 2.2, gefixt 2026-08-24) ──────────────────────
+# ── sys.path bootstrap (MCP audit 2.2, fixed 2026-08-24) ──────────────────────
 _ROOT = str(Path(__file__).resolve().parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
@@ -41,7 +41,7 @@ if IS_WINDOWS:
         asyncio.set_event_loop_policy(_proactor_policy())
 
 def _default_hivemind_url() -> str:
-    """Folgt settings.json server_port (install-gesetzt), sonst 8001."""
+    """Follows server_port from settings.json (set by the installer), else 8001."""
     try:
         _cfg = json.loads(
             (Path(__file__).resolve().parent.parent / "settings.json")
@@ -50,14 +50,14 @@ def _default_hivemind_url() -> str:
         _p = int(_cfg.get("server_port") or 0)
         if _p:
             return f"http://localhost:{_p}"
-    except Exception:
+    except (OSError, ValueError, TypeError):
         pass
     return "http://localhost:8001"
 
 
 HIVEMIND_URL = os.environ.get("HIVEMIND_URL", _default_hivemind_url())
 OLLAMA_URL   = os.environ.get("OLLAMA_URL",   "http://localhost:11434")
-# ACHTUNG: llama-Backend belegt Port 8101+ (BASE_PORT in llama_config.py).
+# NOTE: the llama backend occupies ports 8101+ (BASE_PORT in llama_config.py).
 HTTP_PORT    = int(os.environ.get("MCP_HTTP_PORT", "8090"))
 MCP_MAX_BODY_BYTES = int(os.environ.get("MCP_MAX_BODY_BYTES", str(2 * 1024 * 1024)))
 MCP_SHARED_TOOL_ENABLED = os.environ.get("MCP_SHARED_TOOL_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -68,11 +68,11 @@ MCP_SHARED_INCLUDE_WEBSEARCH = os.environ.get("MCP_SHARED_INCLUDE_WEBSEARCH", "1
 MCP_SHARED_TOOL_URL = f"{HIVEMIND_URL}/internal/tool/exec"
 
 MCP_HTTP_BIND = os.environ.get("MCP_HTTP_BIND", "127.0.0.1").strip() or "127.0.0.1"
-# HARDENING (2026-10-21): Grenzen, die vorher fehlten
+# HARDENING (2026-10-21): limits that were missing before
 MCP_MAX_HEADER_BYTES = max(4096, int(os.environ.get("MCP_MAX_HEADER_BYTES", str(32 * 1024))))
 MCP_MAX_CONCURRENCY = max(1, int(os.environ.get("MCP_MAX_CONCURRENCY", "8")))
 MCP_MAX_BATCH = max(1, int(os.environ.get("MCP_MAX_BATCH", "16")))
-# Zeitlimit fuer einen einzelnen Request (Tool-Laufzeit). 0 = aus.
+# Time limit for a single request (tool runtime). 0 = off.
 # S8 (2026-10-31 audit): applies to BOTH transports now - stdio had no
 # request limit at all, so a hung call blocked the loop unabortably.
 MCP_REQUEST_TIMEOUT_S = float(os.environ.get("MCP_REQUEST_TIMEOUT_S", "300") or 300)
@@ -122,7 +122,7 @@ _HTTP_FORBIDDEN = _TIER_EXEC
 
 
 def _tool_allowed(tool_name: str, transport: str) -> tuple[bool, str]:
-    """Zentraler Governance-Funnel. Returns (allowed, reason)."""
+    """Central governance funnel. Returns (allowed, reason)."""
     if tool_name in _HTTP_FORBIDDEN and transport == "http":
         return False, f"Tool '{tool_name}' is not available via the HTTP transport (exec only locally via stdio)."
     if tool_name in _TIER_READ:
@@ -150,8 +150,8 @@ _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 def _host_allowed(host_header: str) -> bool:
-    """Anti-DNS-Rebinding: Nur Loopback-Hostnames (+ explizite Extras).
-    Leerer Host-Header → reject (HTTP/1.1 verlangt Host)."""
+    """Anti-DNS rebinding: loopback host names only (+ explicit extras).
+    Empty Host header → reject (HTTP/1.1 requires Host)."""
     h = (host_header or "").strip().lower()
     if not h:
         return False
@@ -252,10 +252,10 @@ def _default_workspace() -> Path:
 WORKSPACE = _default_workspace()
 
 
-# ── Hilfsfunktionen ────────────────────────────────────────────────────────────
+# ── Helper functions ────────────────────────────────────────────────────────────
 
 class ToolPathError(ValueError):
-    """Pfad liegt ausserhalb des Workspace oder ist unbrauchbar."""
+    """Path lies outside the workspace or is unusable."""
 
     def __init__(self, message: str, *, path: str = "") -> None:
         super().__init__(message)
@@ -324,7 +324,7 @@ def _resolve_path(path: str) -> Path:
     try:
         ws_root = WORKSPACE.resolve()
         resolved = p.resolve()
-    except (OSError, RuntimeError) as exc:     # Symlink-Loop, kaputte Pfade
+    except (OSError, RuntimeError) as exc:     # symlink loop, broken paths
         raise ToolPathError(f"cannot resolve path: {exc}", path=raw) from exc
     if _is_unc_or_device(str(resolved)):
         raise ToolPathError("UNC and device paths are not allowed", path=raw)
@@ -341,11 +341,11 @@ def _resolve_path(path: str) -> Path:
 
 
 def _decode(data: bytes) -> str:
-    """cmd.exe gibt cp1252 aus, alles andere utf-8."""
+    """cmd.exe emits cp1252, everything else utf-8."""
     if IS_WINDOWS:
         try:
             return data.decode("cp1252")
-        except Exception:
+        except UnicodeDecodeError:
             pass
     return data.decode("utf-8", errors="replace")
 
@@ -634,7 +634,7 @@ async def _try_shared_tool_exec(tool_name: str, args: dict) -> tuple[bool, str]:
 def _audit_tool_call(tool_name: str, transport: str, *, ok: bool,
                      reason: str = "", elapsed_s: float = 0.0,
                      result_bytes: int = 0) -> None:
-    """Eine Zeile pro Tool-Aufruf - bei einer IDE-Anbindung die einzige Spur."""
+    """One line per tool call - with an IDE integration the only trace."""
     try:
         print(
             f"[MCP-CALL] transport={transport} tool={tool_name or '?'} "
@@ -685,10 +685,10 @@ def _shared_tool_secret_guard(tool_name: str, args: dict) -> str | None:
 
 async def _dispatch_tool(tool_name: str, args: dict, local_handler=None,
                          transport: str = "stdio") -> str:
-    """Zentraler Pfad fuer Tools, die nicht direkt aus tools/call kommen.
+    """Central path for tools that do not come straight from tools/call.
 
-    HARDENING (2026-10-21): hier fehlte die Tier-Pruefung komplett - ein
-    Write-Tool war ueber den Routing-Pfad ohne MCP_ALLOW_WRITE erreichbar.
+    HARDENING (2026-10-21): the tier check was missing completely here - a
+    write tool was reachable via the routing path without MCP_ALLOW_WRITE.
     """
     allowed, reason = _tool_allowed(tool_name, transport)
     if not allowed:
@@ -748,7 +748,7 @@ async def _dispatch_tool(tool_name: str, args: dict, local_handler=None,
     return await local_handler(args)
 
 
-# ── Tool-Implementierungen ─────────────────────────────────────────────────────
+# ── Tool implementations ─────────────────────────────────────────────────────
 
 async def tool_query(query: str, mode: str = "auto", iterations: int = 2, notify=None) -> str:
     """Call the Hivemind pipeline and collect the SSE stream.
@@ -768,7 +768,7 @@ async def tool_query(query: str, mode: str = "auto", iterations: int = 2, notify
                         continue
                     try:
                         d = json.loads(line[5:])
-                    except Exception:
+                    except (ValueError, TypeError, IndexError):
                         continue
                     if d.get("type") == "token" and d.get("content"):
                         tokens.append(d["content"])
@@ -1222,7 +1222,8 @@ async def tool_git_commit(message: str, paths: list | None = None,
 
 
 _TEST_CMD_RE = re.compile(
-    r"^(python3?|py|pytest|pip|npm|npx|yarn|pnpm|node|cargo|go|dotnet|mvn|"
+    r"^(?:(?:\.?venv[\\/]+(?:bin|Scripts)[\\/]+)?(?:python(?:3|\d+\.\d+)?(?:\.exe)?|pytest(?:\.exe)?)|"
+    r"py|pip|npm|npx|yarn|pnpm|node|cargo|go|dotnet|mvn|"
     r"gradle|make|ctest)\b", re.IGNORECASE)
 # Parens are allowed (python -c "print(...)"), they cannot chain or
 # substitute on their own; the real shell operators stay blocked.
@@ -1241,11 +1242,23 @@ def _is_safe_test_cmd(cmd: str) -> bool:
 
 def _detect_test_cmd(base: Path) -> str:
     """Auto-detect the test command from project markers (no execution)."""
+    def _py_cmd() -> str:
+        for _rel in (
+            Path(".venv") / "bin" / "python",
+            Path(".venv") / "bin" / "python3",
+            Path(".venv") / "Scripts" / "python.exe",
+            Path("venv") / "bin" / "python",
+            Path("venv") / "Scripts" / "python.exe",
+        ):
+            if (base / _rel).is_file():
+                return str(_rel)
+        return "python" if IS_WINDOWS else "python3"
+
     if ((base / "pyproject.toml").exists() or (base / "pytest.ini").exists()):
-        return "python -m pytest -q"
+        return f"{_py_cmd()} -m pytest -q"
     tests_dir = base / "tests"
     if tests_dir.is_dir() and any(tests_dir.glob("test_*.py")):
-        return "python -m pytest -q"
+        return f"{_py_cmd()} -m pytest -q"
     pkg = base / "package.json"
     if pkg.exists():
         try:
@@ -2009,7 +2022,7 @@ def _read_resource(uri: str) -> dict:
     if _has_link_inside(p, WORKSPACE, root):
         raise _ResourceError("symlinks and junctions are not allowed", code=-32602)
     rel_parts = resolved.relative_to(root).parts
-    if any(":" in part or (IS_WINDOWS and part != part.rstrip(". ")) for part in rel_parts):
+    if IS_WINDOWS and any(":" in part or part != part.rstrip(". ") for part in rel_parts):
         raise _ResourceError("invalid resource path segment", code=-32602)
     raw_rel = ""
     for cand_root in (WORKSPACE, root):
@@ -2174,7 +2187,7 @@ async def handle_request(req: dict, transport: str = "stdio",
             return None
         try:
             d = json.loads(m.group(1))
-        except Exception:
+        except (ValueError, TypeError, AttributeError, IndexError):
             return None
         if not isinstance(d, dict):
             return None
@@ -2362,15 +2375,15 @@ async def handle_request(req: dict, transport: str = "stdio",
     return err(-32601, f"Unknown method: {method}")
 
 
-# ── stdio Transport (Windows-kompatibel) ───────────────────────────────────────
+# ── stdio transport (Windows-compatible) ───────────────────────────────────────
 
 def _make_stdio_notifier():
     """Progress notifier for stdio (server -> client notifications)."""
     lock = threading.Lock()
 
     def _notify(params: dict):
-        # HARDENING: Progress und Antworten teilen sich stdout - ohne Lock
-        # koennen zwei Schreiber eine Zeile vermischen und der Client bricht ab.
+        # HARDENING: progress and answers share stdout - without a lock
+        # two writers can interleave a line and the client aborts.
         try:
             _out = (json.dumps(
                 {"jsonrpc": "2.0", "method": "notifications/progress", "params": params},
@@ -2870,7 +2883,7 @@ async def _http_server(port: int):
         print(msg, file=sys.stderr)
         raise RuntimeError(f"Refusing non-loopback MCP HTTP bind on {bind} without MCP_HTTP_TOKEN")
     server = await asyncio.start_server(_http_handler, bind, port)
-    print(f"[MCP-HTTP] Lauscht auf http://{bind}:{port}/mcp", file=sys.stderr)
+    print(f"[MCP-HTTP] Listening on http://{bind}:{port}/mcp", file=sys.stderr)
     print(f"[MCP-HTTP] Health:  http://localhost:{port}/mcp/health", file=sys.stderr)
     async with server:
         await server.serve_forever()

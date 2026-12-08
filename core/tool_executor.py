@@ -202,7 +202,7 @@ def _cap_for_tool(tool_name: str) -> int:
         b = _b_active()
         field = _TOOL_CAP_FIELD.get(str(tool_name or ""), _TOOL_CAP_FIELD_DEFAULT)
         return int(getattr(b, field, b.tool_result_cap) or b.tool_result_cap)
-    except Exception:
+    except (AttributeError, TypeError, ValueError, KeyError):
         from tools.limits import EXEC_RESULT_CAP_FALLBACK
         return EXEC_RESULT_CAP_FALLBACK
 
@@ -211,7 +211,7 @@ def _cap_tool_result(result: str, max_chars: int | None = None,
                      tool_name: str = "") -> str:
     """Truncate tool results exceeding max_chars to prevent silent context-window overflow.
     BUDGETS (2026-10-14): the default cap derives from the run's resolved
-    budgets (fraction of n_ctx) — no fixed staffel. Fallback constant only
+    budgets (fraction of n_ctx) — no fixed tier. Fallback constant only
     for contexts without a run. The cap FIELD is per-tool (_TOOL_CAP_FIELD):
     read_file uses read_char_cap (its handler self-caps with a range hint),
     everything else uses the prefill-capped tool_result_cap.
@@ -528,8 +528,8 @@ async def _handle_task_complete_call(
             try:
                 await hooks.emit({"type": "token",
                     "content": f"\n🧪 Auto-Test vor task_complete:\n{_at_res[:500]}\n"})
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("auto-test status emit skipped: %s", exc)
             if "[TEST-RESULT] ✅" in _at_res:
                 trs.last_test_outcome[0] = "green"
                 result.verify_last_ok_serial = result.verify_mutation_serial
@@ -719,7 +719,7 @@ def _handle_tool_error_and_wedge(
                 "not working. Call task_complete with a summary of "
                 "what was accomplished and what remains."
             ))
-        _logger.warning("[EXEC-LD-RAW] loop_detected gesetzt (tool=%s)", _dname)
+        _logger.warning("[EXEC-LD-RAW] loop_detected set (tool=%s)", _dname)
         result.loop_detected = True
         _pair_unexecuted_tool_calls(
             dtool_msgs, tool_calls, _i + 1, "[skipped: round stopped early]",
@@ -1048,7 +1048,7 @@ async def _handle_tool_loop_detection(
         _pair_unexecuted_tool_calls(
             dtool_msgs, tool_calls, _i + 1, "[loop-detection: aborted]",
         )
-        _logger.warning("[EXEC-LD-RAW] loop_detected gesetzt (tool=%s)", _dname)
+        _logger.warning("[EXEC-LD-RAW] loop_detected set (tool=%s)", _dname)
         result.loop_detected = True
         return True
 
@@ -1082,7 +1082,7 @@ async def _handle_tool_loop_detection(
             dtool_msgs, tool_calls, _i + 1, "[loop-detection: aborted]",
         )
         _logger.warning(
-            "[EXEC-LD-RAW] loop_detected gesetzt (tool=read_file, same_file=%s, count=%d)",
+            "[EXEC-LD-RAW] loop_detected set (tool=read_file, same_file=%s, count=%d)",
             _focus_path, _same_file_read_cnt,
         )
         result.loop_detected = True
@@ -1252,7 +1252,7 @@ async def _execute_tool_round_impl(
         if trs.duo_deadline_at and time.monotonic() >= trs.duo_deadline_at:
             _dl_name = _dtc_call.get("function", {}).get("name", "?")
             result.duo_timed_out = True
-            _logger.warning("[EXEC-LD-RAW] loop_detected gesetzt (tool=%s)", _dl_name)
+            _logger.warning("[EXEC-LD-RAW] loop_detected set (tool=%s)", _dl_name)
             result.loop_detected = True
             _logger.warning("[EXEC-LOOP-DIAG] loop_detected via deadline (tool=%s)",
                             _dl_name)
@@ -1607,7 +1607,7 @@ async def _execute_tool_round_impl(
             )
             if _hint_noop:
                 _round_noop_hints.append(_hint_noop)
-        except Exception:
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
             pass
 
         # ── File-change tracking ──
@@ -1702,6 +1702,6 @@ async def _execute_tool_round_impl(
             "round_ms": int((time.monotonic() - _perf_t0) * 1000),
             "compression_id": _ptel.compression_id(),
         })
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError, KeyError):
         pass
     return result

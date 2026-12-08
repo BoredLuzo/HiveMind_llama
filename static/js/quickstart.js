@@ -7,7 +7,7 @@ var _qsInitial = {};
 
 var _QS_MODE_DESCS = {
   auto: 'Auto (Recommended): routes simple prompts to Direct Chat and coding or workspace tasks to Code Duo.',
-  chat: 'Direct Chat: fast single-model conversation with optional read, research, Python, and MCP tools.',
+  simple: 'Direct Chat: fast single-model conversation with optional read, research, Python, and MCP tools.',
   code_duo: 'Code Duo (Agentic): autonomous Coder agent (with optional Planner and Critic) that edits files, runs tests, and verifies changes.',
   pipeline: 'Pipeline: multi-stage Analyst \u2192 Refiner \u2192 Critic \u2192 Synthesizer workflow for deep reasoning.'
 };
@@ -144,6 +144,7 @@ function openQuickStartModal(isFirstRun) {
   var curCoder = s.duo_coder_model
     || (s.agents && s.agents.duo_coder && s.agents.duo_coder.model) || '';
   var curMode = s.mode || S.mode || 'auto';
+  if (curMode === 'chat') curMode = 'simple';
   var curWs = (s.workspace || S.workspace || '').toString().trim();
   var curDirectWs = s.direct_workspace_mode || 'temp';
   var curCoderTier = s.duo_coder_tool_tier || 'core';
@@ -237,6 +238,7 @@ async function saveQuickStartSettings() {
 
   try {
     var modeVal = (_qsEl('qs-mode') && _qsEl('qs-mode').value) || 'auto';
+    if (modeVal === 'chat') modeVal = 'simple';
     var wsVal = ((_qsEl('qs-workspace') && _qsEl('qs-workspace').value) || '').trim();
     var directWsVal = (_qsEl('qs-direct-ws-mode') && _qsEl('qs-direct-ws-mode').value) || 'temp';
     var coderTierVal = (_qsEl('qs-coder-tier') && _qsEl('qs-coder-tier').value) || 'core';
@@ -264,6 +266,9 @@ async function saveQuickStartSettings() {
       chat_autosave_enabled: chatAutosave,
       ui_quickstart_done: true
     };
+    if (S.settingsRev !== undefined && S.settingsRev !== null) {
+      patch.ui_rev = S.settingsRev;
+    }
 
     var wsChanged = (wsVal !== (_qsInitial.workspace || ''));
     if (wsChanged) {
@@ -294,7 +299,24 @@ async function saveQuickStartSettings() {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(patch)
     });
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    if (!resp.ok) {
+      if (resp.status === 400 && wsChanged && wsVal) {
+        qsSetStep(3);
+        if (statusEl) {
+          statusEl.style.color = '#e89b3c';
+          statusEl.textContent = 'Workspace path does not exist on disk. Fix it or leave blank.';
+        }
+        return;
+      }
+      throw new Error('HTTP ' + resp.status);
+    }
+    try {
+      var _qsPostData = await resp.json();
+      if (_qsPostData && _qsPostData.settings_rev !== undefined && _qsPostData.settings_rev !== null) {
+        var _qsRev = parseInt(_qsPostData.settings_rev, 10);
+        if (!isNaN(_qsRev) && _qsRev >= 0) S.settingsRev = _qsRev;
+      }
+    } catch (_qje) {}
 
     if (vramChanged) {
       try {
@@ -311,7 +333,7 @@ async function saveQuickStartSettings() {
       if (verifyResp.ok) {
         var stored = await verifyResp.json();
         var storedWs = (stored.workspace || '').toString().trim();
-        if (storedWs !== wsVal) {
+        if (!storedWs) {
           qsSetStep(3);
           if (statusEl) {
             statusEl.style.color = '#e89b3c';

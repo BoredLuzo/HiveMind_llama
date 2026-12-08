@@ -471,7 +471,7 @@ def trim_query(raw: str, max_chars: int) -> str:
 
 
 def fallback_planner_steps(goal: str, *, max_steps: int = 4) -> str:
-    """Generiert generische 4-Schritt-Fallback-Plan wenn LLM-Planner fehlschlaegt."""
+    """Generates a generic 4-step fallback plan when the LLM planner fails."""
     short_goal = trim_query(re.sub(r"\s+", " ", str(goal or "").strip()), 180) or "the requested task"
     base = [
         f"Clarify scope and acceptance criteria for: {short_goal}",
@@ -489,7 +489,7 @@ def planner_field(step: str, key: str) -> str:
 
 
 def dedupe_chunk_plan_steps(steps: list[str]) -> tuple[list[str], int]:
-    """Dedupliziert Planner-Step-Strings, verwirft Eintraege <8 Zeichen."""
+    """Deduplicates planner step strings, drops entries shorter than 8 characters."""
     cleaned: list[str] = []
     seen_text: set[str] = set()
     dropped_short = 0
@@ -511,7 +511,7 @@ def structured_chunk_plan_count(steps: list[str]) -> int:
 
 
 def chunk_step_target(step: str) -> tuple[str, str, str, str]:
-    """Extrahiert (file, touch, decision, risk) aus einem Step."""
+    """Extracts (file, touch, decision, risk) from a step."""
     return (
         planner_field(step, "file"),
         planner_field(step, "touch"),
@@ -900,6 +900,7 @@ async def _llm_stream(
         "max_tokens": max_tokens,
     }
     _apply_sampler_to_payload(payload, sampler)
+    payload["cache_prompt"] = False
     _apply_thinking_fields(
         payload, use_thinking, thinking_budget,
         reasoning_effort=str((sampler or {}).get("reasoning_effort") or ""),
@@ -926,7 +927,7 @@ async def _llm_stream(
     _last_ctx_emit = 0.0
     _ctx_limit_eff = int(ctx_limit or 0)
 
-    # Thinking-Budget-Guard: statische Schwelle pro Aufruf.
+    # Thinking budget guard: static threshold per call.
     if use_thinking and thinking_budget > 0:
         _think_cap_est = max(64, int(thinking_budget * _THINK_EST_HEADROOM))
     elif use_thinking and max_tokens > 0:
@@ -1022,7 +1023,7 @@ async def _llm_stream(
                         break
                     try:
                         chunk_data = json.loads(raw_data)
-                    except Exception:
+                    except (ValueError, TypeError):
                         continue
                     if isinstance(chunk_data.get("timings"), dict) and chunk_data["timings"]:
                         _p_tim_last = chunk_data["timings"]
@@ -1032,7 +1033,7 @@ async def _llm_stream(
                         try:
                             _p_det_ca = ((_p_usage.get("prompt_tokens_details") or {}).get("cached_tokens"))
                             _p_cached = int(_p_det_ca or _p_usage.get("cached_tokens") or (_p_tim.get("cache_n") if isinstance(_p_tim, dict) else 0) or 0)
-                        except Exception:
+                        except (AttributeError, TypeError, ValueError, KeyError):
                             _p_cached = 0
                         # TOKEN-DISPLAY-FIX (2026-08-31): llama.cpp reports the pure
                         # thinking tokens under completion_tokens_details.reasoning_tokens.
@@ -1040,7 +1041,7 @@ async def _llm_stream(
                         # shows the REAL number instead of the chars/4 estimate.
                         try:
                             _p_reasoning = int(((_p_usage.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
-                        except Exception:
+                        except (AttributeError, TypeError, ValueError, KeyError):
                             _p_reasoning = 0
                         _p_ct = int(_p_usage["completion_tokens"])
                         try:
@@ -1182,8 +1183,14 @@ async def _llm_stream(
                         _p_ptps_l = float(_p_tim_last.get("prompt_per_second") or 0.0)
                         if _p_ptps_l > 0:
                             _p_usage_final["prompt_tps"] = round(_p_ptps_l, 2)
+                        _p_pms_l = float(_p_tim_last.get("prompt_ms") or 0.0)
+                        if _p_pms_l > 0:
+                            _p_usage_final["prompt_ms"] = round(_p_pms_l, 1)
                     except (TypeError, ValueError) as _tim_err:
                         logger.debug("[Planner] final timings merge failed: %s", _tim_err)
+                _p_e2e_ms = int(round(max(0.0, (time.monotonic() - _p_gen_t0) * 1000.0)))
+                if _p_e2e_ms > 0:
+                    _p_usage_final["e2e_ms"] = _p_e2e_ms
                 try:
                     await emit_fn({"type": "usage_meta", "phase": "planner", **_p_usage_final})
                 except Exception as _e:
@@ -1432,7 +1439,7 @@ async def run_planner(
     if aborted_fn and aborted_fn():
         return result
 
-    # ── 1. Prompt-Generierung ────────────────────────────────────────────────
+    # ── 1. Prompt generation ────────────────────────────────────────────────
     if not chunking:
         _planner_sys = make_planner_analysis_sys(model_name=planner_model)
     elif use_thinking:
@@ -1467,13 +1474,13 @@ async def run_planner(
         or "[planner omitted" in _planner_user
     )
 
-    # ── 3. LLM-Aufruf ────────────────────────────────────────────────────────
+    # ── 3. LLM call ────────────────────────────────────────────────────────
     _plan_thinking = ""
     _plan_content = ""
     _used_fallback = False
     _fallback_reason = ""
 
-    # chat_template_kwargs.enable_thinking im Payload (_apply_thinking_fields unten).
+    # chat_template_kwargs.enable_thinking in the payload (_apply_thinking_fields below).
     _inject_think_tags = _should_inject_prompt_think_tags(planner_model)
     _sys_prompt = _planner_sys
     if _inject_think_tags:
@@ -1532,7 +1539,7 @@ async def run_planner(
                 _messages,
                 temp=_p_temp,
                 # OUTPUT-LIMIT-POLICY (0.99.2): max_tokens = min(output+budget,
-                # min(setting, planner_ctx). Wall-Timeout schuetzt zeitlich.
+                # min(setting, planner_ctx). The wall timeout protects time-wise.
                 max_tokens=min(_plan_round_max_tok, _planner_max_tokens),
                 read_timeout=_wall_timeout,
                 emit_fn=emit_fn,
@@ -1589,7 +1596,7 @@ async def run_planner(
                     _nt_messages,
                     temp=_nt_temp,
                     # OUTPUT-LIMIT-POLICY (0.99.2): max_tokens = _planner_max_tokens
-                    # (enthaelt min(setting, planner_ctx)).
+                    # (includes min(setting, planner_ctx)).
                     max_tokens=_planner_max_tokens,
                     read_timeout=_nt_timeout,
                     emit_fn=emit_fn,
@@ -1642,7 +1649,7 @@ async def run_planner(
                 _messages,
                 temp=_nt_temp,
                 # OUTPUT-LIMIT-POLICY (0.99.2): max_tokens = _planner_max_tokens
-                # (enthaelt min(setting, planner_ctx)).
+                # (includes min(setting, planner_ctx)).
                 max_tokens=_planner_max_tokens,
                 read_timeout=_nt_timeout,
                 emit_fn=emit_fn,
@@ -1827,6 +1834,7 @@ async def run_inloop_planner(
         "max_tokens":      min(_inloop_round_max_tok, _inloop_max_tokens),
     }
     _apply_sampler_to_payload(_plan_payload, _inloop_smp)
+    _plan_payload["cache_prompt"] = False
     _apply_thinking_fields(
         _plan_payload, use_thinking, _inloop_eff_budget,
         reasoning_effort=str(_inloop_smp.get("reasoning_effort") or ""),

@@ -289,6 +289,23 @@ def install_binaries(backend: str, force: bool = False) -> bool:
                 shutil.copy2(item, dst_item)
                 if not _IS_WIN and dst_item.name in ("whisper-cli", "whisper-server", "parakeet-cli"):
                     dst_item.chmod(dst_item.stat().st_mode | 0o755)
+        if not _IS_WIN:
+            for lib_dir in (src / "lib", src.parent / "lib"):
+                if not lib_dir.is_dir():
+                    continue
+                for so in lib_dir.iterdir():
+                    if ".so" not in so.name:
+                        continue
+                    dst_so = dest / so.name
+                    if dst_so.exists() or dst_so.is_symlink():
+                        continue
+                    try:
+                        if so.is_symlink():
+                            os.symlink(os.readlink(so), dst_so)
+                        elif so.is_file():
+                            shutil.copy2(so, dst_so)
+                    except OSError:
+                        pass
     ok = bool(binary_path("whisper-cli"))
     if ok and not binary_path("parakeet-cli"):
         print("[WARN] parakeet-cli missing from unpacked archive (whisper-cli installed)")

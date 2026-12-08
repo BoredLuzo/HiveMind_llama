@@ -4,7 +4,7 @@
 import os
 from pathlib import Path
 
-# Default model (Fallback-Fallback — normalerweise aus settings.json)
+# Default model (fallback of the fallback — normally from settings.json)
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "ministral-3:3b")
 
 MODEL_ANALYST     = os.environ.get("MODEL_ANALYST",     DEFAULT_MODEL)

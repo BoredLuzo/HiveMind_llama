@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Token-Schaetzung fuer Context-Guards (chars/CHARS_PER_TOKEN, Default 3.0).
+"""Token estimate for the context guards (chars/CHARS_PER_TOKEN, default 3.0).
 
-2026-09-05 Kalibrierung 3.5 -> 3.0: Live-Messung (est vs. reale prompt_tokens)
-ergab ~2.7-2.9 chars/tok; 3.0 haelt die Anzeige nahe am realen Wert und laesst
-den UI/Guard-Schaetzer nicht mehr um ~20% unterzaehlen.
+2026-09-05 calibration 3.5 -> 3.0: a live measurement (estimate vs. real prompt_tokens)
+gave ~2.7-2.9 chars/tok; 3.0 keeps the display close to the real value and stops
+the UI/guard estimator from undercounting by ~20%.
 """
 
-CHARS_PER_TOKEN = 3.0  # zentrale Konstante (chars pro Token)
+CHARS_PER_TOKEN = 3.0  # central constant (chars per token)
 
 # Flat per-image charge (2026-10-03): image content parts counted as 0
 # tokens, so every vision request undercounted the context and a small ctx
@@ -16,6 +16,28 @@ CHARS_PER_TOKEN = 3.0  # zentrale Konstante (chars pro Token)
 # overestimate makes the guards shrink context early, which is cheap,
 # while an underestimate breaks runs.
 IMAGE_TOKENS_ESTIMATE = 1024
+AUDIO_TOKENS_PER_SEC = 16
+AUDIO_TOKENS_DEFAULT = 256
+
+
+def _estimate_single_audio_tokens(item) -> int:
+    """Estimate token cost for a single raw base64/dict audio clip (~16 tok/s of 16 kHz PCM WAV)."""
+    raw = ""
+    if isinstance(item, dict):
+        if "input_audio" in item and isinstance(item["input_audio"], dict):
+            raw = str(item["input_audio"].get("data") or "")
+        else:
+            raw = str(item.get("data") or "")
+    elif isinstance(item, str):
+        raw = item
+    if "," in raw and raw.startswith("data:"):
+        raw = raw.split(",", 1)[1]
+    raw = raw.strip()
+    if not raw:
+        return AUDIO_TOKENS_DEFAULT
+    approx_bytes = (len(raw) * 3) // 4
+    approx_secs = max(0.25, approx_bytes / 32000.0)
+    return max(64, min(4096, int(round(approx_secs * AUDIO_TOKENS_PER_SEC))))
 
 def window_by_budget(messages: list[dict], budget_tokens: int) -> list[dict]:
     """Newest-last window under a token budget (2026-10-03).
@@ -76,8 +98,15 @@ def estimate_ctx_tokens(messages: list[dict], image_tokens: int = IMAGE_TOKENS_E
                 if isinstance(p, dict) and str(p.get("type", "")) == "image_url"
             )
             total += _images * img_cost
+            for p in content:
+                if isinstance(p, dict) and str(p.get("type", "")) in ("input_audio", "audio", "audio_url"):
+                    total += _estimate_single_audio_tokens(p)
         else:
             text = str(content)
+        raw_audio = m.get("audio")
+        if isinstance(raw_audio, list):
+            for _a in raw_audio:
+                total += _estimate_single_audio_tokens(_a)
         total += len(text) / CHARS_PER_TOKEN
         for _tc in (m.get("tool_calls") or []):
             total += len(str(_tc.get("function", {}).get("arguments", ""))) / CHARS_PER_TOKEN

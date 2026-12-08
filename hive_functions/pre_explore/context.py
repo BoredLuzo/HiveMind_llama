@@ -1,4 +1,4 @@
-"""Pre-Explore: Explore-Context-Aufbau (TOML, Fallback-Tree) (Teil von hive_functions/pre_explore)."""
+"""Pre-explore: explore-context construction (TOML, fallback tree) (part of hive_functions/pre_explore)."""
 
 from __future__ import annotations
 
@@ -76,15 +76,15 @@ def _build_explore_ctx(results: list[dict]) -> str:
             header += " \u26a1 TOUCHED"
         lines.append(header)
 
-        # Rollen-Beschreibung
+        # Role description
         if role:
             lines.append(f"  Role: {role}")
 
-        # Exports (Schnittstellen)
+        # Exports (interfaces)
         if exports:
             lines.append(f"  Exports: {', '.join(exports[:10])}")
 
-        # Interne Dependencies
+        # Internal dependencies
         if imports_int:
             lines.append(f"  Depends on: {', '.join(imports_int[:6])}")
 
@@ -108,7 +108,7 @@ def _build_explore_ctx(results: list[dict]) -> str:
         lines.append(f"  Files: {len(files)} | Complexity: {cx}")
         lines.append("")
 
-    # ── TOML Contracts (maschinenlesbar) ─────────────────────────
+    # ── TOML Contracts (machine-readable) ─────────────────────────
     lines.append("---\n## Contracts (TOML)\n")
 
     for r in sorted_results:
@@ -199,7 +199,7 @@ def _build_explore_ctx(results: list[dict]) -> str:
 
 
 def _extract_paths_from_tree(tree_ctx: str, workspace: str) -> list[str]:
-    """Extrahiert relative Dateipfade aus einem tree_ctx-String."""
+    """Extracts relative file paths from a tree_ctx string."""
     ws = Path(workspace)
     seen: set[str] = set()
     paths: list[str] = []

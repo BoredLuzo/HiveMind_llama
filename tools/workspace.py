@@ -66,7 +66,7 @@ class WorkspaceTransaction:
                     raw = content if isinstance(content, (bytes, bytearray)) else str(content).encode("utf-8")
                     p.write_bytes(raw)
                     restored.append(p.name)
-            except Exception:
+            except OSError:
                 pass
         self._snapshots.clear()
         self._initial_snapshots.clear()
@@ -168,7 +168,7 @@ class WorkspaceTransaction:
         )
         try:
             after = p.read_bytes().decode("utf-8", errors="replace") if p.exists() else ""
-        except Exception:
+        except OSError:
             after = ""
         before_lines = (before or "").splitlines()
         after_lines = after.splitlines()

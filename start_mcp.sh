@@ -5,13 +5,17 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 cd "$SCRIPT_DIR"
 
 AUTO_YES=0
+MCP_ARGS=()
 for arg in "$@"; do
   case "$arg" in
     -y|--yes) AUTO_YES=1 ;;
+    *) MCP_ARGS+=("$arg") ;;
   esac
 done
 
@@ -54,8 +58,9 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-echo "  [..] Starting MCP HTTP server on port 8090 (127.0.0.1)..."
-"$PY" "$SCRIPT_DIR/infra/mcp_server.py" --http --port 8090
+MCP_PORT="${MCP_HTTP_PORT:-8090}"
+echo "  [..] Starting MCP HTTP server on port $MCP_PORT (127.0.0.1)..."
+"$PY" "$SCRIPT_DIR/infra/mcp_server.py" --http --port "$MCP_PORT" ${MCP_ARGS[@]+"${MCP_ARGS[@]}"}
 RC=$?
 if [ "$RC" -ne 0 ]; then
   echo ""

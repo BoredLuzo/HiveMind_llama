@@ -806,8 +806,8 @@ class _BridgeCommandsMixin:
                 return f"🔌 could not set: {exc}"
             if hasattr(self.ms, "telegram_approval_mode"):
                 self.ms.telegram_approval_mode = "ask" if _on else "off"
-            # OWNER OVERRIDE (2026-10-07, live "gate ausschalten am handy
-            # verhält sich komisch"): the chat command is the owner's voice
+            # OWNER OVERRIDE (2026-10-07, live, translated: "turn the gate off on
+            # the phone - it acts weird"): the chat command is the owner's voice
             # - it lifts the gateway.toml force_approval_gate floor as
             # well. Without this, /gate off degraded phone runs to DENY
             # (floor re-pinned the gate: no questions, but shell/write/git
@@ -904,7 +904,7 @@ class _BridgeCommandsMixin:
         # G1's gate force they would be safe-ish, but "agent rooted at C:\"
         # is never what a typo meant.
         from pathlib import Path as _Path
-        _p = _Path(path)
+        _p = _Path(path).expanduser()
         if not _p.exists():
             return (f"❌ Path does not exist: {path}\n"
                     "/workspace needs an existing folder.")
@@ -940,7 +940,7 @@ class _BridgeCommandsMixin:
                 continue
             resp.raise_for_status()
             mapping["workspace"] = path
-            if not mapping.get("followed"):
+            if not mapping.get("followed") and not mapping.get("pinned"):
                 self.state.data["tg_chat"] = mapping
                 self.state.save()
             return (f"📁 Workspace (Telegram) set: {self._short_path(path)}\n"

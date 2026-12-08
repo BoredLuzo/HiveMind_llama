@@ -197,7 +197,7 @@ async def t_run_route():
     long = "x" * (gw.cfg.max_text_chars + 1)
     api.sent.clear()
     await process_update(gw, _msg(long, 7))
-    check("overlong text rejected", any("zu lang" in t for _, t in api.sent))
+    check("overlong text rejected", any("too long" in t for _, t in api.sent))
     await asyncio.sleep(0)  # let the first run task finish
     check("overlong text did not run",
           gw.bridge.runs == ["Hallo Lauf"])

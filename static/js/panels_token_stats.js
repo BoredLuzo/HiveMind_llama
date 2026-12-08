@@ -65,72 +65,90 @@ async function loadTokenStats() {
     // METRICS-EXPAND (2026-10-19): comparison per model, computed by the backend
     // (routers/soul.py -> infra.token_stats.aggregate_by_model). Rendered as
     // compact cards: a fixed-width table was unreadable at panel width.
-    // By model = Bewertung der Modelle ueber das ganze Fenster. Eine Tages-Sicht
-    // braucht es nicht: die Tagesliste darunter zeigt chronologisch, welches
-    // Modell welchen Run beruehrt hat.
+    // By model = rating of the models over the whole window. A day view is not
+    // needed for it: the day list below shows chronologically which model
+    // touched which run.
     const byModel = data.by_model || [];
     const _filterTag = S.tokenStatsModelFilter || '';
     let byModelHtml = '';
     if (byModel.length) {
-      // Nur das Noetige: welches Modell laeuft (crash-frei) und wie schnell.
-      // Rollen-Tokens/-Zeiten werden pro Modell zusammengefasst; die Rolle selbst
-      // ist fuer die Frage "laeuft es stabil und wie schnell" nicht relevant.
+      // Only what is necessary: which model runs (crash-free) and how fast.
+      // Role tokens/times are aggregated per model; the role itself is not
+      // relevant for the question "does it run stably and how fast".
       var _flat = {};
       byModel.forEach(function (m) {
         var f = _flat[m.model];
         if (!f) {
           f = _flat[m.model] = {model: m.model, runs: 0, aborts: 0, completed: 0,
-                                timed: 0, secs: 0, tokens: 0, estimated: false};
+                                decTimed: 0, decSecs: 0, legTimed: 0, legSecs: 0,
+                                e2eTimed: 0, e2eSecs: 0, logTps: 0,
+                                tokens: 0, estimated: false, hasDecode: false};
         }
         f.runs += (m.runs || 0);
-        // alles, was DU gestoppt hast (abort + graceful_stop) zaehlt nicht als Fail
+        // User-initiated stops (abort + graceful_stop) do not count as failures
         f.aborts += (typeof m.excluded === 'number' ? m.excluded : (m.aborted || 0));
         f.completed += ((m.stop || {})['completed'] || 0);
-        f.timed += (m.timed_tokens || 0);
-        f.secs += (m.seconds || 0);
-        f.tokens += (m.tokens || 0);
-        f.estimated = f.estimated || !!m.estimated;
-        // Backend-Rate (Phasenmessung oder Log-Median) als Rueckfall merken:
-        // ohne das rechnete die Liste nur aus timed/secs und zeigte "–"
-        if ((m.tps || 0) > (f.apiTps || 0)) {
-          f.apiTps = m.tps;
-        }
-        if (m.speed_source === 'log') {
+        if (m.speed_source === 'decode') {
+          f.hasDecode = true;
+          f.decTimed += (m.timed_tokens || 0);
+          f.decSecs += (m.seconds || 0);
+        } else if (m.speed_source === 'log') {
+          if ((m.tps || 0) > (f.logTps || 0)) f.logTps = m.tps;
           f.speedSource = 'log';
           f.speedSamples = Math.max(f.speedSamples || 0, m.speed_samples || 0);
+        } else {
+          f.legTimed += (m.timed_tokens || 0);
+          f.legSecs += (m.seconds || 0);
+        }
+        f.e2eTimed += (m.e2e_tokens || 0);
+        f.e2eSecs += (m.e2e_seconds || 0);
+        f.tokens += (m.tokens || 0);
+        f.estimated = f.estimated || !!m.estimated;
+        if ((m.tps || 0) > (f.apiTps || 0)) {
+          f.apiTps = m.tps;
         }
       });
       S.tokenStatsModels = Object.keys(_flat);
       var _flatRows = Object.keys(_flat).map(function (k, _i) {
         var f = _flat[k];
         f.idx = _i;
-        var judged = f.runs - f.aborts;            // dein Abbruch ist kein Crash
-        f.tps = (f.timed && f.secs) ? f.timed / f.secs : (f.apiTps || 0);
+        var judged = f.runs - f.aborts;
+        if (f.decTimed > 0 && f.decSecs > 0) {
+          f.tps = f.decTimed / f.decSecs;
+        } else if (f.logTps > 0) {
+          f.tps = f.logTps;
+        } else {
+          f.tps = (f.legTimed && f.legSecs) ? f.legTimed / f.legSecs : (f.apiTps || 0);
+        }
+        f.e2eTps = (f.e2eTimed && f.e2eSecs) ? f.e2eTimed / f.e2eSecs : 0;
         f.crashFree = judged > 0 ? f.completed / judged : 0;
         f.judged = judged;
         return f;
       });
-      // schnell oben; ohne Messwerte nach unten, dort nach Stabilitaet
+      // Fastest first; unmeasured rows below sorted by stability
       _flatRows.sort(function (a, b) {
         if ((b.tps || 0) !== (a.tps || 0)) return (b.tps || 0) - (a.tps || 0);
         return (b.crashFree || 0) - (a.crashFree || 0);
       });
       var _cards = _flatRows.map(function (f) {
         var _tpsColor = f.tps >= 20 ? '#3a9960' : (f.tps >= 10 ? '#c0a020' : '#a06060');
-        var _logSpeed = f.speedSource === 'log';
+        var _logSpeed = !f.hasDecode && f.speedSource === 'log';
+        var _legacyPhase = !f.hasDecode && !_logSpeed && f.tps > 0;
         var _cfColor = f.crashFree >= 0.8 ? '#3a9960' : (f.crashFree >= 0.6 ? '#c0a020' : '#a06060');
         var _isActive = !!_filterTag && _filterTag === f.model;
+        var _spdTip = f.hasDecode
+          ? ('pure decode speed (excl. prefill & tools)' + (f.e2eTps > 0 ? ' \u00b7 end-to-end (incl. prefill): ' + f.e2eTps.toFixed(1) + ' tok/s' : ''))
+          : (_logSpeed
+            ? 'median decode speed from the llama-server log (' + (f.speedSamples || 0) + ' samples)'
+            : 'legacy wall-clock phase rate (recorded before decode-only timing)');
         return '<div onclick="setTokenStatsModelFilter(' + f.idx + ')" title="click to filter the runs below" ' +
           'style="display:flex;align-items:baseline;gap:8px;padding:3px 0;border-bottom:1px solid #131c26;font-size:9px;cursor:pointer' +
           (_isActive ? ';background:#141c26' : '') + '">' +
           '<span title="' + esc(f.model) + '" style="flex:1 1 auto;min-width:0;color:#c8d4e0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
             esc(f.model) + '</span>' +
-          '<span style="flex:0 0 70px;text-align:right;color:' + _tpsColor + ';font-weight:600" title="' +
-            (_logSpeed ? 'median decode speed from the llama-server log (' + (f.speedSamples || 0) + ' samples)'
-                       : (f.estimated ? 'no phase timing in part of these records - rate uses the available seconds'
-                                      : 'output tokens per second')) + '">' +
+          '<span style="flex:0 0 70px;text-align:right;color:' + _tpsColor + ';font-weight:600" title="' + _spdTip + '">' +
             (f.tps ? f.tps.toFixed(1) + ' tok/s' : '\u2013') +
-            (f.tps && (_logSpeed || f.estimated)
+            (f.tps && (_logSpeed || _legacyPhase || f.estimated)
               ? '<sup style="font-size:6px;color:#5a6a7a">' + (_logSpeed ? '~' : '*') + '</sup>' : '') +
             '</span>' +
           '<span style="flex:0 0 92px;text-align:right;color:' + _cfColor + '" title="completed runs / runs without your own stops (abort + graceful)">' +
@@ -140,13 +158,13 @@ async function loadTokenStats() {
       var _head = '<div style="display:flex;gap:8px;padding:0 0 4px;margin-bottom:1px;border-bottom:1px solid #16202a;' +
         'font-family:\'IBM Plex Mono\',monospace;font-size:8px;color:#55657a">' +
         '<span style="flex:1 1 auto"></span>' +
-        '<span style="flex:0 0 70px;text-align:right">speed</span>' +
+        '<span style="flex:0 0 70px;text-align:right">decode</span>' +
         '<span style="flex:0 0 92px;text-align:right">crash-free</span>' +
       '</div>';
       byModelHtml =
         '<div style="margin:6px 0 10px;border:1px solid #1e2a38;border-radius:3px;padding:8px 10px">' +
           '<div style="display:flex;justify-content:space-between;align-items:baseline;padding:0 0 5px" ' +
-            'title="tok/s = output tokens per coder-phase second. Runs before 2026-10-19 carry no phase timing and fall back to the whole run time.">' +
+            'title="Pure decode tok/s (excludes prefill, vision encode, and tool execution). Hover a value for end-to-end LLM rate.">' +
             '<span style="font-family:\'IBM Plex Mono\',monospace;font-size:9px;color:var(--tx2)">By model' +
               (_filterTag ? ' \u00b7 filtered' : '') + '</span>' +
             '<span style="font-family:\'IBM Plex Mono\',monospace;font-size:8px;color:#3f4e5c;letter-spacing:.4px">14 days</span>' +
@@ -156,12 +174,12 @@ async function loadTokenStats() {
             'margin-top:6px;padding:6px 0 0;border-top:1px solid #1a2430;line-height:1.7">' +
             '<span style="color:#5a6a7a">crash-free</span> completed \u00f7 runs without your own stops (abort, graceful)' +
             '<br><span style="color:#5a6a7a">~</span> median decode speed from the llama-server log ' +
-            '<span style="color:#5a6a7a">*</span> estimated from run time ' +
+            '<span style="color:#5a6a7a">*</span> legacy wall-clock phase rate ' +
             '<br><span style="color:#5a6a7a">click a model</span> filters the runs below to that model' +
           '</div>' +
         '</div>';
     }
-    // MODE-TRACKING (2026-10-20): welche Route lief wie oft/schnell/erfolgreich
+    // MODE-TRACKING (2026-10-20): which route ran how often/how fast/how successfully
     const byMode = data.by_mode || [];
     let byModeHtml = '';
     if (byMode.length) {
@@ -173,14 +191,22 @@ async function loadTokenStats() {
       }).map(function (m) {
         var _ok = Math.round((m.completed_share || 0) * 100);
         var _okColor = _ok >= 80 ? '#3a9960' : (_ok >= 60 ? '#c0a020' : '#a06060');
-        return '<div style="display:flex;align-items:baseline;gap:8px;padding:3px 0;' +
+        var _mTps = Number(m.tps || 0);
+        var _mIsDec = m.speed_source === 'decode';
+        var _mTpsColor = _mTps >= 20 ? '#3a9960' : (_mTps >= 10 ? '#c0a020' : '#a06060');
+        var _mTip = _mIsDec
+          ? ('pure decode' + (m.e2e_tps > 0 ? ' \u00b7 end-to-end: ' + Number(m.e2e_tps).toFixed(1) + ' tok/s' : ''))
+          : 'legacy wall-clock phase rate';
+        return '<div style="display:flex;align-items:baseline;gap:6px;padding:3px 0;' +
           'border-bottom:1px solid #131c26;font-size:9px">' +
           '<span style="flex:1 1 auto;min-width:0;color:#c8d4e0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
             esc(m.mode || '\u2013') + '</span>' +
-          '<span style="flex:0 0 52px;text-align:right;color:#7a8fa8">' + (m.runs || 0) + ' runs</span>' +
-          '<span style="flex:0 0 66px;text-align:right;color:#60a0e0">' + _fmtTokens(m.tokens || 0) + ' out</span>' +
-          '<span style="flex:0 0 62px;text-align:right;color:' + _okColor + '">' + _ok + '% ok</span>' +
-          '<span style="flex:0 0 62px;text-align:right;color:#6a7a8a">\u00d8 ' + _fmtDuration(m.avg_elapsed_s || 0) + '</span>' +
+          '<span style="flex:0 0 46px;text-align:right;color:#7a8fa8">' + (m.runs || 0) + '</span>' +
+          '<span style="flex:0 0 58px;text-align:right;color:#60a0e0">' + _fmtTokens(m.tokens || 0) + '</span>' +
+          '<span style="flex:0 0 58px;text-align:right;color:' + (_mTps > 0 ? _mTpsColor : '#5a6a7a') + ';font-weight:600" title="' + _mTip + '">' +
+            (_mTps > 0 ? _mTps.toFixed(1) + ' t/s' + (!_mIsDec ? '<sup style="font-size:6px;color:#5a6a7a">*</sup>' : '') : '\u2013') + '</span>' +
+          '<span style="flex:0 0 48px;text-align:right;color:' + _okColor + '">' + _ok + '%</span>' +
+          '<span style="flex:0 0 52px;text-align:right;color:#6a7a8a">\u00d8 ' + _fmtDuration(m.avg_elapsed_s || 0) + '</span>' +
         '</div>';
       }).join('');
       byModeHtml =
@@ -191,20 +217,21 @@ async function loadTokenStats() {
               'title="route = what actually ran: code_duo (planner+coder loop), pipeline (analyst+synthesizer), direct (chat)">' +
               'route that ran</span>' +
           '</div>' +
-          '<div style="display:flex;gap:8px;padding:0 0 4px;margin-bottom:1px;border-bottom:1px solid #16202a;' +
+          '<div style="display:flex;gap:6px;padding:0 0 4px;margin-bottom:1px;border-bottom:1px solid #16202a;' +
             'font-family:\'IBM Plex Mono\',monospace;font-size:8px;color:#55657a">' +
             '<span style="flex:1 1 auto"></span>' +
-            '<span style="flex:0 0 52px;text-align:right">runs</span>' +
-            '<span style="flex:0 0 66px;text-align:right">out</span>' +
-            '<span style="flex:0 0 62px;text-align:right">ok</span>' +
-            '<span style="flex:0 0 62px;text-align:right">\u00d8 time</span>' +
+            '<span style="flex:0 0 46px;text-align:right">runs</span>' +
+            '<span style="flex:0 0 58px;text-align:right">out</span>' +
+            '<span style="flex:0 0 58px;text-align:right">decode</span>' +
+            '<span style="flex:0 0 48px;text-align:right">ok</span>' +
+            '<span style="flex:0 0 52px;text-align:right">\u00d8 time</span>' +
           '</div>' +
           _mRows +
         '</div>';
     }
 
-    // Leer-Guard + Balkenskalierung (beim Karten-Umbau versehentlich entfernt,
-    // Fehler war "maxDayTokens is not defined")
+    // Empty guard + bar scaling (accidentally removed during the card rework,
+    // the error was "maxDayTokens is not defined")
     if (!days.length) {
       dailyEl.innerHTML = byModelHtml + byModeHtml +
         '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:#7a8fa8;padding:8px">' +
@@ -233,7 +260,7 @@ async function loadTokenStats() {
           && (r.tokens || 0) === 45 && (r.elapsed_s || 0) >= 20));
       });
       if (_filterTag) {
-        // "welche Chats hat dieses Modell beruehrt" - Rolle egal, Tag muss passen
+        // "which chats did this model touch" - role does not matter, the day must match
         runList = runList.filter(function (r) {
           var mm = r.models || {};
           return Object.keys(mm).some(function (k) {
@@ -250,17 +277,17 @@ async function loadTokenStats() {
           runList.map(function(r) {
             const sr = r.stop_reason || 'completed';
             const srColor = sr === 'completed' ? '#3a9960' : (sr === 'graceful_stop' ? '#8a8a8a' : '#c08020');
-            // Ein Metrik-Stil fuer alle Zeilen (2026-10-20): eine Kopfzeile mit
-            // Zeit/Stop/Modell + eine Zahlenzeile - vorher drei gestapelte
-            // Mini-Zeilen mit unterschiedlicher Typografie.
+            // One metric style for all rows (2026-10-20): a header line with
+            // time/stop/model + one numbers line - previously three stacked
+            // mini lines with different typography.
             const models = r.models || {};
             var _tag = function (t) {
               var s = String(t || '').replace(/^.*[\\/]/, '').replace(/\.gguf$/i, '');
               return s.length > 30 ? s.slice(0, 29) + '\u2026' : s;
             };
-            // Welche Rollen waren WIRKLICH aktiv? `models` enthaelt auch Rollen,
-            // die nur konfiguriert waren (z.B. critic in 70 Runs, aber nie eine
-            // Runde). Aktiv heisst: Tokens oder Zeit in phases/phases_ms.
+            // Which roles were REALLY active? `models` also contains roles that
+            // were merely configured (e.g. critic in 70 runs, but never a single
+            // round). Active means: tokens or time in phases/phases_ms.
             var _ph0 = r.phases || {};
             var _pm0 = r.phases_ms || {};
             var _act = [];
@@ -270,11 +297,11 @@ async function loadTokenStats() {
               .forEach(function (d) {
                 if ((_ph0[d[0]] || 0) > 0 || (_pm0[d[0]] || 0) > 0) _act.push(d);
               });
-            // Pipeline-Runs erkennt man an ihren Stages (analyst/refiner/synthesizer)
+            // Pipeline runs are recognized by their stages (analyst/refiner/synthesizer)
             var _isPipeline = _act.some(function (d) {
               return d[0] === 'analyst' || d[0] === 'refiner' || d[0] === 'synthesizer';
             });
-            // Run-Typ aus der Aktivitaet ableiten (mode ist bei Alt-Runs leer)
+            // Derive the run type from the activity (mode is empty on legacy runs)
             var _kind = '\u2013';
             var _kindColor = '#4a5a6a';
             if (_isPipeline) {
@@ -322,11 +349,22 @@ async function loadTokenStats() {
             }
             if (r.requests) _meta.push('<span style="color:#6a7a8a">' + r.requests + ' reqs</span>');
             var _pm = r.phases_ms || {};
+            var _pgm = r.phases_gen_ms || {};
+            var _pem = r.phases_e2e_ms || {};
+            var _genMsSum = Object.keys(_pgm).reduce(function (acc, k) { return acc + (Number(_pgm[k]) || 0); }, 0);
+            var _e2eMsSum = Object.keys(_pem).reduce(function (acc, k) { return acc + (Number(_pem[k]) || 0); }, 0);
             var _cSec = (_pm.coder || 0) / 1000;
-            if (r.tokens && _cSec > 0) {
-              var _rtps = r.tokens / _cSec;
-              _meta.push('<span style="color:' + (_rtps >= 20 ? '#3a9960' : (_rtps >= 10 ? '#c0a020' : '#a06060')) +
+            if (r.tokens && _genMsSum > 0) {
+              var _rtps = r.tokens / (_genMsSum / 1000);
+              var _re2e = _e2eMsSum > 0 ? (r.tokens / (_e2eMsSum / 1000)) : 0;
+              var _rTip = 'pure decode: ' + _rtps.toFixed(1) + ' tok/s'
+                + (_re2e > 0 ? ' \u00b7 end-to-end (incl. prefill): ' + _re2e.toFixed(1) + ' tok/s' : '');
+              _meta.push('<span title="' + _rTip + '" style="color:' + (_rtps >= 20 ? '#3a9960' : (_rtps >= 10 ? '#c0a020' : '#a06060')) +
                          ';font-weight:600">' + _rtps.toFixed(1) + ' tok/s</span>');
+            } else if (r.tokens && _cSec > 0) {
+              var _rtpsLeg = r.tokens / _cSec;
+              _meta.push('<span title="legacy wall-clock coder phase rate" style="color:' + (_rtpsLeg >= 20 ? '#3a9960' : (_rtpsLeg >= 10 ? '#c0a020' : '#a06060')) +
+                         ';font-weight:600">' + _rtpsLeg.toFixed(1) + ' tok/s<sup style="font-size:6px;color:#5a6a7a">*</sup></span>');
             }
             var _ph = r.phases || {};
             if (_ph.planner) _meta.push('<span style="color:#6a7a8a">P</span> <span style="color:#9ab0c4">' + _fmtTokens(_ph.planner) + 't</span>');
@@ -370,7 +408,7 @@ async function loadTokenStats() {
 }
 
 function setTokenStatsModelFilter(idx) {
-  // Klick auf ein Modell in der By-model-Liste filtert die Runs darunter
+  // Click on a model in the by-model list filters the runs below
   if (idx === null || idx === undefined || idx === -1) {
     S.tokenStatsModelFilter = '';
   } else {

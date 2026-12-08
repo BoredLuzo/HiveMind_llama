@@ -10,7 +10,6 @@ import os
 import signal
 import subprocess
 import sys
-from ctypes import wintypes as _wt
 
 _IS_WIN = sys.platform == "win32"
 
@@ -25,36 +24,36 @@ _TERMINATE_EXIT_CODE = 1
 _DEFAULT_MAX_MEM_MB = 4096
 _DEFAULT_MAX_PROCS = 64
 
+if sys.platform == "win32":
+    from ctypes import wintypes as _wt
 
-class _IO_COUNTERS(ctypes.Structure):
-    _fields_ = [(n, ctypes.c_uint64) for n in (
-        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
-        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
 
+    class _BASIC_LIMIT_INFO(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", _wt.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", _wt.DWORD),
+            ("Affinity", ctypes.POINTER(_wt.ULONG)),
+            ("PriorityClass", _wt.DWORD),
+            ("SchedulingClass", _wt.DWORD),
+        ]
 
-class _BASIC_LIMIT_INFO(ctypes.Structure):
-    _fields_ = [
-        ("PerProcessUserTimeLimit", ctypes.c_int64),
-        ("PerJobUserTimeLimit", ctypes.c_int64),
-        ("LimitFlags", _wt.DWORD),
-        ("MinimumWorkingSetSize", ctypes.c_size_t),
-        ("MaximumWorkingSetSize", ctypes.c_size_t),
-        ("ActiveProcessLimit", _wt.DWORD),
-        ("Affinity", ctypes.POINTER(_wt.ULONG)),
-        ("PriorityClass", _wt.DWORD),
-        ("SchedulingClass", _wt.DWORD),
-    ]
-
-
-class _EXT_LIMIT_INFO(ctypes.Structure):
-    _fields_ = [
-        ("BasicLimitInformation", _BASIC_LIMIT_INFO),
-        ("IoInfo", _IO_COUNTERS),
-        ("ProcessMemoryLimit", ctypes.c_size_t),
-        ("JobMemoryLimit", ctypes.c_size_t),
-        ("PeakProcessMemoryUsed", ctypes.c_size_t),
-        ("PeakJobMemoryUsed", ctypes.c_size_t),
-    ]
+    class _EXT_LIMIT_INFO(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _BASIC_LIMIT_INFO),
+            ("IoInfo", _IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
 
 
 def enabled() -> bool:
@@ -67,7 +66,7 @@ def enabled() -> bool:
     try:
         from settings import load_settings
         return bool(load_settings().get("duo_tool_sandbox", True))
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         return True
 
 
@@ -183,7 +182,7 @@ def kill_tree(proc, taskkill_timeout: int = 5) -> None:
     and proc.kill() when taskkill itself fails (audit 2026-10-24: callers
     without a job object — bare shell spawns like the test runner — relied
     on that fallback; without it a surviving wrapper hangs every wait()).
-    Non-Windows: killpg auf die Prozessgruppe des Kinds (start_new_session).
+    Non-Windows: killpg on the child's process group (start_new_session).
     """
     pid = getattr(proc, "pid", None)
     if not pid:
@@ -198,7 +197,7 @@ def kill_tree(proc, taskkill_timeout: int = 5) -> None:
         except Exception:
             try:
                 proc.kill()
-            except Exception:
+            except (OSError, ValueError, RuntimeError):
                 pass
         return
     # POSIX-only attrs (absent from the win32 stdlib surface) - getattr with
@@ -219,7 +218,7 @@ def kill_tree(proc, taskkill_timeout: int = 5) -> None:
         except Exception:
             try:
                 proc.kill()
-            except Exception:
+            except (OSError, ValueError, RuntimeError):
                 pass
 
 
@@ -231,7 +230,7 @@ async def kill_tree_and_reap(proc, taskkill_timeout: int = 5) -> None:
     await asyncio.to_thread(kill_tree, proc, taskkill_timeout=taskkill_timeout)
     try:
         await proc.wait()
-    except Exception:
+    except (OSError, RuntimeError):
         pass
 
 
@@ -258,7 +257,7 @@ def _proc_handle(proc) -> int | None:
     if h is not None:
         try:
             return int(h)
-        except Exception:
+        except (TypeError, ValueError):
             pass
     transport = getattr(proc, "_transport", None)
     for getter in (
@@ -270,7 +269,7 @@ def _proc_handle(proc) -> int | None:
             h2 = getattr(sp, "_handle", None)
             if h2 is not None:
                 return int(h2)
-        except Exception:
+        except (AttributeError, TypeError, ValueError, KeyError, IndexError, OSError):
             continue
     return None
 
@@ -334,7 +333,7 @@ class ToolJob:
             return
         try:
             _k32().CloseHandle(self.handle)
-        except Exception:
+        except (OSError, AttributeError, ValueError):
             pass
         self.handle = None
 

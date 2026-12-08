@@ -52,6 +52,7 @@ class ModelSlot:
         self._jinja: bool = False
         self._reasoning_on: Optional[bool] = None
         self._moe_all_gpu_vram_gb: float = 0.0
+        self._reported_vram_mib: float = 0.0
         self.swa_window: int = 0               # SWA sliding-window size (0 = no SWA)
         self.hybrid_swa_window: int = 0        # Hybrid SWA window reported by custom engines
         # VISION TRUTH (2026-10-04): what /props.modalities.vision actually
@@ -59,6 +60,10 @@ class ModelSlot:
         # None = unknown (/props never fetched). Distinct from the REQUESTED
         # self._vision so the duo gate can catch a silently dropped projector.
         self.vision_active: Optional[bool] = None
+        # AUDIO TRUTH: what /props.modalities.audio actually reported for the
+        # running server. True/False = server truth, None = unknown (/props
+        # never fetched). Enables generic Omni audio-slot discovery.
+        self.audio_active: Optional[bool] = None
         # IN-USE GUARD (2026-10-17): count of in-flight rounds that are using
         # this slot RIGHT NOW. The pre-flight eviction refuses to sacrifice a
         # slot with in_flight > 0 even when the pin is already gone: a run
@@ -278,7 +283,7 @@ class ModelSlot:
                                     _rm = await c.get(f"{self.url}/v1/models")
                                     if _rm.status_code == 200:
                                         return True
-                                except Exception:
+                                except (httpx.HTTPError, RuntimeError, OSError):
                                     pass
                             # status=="loading": keep waiting, 0.5s pause
                         except Exception:
@@ -300,10 +305,10 @@ class ModelSlot:
                                     _rm2 = await c.get(f"{self.url}/v1/models")
                                     if _rm2.status_code == 200:
                                         return True
-                                except Exception:
+                                except (httpx.HTTPError, RuntimeError, OSError):
                                     pass
                             return False
-                except Exception:
+                except (httpx.HTTPError, RuntimeError, OSError, ValueError):
                     pass
                 if await _abortable_sleep(0.5):
                     return False
@@ -315,8 +320,8 @@ class ModelSlot:
             if _owns_client:
                 try:
                     await c.aclose()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("wait_ready: client close failed: %s", exc)
 
     def kill(self):
         """Terminate any tracked process/orphan port and reset slot state safely."""
@@ -338,7 +343,7 @@ class ModelSlot:
                             capture_output=True, timeout=5,
                             creationflags=_WIN_CNF,
                         )
-                    except Exception as e:
+                    except (OSError, subprocess.SubprocessError, ValueError) as e:
                         logger.warning(f"kill(): taskkill failed for {self.model} (pid={_pid}): {e}")
                 # Re-check: taskkill /T on Windows kills process tree incl. this process.
                 # On POSIX, signal the child's own process group (when isolated via
@@ -359,7 +364,7 @@ class ModelSlot:
                     ):
                         try:
                             _cand = _getpgid(int(_pid))
-                            if _cand > 0 and _cand != _getpgrp():
+                            if isinstance(_cand, int) and _cand > 0 and _cand != _getpgrp():
                                 _pgid = _cand
                                 _use_pg = True
                         except OSError:
@@ -388,7 +393,7 @@ class ModelSlot:
                             )
                         try:
                             proc.wait(timeout=2)
-                        except Exception as e:
+                        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as e:
                             logger.warning(
                                 f"kill(): process for '{self.model}' (pid={_pid}, slot={self.slot_id}) "
                                 f"did not confirm exit after kill() — possible zombie, VRAM may not be released. "
@@ -412,6 +417,7 @@ class ModelSlot:
             self._jinja         = False
             self._reasoning_on  = None
             self._moe_all_gpu_vram_gb = 0.0
+            self._reported_vram_mib = 0.0
             # AUDIT M1 (2026-10-24): the AMD commit-wait token must not survive a
             # recycle — a stale equal seq made the wait skip on slots whose next
             # start came from a path that never bumps the sequence.
@@ -419,6 +425,7 @@ class ModelSlot:
             self.swa_window     = 0
             self.hybrid_swa_window = 0
             self.vision_active  = None
+            self.audio_active   = None
             self.in_flight      = 0
             self.in_flight_since = 0.0
             self.last_warning   = ""

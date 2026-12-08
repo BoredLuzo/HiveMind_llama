@@ -148,13 +148,13 @@ check("systemctl guarded on non-systemd hosts",
 check("non-systemd path reports the unit + manual start",
       "systemd is not running (container?)" in SH)
 check("destination chowned to the service user",
-      'chown -R hivemind:hivemind "$INSTALL_DIR" "$LOG_DIR"' in SH)
+      'chown -R "$SVC_USER:$SVC_USER" "$INSTALL_DIR" "$LOG_DIR"' in SH)
 check("uv python provisioned under the install dir (not root's 0700 home)",
       "UV_PYTHON_INSTALL_DIR=\"$INSTALL_DIR/.cache/uv/python\"" in SH)
 
 # quoting spot checks (paths with spaces must stay quoted)
 check("rsync src/dst quoted", '"$SCRIPT_DIR"/ "$INSTALL_DIR"/' in SH)
-check("service copy quoted", 'cp "$INSTALL_DIR/deploy/hivemind.service" "$SERVICE_FILE"' in SH)
+check("service copy quoted", '"$INSTALL_DIR/deploy/hivemind.service" "$SERVICE_FILE"' in SH)
 
 # ── 6. fetch_llamacpp: verify-before-delete + staging ──────────────────────
 check("extraction+swap factored (_extract_and_swap)", "def _extract_and_swap(" in FL_SRC)

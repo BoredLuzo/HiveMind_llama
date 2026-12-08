@@ -35,7 +35,7 @@ def _cfg() -> dict:
     try:
         from settings import load_settings
         data = load_settings() or {}
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         data = {}
     try:
         import core.state as _st
@@ -72,7 +72,7 @@ def _gguf_size_gb(model: str) -> float | None:
             from backend.gguf_meta import _total_gguf_size_bytes
             _gp = Path(p)
             return _total_gguf_size_bytes(_gp, _gp.stat().st_size) / (1024 ** 3)
-    except Exception:
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, KeyError, IndexError):
         pass
     return None
 
@@ -261,7 +261,7 @@ def _tool_schemas() -> list[dict]:
 async def _call_model_with_meta(
     port: int, model: str, messages: list[dict], cfg: dict | None = None
 ) -> tuple[dict, str]:
-    """Non-stream Chat-Call mit Tools. Returns (assistant message dict, finish_reason)."""
+    """Non-stream chat call with tools. Returns (assistant message dict, finish_reason)."""
     from core.llm_transport import post_chat_json
 
     payload = {
@@ -271,6 +271,9 @@ async def _call_model_with_meta(
         "temperature": 0.6,
         "max_tokens": int(_s("subagent_lite_max_tokens", 700, cfg)),
         "tools": _tool_schemas(),
+        "cache_prompt": False,
+        "repeat_penalty": 1.0,
+        "repetition_penalty": 1.0,
     }
     res = await post_chat_json(
         port,
@@ -285,7 +288,7 @@ async def _call_model_with_meta(
 async def _call_model(
     port: int, model: str, messages: list[dict], cfg: dict | None = None
 ) -> dict:
-    """Non-stream Chat-Call mit Tools. Returns raw assistant message dict."""
+    """Non-stream chat call with tools. Returns the raw assistant message dict."""
     if cfg is not None:
         msg, finish_reason = await _call_model_with_meta(port, model, messages, cfg=cfg)
     else:
@@ -405,8 +408,8 @@ async def _run_sub_loop(task: str, workspace_lock: str | None,
             try:
                 await asyncio.shield(_evict_task)
                 await asyncio.sleep(1.5)
-            except Exception:
-                pass
+            except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+                logger.debug("post-task evict skipped: %s", exc)
         elif not was_pinned_before and hasattr(manager, "unpin"):
             try:
                 await manager.unpin(model)

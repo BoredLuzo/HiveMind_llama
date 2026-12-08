@@ -1,4 +1,4 @@
-"""Komplexitaets-Routing (aus server.py extrahiert)."""
+"""Complexity routing (extracted from server.py)."""
 
 # Phase A: Runtime-Dependencies
 pipeline = None
@@ -9,7 +9,7 @@ def init_complexity(pipeline_obj=None):
         pipeline = pipeline_obj
 
 async def _check_complexity_with_bias(user_input: str, judge_bias: int) -> str:
-    """Judge-Entscheidung mit Bias-Korrektur. Bleibt als Wrapper erhalten."""
+    """Judge decision with bias correction. Kept as a wrapper."""
     if judge_bias <= 10:
         return "simple"
     if judge_bias >= 90:

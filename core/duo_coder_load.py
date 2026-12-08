@@ -172,8 +172,8 @@ async def _duo_query_actual_slot_ctx(
                             f"http://127.0.0.1:{_dport}/props"
                         )).json()
                     _actual_ctx = int((_props_act.get("default_generation_settings") or {}).get("n_ctx") or 0)
-                except Exception:
-                    pass
+                except (httpx.HTTPError, RuntimeError, OSError, ValueError) as exc:
+                    logger.debug("[DUO] /props n_ctx probe skipped: %s", exc)
             if _actual_ctx > 0 and _actual_ctx < _dtool_ctx_requested:
                 logger.warning(
                     "[CTX-ACTUAL] slot ctx=%d < configured %d - guard/clamp/budget follow the slot",
@@ -296,7 +296,7 @@ async def _duo_resolve_tool_budgets(
                 "model": exec_mdl,
                 **_run_budgets.as_dict(),
             })
-        except Exception:
+        except (ImportError, AttributeError, TypeError, ValueError, KeyError):
             pass
         _max_tool_rounds_cfg = int(ctx.settings.get("duo_max_tool_rounds", 64))
         _max_tool_rounds_cfg = 8 if duo_rounds > 1 else _max_tool_rounds_cfg

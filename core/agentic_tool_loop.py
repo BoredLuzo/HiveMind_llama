@@ -178,7 +178,7 @@ class AgenticToolLoop(ToolLoop):
             for _m in dtool_msgs[-8:]:
                 try:
                     _recent += str(_m.get("content") or "") + "\n"
-                except Exception:
+                except (AttributeError, TypeError, ValueError):
                     continue
             if "No tests found" in _recent and "[TEST-RESULT]" in _recent:
                 _coach = (
@@ -461,8 +461,8 @@ class AgenticToolLoop(ToolLoop):
                             )
             except (ImportError, TypeError, ValueError, IndexError):
                 pass
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[USAGE-TELEMETRY] skipped: %s", exc)
 
     async def _check_drift_cut(
         self,
@@ -619,6 +619,7 @@ class AgenticToolLoop(ToolLoop):
                 "prompt_tps": (prompt_timings or {}).get("prompt_per_second"),
                 "completion_tokens": (usage_final or {}).get("completion_tokens"),
                 "gen_ms": (usage_final or {}).get("gen_ms"),
+                "e2e_ms": (usage_final or {}).get("e2e_ms"),
                 "decode_tps": (usage_final or {}).get("decode_tps"),
                 "ub": _diag_ub,
                 "free_ram_gb": _diag_free_ram,
@@ -653,7 +654,7 @@ class AgenticToolLoop(ToolLoop):
                     "ratio=%.2f chars/tok tools=%s finish=%s",
                     _cal_toks, _cal_chars, _cal_chars / _cal_toks,
                     ",".join(_cal_names) or "?", finish_reason or "?")
-        except Exception:
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError, ZeroDivisionError):
             pass
 
     async def _finalize_staged_approval(
@@ -795,6 +796,7 @@ class AgenticToolLoop(ToolLoop):
 
         _post_attempt = 0
         for _post_attempt in range(self.cfg.max_post_attempts):
+            _dr_stream_partial = False
             try:
                 if _USE_GBNF_GRAMMAR and getattr(self.round_state, "force_grammar", False):
                     self.round_state.force_grammar = False
@@ -810,8 +812,12 @@ class AgenticToolLoop(ToolLoop):
                 _timeout = httpx.Timeout(connect=10.0, read=self.round_state.tool_read_timeout_s, write=10.0, pool=5.0)
                 _gen_t0 = time.monotonic()
                 _ttfb_ms = None
+                _t_first_tok_mono: float | None = None
                 _t_last_ms = None
                 _dr_prompt_timings = None
+                _dr_pred_ms = 0.0
+                _dr_prompt_ms = 0.0
+                setattr(self.round_state, "decode_tps", 0.0)
                 _stream_loop_action = ""
                 async with _t_port_lock(result["dport"]), self._client.stream(
                     "POST", _t_chat_url(result["dport"]),
@@ -861,21 +867,61 @@ class AgenticToolLoop(ToolLoop):
                         _t_last_ms = int((time.monotonic() - _gen_t0) * 1000)
                         _sse_usage = _sse_chunk.get("usage")
                         _sse_timings = _sse_chunk.get("timings") or {}
+                        _sse_choices = _sse_chunk.get("choices") or [{}]
+                        _sse_delta_peek = _sse_choices[0].get("delta", {}) if isinstance(_sse_choices[0], dict) else {}
+                        if _t_first_tok_mono is None and isinstance(_sse_delta_peek, dict) and (
+                            _sse_delta_peek.get("content")
+                            or _sse_delta_peek.get("reasoning_content")
+                            or _sse_delta_peek.get("thinking")
+                            or _sse_delta_peek.get("reasoning")
+                            or _sse_delta_peek.get("tool_calls")
+                        ):
+                            _t_first_tok_mono = time.monotonic()
                         if _sse_timings.get("predicted_per_second"):
-                            setattr(self.round_state, "decode_tps", float(
-                                _sse_timings["predicted_per_second"]))
+                            try:
+                                setattr(self.round_state, "decode_tps", float(
+                                    _sse_timings["predicted_per_second"]))
+                            except (TypeError, ValueError):
+                                pass
+                        if _sse_timings.get("predicted_ms"):
+                            try:
+                                _dr_pred_ms = float(_sse_timings["predicted_ms"])
+                            except (TypeError, ValueError):
+                                pass
+                        if _sse_timings.get("prompt_ms"):
+                            try:
+                                _dr_prompt_ms = float(_sse_timings["prompt_ms"])
+                            except (TypeError, ValueError):
+                                pass
                         _parsed_timings = _t_parse_timings(_sse_timings)
                         if _parsed_timings is not None:
                             _dr_prompt_timings = _parsed_timings
+                        _e2e_ms = int((time.monotonic() - _gen_t0) * 1000)
+                        _raw_ct = int(_sse_usage.get("completion_tokens") or 0) if isinstance(_sse_usage, dict) else 0
+                        _dtps_cur = float(getattr(self.round_state, "decode_tps", 0.0) or 0.0)
+                        if _dr_pred_ms > 0:
+                            _dec_ms = _dr_pred_ms
+                        elif _dtps_cur > 0 and _raw_ct > 0:
+                            _dec_ms = (_raw_ct / _dtps_cur) * 1000.0
+                        elif _t_first_tok_mono is not None:
+                            _dec_ms = max(1.0, (time.monotonic() - _t_first_tok_mono) * 1000.0)
+                        elif _dr_prompt_ms > 0 and _e2e_ms > _dr_prompt_ms:
+                            _dec_ms = max(1.0, _e2e_ms - _dr_prompt_ms)
+                        else:
+                            _dec_ms = float(_e2e_ms)
+                        if _dtps_cur <= 0 and _raw_ct > 0 and _dec_ms > 0:
+                            _dtps_cur = round(_raw_ct / (_dec_ms / 1000.0), 2)
+                            setattr(self.round_state, "decode_tps", _dtps_cur)
                         _parsed_usage = _t_parse_usage(
                             _sse_usage,
-                            gen_ms=int((time.monotonic() - _gen_t0) * 1000),
-                            decode_tps=getattr(self.round_state, "decode_tps", None),
+                            gen_ms=int(round(_dec_ms)),
+                            decode_tps=(_dtps_cur or None),
+                            e2e_ms=_e2e_ms,
+                            prompt_ms=(_dr_prompt_ms if _dr_prompt_ms > 0 else None),
                         )
                         if _parsed_usage is not None:
                             _dr_usage_final = _parsed_usage
                             await self._log_usage_telemetry(_dr_usage_final, _dr_prompt_timings, _gen_t0)
-                        _sse_choices = _sse_chunk.get("choices") or [{}]
                         _sse_fr = _sse_choices[0].get("finish_reason")
                         if _sse_fr:
                             _dr_finish_reason = _sse_fr
@@ -1044,6 +1090,13 @@ class AgenticToolLoop(ToolLoop):
                         _dr_content_joined = _RE_THINK_CLEANUP.sub("", _dr_content_joined).strip()
                     result["dr_msg"] = {"role": "assistant", "content": _dr_content_joined or None,
                                         "tool_calls": [] if _dr_aborted_mid else _dr_tcs}
+                    _ctk = payload.get("chat_template_kwargs")
+                    if (
+                        isinstance(_ctk, dict)
+                        and _ctk.get("preserve_thinking")
+                        and result.get("dr_thinking_parts")
+                    ):
+                        result["dr_msg"]["reasoning_content"] = "".join(result["dr_thinking_parts"])
                     if _dr_aborted_mid and not _dr_finish_reason:
                         result["dr_finish_reason"] = "abort"
 
@@ -1059,7 +1112,15 @@ class AgenticToolLoop(ToolLoop):
                         _fb += " while it was being generated"
                         _fb += (f". User message: {_deny_note}" if _deny_note
                                 else ". Take a different approach.")
-                        dtool_msgs.append({"role": "user", "content": f"[SYSTEM] {_fb}"})
+                        _sys_note = f"[SYSTEM] {_fb}"
+                        if dtool_msgs and isinstance(dtool_msgs[-1], dict) and dtool_msgs[-1].get("role") == "user":
+                            _prev_c = dtool_msgs[-1].get("content")
+                            if isinstance(_prev_c, list):
+                                dtool_msgs[-1] = {**dtool_msgs[-1], "content": list(_prev_c) + [{"type": "text", "text": f"\n\n{_sys_note}"}]}
+                            else:
+                                dtool_msgs[-1] = {**dtool_msgs[-1], "content": (f"{_prev_c}\n\n{_sys_note}" if _prev_c else _sys_note)}
+                        else:
+                            dtool_msgs.append({"role": "user", "content": _sys_note})
                         payload = {**payload, "messages": dtool_msgs}
                         if _post_attempt < self.cfg.max_post_attempts - 1:
                             await self._emit({"type": "status",
@@ -1147,13 +1208,13 @@ class AgenticToolLoop(ToolLoop):
             )
             if len(self._pending_events) > 400:
                 del self._pending_events[: len(self._pending_events) - 400]
-        except Exception:
-            pass
+        except (TypeError, ValueError) as exc:
+            logger.debug("_emit: event is not JSON-serializable and was dropped: %s", exc)
         if self._emit_fn:
             try:
                 await self._emit_fn(event)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("_emit_fn failed: %s", exc)
         # Same contract as ToolLoop._emit (returns the event); no caller in
         # this loop consumes it, but the override must stay signature-clean.
         return event

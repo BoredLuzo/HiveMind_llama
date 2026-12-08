@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""LlamaHealthMixin — Methoden aus LlamaServerManager extrahiert (M3c)."""
+"""LlamaHealthMixin — methods extracted from LlamaServerManager (M3c)."""
 from __future__ import annotations
 
 from typing import Optional, TYPE_CHECKING
+
+import httpx
+
 if TYPE_CHECKING:
-    import httpx
     from .llama_slots import ModelSlot
 from .llama_manager_utils import (
     VRAM_BUDGET_GB,
@@ -147,8 +149,8 @@ class LlamaHealthMixin:
         if client is not None and not client.is_closed:
             try:
                 await client.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("client close during shutdown failed: %s", exc)
 
     async def touch_if_loaded(self, model: str) -> bool:
 
@@ -256,7 +258,7 @@ class LlamaHealthMixin:
                     if callable(_killpg) and callable(_getpgid) and callable(_getpgrp):
                         try:
                             _pgid = _getpgid(int(_pid))
-                            if _pgid > 0 and _pgid != _getpgrp():
+                            if isinstance(_pgid, int) and _pgid > 0 and _pgid != _getpgrp():
                                 _killpg(_pgid, _sigkill)
                                 _killed_pg = True
                         except OSError:
@@ -338,11 +340,12 @@ class LlamaHealthMixin:
 
         c = self._get_shared_http_client()
         for s in self._slots:
+            # AttributeError: the shared client is already released (shutdown raced).
             try:
                 await c.post(f"http://127.0.0.1:{s.port}/shutdown")
                 killed.append(f"http_shutdown:{s.port}")
-            except Exception:
-                pass
+            except (httpx.HTTPError, RuntimeError, OSError, AttributeError) as exc:
+                logger.debug("HTTP shutdown of slot port %s failed: %s", s.port, exc)
 
         self._prune_prefetch_tasks()
         if self._prefetch_tasks:
@@ -370,6 +373,7 @@ class LlamaHealthMixin:
             # finally, so the slot never came back.
             s.in_flight = 0
             s._orphan_port = None
+            s._reported_vram_mib = 0.0
 
         to_kill = []
         async with self._lock:
@@ -407,7 +411,7 @@ class LlamaHealthMixin:
                     if s.model is not None:
                         continue
                     _reset_slot_state(s)
-        logger.info(f"force_kill_all abgeschlossen. Actions: {killed}")
+        logger.info(f"force_kill_all finished. Actions: {killed}")
         return {"ok": True, "killed": killed}
 
     def list_all_models(self) -> list[dict]:

@@ -1,5 +1,7 @@
 import asyncio, logging, time
 
+import httpx
+
 logger = logging.getLogger("hivemind.duo")
 
 from vram.loader import _bk_evict, _bk_load, _get_loaded_models_set
@@ -158,8 +160,8 @@ async def _phase_vram(ctx, state: dict):
                         try:
                             await _bk_evict(_ev_m)
                             _evicted_count += 1
-                        except Exception:
-                            pass
+                        except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+                            logger.debug("[DUO-VRAM] evict of %s skipped: %s", _ev_m, exc)
             except Exception:
                 logger.warning("VRAM-Eviction failed", exc_info=True)
                 pass
@@ -172,8 +174,8 @@ async def _phase_vram(ctx, state: dict):
         if _judge_mdl and (_duo_total + _judge_gb) > (_budget_eff - 0.5):
             try:
                 await _bk_evict(_judge_mdl)
-            except Exception:
-                pass
+            except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+                logger.debug("[DUO-VRAM] judge evict skipped: %s", exc)
         _skip_coder_pin = bool(ctx.duo_config.pre_explore and _exec_tc) or ctx.duo_config.agentic_mode
         if not _skip_coder_pin and (ctx.duo_config.chunking or ctx.duo_config.planner):
             # PRE-PIN-PLANNER-FIX (2026-09-09): resolve the planner model

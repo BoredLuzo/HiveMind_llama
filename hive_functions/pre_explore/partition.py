@@ -1,4 +1,4 @@
-"""Pre-Explore: Partition-Exploration (explore_partition, worker_drain) (Teil von hive_functions/pre_explore)."""
+"""Pre-explore: partition exploration (explore_partition, worker_drain) (part of hive_functions/pre_explore)."""
 
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ async def _explore_partition(
     _no_think  = _needs_no_think(mdl)
     _pctx      = int(slot.get("num_ctx") or slot.get("ctx") or 16384)
     _tbudget   = max(50, min(800, _pctx // 24))   # thinking budget
-    # P3: Tool-Calls brauchen wenig Output (~50 Token JSON), write_contract TOML ~400 Token.
+    # P3: tool calls need little output (~50 token JSON), write_contract TOML ~400 tokens.
     _tool_toks = max(400, min(800, _pctx // 8))
 
     # ── Model-aware sampling profile (pre-explore = always non-thinking text) ──
@@ -158,8 +158,8 @@ async def _explore_partition(
                 await emit_fn({"type": "partition_done", "label": label,
                                "files_read": 0, "files_total": 0,
                                "worker_key": wk, "skipped": True})
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[PARTITION] partition_done emit skipped: %s", exc)
         return {"label": label, "ctx": "", "contract": None,
                 "files_read": 0, "files_total": 0, "skipped": True}
 
@@ -173,16 +173,16 @@ async def _explore_partition(
                 "worker_model": mdl, "worker_port": prt,
                 "worker_idx": worker_idx, "worker_total": worker_total,
             })
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[PARTITION] partition_start emit skipped: %s", exc)
 
     async def _emit_tok(content: str):
         if emit_fn:
             try:
                 await emit_fn({"type": "partition_token", "label": label,
                                "content": content, "worker_key": wk})
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[PARTITION] token emit skipped: %s", exc)
 
     # ── Fresh context ─────────────────────────────────────────────────────────
     sys_p = build_partition_explore_prompt(label, workspace, paths, tree_ctx, task=task)
@@ -207,7 +207,7 @@ async def _explore_partition(
     for _pp in paths:
         try:
             _pp_abs = str((Path(workspace) / _pp).resolve()) if not Path(_pp).is_absolute() else str(Path(_pp).resolve())
-        except Exception:
+        except (OSError, ValueError, TypeError, RuntimeError, AttributeError):
             _pp_abs = _pp
         _pp_norm = _pp_abs.replace("\\", "/").lower()
         _partition_norms.add(_pp_norm)
@@ -284,7 +284,7 @@ async def _explore_partition(
         _raw_candidate = Path(workspace) / _fp_raw
         try:
             _fp_abs = str(_raw_candidate.resolve())
-        except Exception:
+        except (OSError, ValueError, TypeError, RuntimeError, AttributeError):
             _fp_abs = _fp_raw
         _norm_fp = _fp_abs.replace("\\", "/").lower()
         _abs_ws = Path(workspace).resolve()
@@ -418,8 +418,8 @@ async def _explore_partition(
                     "n_total": len(paths),
                     "worker_key": wk,
                 })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[PARTITION] file_read emit skipped: %s", exc)
 
     # ── Main loop ─────────────────────────────────────────────────────────────
     while not contract_done and rounds < max_r:
@@ -801,7 +801,7 @@ async def _explore_partition(
     # ── Extract contract + preserve messages for coder bridge ────────────────
     full_text = "\n".join(content_msgs)
     # Filter to real chat messages (role + content) for the coder bridge.
-    # Drop system messages — per-partition system prompts are Worker-Anweisungen,
+    # Drop system messages — per-partition system prompts are worker instructions,
     _coder_msgs = [m for m in msgs if isinstance(m, dict) and "role" in m
                    and m.get("role") != "system"
                    and (m.get("content") is not None or m.get("tool_calls"))]
@@ -957,8 +957,8 @@ async def _explore_partition(
                         "The contract may be hallucinated."
                     ),
                 })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[PARTITION] zero-read status emit skipped: %s", exc)
 
     # ── Build summary (compact — what the coder gets) ─────────────────────────
     lines = [f"## {label}"]
@@ -1028,8 +1028,8 @@ async def _explore_partition(
                 "worker_key": wk, "worker_model": mdl, "worker_port": prt,
                 "worker_idx": worker_idx, "worker_total": worker_total,
             })
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[PARTITION] partition_done emit skipped: %s", exc)
 
     logger.info("[%s] %s DONE: %s (%d/%d files, contract=%s)",
                 sid, wk, label, read_n, len(paths), contract is not None)
@@ -1043,7 +1043,7 @@ def _is_touched_flag(val) -> bool:
 
 
 def _infer_importance(contract: dict) -> int:
-    """Leitet Wichtigkeit aus Contract-Feldern ab."""
+    """Derives the importance from the contract fields."""
     if not contract:
         return 1
     score = 3  # Default
@@ -1159,7 +1159,7 @@ async def _make_fallback_partition(workspace: str, tree_ctx: str, user_input: st
 
     ws = Path(workspace)
 
-    # Strategie 1 — tree_ctx parsen
+    # Strategy 1 — parse tree_ctx
     if tree_ctx:
         paths = _extract_paths_from_tree(tree_ctx, workspace)
         if paths:
@@ -1168,7 +1168,7 @@ async def _make_fallback_partition(workspace: str, tree_ctx: str, user_input: st
             )
             return [{"label": "workspace", "paths": paths}]
 
-    # Strategie 2 — direkter Filesystem-Scan (ein pruned os.walk statt 44x rglob)
+    # Strategy 2 — direct filesystem scan (one pruned os.walk instead of 44x rglob)
     try:
         import os as _os
         _skip_dirs_l = {str(d).lower() for d in _SKIP_DIRS}

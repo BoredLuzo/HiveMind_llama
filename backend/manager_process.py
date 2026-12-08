@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LlamaProcessMixin — Methoden aus LlamaServerManager extrahiert (M3c)."""
+"""LlamaProcessMixin — methods extracted from LlamaServerManager (M3c)."""
 from __future__ import annotations
 
 from .llama_slots import ModelSlot
@@ -51,19 +51,19 @@ class LlamaProcessMixin:
         def _metric_inc(self, key: str, amount: int = 1) -> None: ...
 
     async def _port_alive(self, port: int) -> bool:
-        """Async-safe TCP-Check: laeuft im Threadpool, blockiert Event-Loop nicht."""
+        """Async-safe TCP check: runs in the thread pool, does not block the event loop."""
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, _tcp_alive, port)
 
     async def _verify_port_api(self, port: int) -> bool:
-        """TCP + HTTP /v1/models check in einem Call."""
+        """TCP + HTTP /v1/models check in one call."""
         if not await self._port_alive(port):
             return False
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(connect=0.8, read=1.5, write=0.8, pool=0.8)) as c:
                 r = await c.get(f"http://127.0.0.1:{port}/v1/models")
                 return r.status_code == 200
-        except Exception:
+        except (httpx.HTTPError, RuntimeError, OSError):
             return False
 
     async def _kill_port(self, port: int):
@@ -231,6 +231,7 @@ class LlamaProcessMixin:
         checked_rehab: set[int] = set()
         checked_dead: set[int] = set()
         while True:
+            _should_kill_dead = False
             async with self._lock_ctx(lock_held=lock_held):
                 action, payload = self._find_probe_candidate(
                     model, checked_orphan, checked_rehab
@@ -240,20 +241,25 @@ class LlamaProcessMixin:
                     if id(slot) in checked_dead:
                         return None
                     checked_dead.add(id(slot))
+                    # Claim dead slot under lock before dropping lock to kill.
+                    _should_kill_dead = (
+                        slot.process is _dead_proc
+                        and getattr(slot, "_lifecycle_gen", None) == _dead_gen
+                    )
+                    if _should_kill_dead:
+                        slot._lifecycle_gen = int(_dead_gen or 0) + 1
+                        slot._loading = False
             if action == "found":
                 return payload
             if action == "none":
                 return None
             if action == "dead_loading":
-                slot, dead_proc, dead_gen = payload
+                slot, _dead_proc, _dead_gen = payload
                 logger.warning(
                     "ensure_loaded: load process for %s died (slot %s) - resetting slot.",
                     model, slot.slot_id,
                 )
-                if (
-                    slot.process is dead_proc
-                    and getattr(slot, "_lifecycle_gen", None) == dead_gen
-                ):
+                if _should_kill_dead:
                     async with self._unlocked_if_held(lock_held=lock_held):
                         await _kill_slot_async(slot)
                 continue
@@ -275,8 +281,8 @@ class LlamaProcessMixin:
                 try:
                     if await self._port_alive(slot.port):
                         continue
-                except Exception:
-                    pass
+                except (OSError, RuntimeError) as exc:
+                    logger.debug("_find_free_slot: liveness probe for port %s failed: %s", slot.port, exc)
                 return slot
         return None
 

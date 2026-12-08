@@ -5,7 +5,10 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CALL_CWD="$PWD"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 cd "$SCRIPT_DIR"
 
 pause_if_interactive() {
@@ -62,11 +65,18 @@ if [ -z "$MODELS_DIR" ]; then
   MODELS_DIR="${DIR_IN:-$DEFAULT_DIR}"
 fi
 
-# Strip accidental surrounding quotes and expand leading ~
+# Strip accidental surrounding quotes (single or double) and expand leading ~
 MODELS_DIR="${MODELS_DIR%\"}"
 MODELS_DIR="${MODELS_DIR#\"}"
-MODELS_DIR="${MODELS_DIR/#\~/$HOME}"
-
+MODELS_DIR="${MODELS_DIR%\'}"
+MODELS_DIR="${MODELS_DIR#\'}"
+case "$MODELS_DIR" in
+  "~")   MODELS_DIR="$HOME" ;;
+  "~/"*) MODELS_DIR="$HOME/${MODELS_DIR#~/}" ;;
+esac
+if [[ "$MODELS_DIR" != /* ]]; then
+  MODELS_DIR="$CALL_CWD/$MODELS_DIR"
+fi
 echo "  Target folder: $MODELS_DIR"
 if [ ! -d "$MODELS_DIR" ]; then
   echo "  Folder does not exist - it will be created."

@@ -26,6 +26,10 @@ async def kill_tree(proc, *, force: bool = False, to_thread=None) -> None:
             )
         else:
             sig = signal.SIGKILL if force else signal.SIGTERM
-            os.killpg(os.getpgid(pid), sig)
+            pgid = os.getpgid(pid)
+            if pgid != os.getpgrp():
+                os.killpg(pgid, sig)
+            else:
+                os.kill(pid, sig)
     except (OSError, subprocess.SubprocessError, ProcessLookupError):
         pass

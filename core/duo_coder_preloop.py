@@ -141,7 +141,7 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
             try:
                 from utils.tool import resolve_write_char_limits as _wcl
                 _wb_limit = int((_wcl(exec_mdl, _wb_hint_budget, _wb_hint_cpt) or (20000, 20000))[0] or _wb_limit)
-            except Exception:
+            except (ImportError, AttributeError, TypeError, ValueError, IndexError):
                 pass
             _wb_hint_safe = max(2000, int(_wb_limit) - 1000)
             from core.duo_helpers import (
@@ -187,8 +187,8 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                 f"re-export it directly via `from new_module import symbol` (not a wrapper `def`)."
                 f"{_append_hint}{_sig_hint}"
             )
-        except Exception:
-            pass
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError) as exc:
+            logger.debug("[DUO] write-hint block skipped: %s", exc)
 
         try:
             _planner_is_coder = (
@@ -410,8 +410,9 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                         if _canon_model(_lname) not in (_exec_canon, _planner_canon):
                             await _lsm2.evict(_lname)
                             _evicted_workers += 1
-                except Exception:
-                    pass
+                # AttributeError: duck-typed managers (test fakes) may not expose list_loaded().
+                except (AttributeError, RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+                    logger.debug("[DUO] stale-worker evict skipped: %s", exc)
                 if _evicted_workers > 0:
                     await asyncio.sleep(1.5)
                 if _cached_coder_port is not None:
@@ -501,7 +502,7 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                                         _gp = _rmp(exec_mdl)
                                         if _gp and Path(_gp).exists():
                                             _gguf_gb = Path(_gp).stat().st_size / (1024 ** 3)
-                                    except Exception:
+                                    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, KeyError, IndexError):
                                         pass
                                     yield await ctx.emit({"type": "status",
                                         "content": f"loading with image support (mmproj), ~{max(15, int(_gguf_gb * 8))} s — one-time reload"})
@@ -565,8 +566,8 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                             try:
                                 from backend.llama_server_manager import manager as _lsm_to
                                 await _lsm_to.evict(exec_mdl)
-                            except Exception:
-                                pass
+                            except (ImportError, RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+                                logger.debug("[DUO] evict before context retry skipped: %s", exc)
                             if _cl_attempt < 4 and _coder_ctx_try > 8192:
                                 _next_ctx = max(8192, int(_coder_ctx_try / 2))
                                 yield await ctx.emit({"type": "status",

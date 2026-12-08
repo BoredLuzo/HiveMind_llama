@@ -19,7 +19,7 @@
   "load_mode": "mmap",
   "lazy_mode": "auto",
   "cache_ram_mib": 2048,
-  "mtp": false,
+  "mtp": null,
   "gpu_layers": null,
   "vram_gb_override": null,
   "sampling": {
@@ -75,5 +75,5 @@
       "cache_prompt": true
     }
   },
-  "_notes": "Qwen4 family base profile (qwen4exp architecture). Applied automatically to all Qwen4 models detected by name or GGUF architecture: native Jinja template, official Thinking/Non-Thinking sampling, mmap + lazy-mode auto for Engram/PLE tables."
+  "_notes": "Qwen4 family base profile (qwen4exp architecture). Applied automatically to all Qwen4 models detected by name or GGUF architecture: native Jinja template, official Thinking/Non-Thinking sampling, mmap + lazy-mode auto for Engram/PLE tables, auto MTP via GGUF nextn_predict_layers (DFlash sibling takes priority)."
 }

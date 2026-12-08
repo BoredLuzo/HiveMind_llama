@@ -95,6 +95,16 @@ for marker in (
     check(f"setup_models.sh has {marker!r}", marker in models_sh)
 check("setup_models.sh does NOT pass invalid --dir flag", " --dir " not in models_sh)
 
+# ── 2b. Linux desktop launcher, start_hivemind PATH/deps, updater excludes ───
+check("install.sh .desktop Exec= avoids invalid single-quoted bash -lc",
+      "Exec=bash -lc '" not in inst_sh and 'start_hivemind.sh"' in inst_sh)
+start_sh = (ROOT / "start_hivemind.sh").read_text(encoding="utf-8")
+check("start_hivemind.sh skips Windows-only keyring/tzdata in Linux dep check",
+      "keyring, tzdata" not in start_sh and "export PATH" in start_sh)
+for _xd in (".cache", ".local", ".git", "node_modules"):
+    check(f"updater BACKUP_XD excludes {_xd!r}", _xd in U.BACKUP_XD)
+    check(f"updater APPLY_XD excludes {_xd!r}", _xd in U.APPLY_XD)
+
 # ── 3. CLI Python scripts carry shebang & LF ─────────────────────────────────
 CLI_PY = (
     "deploy/fetch_models.py",
@@ -380,7 +390,7 @@ check("linux-core.yml runs test_linux_paths.py", "tests/test_linux_paths.py" in 
 check("install.sh desktop icon points to existing static/favicon.ico",
       (ROOT / "static" / "favicon.ico").is_file() and "static/favicon.ico" in inst_sh)
 check("install.sh desktop Exec= is quote-safe",
-      'exec_dir_esc' in inst_sh and 'cd "\\$1"' in inst_sh)
+      'exec_dir_esc' in inst_sh and 'Exec="${exec_dir_esc}/start_hivemind.sh"' in inst_sh)
 
 _lsp_sh = (ROOT / "deploy" / "install_lsp_packs.sh").read_text(encoding="utf-8")
 check("install_lsp_packs.sh uses npm_install_global helper with permission/prefix check",
@@ -388,7 +398,7 @@ check("install_lsp_packs.sh uses npm_install_global helper with permission/prefi
 
 _inst_linux_sh = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8")
 check("install_linux.sh runs playwright install-deps chromium",
-      "playwright\" install-deps chromium" in _inst_linux_sh)
+      "playwright install-deps chromium" in _inst_linux_sh)
 check("install_linux.sh auto-detects ROCm and CPU fallback",
       "/dev/kfd" in _inst_linux_sh and 'LLAMA_BACKEND="rocm"' in _inst_linux_sh
       and 'LLAMA_BACKEND="cpu"' in _inst_linux_sh)
@@ -510,5 +520,25 @@ check("install.sh uses safe empty array expansion for PASSTHROUGH_ARGS",
 
 _co_sh = (ROOT / "deploy" / "check_optionals.sh").read_text(encoding="utf-8")
 check("check_optionals.sh guards find | head under pipefail", "|| true; } | head -n 1" in _co_sh)
+
+# Custom Linux installation paths & escaping (Deep Audit #1)
+check("install_linux.sh supports --dir/--log-dir/--models-dir/--service-user",
+      "--install-dir" in _inst_linux_sh and "--log-dir" in _inst_linux_sh
+      and "--models-dir" in _inst_linux_sh and "--service-user" in _inst_linux_sh)
+check("install_linux.sh uses .venv/bin/python -m pip (no shebang path-length trap)",
+      ".venv/bin/python" in _inst_linux_sh and "-m pip" in _inst_linux_sh)
+_svc_txt = (ROOT / "deploy" / "hivemind.service").read_text(encoding="utf-8")
+check("hivemind.service includes .npm-global/bin in PATH", "/opt/hivemind/.npm-global/bin" in _svc_txt)
+check("install.sh forwards HIVEMIND_INSTALL_DIR/LOG_DIR/MODELS_DIR/SERVICE_USER via sudo env",
+      "HIVEMIND_INSTALL_DIR" in inst_sh and "HIVEMIND_MODELS_DIR" in inst_sh)
+
+# MCP _TEST_CMD_RE allows safe relative .venv/venv python paths
+from infra import mcp_server as _MS  # noqa: E402
+check("mcp_server _is_safe_test_cmd accepts .venv/bin/python -m pytest",
+      _MS._is_safe_test_cmd(".venv/bin/python -m pytest -q"))
+check("mcp_server _is_safe_test_cmd accepts .venv\\Scripts\\python.exe -m pytest",
+      _MS._is_safe_test_cmd(r".venv\Scripts\python.exe -m pytest -q"))
+check("mcp_server _is_safe_test_cmd rejects parent-traversal venv path",
+      not _MS._is_safe_test_cmd("../.venv/bin/python -m pytest"))
 
 sys.exit(h.finish("linux_parity"))

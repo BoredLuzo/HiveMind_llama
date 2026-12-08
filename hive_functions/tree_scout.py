@@ -236,8 +236,8 @@ def walk_repo_paths(
 
     try:
         _walk_dir(root_path, 0)
-    except Exception:
-        pass
+    except (OSError, ValueError) as exc:
+        logger.debug("walk_repo_paths(%s) aborted early: %s", root, exc)
     return result
 
 
@@ -332,6 +332,7 @@ async def _llm_extract_path(
                 "model":          model,
                 "messages":       [{"role": "user", "content": prompt}],
                 "stream":         False,
+                "cache_prompt":   False,
                 "temperature":    0,
                 "max_tokens":     80,
                 "thinking":       False,
@@ -381,12 +382,12 @@ def partition_tree(
     if workspace_root:
         try:
             _ws_cache_key = str(Path(workspace_root).resolve()).lower()
-        except Exception:
+        except (OSError, ValueError, TypeError, RuntimeError, AttributeError):
             _ws_cache_key = str(workspace_root).strip().lower()
             
     _tree_hash    = hashlib.sha1((tree_str or "").encode("utf-8", errors="ignore")).hexdigest()
     
-    # BUG-5 FIX: Content Fingerprint in Cache-Key aufnehmen
+    # BUG-5 FIX: include the content fingerprint in the cache key
     _content_fingerprint = ""
     if workspace_root:
         try:
@@ -406,7 +407,7 @@ def partition_tree(
                 _content_fingerprint = hashlib.sha1(
                     ",".join(str(m) for m in sorted(_mtimes)).encode()
                 ).hexdigest()[:12]
-        except Exception:
+        except (OSError, ValueError, TypeError):
             pass
 
     _preselect_fp = hashlib.sha1(
@@ -417,7 +418,7 @@ def partition_tree(
     if _pt_entry and (time.time() - float(_pt_entry.get("ts", 0.0))) <= _PARTITION_TREE_CACHE_TTL:
         return _pt_entry.get("partitions") or []
 
-    # PRESELECT-FIX (2026-08-17): preselect_paths = PageRank-selektiertes
+    # PRESELECT-FIX (2026-08-17): preselect_paths = PageRank-selected window
     if preselect_paths:
         extracted_files = preselect_paths
     else:
@@ -529,8 +530,8 @@ def partition_tree(
                                     _t = _tiny_norm[_rel]
                                     _importer_counts.setdefault(_t, {})
                                     _importer_counts[_t][_blbl] = _importer_counts[_t].get(_blbl, 0) + 1
-            except Exception:
-                pass
+            except (OSError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+                logger.debug("import-graph scan skipped: %s", exc)
 
         _big_labels_sorted = sorted(big_groups.keys(), key=lambda k: -len(big_groups[k]))
         _fallback = _big_labels_sorted[0] if _big_labels_sorted else None
@@ -547,8 +548,8 @@ def partition_tree(
                                 _file_size_cache[_bf] = _fp.stat().st_size
                         except OSError:
                             pass
-            except Exception:
-                pass
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                logger.debug("big-partition size cache skipped: %s", exc)
 
         def _best_merge_target(tiny_label: str) -> str | None:
             _icounts = _importer_counts.get(tiny_label, {})
@@ -634,7 +635,7 @@ def partition_tree(
         if size is None:
             return 1
         slots = max(1, (size + _READ_SLOT_BYTES - 1) // _READ_SLOT_BYTES)
-        return min(slots, 4)  # Cap bei 4 Slots
+        return min(slots, 4)  # Cap at 4 slots
 
     if _SIZE_SPLIT_ENABLED:
         _resplit: dict[str, list[str]] = {}
@@ -754,17 +755,17 @@ async def get_workspace_tree(
                     _text_path,
                 )
             path = candidate
-            logger.info("tree_scout Stufe 1.5 (ws_str, priority): %s", path)
+            logger.info("tree_scout stage 1.5 (ws_str, priority): %s", path)
 
     if not path and _text_path:
         path = _text_path
-        logger.info("tree_scout Stufe 1 (Regex): %s", path)
+        logger.info("tree_scout stage 1 (regex): %s", path)
 
     if not path and client and port and model:
         logger.info("tree_scout stage 2 (LLM): starting path extraction")
         path = await _llm_extract_path(task=task, client=client, port=port, model=model)
         if path:
-            logger.info("tree_scout Stufe 2 (LLM): %s", path)
+            logger.info("tree_scout stage 2 (LLM): %s", path)
         else:
             logger.info("tree_scout stage 2: no path - pre-explore without tree")
     elif not path:
@@ -869,7 +870,7 @@ _SHARED_PATTERNS = re.compile(
 )
 
 
-# ── Rang-Selektion: voller Import-Graph + PageRank VOR teurer Analyse ─────────
+# ── Rank selection: full import graph + PageRank BEFORE the expensive analysis ─────────
 
 _IMPORT_SCAN_BYTES = 64_000
 
@@ -931,7 +932,7 @@ def _resolve_module_import(
 
     if not mod:
         return None
-    # Relative Module: Basis aus Source-Dir + Dot-Count ableiten
+    # Relative module: derive the base from the source dir + dot count
     if mod.startswith("."):
         source_dir = os.path.dirname(source_file).replace("\\", "/")
         dots = len(mod) - len(mod.lstrip("."))
@@ -1126,7 +1127,7 @@ def select_analysis_window(
     window = ranked[:max_files]
     logger.info(
         "[ANALYSIS-WINDOW] full walk=%d files (walk %.2fs, scan %.2fs, pagerank %.2fs), "
-        "window=%d — Selektion nach PageRank statt Walk-Reihenfolge",
+        "window=%d — selection by PageRank instead of walk order",
         len(all_paths), t_walk,
         float(_stats.get("scan_s", 0.0)), float(_stats.get("pagerank_s", 0.0)),
         len(window),
@@ -1238,7 +1239,7 @@ def parse_contract_summary(text: str) -> list[dict]:
         raw = raw.replace("\\", "/")
         try:
             parsed = tomllib.loads(raw)
-        except Exception as e:
+        except (ValueError, TypeError, RecursionError) as e:
             _fail_count += 1
             logger.warning("parse_contract_summary TOML error (block %d): %s", _block_count, str(e)[:200])
             fallback = _regex_fallback_contract(raw)

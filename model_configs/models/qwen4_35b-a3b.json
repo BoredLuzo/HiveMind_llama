@@ -21,7 +21,7 @@
   "lazy_mode": "auto",
   "cache_ram_mib": 2048,
   "kv_bytes_per_token": 5760,
-  "mtp": false,
+  "mtp": null,
   "gpu_layers": null,
   "mmproj_filename": "mmproj-Qwen4-35B-A3B-F16.gguf",
   "vram_gb_override": null,

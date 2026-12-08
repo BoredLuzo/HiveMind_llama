@@ -538,6 +538,33 @@ class ToolLoop:
                 )
                 _tool_messages[-1] = _prev_user
             _sanitize_upto = len(_tool_messages)
+            # AUDIO-TRUTH & MULTI-ROUND HYGIENE:
+            # Round 0: verify the bound slot actually supports audio before sending input_audio.
+            # Round 1+: strip raw base64 audio clips from earlier user turns so tool-calling
+            # follow-up rounds do not re-upload and re-encode 200 KB WAVs on every round.
+            try:
+                from backend.llama_client import LlamaClient as _LC_tl, manager as _tl_mgr
+                if _LC_tl._has_audio(_tool_messages):
+                    _strip_audio_now = (_round > 0)
+                    if not _strip_audio_now:
+                        _tl_slot = _tl_mgr.get_slot_by_port(self._port)
+                        if getattr(_tl_slot, "audio_active", None) is False:
+                            _strip_audio_now = True
+                            _log.warning(
+                                "[TOOL-LOOP] model=%s port=%s runs WITHOUT audio support "
+                                "(audio_active=False) - stripping audio parts",
+                                self.cfg.model, self._port,
+                            )
+                    if _strip_audio_now:
+                        _tool_messages = _LC_tl._strip_audio_parts(_tool_messages)
+                        if _round > 0:
+                            for _am in _tool_messages:
+                                if isinstance(_am, dict) and _am.get("role") == "user":
+                                    _ac = _am.get("content")
+                                    if _ac == "" or _ac == []:
+                                        _am["content"] = "[Audio clip already processed in round 1]"
+            except (ImportError, AttributeError, TypeError, ValueError):
+                pass
             _payload["messages"] = normalize_system_messages(_msgs_to_parts(_tool_messages))
 
             if int(self.cfg.num_ctx or 0) > 0 and int(_payload.get("max_tokens") or 0) > 0:

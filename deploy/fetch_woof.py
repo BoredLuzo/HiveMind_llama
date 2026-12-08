@@ -62,7 +62,7 @@ def woof_root() -> Path:
     """Return the local directory holding the downloaded Underdog Woof files."""
     env = (os.environ.get("HIVEMIND_WOOF_DIR") or "").strip()
     if env:
-        return Path(env).resolve()
+        return Path(env).expanduser().resolve()
     return ROOT / "voice_models" / "underdog_woof"
 
 

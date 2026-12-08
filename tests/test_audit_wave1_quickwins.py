@@ -80,7 +80,7 @@ def test_cp_syntax_highlight() -> None:
     app_js = read_all_ui_js()
     idx_esc = app_js.index("function _escHtml(")
     idx_hl = app_js.index("function _cpSyntaxHighlight(")
-    end_hl = app_js.index("\n// Findet den _cpFiles-Key", idx_hl)
+    end_hl = app_js.index("\n// Finds the _cpFiles key", idx_hl)
     snippet = app_js[idx_esc:idx_esc + 450].split("\n\n")[0] + "\n" + app_js[idx_hl:end_hl]
     driver = snippet + r'''
 const samples = [

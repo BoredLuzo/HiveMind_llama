@@ -369,8 +369,8 @@ async def run_tests(
                 if _results:
                     from context.chat import update_test_history
                     update_test_history(chat_id, _results)
-            except Exception:
-                pass
+            except (ImportError, OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+                _logger.debug("test history update skipped: %s", exc)
 
         # (suggested_action="rerun" in the dead function). Now: a failed run
         if not success:
@@ -397,9 +397,9 @@ async def run_tests(
                                 _ids2 = _parse_test_ids(raw2, lang)
                                 from context.chat import update_test_history
                                 update_test_history(chat_id, {tid: "pass" for tid in _ids2})
-                            except Exception:
-                                pass
-                        # im Erfolgsfall nirgends ausgegeben).
+                            except (ImportError, OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+                                _logger.debug("test history update after clean rerun skipped: %s", exc)
+                        # in the success case not emitted anywhere).
                         _logger.info("[FLAKY-RERUN] %s", "clean rerun")
                         inject2 = _build_inject_message(
                             success=True, lang=lang, cmd=cmd,
@@ -412,8 +412,8 @@ async def run_tests(
                             raw_output=raw2,
                             inject_msg=f"[flaky rerun clean] {inject2}",
                         )
-            except Exception:
-                pass
+            except (ImportError, OSError, ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                _logger.debug("flaky-test rerun check skipped: %s", exc)
 
         inject = _build_inject_message(
             success=success,

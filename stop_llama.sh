@@ -4,7 +4,9 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 cd "$SCRIPT_DIR"
 
 AUTO_YES=0
@@ -45,13 +47,14 @@ elif command -v python3 >/dev/null 2>&1; then
   PY="$(command -v python3)"
 fi
 
-HM_PORT="8001"
-if [ -f "$SCRIPT_DIR/settings.json" ] && [ -n "$PY" ]; then
+HM_PORT="${HIVEMIND_PORT:-}"
+if [ -z "$HM_PORT" ] && [ -f "$SCRIPT_DIR/settings.json" ] && [ -n "$PY" ]; then
   _p="$("$PY" -c "import json; d=json.load(open('settings.json', encoding='utf-8')); print(d.get('server_port') or 8001)" 2>/dev/null || true)"
   if [ -n "$_p" ]; then
     HM_PORT="$_p"
   fi
 fi
+HM_PORT="${HM_PORT:-8001}"
 
 if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet hivemind 2>/dev/null; then
   echo "  [HINT] systemd unit 'hivemind.service' is active and may auto-restart the server."
@@ -68,8 +71,8 @@ elif command -v ss >/dev/null 2>&1; then
 fi
 if [ -z "$SRV_PID" ] && [ -n "$PY" ]; then
   SRV_PID="$("$PY" -c "
-import os, glob, re
-port = int('$HM_PORT')
+import os, glob, re, sys
+port = int(sys.argv[1])
 want = f'{port:04X}'
 inodes = set()
 for pf in ('/proc/net/tcp', '/proc/net/tcp6'):
@@ -89,7 +92,7 @@ for fd in glob.glob('/proc/[0-9]*/fd/*'):
             break
     except OSError:
         pass
-" 2>/dev/null || true)"
+" "$HM_PORT" 2>/dev/null || true)"
 fi
 
 SRV_STOPPED=0

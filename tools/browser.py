@@ -11,6 +11,8 @@ import ipaddress as _ipa
 import logging
 import os
 import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,8 +22,169 @@ logger = logging.getLogger("hivemind.browser")
 _playwright = None
 _browser = None
 _page = None
+_raf_is_paused = False
 _console_msgs: list[str] = []
 _pageerrors: list[str] = []
+
+_idle_lock = threading.Lock()
+_idle_timer: threading.Timer | None = None
+_last_activity_ts: float = 0.0
+_browser_gen: int = 0
+_DEFAULT_IDLE_CLOSE_S = 30.0
+_PW_EXC_CACHE: tuple[type[BaseException], ...] | None = None
+
+
+def _pw_exc() -> tuple[type[BaseException], ...]:
+    """Narrow exception tuple covering Playwright sync_api.Error + stdlib runtime/OS errors."""
+    global _PW_EXC_CACHE
+    if _PW_EXC_CACHE is not None:
+        return _PW_EXC_CACHE
+    base: list[type[BaseException]] = [RuntimeError, ValueError, TypeError, AttributeError, OSError]
+    try:
+        from playwright.sync_api import Error as _PwError
+        base.append(_PwError)
+    except ImportError:
+        pass
+    _PW_EXC_CACHE = tuple(base)
+    return _PW_EXC_CACHE
+
+
+def _get_browser_gen() -> int:
+    with _idle_lock:
+        return _browser_gen
+
+# Pause requestAnimationFrame loops between browser tool calls so headless
+# SwiftShader WebGL pages drop to 0% CPU while the LLM is generating tokens.
+_RAF_PAUSE_INIT_SCRIPT = """(() => {
+  if (typeof window.__hmSetRafPaused === 'function') return;
+  const _origRAF = window.requestAnimationFrame.bind(window);
+  const _origCAF = window.cancelAnimationFrame.bind(window);
+  let _paused = false;
+  let _nextId = 1000000;
+  const _queued = new Map();
+  Object.defineProperty(window, '__hmSetRafPaused', {
+    value: (v) => {
+      _paused = !!v;
+      if (!_paused && _queued.size) {
+        const entries = Array.from(_queued.values());
+        _queued.clear();
+        for (const cb of entries) _origRAF(cb);
+      }
+    },
+    configurable: false,
+    writable: false,
+    enumerable: false,
+  });
+  window.requestAnimationFrame = (cb) => {
+    if (_paused) {
+      const id = ++_nextId;
+      _queued.set(id, cb);
+      return id;
+    }
+    return _origRAF(cb);
+  };
+  window.cancelAnimationFrame = (id) => {
+    if (_queued.delete(id)) return;
+    return _origCAF(id);
+  };
+})();"""
+
+
+def is_browser_open() -> bool:
+    """True while a Playwright browser or runtime instance is alive."""
+    return _browser is not None or _playwright is not None
+
+
+def _idle_close_seconds() -> float:
+    raw = (os.environ.get("HIVEMIND_BROWSER_IDLE_CLOSE_S") or "").strip()
+    if raw:
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+    return _DEFAULT_IDLE_CLOSE_S
+
+
+def _cancel_idle_timer() -> None:
+    global _idle_timer, _last_activity_ts
+    with _idle_lock:
+        _last_activity_ts = time.monotonic()
+        if _idle_timer is not None:
+            _idle_timer.cancel()
+            _idle_timer = None
+
+
+def _shutdown_if_idle(idle_s: float, gen: int | None = None) -> None:
+    with _idle_lock:
+        if gen is not None and _browser_gen != gen:
+            return
+        elapsed = time.monotonic() - _last_activity_ts
+    if not is_browser_open() or elapsed < max(0.05, idle_s - 0.1):
+        return
+    try:
+        if _browser is not None:
+            _browser.close()
+        if _playwright is not None:
+            _playwright.stop()
+    except _pw_exc() as _err:
+        logger.debug("[browser] idle auto-close error: %s", _err)
+    finally:
+        _stop_file_server()
+        _reset_state()
+    logger.info("[browser] auto-closed after %.0fs idle (freeing SwiftShader CPU/RAM)", idle_s)
+
+
+def _arm_idle_timer(gen: int | None = None) -> None:
+    global _idle_timer, _last_activity_ts
+    idle_s = _idle_close_seconds()
+    with _idle_lock:
+        if gen is not None and _browser_gen != gen:
+            return
+        _gen = _browser_gen if gen is None else gen
+        _last_activity_ts = time.monotonic()
+        if _idle_timer is not None:
+            _idle_timer.cancel()
+            _idle_timer = None
+        if idle_s <= 0 or not is_browser_open():
+            return
+
+        def _on_idle() -> None:
+            with _idle_lock:
+                if _browser_gen != _gen:
+                    return
+                elapsed = time.monotonic() - _last_activity_ts
+                _exec = _BROWSER_EXECUTOR
+            if not is_browser_open() or elapsed < max(0.05, idle_s - 0.1):
+                return
+            try:
+                _exec.submit(_shutdown_if_idle, idle_s, _gen)
+            except RuntimeError:
+                pass
+
+        t = threading.Timer(idle_s, _on_idle)
+        t.daemon = True
+        t.start()
+        _idle_timer = t
+
+
+def _set_raf_paused(page, paused: bool) -> None:
+    global _raf_is_paused
+    if page is None:
+        return
+    frames = getattr(page, "frames", None)
+    targets = list(frames) if frames else [page]
+    any_ok = False
+    for frame in targets:
+        try:
+            frame.evaluate(
+                "(v) => { if (typeof window.__hmSetRafPaused === 'function') window.__hmSetRafPaused(v); }",
+                bool(paused),
+            )
+            any_ok = True
+        except _pw_exc():
+            pass
+    if any_ok:
+        _raf_is_paused = bool(paused)
 
 # RUN-SCOPED blocked-navigation memory (2026-09-18): without this the model
 # retries blocked targets (private LAN hosts, file:// outside the workspace)
@@ -200,10 +363,10 @@ def _browser_path_violation(raw_path: Path, root_raw: Path, root_resolved: Path)
     from utils.file import _is_junction, is_secret_path
 
     def _has_bad_segment(rel_parts: tuple[str, ...]) -> bool:
+        if sys.platform != "win32":
+            return False
         for part in rel_parts:
-            if ":" in part:
-                return True
-            if sys.platform == "win32" and part != part.rstrip(". "):
+            if ":" in part or part != part.rstrip(". "):
                 return True
         return False
 
@@ -380,10 +543,13 @@ def _is_thread_affinity_error(e: BaseException) -> bool:
 
 
 def _reset_state() -> None:
-    global _playwright, _browser, _page
+    global _playwright, _browser, _page, _raf_is_paused, _browser_gen
     _playwright = None
     _browser = None
     _page = None
+    _raf_is_paused = False
+    with _idle_lock:
+        _browser_gen += 1
 
 
 def _cleanup_failed_launch() -> None:
@@ -392,28 +558,32 @@ def _cleanup_failed_launch() -> None:
         if _browser is not None:
             try:
                 _browser.close()
-            except (OSError, RuntimeError, AttributeError, ValueError, TimeoutError) as _br_err:
+            except _pw_exc() as _br_err:
                 logger.debug("[browser] browser.close() after failed launch: %s", _br_err)
         if _playwright is not None:
             try:
                 _playwright.stop()
-            except (OSError, RuntimeError, AttributeError, ValueError, TimeoutError) as _pw_err:
+            except _pw_exc() as _pw_err:
                 logger.debug("[browser] playwright.stop() after failed launch: %s", _pw_err)
     finally:
         _reset_state()
 
 
-def _retire_stalled_executor() -> None:
+def _retire_stalled_executor(expected_exec=None) -> None:
     """Replace the single-worker executor after a hard timeout so subsequent calls never queue behind a stuck thread."""
     global _BROWSER_EXECUTOR
-    old = _BROWSER_EXECUTOR
-    _BROWSER_EXECUTOR = ThreadPoolExecutor(
-        max_workers=1, thread_name_prefix="hivemind-browser"
-    )
+    with _idle_lock:
+        if expected_exec is not None and _BROWSER_EXECUTOR is not expected_exec:
+            return
+        old = _BROWSER_EXECUTOR
+        _BROWSER_EXECUTOR = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="hivemind-browser"
+        )
     try:
         old.shutdown(wait=False, cancel_futures=True)
     except (RuntimeError, OSError) as _ex_err:
         logger.debug("[browser] stalled executor shutdown: %s", _ex_err)
+    _cancel_idle_timer()
     _stop_file_server()
     _reset_state()
 
@@ -431,10 +601,32 @@ def _apply_route_guard(route) -> None:
         route.continue_()
 
 
+def _close_unexpected_popup(popup) -> None:
+    if popup is None or popup is _page:
+        return
+    try:
+        popup.close()
+    except _pw_exc():
+        pass
+
+
 def _ensure_page():
     global _playwright, _browser, _page, _console_msgs, _pageerrors
     if _page is not None:
-        return _page
+        _alive = True
+        try:
+            _is_closed_fn = getattr(_page, "is_closed", None)
+            if callable(_is_closed_fn) and _is_closed_fn():
+                _alive = False
+            elif _browser is not None:
+                _is_conn_fn = getattr(_browser, "is_connected", None)
+                if callable(_is_conn_fn) and not _is_conn_fn():
+                    _alive = False
+        except _pw_exc():
+            _alive = False
+        if _alive:
+            return _page
+        _cleanup_failed_launch()
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -443,7 +635,12 @@ def _ensure_page():
             "pip install playwright && playwright install chromium"
         )
     _playwright = sync_playwright().start()
-    _chromium_cpu_args = ["--disable-gpu", "--disable-gpu-compositing"]
+    _chromium_cpu_args = [
+        "--disable-gpu",
+        "--disable-gpu-compositing",
+        "--mute-audio",
+        "--disable-dev-shm-usage",
+    ]
     try:
         _browser = _playwright.chromium.launch(headless=True, args=_chromium_cpu_args)
     except Exception as _launch_err:  # browser build/launch failures
@@ -460,22 +657,29 @@ def _ensure_page():
                 headless=True, channel="chromium", args=_chromium_cpu_args)
         except Exception:            # the fallback failed too - explain it
             _cleanup_failed_launch()
-            _venv_py = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
+            _py_hint = ".venv\\Scripts\\python.exe" if sys.platform == "win32" else ".venv/bin/python"
             raise RuntimeError(
                 "The Playwright browser build does not match the installed "
                 "playwright package. Fix once with: "
-                + f"{_venv_py} -m playwright install chromium "
+                + f"{_py_hint} -m playwright install chromium "
                 + f"(original error: {_msg.splitlines()[0][:160]})"
             ) from None
     _page_ok = False
     try:
         _page = _browser.new_page()
+        _page.add_init_script(_RAF_PAUSE_INIT_SCRIPT)
         _console_msgs = []
         _pageerrors = []
         _page.on("console", lambda m: _console_msgs.append(f"[{m.type}] {m.text}"))
         _page.on("pageerror", lambda e: _pageerrors.append(str(e)))
 
-        _page.route("**/*", _apply_route_guard)
+        _ctx = getattr(_page, "context", None)
+        if _ctx is not None and callable(getattr(_ctx, "route", None)):
+            _ctx.route("**/*", _apply_route_guard)
+            if callable(getattr(_ctx, "on", None)):
+                _ctx.on("page", _close_unexpected_popup)
+        else:
+            _page.route("**/*", _apply_route_guard)
         _page_ok = True
     finally:
         if not _page_ok:
@@ -486,7 +690,7 @@ def _ensure_page():
 def _snapshot(page) -> str:
     try:
         text = page.inner_text("body")
-    except Exception:
+    except _pw_exc():
         text = ""
     out = (text or "").strip()
     if len(out) > _SNAPSHOT_MAX_CHARS:
@@ -499,9 +703,45 @@ def _snapshot(page) -> str:
 
 
 def _dispatch(args: dict, workspace, workspace_lock=None) -> str:
+    global _browser, _playwright, _page
     action = str(args.get("action", "")).strip().lower()
-    page = _ensure_page()
+    _cancel_idle_timer()
 
+    if action == "close":
+        try:
+            if _browser is not None:
+                _browser.close()
+            if _playwright is not None:
+                _playwright.stop()
+        finally:
+            _stop_file_server()
+            _reset_state()
+        return "[browser] closed"
+
+    page = _ensure_page()
+    gen = _get_browser_gen()
+    was_paused = _raf_is_paused
+
+    try:
+        if was_paused and action != "navigate":
+            _set_raf_paused(page, False)
+        return _dispatch_action(action, args, page, workspace, workspace_lock, was_paused)
+    finally:
+        if _get_browser_gen() == gen:
+            if _page is not None:
+                _set_raf_paused(_page, True)
+            if is_browser_open():
+                _arm_idle_timer(gen)
+
+
+def _dispatch_action(
+    action: str,
+    args: dict,
+    page,
+    workspace,
+    workspace_lock,
+    was_paused: bool,
+) -> str:
     if action == "navigate":
         url = str(args.get("url", "")).strip()
         if not url:
@@ -518,8 +758,8 @@ def _dispatch(args: dict, workspace, workspace_lock=None) -> str:
                 return _esc or f"[browser error] {_ferr}"
             _served_via = url
         else:
-            # S-SEC (2026-08-23/25): Scheme-Blockliste + Host-Guard (Metadata/
-            # lokales Dev-Testing).
+            # S-SEC (2026-08-23/25): scheme blocklist + host guard (metadata /
+            # local dev testing).
             _gerr = _guard_browser_url(url)
             if _gerr:
                 _esc = _check_blocked_repeat(url, _gerr)
@@ -553,6 +793,11 @@ def _dispatch(args: dict, workspace, workspace_lock=None) -> str:
             _hint_path = _raw_p
         _out.parent.mkdir(parents=True, exist_ok=True)
         full = bool(args.get("full_page", False))
+        if was_paused:
+            try:
+                page.wait_for_timeout(35)
+            except _pw_exc():
+                pass
         page.screenshot(path=str(_out), full_page=full)
         try:
             from tools.handlers._shared import coder_vision_truth as _cvt
@@ -564,7 +809,7 @@ def _dispatch(args: dict, workspace, workspace_lock=None) -> str:
                         "text output instead.)")
             if _vt is True:
                 return f"[browser] screenshot saved to {_out} (call view_image(path='{_hint_path}') to inspect it visually)"
-        except Exception:
+        except (ImportError, AttributeError, TypeError):
             pass
         return f"[browser] screenshot saved to {_out}"
 
@@ -579,13 +824,13 @@ def _dispatch(args: dict, workspace, workspace_lock=None) -> str:
         _before = ""
         try:
             _before = (page.inner_text("body") or "").strip()
-        except Exception:
+        except _pw_exc():
             _before = ""
         page.click(selector, timeout=15000)
         try:
             page.wait_for_load_state("domcontentloaded", timeout=5000)
-        except Exception:
-            pass
+        except _pw_exc() as exc:
+            logger.debug("post-navigation load-state wait skipped: %s", exc)
         _after = _snapshot(page)
         _after_body = _after.split("\n\n[JS-Console]")[0].split("\n\n[JS-Errors]")[0]
         _before_lines = set(_before.splitlines())
@@ -627,18 +872,6 @@ def _dispatch(args: dict, workspace, workspace_lock=None) -> str:
             out += "\n[JS-Errors]\n" + "\n".join(_pageerrors[-10:])
         return out
 
-    if action == "close":
-        global _browser, _playwright, _page
-        try:
-            if _browser is not None:
-                _browser.close()
-            if _playwright is not None:
-                _playwright.stop()
-        finally:
-            _stop_file_server()
-            _reset_state()
-        return "[browser] closed"
-
     return (
         f"[browser error] unknown action '{action}'. "
         "Valid: navigate, snapshot, screenshot, click, type, evaluate, console, close"
@@ -668,16 +901,18 @@ async def browser_tool(args: dict, workspace, workspace_lock) -> str:
     if _blocked_navigations.get(None) is None:
         _blocked_navigations.set({})
     _ctx = contextvars.copy_context()
+    with _idle_lock:
+        _exec = _BROWSER_EXECUTOR
     try:
         return await asyncio.wait_for(
             loop.run_in_executor(
-                _BROWSER_EXECUTOR,
+                _exec,
                 lambda: _ctx.run(_dispatch_on_executor, args or {}, workspace, workspace_lock),
             ),
             timeout=65.0,
         )
     except asyncio.TimeoutError:
-        _retire_stalled_executor()
+        _retire_stalled_executor(expected_exec=_exec)
         return "[browser error] browser action timed out after 65s"
     except RuntimeError as e:
         return f"[browser error] {e}"
@@ -686,7 +921,7 @@ async def browser_tool(args: dict, workspace, workspace_lock) -> str:
 
 
 def close_browser(timeout: float = 15.0) -> None:
-
+    _cancel_idle_timer()
 
     def _shutdown():
         try:
@@ -698,8 +933,10 @@ def close_browser(timeout: float = 15.0) -> None:
             _stop_file_server()
             _reset_state()
 
+    with _idle_lock:
+        _exec = _BROWSER_EXECUTOR
     try:
-        _BROWSER_EXECUTOR.submit(_shutdown).result(timeout=timeout)
+        _exec.submit(_shutdown).result(timeout=timeout)
     except Exception as e:
         logger.debug("[browser] shutdown error: %s", e)
-        _retire_stalled_executor()
+        _retire_stalled_executor(expected_exec=_exec)

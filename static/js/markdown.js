@@ -438,7 +438,7 @@ function _liveMdRender(body, force) {
 
 var _tokenQueue = [];
 var _tokenRafId = null;
-var _TOKEN_PER_FRAME = 3;  // Tokens pro Frame (~180/s bei 60fps)
+var _TOKEN_PER_FRAME = 3;  // Tokens per frame (~180/s at 60fps)
 
 // Flush all pending text tokens synchronously — call before tool_call/tool_result
 // rendering so mid-sentence text is committed before the tool chip appears.

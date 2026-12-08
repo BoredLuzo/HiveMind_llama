@@ -87,8 +87,8 @@ def _build_soft_check(file_changes: dict, ws: str) -> str:
             todos = [l.strip() for l in content.splitlines()
                      if "TODO" in l or "FIXME" in l][:3]
             if todos:
-                lines.append(f"  {path}: {len(todos)} TODOs/FIXMEs offen")
-        except Exception:
+                lines.append(f"  {path}: {len(todos)} open TODOs/FIXMEs")
+        except OSError:
             pass
     if not lines:
         return ""

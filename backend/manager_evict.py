@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LlamaEvictMixin — Methoden aus LlamaServerManager extrahiert (M3c)."""
+"""LlamaEvictMixin — methods extracted from LlamaServerManager (M3c)."""
 from __future__ import annotations
 
 from .llama_manager_utils import (
@@ -105,7 +105,7 @@ class LlamaEvictMixin:
         return _n
 
     async def _trigger_pending_prefetch(self):
-        """Nach einem Evict: pending_prefetch FIFO-Queue abarbeiten solange VRAM+Slots reichen."""
+        """After an evict: work off the pending_prefetch FIFO queue while VRAM + slots suffice."""
         if any(getattr(s, 'pinned', False) for s in self._slots if s.is_running or s._loading):
             return
         if getattr(self, '_planner_critical_phase', False):
@@ -141,7 +141,7 @@ class LlamaEvictMixin:
 
         try:
             from .llama_config import GPU_BACKEND as _ce_gb
-        except Exception:
+        except (ImportError, AttributeError):
             _ce_gb = ""
         if _ce_gb == "cpu":
             # CPU-BACKEND (2026-09-08): VRAM pre-flight is meaningless — model
@@ -234,7 +234,7 @@ class LlamaEvictMixin:
         if not _fit.ok:
             logger.warning(
                 "[PRE-FLIGHT-GRACE] %s @ctx=%d still blocked after %.0fs "
-                "(frei=%.0fMiB, Marge %dMiB)%s",
+                "(free=%.0fMiB, margin %dMiB)%s",
                 model_name, num_ctx,
                 time.time() - _t0 if _aborted else grace_s,
                 _fit.free_mib, safety_margin_mib,

@@ -195,6 +195,8 @@ def parse_usage(
     *,
     gen_ms: int | None = None,
     decode_tps: float | None = None,
+    e2e_ms: int | None = None,
+    prompt_ms: float | None = None,
 ) -> dict | None:
     """Normalize OpenAI/llama-server usage dictionary when prompt or completion tokens > 0."""
     if not isinstance(usage_raw, dict):
@@ -225,6 +227,10 @@ def parse_usage(
         out["gen_ms"] = int(gen_ms)
     if decode_tps:
         out["decode_tps"] = float(decode_tps)
+    if e2e_ms is not None and e2e_ms > 0:
+        out["e2e_ms"] = int(round(e2e_ms))
+    if prompt_ms is not None and prompt_ms > 0:
+        out["prompt_ms"] = round(float(prompt_ms), 1)
     return out
 
 
@@ -467,9 +473,44 @@ async def post_chat_json(
                     _choices = data.get("choices")
                     if isinstance(_choices, list) and _choices and isinstance(_choices[0], dict):
                         finish_reason = str(_choices[0].get("finish_reason") or "")
-                gen_ms = int((time.monotonic() - t0) * 1000)
-                usage = parse_usage(data.get("usage") if isinstance(data, dict) else None, gen_ms=gen_ms)
-                timings = parse_timings(data.get("timings") if isinstance(data, dict) else None)
+                _e2e_ms = int((time.monotonic() - t0) * 1000)
+                _raw_tim = data.get("timings") if isinstance(data, dict) else None
+                _raw_usage = data.get("usage") if isinstance(data, dict) else None
+                _pred_ms = 0.0
+                _pred_tps = 0.0
+                _prompt_ms = 0.0
+                if isinstance(_raw_tim, dict):
+                    try:
+                        _pred_ms = float(_raw_tim.get("predicted_ms") or 0.0)
+                    except (TypeError, ValueError):
+                        _pred_ms = 0.0
+                    try:
+                        _pred_tps = float(_raw_tim.get("predicted_per_second") or 0.0)
+                    except (TypeError, ValueError):
+                        _pred_tps = 0.0
+                    try:
+                        _prompt_ms = float(_raw_tim.get("prompt_ms") or 0.0)
+                    except (TypeError, ValueError):
+                        _prompt_ms = 0.0
+                _raw_ct = int(_raw_usage.get("completion_tokens") or 0) if isinstance(_raw_usage, dict) else 0
+                if _pred_ms > 0:
+                    _dec_ms = _pred_ms
+                elif _pred_tps > 0 and _raw_ct > 0:
+                    _dec_ms = (_raw_ct / _pred_tps) * 1000.0
+                elif _prompt_ms > 0 and _e2e_ms > _prompt_ms:
+                    _dec_ms = max(1.0, _e2e_ms - _prompt_ms)
+                else:
+                    _dec_ms = float(_e2e_ms)
+                if _pred_tps <= 0 and _raw_ct > 0 and _dec_ms > 0:
+                    _pred_tps = _raw_ct / (_dec_ms / 1000.0)
+                usage = parse_usage(
+                    _raw_usage,
+                    gen_ms=int(round(_dec_ms)),
+                    decode_tps=(round(_pred_tps, 2) if _pred_tps > 0 else None),
+                    e2e_ms=_e2e_ms,
+                    prompt_ms=(_prompt_ms if _prompt_ms > 0 else None),
+                )
+                timings = parse_timings(_raw_tim)
                 return ChatJsonResponse(
                     message=msg,
                     content_text=content_text,
@@ -786,6 +827,7 @@ async def iter_tool_loop_post(
         nonstream_data: dict | None = None
         _ns_t0 = time.monotonic()
         content_parts: list[str] = []
+        thinking_parts: list[str] = []
         tool_calls_acc: dict[int, dict] = {}
         finish_reason = ""
         _st_t0 = time.monotonic()
@@ -836,6 +878,7 @@ async def iter_tool_loop_post(
                     if _st_first is None and (ct or tc_delta or th):
                         _st_first = time.monotonic()
                     if th:
+                        thinking_parts.append(th)
                         yield {"type": "thinking_token", "content": th}
                         partial_stream = True
                     if ct:
@@ -902,6 +945,9 @@ async def iter_tool_loop_post(
                 "content": content or None,
                 "tool_calls": tcs_sorted,
             }
+            _ctk = send_payload.get("chat_template_kwargs")
+            if isinstance(_ctk, dict) and _ctk.get("preserve_thinking") and thinking_parts:
+                msg["reasoning_content"] = "".join(thinking_parts)
             if hasattr(loop_obj, "__dict__"):
                 loop_obj._last_finish_reason = finish_reason
             yield (msg, content or "", tcs_sorted)

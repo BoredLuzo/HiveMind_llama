@@ -63,9 +63,9 @@ def _canonicalize(text: str) -> str:
     return t
 
 
-# ── Dateiname → kanonischer Modellname ─────────────────────────────────────────
+# ── File name → canonical model name ─────────────────────────────────────────
 
-# Erkennt: Q4_K_M, Q5_K_M, Q8_0, Q6_K.1, IQ1_S, IQ4_XS, F16, F32, BF16
+# Detects: Q4_K_M, Q5_K_M, Q8_0, Q6_K.1, IQ1_S, IQ4_XS, F16, F32, BF16
 _QUANT_PRE = re.compile(
     r'[-._](?:'
     r'[Qq][0-9]+[A-Za-z0-9_.]*'       # Q4_K_M, Q5_K_M, Q8_0, Q6_K.1
@@ -112,7 +112,7 @@ def _parse_gguf_filename(filename: str) -> list[str]:
 
     size_canonical = re.sub(r'^0+(\d)', r'\1', size_raw)
 
-    # 4. Base kanonisieren — Punkte bleiben erhalten!
+    # 4. Canonicalize the base — dots are kept!
     base = _canonicalize(pre_part)
 
     # 5. canonicalize and append the post part
@@ -121,7 +121,7 @@ def _parse_gguf_filename(filename: str) -> list[str]:
     if not base:
         return []
 
-    # Kanonische Namen generieren
+    # Generate canonical names
     names = []
     if post_canon:
         names.append(f"{base}:{size_canonical}-{post_canon}")
@@ -213,7 +213,7 @@ def _known_filename_tags() -> dict[str, str]:
     _filename_tag_map = merged
     return _filename_tag_map
 
-# ── Ollama-Familien-Exclusion ─────────────────────────────────────────────────
+# ── Ollama family exclusion ─────────────────────────────────────────────────
 #
 _OLLAMA_EXCLUDE_FAMILIES: set[str] = {
     "deepseek-r1",
@@ -264,6 +264,47 @@ def _apply_folder_override(canonical_names: list[str], gguf_path: Path) -> list[
     return result
 
 
+def _walk_gguf_files(root: Path) -> list[Path]:
+    """Cycle-safe symlink-following recursive scan for *.gguf (case-insensitive)."""
+    found: list[Path] = []
+    seen_dirs: set[tuple[int, int]] = set()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        try:
+            st = os.stat(dirpath)
+            dkey = (st.st_dev, st.st_ino)
+            if dkey in seen_dirs:
+                dirnames[:] = []
+                continue
+            seen_dirs.add(dkey)
+        except OSError:
+            dirnames[:] = []
+            continue
+        for fn in filenames:
+            if fn.lower().endswith(".gguf"):
+                found.append(Path(dirpath) / fn)
+    found.sort()
+    return found
+
+
+def _normalize_model_path(raw: str) -> Path:
+    """Normalize a models.json / override path: expand ~, handle POSIX \\, anchor relative paths."""
+    cleaned = str(raw or "").strip()
+    p = Path(cleaned).expanduser()
+    if os.name != "nt" and "\\" in cleaned and not p.exists():
+        alt = Path(cleaned.replace("\\", "/")).expanduser()
+        if alt.exists() or not p.is_absolute():
+            p = alt
+    if not p.is_absolute():
+        cand_repo = _THIS_DIR / p
+        if cand_repo.exists():
+            return cand_repo
+        cand_models = MODELS_DIR / p
+        if cand_models.exists():
+            return cand_models
+        return cand_repo
+    return p
+
+
 def _build_index() -> dict[str, Path]:
 
 
@@ -275,7 +316,7 @@ def _build_index() -> dict[str, Path]:
         return index
 
     try:
-        gguf_files = sorted(MODELS_DIR.rglob("*.gguf"))
+        gguf_files = _walk_gguf_files(MODELS_DIR)
     except Exception as e:
         _logger.error(f"Error scanning {MODELS_DIR}: {e}")
         return index
@@ -312,7 +353,7 @@ def _build_index() -> dict[str, Path]:
             _logger.debug(f"Cannot parse filename: {gguf.name}")
             continue
 
-        # Unterordner-Override anwenden (z.B. Qwen3.5/4B/Qwen3.5-4B-UD.Q6_K.gguf → qwen3.5:4b-ud)
+        # Apply the subfolder override (e.g. Qwen3.5/4B/Qwen3.5-4B-UD.Q6_K.gguf → qwen3.5:4b-ud)
         canonical_names = _apply_folder_override(canonical_names, gguf)
 
         # KNOWN-FILENAME (2026-09-12): manifest tag wins, parsed names stay as
@@ -366,7 +407,7 @@ def _resolve_index_collisions(index: dict[str, Path],
         if _k.endswith("_mmproj") or not _v:
             continue
         try:
-            _claimed_paths.add(str(Path(_v.strip()).resolve()).lower())
+            _claimed_paths.add(os.path.normcase(str(_normalize_model_path(_v).resolve())))
         except (OSError, ValueError):
             continue
 
@@ -378,7 +419,7 @@ def _resolve_index_collisions(index: dict[str, Path],
         _log_new = False
         if len(files) > 1:
             def _score(f: Path) -> tuple[int, int]:
-                claimed = str(f.resolve()).lower() in _claimed_paths
+                claimed = os.path.normcase(str(f.resolve())) in _claimed_paths
                 try:
                     size = f.stat().st_size
                 except OSError:
@@ -391,7 +432,7 @@ def _resolve_index_collisions(index: dict[str, Path],
             if _log_new:
                 _logged_quant_collisions.add(_coll_key)
                 _why = ("registered/known file"
-                        if str(winner.resolve()).lower() in _claimed_paths
+                        if os.path.normcase(str(winner.resolve())) in _claimed_paths
                         else "largest file")
                 _logger.warning(
                     "[GGUF-INDEX] '%s': %d quants (%s) — '%s' wins (%s)",
@@ -425,10 +466,18 @@ def _models_dir_stamp() -> tuple | None:
         if not MODELS_DIR.is_dir():
             return None
         stamps: list[tuple[str, int]] = []
-        for root_dir, _dirs, _files in os.walk(MODELS_DIR):
+        _seen_stamp_dirs: set[tuple[int, int]] = set()
+        for root_dir, _dirs, _files in os.walk(MODELS_DIR, followlinks=True):
             try:
-                stamps.append((root_dir, os.stat(root_dir).st_mtime_ns))
+                _st = os.stat(root_dir)
+                _dk = (_st.st_dev, _st.st_ino)
+                if _dk in _seen_stamp_dirs:
+                    _dirs[:] = []
+                    continue
+                _seen_stamp_dirs.add(_dk)
+                stamps.append((root_dir, _st.st_mtime_ns))
             except OSError:
+                _dirs[:] = []
                 continue
         stamps.sort()
         cfg_mt = 0
@@ -478,7 +527,7 @@ def _index_trigger_callers(_depth: int = 4) -> str:
     try:
         for _fr in inspect.stack()[2:2 + _depth]:
             names.append(_fr.function)
-    except Exception:
+    except (OSError, RuntimeError, AttributeError, IndexError):
         pass
     return " <- ".join(names) if names else "?"
 
@@ -487,24 +536,24 @@ def _index_trigger_callers(_depth: int = 4) -> str:
 def _find_ollama_root() -> Path | None:
     env_root = os.environ.get("OLLAMA_MODELS", "").strip()
     if env_root:
-        p = Path(env_root)
+        p = Path(env_root).expanduser()
         if (p / "manifests").exists() and (p / "blobs").exists():
             return p
-    candidates = [
-        Path.home() / ".ollama" / "models",
-    ]
+    candidates: list[Path] = [Path.home() / ".ollama" / "models"]
     if os.name == "nt":
-        if os.environ.get("USERPROFILE"):
-            candidates.append(Path(os.environ["USERPROFILE"]) / ".ollama" / "models")
-        if os.environ.get("LOCALAPPDATA"):
-            candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Ollama" / "models")
+        _up = os.environ.get("USERPROFILE", "").strip()
+        if _up:
+            candidates.append(Path(_up) / ".ollama" / "models")
+        _la = os.environ.get("LOCALAPPDATA", "").strip()
+        if _la:
+            candidates.append(Path(_la) / "Ollama" / "models")
     else:
         candidates.append(Path("/usr/share/ollama/.ollama/models"))
     for c in candidates:
         try:
             if c and (c / "manifests").exists() and (c / "blobs").exists():
                 return c
-        except Exception:
+        except (OSError, TypeError, ValueError, AttributeError):
             continue
     return None
 
@@ -515,15 +564,24 @@ def _resolve_ollama_blob(model_name: str) -> Path | None:
         return None
 
     base, tag = model_name.split(":", 1)
-    manifest_path = ollama_root / "manifests" / "registry.ollama.ai" / "library" / base / tag
-    if not manifest_path.exists():
+    if (
+        not base
+        or not tag
+        or any(bad in base for bad in ("/", "\\", "..", "\x00"))
+        or any(bad in tag for bad in ("/", "\\", "..", "\x00"))
+    ):
+        return None
+    manifests_root = (ollama_root / "manifests" / "registry.ollama.ai" / "library").resolve()
+    manifest_path = (manifests_root / base / tag).resolve()
+    if not manifest_path.is_relative_to(manifests_root) or not manifest_path.exists():
         return None
 
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError):
         return None
 
+    blobs_root = (ollama_root / "blobs").resolve()
     layers = manifest.get("layers") or []
     for layer in layers:
         if not isinstance(layer, dict):
@@ -532,11 +590,11 @@ def _resolve_ollama_blob(model_name: str) -> Path | None:
         if "model" not in media_type:
             continue
         digest = str(layer.get("digest", ""))
-        if not digest:
+        if not digest or any(bad in digest for bad in ("/", "\\", "..", "\x00")):
             continue
         digest_name = digest.replace(":", "-")
-        blob = ollama_root / "blobs" / digest_name
-        if blob.exists():
+        blob = (blobs_root / digest_name).resolve()
+        if blob.is_relative_to(blobs_root) and blob.exists():
             return blob
     return None
 
@@ -554,7 +612,7 @@ def _load_overrides() -> dict[str, str]:
         return dict(_overrides_cache)
     try:
         data = json.loads(_MODELS_JSON.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError):
         return {}
     out: dict[str, str] = {}
     for k, v in data.items():
@@ -580,7 +638,7 @@ def _resolve_from_overrides(model_name: str, overrides: dict[str, str]) -> Path 
         raw = overrides[key]
         if raw.strip().upper().startswith("TODO:"):
             continue
-        p = Path(raw.strip())
+        p = _normalize_model_path(raw)
         # EXISTS != USABLE (2026-10-03): the old pin-to-temp mechanism left
         # models.json entries pointing at 0-byte placeholder GGUFs long after
         # the pin died - exists() passed, llama-server crashed with exit=1
@@ -615,7 +673,7 @@ def resolve_model_path(model_name: str, *, quiet: bool = False) -> Path | None:
     if model in index:
         return index[model]
 
-    # 2b. Normalisierter Lookup: Punkte/Striche normalisieren
+    # 2b. Normalized lookup: normalize dots/dashes
     model_norm = _normalize(model.replace(":", "-"))
     norm_hit = _index_norm_cache.get(model_norm) if _index_norm_cache else None
     if norm_hit is not None:
@@ -663,7 +721,7 @@ def resolve_mmproj_path(model_name: str) -> Path | None:
     if not model:
         return None
 
-    # normalisierte Namen: dots AND dashes stripped, so "qwen3.5" matches
+    # normalized names: dots AND dashes stripped, so "qwen3.5" matches
     # "qwen35" and "gemma-4" matches "gemma4" in filenames.
     def _norm(x: str) -> str:
         return str(x or "").lower().replace(".", "").replace("-", "")
@@ -727,7 +785,7 @@ def resolve_mmproj_path(model_name: str) -> Path | None:
         raw = overrides.get(k, "")
         if not raw or raw.strip().upper().startswith("TODO:"):
             continue
-        _p = Path(raw.strip())
+        _p = _normalize_model_path(raw)
         if _p.exists() and _relates(_p):
             return _p
 
@@ -746,10 +804,10 @@ def resolve_mmproj_path(model_name: str) -> Path | None:
 
     # 4. Filename search in MODELS_DIR - family+size first, then family, then legacy generic.
     if MODELS_DIR.exists():
-        _cands = sorted(
-            _p for _p in MODELS_DIR.rglob("*")
-            if _p.is_file() and _p.suffix.lower() == ".gguf" and "mmproj" in _p.name.lower()
-        )
+        _cands = [
+            _p for _p in _walk_gguf_files(MODELS_DIR)
+            if _p.is_file() and "mmproj" in _p.name.lower()
+        ]
         if _nsize:
             _sz_rx = re.compile(rf"(?<!\d){re.escape(_nsize)}(?![\da-z])")
             for _cp in _cands:
@@ -822,7 +880,7 @@ def list_available_models(force_refresh: bool = False) -> list[str]:
         # checked directly; keys inside MODELS_DIR are kept (the index
         # scan may not have seen them yet).
         try:
-            _vpath = Path(v.strip())
+            _vpath = _normalize_model_path(v)
             if _vpath.is_absolute() and not _vpath.is_file():
                 continue
         except OSError:
@@ -837,14 +895,14 @@ def list_available_models(force_refresh: bool = False) -> list[str]:
                 for model_dir in manifest_base.iterdir():
                     if not model_dir.is_dir():
                         continue
-                    # EXCLUSION: Familie in _OLLAMA_EXCLUDE_FAMILIES → komplett skippen
+                    # EXCLUSION: family in _OLLAMA_EXCLUDE_FAMILIES → skip completely
                     if model_dir.name.lower() in _OLLAMA_EXCLUDE_FAMILIES:
                         _logger.debug(f"Ollama exclusion: skipping '{model_dir.name}' (no local GGUF, incompatible)")
                         continue
                     for tag_file in model_dir.iterdir():
                         if tag_file.is_file():
                             names.add(f"{model_dir.name}:{tag_file.name}")
-            except Exception:
+            except OSError:
                 pass
 
     try:
@@ -854,8 +912,8 @@ def list_available_models(force_refresh: bool = False) -> list[str]:
             m = ag.get("model", "") if isinstance(ag, dict) else ""
             if m and (m in index or _strip_alias(m) in index):
                 names.add(_strip_alias(m))
-    except Exception:
-        pass
+    except (ImportError, AttributeError, TypeError, ValueError, KeyError) as exc:
+        _logger.debug("agent model index augmentation skipped: %s", exc)
 
     result = sorted(n for n in names if n and "#" not in n)
 
@@ -947,9 +1005,9 @@ def save_model_mapping(model_name: str, gguf_path: str):
     if not model:
         return
     if model.lower().startswith("llamacpp:"):
-        # SLOT-ID (2026-11-05, live): llama.cpp ohne -a meldet geladene
-        # Modelle als 'llamacpp:<sha>'. So ein interner Slot-Name ist kein
-        # Registrierungsname — sonst steht er dauerhaft im Model-Picker.
+        # SLOT-ID (2026-11-05, live): without -a, llama.cpp reports loaded
+        # models as 'llamacpp:<sha>'. Such an internal slot name is not a
+        # registry name — otherwise it sits in the model picker for good.
         _logger.warning(
             "[MODELS-JSON] refusing to register slot id '%s' (load the "
             "model under its registry name instead)", model)

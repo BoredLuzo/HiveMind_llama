@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""CSRF/Origin-Guard (aus server.py extrahiert).
+"""CSRF/Origin guard (extracted from server.py).
 
-State-changing Requests nur Same-Origin; die Middleware-Registrierung
-(``app.middleware("http")``) macht der Aufrufer in server.py.
+State-changing requests are same-origin only; the middleware registration
+(``app.middleware("http")``) is done by the caller in server.py.
 
 G4 (full audit 2026-10-05): the Origin==Host check alone is NOT a DNS-
 rebinding defense — a rebound page's Origin and Host are BOTH the attacker
@@ -22,7 +22,7 @@ def _csrf_origin_host(origin: str) -> str:
     try:
         from urllib.parse import urlsplit
         return (urlsplit(origin).netloc or "").lower()
-    except Exception:
+    except (ValueError, TypeError, AttributeError):
         return ""
 
 

@@ -77,8 +77,8 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
                     timeout=httpx.Timeout(connect=2.0, read=3.0, write=2.0, pool=2.0),
                 )
                 _hc_ok = _hc_r.status_code < 500
-            except Exception:
-                pass
+            except (ImportError, httpx.HTTPError, RuntimeError, OSError) as exc:
+                logger.debug("health check against port %s failed: %s", _dport, exc)
             if not _hc_ok:
                 logger.warning("[HEALTH-CHECK] llama-server port %s unreachable - trying reload", _dport)
                 try:
@@ -145,8 +145,8 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
                     image_tokens=_img_tok_cost,
                 )
                 _guard_tokens = int(_guard_tokens + _delta_est * _r2e)
-            except Exception:
-                pass
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+                logger.debug("real-token guard rescale skipped: %s", exc)
         # ── GUARD C: CTX-FLOOR-STOP (2026-09-06) ─────────────
         # If the slot is degraded (real slot-ctx < requested ctx)
         # and the round-1 baseline (pinned sys/repo-map/plan/goal)
@@ -160,7 +160,7 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
         if _slot_degraded and _total_tool_rounds <= 0:
             try:
                 from backend.llama_manager_utils import CTX_DOWN_MIN as _CTX_FLOOR_MIN
-            except Exception:
+            except (ImportError, AttributeError):
                 _CTX_FLOOR_MIN = 8192
             _usable_floor = _actual_ctx - 512
             # IMPORTANT: _est_tokens (fresh estimate of the CURRENT

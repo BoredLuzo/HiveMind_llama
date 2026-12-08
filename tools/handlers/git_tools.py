@@ -73,7 +73,7 @@ def _parse_git_status_cmd(raw_cmd: object) -> tuple[str, list[str]]:
 
 
 async def _inline_tool_git_status(args: dict, workspace: Path, _workspace_lock: str | None) -> str:
-    # 3.7-FIX (2026-08-24): Gate auf _shared._GIT_TOOLS_AVAILABLE wie bei git_commit —
+    # 3.7-FIX (2026-08-24): gate on _shared._GIT_TOOLS_AVAILABLE like git_commit —
     if not _shared._GIT_TOOLS_AVAILABLE:
         return _tool_error_response(
             "GIT_UNAVAILABLE",

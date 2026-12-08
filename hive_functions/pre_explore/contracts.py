@@ -1,4 +1,4 @@
-"""Pre-Explore: Contract-Extraktion & TOML/JSON-Parsing (Teil von hive_functions/pre_explore)."""
+"""Pre-explore: contract extraction & TOML/JSON parsing (part of hive_functions/pre_explore)."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def _parse_toml_safe(raw: str) -> dict | None:
     if _tomllib is not None:
         try:
             return _tomllib.loads(raw)
-        except Exception as _toml_err:
+        except (ValueError, TypeError, RecursionError) as _toml_err:
             logger.debug("[PRE-EXPLORE] TOML parse fallback triggered: %s", _toml_err)
     # parse_contract_summary (fenced TOML)
     _fenced = f"```toml\n{raw}\n```"
@@ -216,8 +216,8 @@ def _extract_contract(raw: str, partition_label: str) -> dict | None:
                     result = _parse_toml_safe(_sanitize_toml(_inner_toml))
                     if result:
                         return _build_contract_dict(result, partition_label)
-            except Exception:
-                pass
+            except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                logger.debug("[CONTRACT] nested TOML candidate rejected: %s", exc)
 
     # Fix 4: <|tool_call_start|>[write_contract(contract={...})]<|tool_call_end|>  — LFM2.5 format
     if "<|tool_call_start|>" in raw:
@@ -234,8 +234,8 @@ def _extract_contract(raw: str, partition_label: str) -> dict | None:
                     try:
                         data = json.loads(_json_str)
                         return _build_contract_dict(data, partition_label)
-                    except Exception:
-                        pass
+                    except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                        logger.debug("[CONTRACT] JSON candidate rejected: %s", exc)
             if _tm:
                 _arg = _tm.group(1)
                 _arg = _arg.replace("\\n", "\n").replace('\\"', '"')
@@ -260,7 +260,7 @@ def _extract_contract(raw: str, partition_label: str) -> dict | None:
             try:
                 data = json.loads(_arg)
                 return _build_contract_dict(data, partition_label)
-            except Exception:
+            except (ValueError, TypeError, AttributeError, KeyError, IndexError):
                 result = _parse_toml_safe(_sanitize_toml(_arg))
                 if result:
                     return _build_contract_dict(result, partition_label)
@@ -286,8 +286,8 @@ def _extract_contract(raw: str, partition_label: str) -> dict | None:
                 try:
                     data = json.loads(raw[_json_start:_json_end + 1])
                     return _build_contract_dict(data, partition_label)
-                except Exception:
-                    pass
+                except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                    logger.debug("[CONTRACT] brace-balanced JSON rejected: %s", exc)
 
     # Path A: JSON object (preferred — 2B models produce this reliably)
     if raw.startswith("{"):
@@ -530,7 +530,7 @@ def _try_parse_json_lenient(raw: str) -> dict | None:
     candidate = re.sub(r'\bNone\b',  'null',  candidate)
     try:
         result = json.loads(candidate)
-    except Exception as _je:
+    except (ValueError, TypeError, RecursionError) as _je:
         logger.debug("[CONTRACT] JSON lenient parse failed: %s | candidate[:80]=%s",
                      _je, candidate[:80])
         return None
@@ -544,6 +544,6 @@ def _try_parse_json_lenient(raw: str) -> dict | None:
         if _k not in result:
             try:
                 result[_k] = json.loads(_v)
-            except Exception:
+            except (ValueError, TypeError, KeyError, IndexError):
                 result[_k] = _v
     return result

@@ -13,10 +13,36 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CALL_CWD="$PWD"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 cd "$SCRIPT_DIR"
 
+_expand_and_resolve_dir() {
+  local raw="$1"
+  raw="${raw%\"}"
+  raw="${raw#\"}"
+  raw="${raw%\'}"
+  raw="${raw#\'}"
+  case "$raw" in
+    "~")   raw="$HOME" ;;
+    "~/"*) raw="$HOME/${raw#~/}" ;;
+  esac
+  if [[ "$raw" != /* ]]; then
+    raw="$CALL_CWD/$raw"
+  fi
+  if command -v realpath >/dev/null 2>&1; then
+    realpath -m "$raw"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c "import os, sys; print(os.path.normpath(os.path.abspath(sys.argv[1])))" "$raw"
+  else
+    printf '%s\n' "${raw%/}"
+  fi
+}
+
 HM_PROFILE="${HIVEMIND_PROFILE:-}"
+TARGET_DIR="${HIVEMIND_INSTALL_DIR:-}"
 MODE=""
 SINGLE_STEP=""
 USE_SYSTEMD=0
@@ -26,6 +52,19 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --systemd)
       USE_SYSTEMD=1
+      ;;
+    --dir|--install-dir)
+      shift
+      if [ $# -eq 0 ] || [ -z "$1" ]; then
+        echo "  [ERROR] --install-dir requires a target directory path." >&2
+        exit 2
+      fi
+      TARGET_DIR="$1"
+      PASSTHROUGH_ARGS+=(--install-dir "$1")
+      ;;
+    --dir=*|--install-dir=*)
+      TARGET_DIR="${1#*=}"
+      PASSTHROUGH_ARGS+=(--install-dir "$TARGET_DIR")
       ;;
     --autofit)
       HM_PROFILE="autofit"
@@ -55,13 +94,14 @@ while [ $# -gt 0 ]; do
 Usage: ./install.sh [OPTIONS]
 
 Options:
-  --autofit           Pre-select auto-fit hardware profile
-  --8gb               Pre-select 8 GB reference profile
-  --optionals         Run optional components only (Decider, LSP, SearXNG, Voice, Telegram)
-  --lsp               Run language-server (LSP) setup only
-  --step N            Run only step N (1-9)
-  --systemd [ARGS]    Headless system-wide install into /opt/hivemind via sudo deploy/install_linux.sh
-  -h, --help          Show this help
+  --install-dir, --dir DIR  Install into a custom directory (local or --systemd)
+  --autofit                 Pre-select auto-fit hardware profile
+  --8gb                     Pre-select 8 GB reference profile
+  --optionals               Run optional components only (Decider, LSP, SearXNG, Voice, Telegram)
+  --lsp                     Run language-server (LSP) setup only
+  --step N                  Run only step N (1-9)
+  --systemd [ARGS]          Headless system-wide install via sudo deploy/install_linux.sh
+  -h, --help                Show this help
 EOF
       exit 0
       ;;
@@ -73,10 +113,71 @@ EOF
 done
 
 if [ "$USE_SYSTEMD" -eq 1 ]; then
+  _sudo_env=()
+  for _ev in HIVEMIND_INSTALL_DIR HIVEMIND_LOG_DIR HIVEMIND_MODELS_DIR HIVEMIND_SERVICE_USER HIVEMIND_GPU_BACKEND HIVEMIND_PROFILE HIVEMIND_VOICE HIVEMIND_TTS HIVEMIND_WOOF; do
+    if [ -n "${!_ev:-}" ]; then
+      _sudo_env+=("${_ev}=${!_ev}")
+    fi
+  done
+  if [ -n "$HM_PROFILE" ] && [ -z "${HIVEMIND_PROFILE:-}" ]; then
+    _sudo_env+=("HIVEMIND_PROFILE=$HM_PROFILE")
+  fi
   if [ "$(id -u)" -eq 0 ]; then
-    exec bash "$SCRIPT_DIR/deploy/install_linux.sh" ${PASSTHROUGH_ARGS[@]+"${PASSTHROUGH_ARGS[@]}"}
+    exec env ${_sudo_env[@]+"${_sudo_env[@]}"} bash "$SCRIPT_DIR/deploy/install_linux.sh" ${PASSTHROUGH_ARGS[@]+"${PASSTHROUGH_ARGS[@]}"}
   else
-    exec sudo bash "$SCRIPT_DIR/deploy/install_linux.sh" ${PASSTHROUGH_ARGS[@]+"${PASSTHROUGH_ARGS[@]}"}
+    exec sudo env ${_sudo_env[@]+"${_sudo_env[@]}"} bash "$SCRIPT_DIR/deploy/install_linux.sh" ${PASSTHROUGH_ARGS[@]+"${PASSTHROUGH_ARGS[@]}"}
+  fi
+fi
+
+# Reject unknown flags in local mode (only --autofit/--8gb/--dir/--install-dir are valid)
+_unknown_local=()
+_i=0
+while [ $_i -lt ${#PASSTHROUGH_ARGS[@]} ]; do
+  _tok="${PASSTHROUGH_ARGS[$_i]}"
+  case "$_tok" in
+    --autofit|--8gb|--reference-8gb) ;;
+    --install-dir) _i=$((_i + 1)) ;;
+    *) _unknown_local+=("$_tok") ;;
+  esac
+  _i=$((_i + 1))
+done
+if [ ${#_unknown_local[@]} -gt 0 ]; then
+  echo "  [ERROR] Unknown option(s) for local install: ${_unknown_local[*]} (use --help or --systemd)." >&2
+  exit 2
+fi
+
+if [ -n "$TARGET_DIR" ]; then
+  TARGET_DIR="$(_expand_and_resolve_dir "$TARGET_DIR")"
+  if [ "$TARGET_DIR" != "$SCRIPT_DIR" ]; then
+    if [[ "$TARGET_DIR" == "$SCRIPT_DIR"/* ]] || [[ "$SCRIPT_DIR" == "$TARGET_DIR"/* ]]; then
+      echo "  [ERROR] Target dir ($TARGET_DIR) and source dir ($SCRIPT_DIR) must not be nested." >&2
+      exit 1
+    fi
+    echo "  [..] Syncing HiveMind to custom install directory: $TARGET_DIR"
+    mkdir -p "$TARGET_DIR"
+    if command -v rsync >/dev/null 2>&1; then
+      rsync -a \
+        --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
+        --exclude '/sessions' --exclude '/logs' --exclude '/stt' \
+        --exclude '/models' --exclude '/llama' --exclude '/.cache' \
+        --exclude '/.local' --exclude '/voice_models' --exclude '/tts-venv' \
+        --exclude 'node_modules' --exclude 'settings.json' --exclude 'presets.json' \
+        --exclude 'gateway.toml' --exclude '/models.json' --exclude '/default_workspace' \
+        --exclude '/_update_tmp' --exclude '/update_backup_*' --exclude '/update_removed_*' \
+        "$SCRIPT_DIR"/ "$TARGET_DIR"/
+    else
+      tar -C "$SCRIPT_DIR" \
+        --exclude='./.git' --exclude='./.venv' --exclude='__pycache__' \
+        --exclude='./sessions' --exclude='./logs' --exclude='./stt' \
+        --exclude='./models' --exclude='./llama' --exclude='./.cache' \
+        --exclude='./.local' --exclude='./voice_models' --exclude='./tts-venv' \
+        --exclude='./node_modules' --exclude='./settings.json' --exclude='./presets.json' \
+        --exclude='./gateway.toml' --exclude='./models.json' --exclude='./default_workspace' \
+        --exclude='./_update_tmp' --exclude='./update_backup_*' --exclude='./update_removed_*' \
+        -cf - . | tar -C "$TARGET_DIR" -xf -
+    fi
+    SCRIPT_DIR="$TARGET_DIR"
+    cd "$SCRIPT_DIR"
   fi
 fi
 
@@ -230,7 +331,11 @@ step_1() {
   fi
 
   if [ -f "$SCRIPT_DIR/pyproject.toml" ]; then
-    if ! uv sync --all-extras --frozen --inexact --python 3.14; then
+    local _uv_sync_flags=(--all-extras --inexact --python 3.14)
+    if [ -f "$SCRIPT_DIR/uv.lock" ]; then
+      _uv_sync_flags=(--all-extras --frozen --inexact --python 3.14)
+    fi
+    if ! uv sync "${_uv_sync_flags[@]}"; then
       echo ""
       echo "   [ERROR] Dependency installation failed (uv sync)."
       echo "   Check your internet connection and run ./install.sh again."
@@ -515,7 +620,7 @@ step_5() {
   echo "   launches ./start_hivemind.sh in a terminal."
   echo ""
   if ask_yn "Create a Desktop application entry (hivemind.desktop)? [Y/N] " "N"; then
-    local app_dir="$HOME/.local/share/applications"
+    local app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     local icon_line=""
     if [ -f "$SCRIPT_DIR/static/favicon.ico" ]; then
       icon_line="Icon=$SCRIPT_DIR/static/favicon.ico"
@@ -531,13 +636,14 @@ step_5() {
     exec_dir_esc="${exec_dir_esc//\"/\\\"}"
     exec_dir_esc="${exec_dir_esc//\$/\\\$}"
     exec_dir_esc="${exec_dir_esc//\`/\\\`}"
+    exec_dir_esc="${exec_dir_esc//%/%%}"
     mkdir -p "$app_dir"
     cat > "$app_dir/hivemind.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=HiveMind
 Comment=Local-first AI Coding Assistant
-Exec=bash -lc 'cd "\$1" && exec ./start_hivemind.sh' _ "${exec_dir_esc}"
+Exec="${exec_dir_esc}/start_hivemind.sh"
 Path=$SCRIPT_DIR
 Terminal=true
 Categories=Development;Utility;
@@ -545,10 +651,17 @@ ${icon_line}
 EOF
     chmod +x "$app_dir/hivemind.desktop"
     echo "   [OK] Created: $app_dir/hivemind.desktop"
-    if [ -d "$HOME/Desktop" ]; then
-      cp -f "$app_dir/hivemind.desktop" "$HOME/Desktop/HiveMind.desktop"
-      chmod +x "$HOME/Desktop/HiveMind.desktop"
-      echo "   [OK] Copied:  $HOME/Desktop/HiveMind.desktop"
+    local desktop_dir=""
+    if command -v xdg-user-dir >/dev/null 2>&1; then
+      desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+    fi
+    if [ -z "$desktop_dir" ] || [ "$desktop_dir" = "$HOME" ]; then
+      desktop_dir="$HOME/Desktop"
+    fi
+    if [ -d "$desktop_dir" ]; then
+      cp -f "$app_dir/hivemind.desktop" "$desktop_dir/HiveMind.desktop"
+      chmod +x "$desktop_dir/HiveMind.desktop"
+      echo "   [OK] Copied:  $desktop_dir/HiveMind.desktop"
     fi
   else
     echo "   Skipped."
@@ -626,8 +739,9 @@ step_6c_lsp() {
   read -r -p "Pack numbers (e.g. 1,2,3 or A = all - Enter = skip): " lsp_pick || lsp_pick=""
   lsp_pick="$(printf '%s' "$lsp_pick" | tr ',' ' ' | xargs 2>/dev/null || true)"
   if [ -n "$lsp_pick" ]; then
-    # shellcheck disable=SC2086
-    bash "$SCRIPT_DIR/deploy/install_lsp_packs.sh" $lsp_pick
+    local _lsp_args=()
+    read -r -a _lsp_args <<< "$lsp_pick"
+    bash "$SCRIPT_DIR/deploy/install_lsp_packs.sh" "${_lsp_args[@]}"
   fi
 }
 

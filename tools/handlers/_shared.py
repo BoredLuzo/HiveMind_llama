@@ -1,4 +1,4 @@
-"""Shared runtime state + init_runtime_deps (tools/handlers Paket)."""
+"""Shared runtime state + init_runtime_deps (tools/handlers package)."""
 from __future__ import annotations
 
 _GIT_TOOLS_AVAILABLE = False
@@ -30,7 +30,7 @@ def init_runtime_deps(
     exec_git_commit_fn=None,
     run_test_suite_fn=None,
     TestResult_class=None):
-    """Initialisiert Runtime-Dependencies (von server.py beim Startup aufzurufen)."""
+    """Initializes runtime dependencies (to be called by server.py at startup)."""
     global _get_signatures_report, _find_references_report, _edit_ast_file
     global _detect_language, _LANGUAGE_RUNNERS
     global _safe_web_search, _safe_web_fetch, _WEBSEARCH_AVAILABLE

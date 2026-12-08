@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LlamaPrefetchMixin — Methoden aus LlamaServerManager extrahiert (M3c)."""
+"""LlamaPrefetchMixin — methods extracted from LlamaServerManager (M3c)."""
 from __future__ import annotations
 
 from .llama_slots import ModelSlot
@@ -76,7 +76,7 @@ class LlamaPrefetchMixin:
             except asyncio.CancelledError:
                 logger.info("Prefetch task cancelled: %s", model)
                 return
-            except Exception:
+            except (OSError, RuntimeError):
                 return
             if exc is not None:
                 logger.warning("Prefetch task crashed for %s: %s", model, exc)

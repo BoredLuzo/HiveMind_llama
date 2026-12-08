@@ -67,8 +67,8 @@ async def shutdown():
     if client is not None and not client.is_closed:
         try:
             await client.aclose()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("client close during shutdown failed: %s", exc)
 
 
 logger = logging.getLogger("hivemind.websearch")
@@ -127,7 +127,7 @@ def _silence_trafilatura_logging() -> None:
             "trafilatura.settings",
         ):
             logging.getLogger(_name).setLevel(logging.CRITICAL)
-    except Exception:
+    except (ValueError, TypeError, AttributeError):
         pass
 
 
@@ -738,7 +738,7 @@ def _guard_fetch_url(url: str) -> str | None:
     from urllib.parse import urlparse as _urlparse
     try:
         _host = (_urlparse(url).hostname or "").lower()
-    except Exception:
+    except (ValueError, TypeError, AttributeError, IndexError):
         _host = ""
     if not _host:
         return f"invalid URL — no hostname: {url}"
@@ -952,8 +952,8 @@ async def check_status() -> dict:
         return {"ok": False, "reason": "unreachable", "host": _SEARXNG_HOST,
                 "trafilatura": _HAS_TRAFILATURA,
                 "engines": _SEARXNG_ENGINES, "language": _SEARXNG_LANGUAGE}
-    except Exception:
-        pass
+    except (_httpx.HTTPError, RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+        logger.debug("SearXNG health probe failed: %s", exc)
 
     try:
         r = await client.get(
@@ -964,8 +964,8 @@ async def check_status() -> dict:
         if r.status_code < 400:
             return {"ok": True, "host": _SEARXNG_HOST, "trafilatura": _HAS_TRAFILATURA,
                     "engines": _SEARXNG_ENGINES, "language": _SEARXNG_LANGUAGE}
-    except Exception:
-        pass
+    except (_httpx.HTTPError, RuntimeError, OSError) as exc:
+        logger.debug("SearXNG search probe failed: %s", exc)
 
     return {"ok": False, "reason": "unreachable", "host": _SEARXNG_HOST,
             "trafilatura": _HAS_TRAFILATURA,
@@ -1052,8 +1052,8 @@ def _extract_text(html: str, url: str = "") -> str:
             )
             if result and len(result.strip()) > 100:
                 return result
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("trafilatura extraction failed, using simple strip: %s", exc)
     return _simple_html_strip(html)
 
 
@@ -1069,7 +1069,7 @@ def _simple_html_strip(html: str) -> str:
     text = re.sub(r"[ \t]+", " ", text)
     return text.strip()
 
-# -- Safe-Wrapper + Timeout-Resolver (aus server.py extrahiert) ---------------
+# -- Safe-Wrapper + Timeout-Resolver (extracted from server.py) ---------------
 
 
 def _get_websearch_timeout_seconds(profile: str | None = None) -> float:
@@ -1080,7 +1080,7 @@ def _get_websearch_timeout_seconds(profile: str | None = None) -> float:
     from core import state as _st
     try:
         _base = float(_st.settings.get("duo_websearch_timeout_seconds", 0))
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         _base = 0.0
     # If user set the unified slider, use it directly
     if _base >= 5.0:

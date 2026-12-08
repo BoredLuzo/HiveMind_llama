@@ -191,6 +191,117 @@ def test_fetch_llamacpp_documents_linux():
     (ok if "ubuntu" in src and "tarfile.open" in src else fail)("ubuntu assets + tarfile handling present")
 
 
+def test_linux_path_hardening():
+    """Verify P0/P1 Linux path fixes: wintypes gate, LD_LIBRARY_PATH in probes,
+    POSIX chmod, tilde expansion, GGUF case/backslash/Ollama guards, LSP/TTS/STT."""
+    import ast
+    import tempfile
+    from unittest.mock import patch
+
+    root = Path(__file__).parent.parent
+
+    # 1. tools/sandbox.py must gate `from ctypes import wintypes` behind `if _IS_WIN:`
+    sb_src = (root / "tools" / "sandbox.py").read_text(encoding="utf-8")
+    sb_tree = ast.parse(sb_src)
+    top_wintypes = [
+        n for n in sb_tree.body
+        if isinstance(n, ast.ImportFrom) and n.module == "ctypes"
+        and any(a.name == "wintypes" for a in n.names)
+    ]
+    (ok if not top_wintypes else fail)("tools/sandbox.py gates ctypes.wintypes behind _IS_WIN")
+
+    # 2. build_llama_subprocess_env builds LD_LIBRARY_PATH with bin, bin/lib, ../lib, cudart
+    from backend.llama_start_phases import build_llama_subprocess_env
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        bin_dir = base / "build" / "bin"
+        bin_dir.mkdir(parents=True)
+        cudart_dir = bin_dir / "cudart-12.4"
+        cudart_dir.mkdir()
+        (cudart_dir / "libcudart.so.12").write_bytes(b"ELF")
+        fake_bin = bin_dir / "llama-server"
+        fake_bin.write_bytes(b"ELF")
+        with patch("platform.system", return_value="Linux"):
+            env = build_llama_subprocess_env(fake_bin, for_probe=True)
+        ldp = (env or {}).get("LD_LIBRARY_PATH", "")
+        has_all = (
+            str(bin_dir) in ldp
+            and (str(bin_dir / "lib") in ldp or f"{bin_dir}/lib" in ldp)
+            and str(base / "build" / "lib") in ldp
+            and str(cudart_dir) in ldp
+        )
+        (ok if has_all else fail)(f"build_llama_subprocess_env LD_LIBRARY_PATH={ldp[:120]}")
+
+    # 3. Probe sites & custom_engine pass env=
+    for rel, needle in (
+        ("backend/manager_load.py", "build_llama_subprocess_env"),
+        ("backend/llama_manager_utils.py", "_build_llama_spawn_env"),
+        ("backend/custom_engine.py", "_build_llama_spawn_env"),
+        ("infra/proc_kill.py", "pgid != os.getpgrp()"),
+        ("routers/gateway.py", '"start_new_session"'),
+    ):
+        txt = (root / rel).read_text(encoding="utf-8")
+        (ok if needle in txt else fail)(f"{rel} contains {needle!r}")
+
+    # 4. _make_owner_writable preserves r/x on POSIX instead of 0o200
+    from utils import workspace_resolve as wr
+    chmod_calls = []
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        with patch.object(wr.os, "name", "posix"), \
+             patch.object(wr.os, "chmod", side_effect=lambda p, m: chmod_calls.append(m)):
+            wr._make_owner_writable(d)
+    (ok if chmod_calls and (chmod_calls[0] & 0o700) == 0o700 else fail)(
+        f"_make_owner_writable POSIX dir mode={oct(chmod_calls[0]) if chmod_calls else '?'}")
+
+    # 5. backend/llama_models.py: empty USERPROFILE must not probe CWD; _normalize_model_path expands ~
+    from backend import llama_models as lm
+    with patch.dict(os.environ, {"USERPROFILE": "", "LOCALAPPDATA": "", "OLLAMA_MODELS": ""}, clear=False):
+        _p_tilde = lm._normalize_model_path("~/models/demo.gguf")
+        (ok if "~" not in str(_p_tilde) else fail)(f"_normalize_model_path expands ~: {_p_tilde}")
+    with patch.object(lm.os, "name", "posix"):
+        _p_bs = lm._normalize_model_path(r"models\sub\foo.gguf")
+        (ok if "\\" not in _p_bs.as_posix() else fail)(f"POSIX backslash normalized: {_p_bs}")
+
+    # 6. infra/lsp_registry.py exposes POSIX extra_bin_dirs
+    from infra import lsp_registry as lr
+    with patch("sys.platform", "linux"):
+        _dirs = lr.extra_bin_dirs()
+    (ok if isinstance(_dirs, list) and len(_dirs) >= 1 else fail)(
+        f"lsp_registry.extra_bin_dirs() on linux -> {len(_dirs)} dir(s)")
+
+    # 7. core/tts_engine.py adds CPU PyTorch index on Linux; core/stt_engine.py adds ../lib to LD_LIBRARY_PATH
+    tts_src = (root / "core" / "tts_engine.py").read_text(encoding="utf-8")
+    (ok if "https://download.pytorch.org/whl/cpu" in tts_src and "_find_uvx" in tts_src else fail)(
+        "core/tts_engine.py uses CPU PyTorch index on Linux and probes user uvx")
+    from core import stt_engine as stt
+    with tempfile.TemporaryDirectory() as td:
+        stt_exe = Path(td) / "stt" / "bin" / "whisper-cli"
+        with patch("sys.platform", "linux"):
+            s_env = stt._stt_subprocess_env(stt_exe)
+        sld = s_env.get("LD_LIBRARY_PATH", "")
+        (ok if str(stt_exe.parent) in sld and str(stt_exe.parent.parent / "lib") in sld else fail)(
+            f"stt_engine LD_LIBRARY_PATH={sld}")
+
+    # 8. deploy/fetch_models.py wires probe_linux_sysfs_vram
+    fm_src = (root / "deploy" / "fetch_models.py").read_text(encoding="utf-8")
+    (ok if "probe_linux_sysfs_vram" in fm_src else fail)(
+        "deploy/fetch_models.py wires probe_linux_sysfs_vram for AMD/Intel Linux GPUs")
+
+    # 9. utils/file.py allows ':' in filenames on POSIX
+    from utils import file as uf
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td)
+        target = ws / "2026-12-07T16:00:00.log"
+        with patch("sys.platform", "linux"):
+            err = uf._inline_check_workspace(target, ws, "read_file")
+        (ok if err is None else fail)(f"utils/file.py allows ':' on POSIX (got {err})")
+
+    # 10. static/js/code_panel.js _cpFindEntry strips leading ./ and /
+    cp_src = (root / "static" / "js" / "code_panel.js").read_text(encoding="utf-8")
+    (ok if "normNoLead" in cp_src else fail)("code_panel.js _cpFindEntry strips leading ./ and /")
+
+
 if __name__ == "__main__":
     test_gpu_backend_cpu()
     test_binary_discovery_posix()
@@ -201,5 +312,6 @@ if __name__ == "__main__":
     test_fetch_scripts_are_directly_runnable()
     test_shell_mode_is_posix_on_unix()
     test_fetch_llamacpp_documents_linux()
+    test_linux_path_hardening()
     print(f"\n=== {passed} passed, {failed} failed ===")
     sys.exit(1 if failed else 0)

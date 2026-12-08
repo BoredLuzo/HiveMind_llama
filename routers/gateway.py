@@ -128,17 +128,19 @@ async def gateway_start(req: Request):
                                 status_code=500)
         _env = dict(os.environ)
         _env["HIVEMIND_GATEWAY_ENABLED"] = "1"
-        _popen_kw: dict = {}
+        _popen_kw: dict = {
+            "cwd": str(_THIS_DIR),
+            "env": _env,
+            "stdout": _out,
+            "stderr": subprocess.STDOUT,
+        }
         if os.name == "nt":
             _popen_kw["creationflags"] = (
                 subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
             )
         else:
             _popen_kw["start_new_session"] = True
-        subprocess.Popen([_sys.executable, "-m", "hivemind_gateway.main"],
-                         cwd=str(_THIS_DIR), env=_env,
-                         stdout=_out, stderr=subprocess.STDOUT,
-                         **_popen_kw)
+        subprocess.Popen([_sys.executable, "-m", "hivemind_gateway.main"], **_popen_kw)
         _out.close()
         return {"ok": True,
                 "hint": "status flips to running within one heartbeat (~5 s)"}

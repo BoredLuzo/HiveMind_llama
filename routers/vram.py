@@ -276,8 +276,8 @@ def _vram_log_scan(model: str = ""):
                 if any(kw in ll for kw in ("error", "failed", "cuda error", "out of memory", "oom",
                                               "invalid", "cannot", "unable", "exception", "traceback")):
                     errors.append(line.strip()[:200])
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError) as exc:
+            logger.debug("VRAM log scan skipped %s: %s", lf, exc)
     if errors:
         return {"error": errors[-1] if len(errors) == 1 else f"{len(errors)} errors: " + errors[-1]}
     return {"error": "No errors found in logs"}
@@ -309,8 +309,8 @@ async def set_vram_budget(req: Request):
     try:
         from backend.runtime_flags import apply_runtime_flags as _sync_vram_budget
         _sync_vram_budget(settings, load_missing=False)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("runtime flag sync after VRAM budget change skipped: %s", exc)
     _invalidate_vram_status_cache()
     return {"ok": True, "vram_budget_gb": gb}
 

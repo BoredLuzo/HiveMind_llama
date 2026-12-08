@@ -48,7 +48,7 @@ class ContextBudget:
         """
         Derive char budgets from available content tokens.
         content_tokens = model_ctx - system_prompt - tool_defs - history_reserve
-        Approx: 1 token ≈ CHARS_PER_TOKEN chars (zentrale Konstante, utils.token).
+        Approx: 1 token ≈ CHARS_PER_TOKEN chars (central constant, utils.token).
         """
         chars = int(content_tokens * _CPT)
 
@@ -75,13 +75,13 @@ class ContextBudget:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  CharCaps — dynamische Injektions-Budgets
+#  CharCaps — dynamic injection budgets
 # ═══════════════════════════════════════════════════════════════════════════
 #
 
 @dataclass(frozen=True)
 class CharCaps:
-    """Char-Budgets pro Injektions-Section, abgeleitet aus ctx_tokens."""
+    """Char budgets per injection section, derived from ctx_tokens."""
     task: int = 2600
     plan: int = 3000
     session_user: int = 600
@@ -94,7 +94,7 @@ class CharCaps:
 
 _CTX_UTIL_RATIO = 0.7
 
-# (section, prozent, floor, ceiling)
+# (section, percent, floor, ceiling)
 _CAP_DEFS: tuple[tuple[str, float, int, int], ...] = (
     ("task",             0.030,  800, 8000),
     ("plan",             0.040, 1200, 8000),

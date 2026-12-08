@@ -335,7 +335,7 @@ def _user_msg_count(msgs) -> int:
 def _chat_tokens(msgs) -> int:
     try:
         return int(estimate_ctx_tokens(msgs or []))
-    except Exception:
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError):
         return 0
 
 
@@ -400,8 +400,8 @@ def _ensure_cache():
                 meta["_file"] = entry.path
                 result[cid] = meta
                 index_dirty = True
-            except Exception:
-                pass
+            except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                logger.debug("chats cache: session %s skipped: %s", entry.name, exc)
         if index_dirty or (old_entries and set(new_entries.keys()) != set(old_entries.keys())):
             _save_chats_index(_state._SESSIONS_DIR, new_entries)
         _chats_cache.clear()
@@ -422,7 +422,7 @@ def _load_chat_full(chat_id: str) -> dict | None:
         data = json.loads(Path(_file).read_text(encoding="utf-8"))
         data["_file"] = _file
         return data
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError):
         return None
 
 
@@ -630,7 +630,7 @@ async def list_chats():
         except OSError:
             pass
         return total
-    # INTERRUPTED-FLAG (2026-08-21): letzter Run via Browser-Close parkiert?
+    # INTERRUPTED-FLAG (2026-08-21): was the last run parked via browser close?
     def _is_interrupted(cid: str) -> bool:
         try:
             _ctx = _load_chat_context(cid)
@@ -785,13 +785,14 @@ async def create_chat(req: Request):
     # workspace field (PUT /{chat_id} keeps its strict 400 contract).
     if data.get("workspace"):
         _ws_raw = str(data["workspace"]).strip()
-        if _ws_raw and not Path(_ws_raw).exists():
+        _ws_exp = Path(_ws_raw).expanduser() if _ws_raw else None
+        if _ws_exp is not None and not _ws_exp.is_dir():
             logger.warning(
                 "[CHATS-GUARD] workspace '%s' does not exist - dropped "
                 "(chat falls back to the global workspace)", _ws_raw[:120],
             )
-        else:
-            chat["workspace"] = _ws_raw
+        elif _ws_exp is not None:
+            chat["workspace"] = str(_ws_exp)
     _msgs = chat["messages"]
     _last = _msgs[-1].get("content", "") if _msgs else ""
     chat["_msg_count"] = _user_msg_count(_msgs)
@@ -843,13 +844,14 @@ async def persist_chat(req: Request):
                     # WS-GUARD (2026-10-25 audit): dead paths are dropped (logged), never stored.
                     if data.get("workspace"):
                         _ws_raw = str(data["workspace"]).strip()
-                        if _ws_raw and not Path(_ws_raw).exists():
+                        _ws_exp = Path(_ws_raw).expanduser() if _ws_raw else None
+                        if _ws_exp is not None and not _ws_exp.is_dir():
                             logger.warning(
                                 "[CHATS-GUARD] persist: workspace '%s' does not exist - dropped",
                                 _ws_raw[:120],
                             )
-                        else:
-                            chat["workspace"] = _ws_raw
+                        elif _ws_exp is not None:
+                            chat["workspace"] = str(_ws_exp)
                     chat["updated_at"] = now
                     _refresh_meta(chat, msgs)
                 return True, _save_chat(_cid_str, chat, data.get("base_rev"))
@@ -880,12 +882,13 @@ async def persist_chat(req: Request):
     }
     if data.get("workspace"):
         _ws_raw = str(data["workspace"]).strip()
-        if _ws_raw and not Path(_ws_raw).exists():
+        _ws_exp = Path(_ws_raw).expanduser() if _ws_raw else None
+        if _ws_exp is not None and not _ws_exp.is_dir():
             logger.warning(
                 "[CHATS-GUARD] persist: workspace '%s' does not exist - dropped",
                 _ws_raw[:120])
-        else:
-            chat["workspace"] = _ws_raw
+        elif _ws_exp is not None:
+            chat["workspace"] = str(_ws_exp)
     _refresh_meta(chat, msgs)
     _saved = await asyncio.to_thread(_save_chat, cid, chat)
     if _saved and _saved.get("oversize"):
@@ -966,7 +969,7 @@ async def get_chat(chat_id: str):
 
     _ctx = await asyncio.to_thread(_hydrate)
     result = {k: v for k, v in chat.items() if k.startswith("_") is False}
-    # INTERRUPTED (2026-08-21): last_run (stop_reason="disconnect") mitliefern,
+    # INTERRUPTED (2026-08-21): also deliver last_run (stop_reason="disconnect"),
     if isinstance(_ctx, dict):
         # json workspace wins; the sidecar key only fills older chats
         # unless the main json explicitly set an empty workspace string.
@@ -988,14 +991,17 @@ async def update_chat(chat_id: str, req: Request):
     # value into the run resolver). Same contract: empty string clears.
     if "workspace" in data:
         _ws_raw = str(data.get("workspace") or "").strip()
-        if _ws_raw and not Path(_ws_raw).exists():
-            logger.warning(
-                "[CHATS-GUARD] workspace '%s' does not exist - rejected "
-                "(previous value stays active)", _ws_raw[:120],
-            )
-            return JSONResponse({
-                "error": f"Workspace path does not exist: {_ws_raw}",
-            }, status_code=400)
+        if _ws_raw:
+            _ws_exp = Path(_ws_raw).expanduser()
+            if not _ws_exp.is_dir():
+                logger.warning(
+                    "[CHATS-GUARD] workspace '%s' does not exist - rejected "
+                    "(previous value stays active)", _ws_raw[:120],
+                )
+                return JSONResponse({
+                    "error": f"Workspace path does not exist: {_ws_raw}",
+                }, status_code=400)
+            _ws_raw = str(_ws_exp)
         data["workspace"] = _ws_raw
     now = datetime.now().isoformat(timespec="seconds")
 

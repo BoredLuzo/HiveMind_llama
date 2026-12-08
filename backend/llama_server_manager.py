@@ -115,6 +115,37 @@ class LlamaServerManager(LlamaLoadMixin, LlamaEvictMixin, LlamaProcessMixin,
                 return _s
         return None
 
+    def find_audio_slot(self) -> Optional[ModelSlot]:
+        """Return the best running, non-loading slot that supports audio I/O.
+
+        Generic discovery (no model-name hardcoding): prefers slots whose
+        ``/props -> modalities.audio`` reported ``True`` (``audio_active is True``),
+        and falls back to profile ``capabilities.audio == True`` when ``audio_active``
+        is ``None`` (``/props`` unavailable). Breaks ties by most recent ``last_used``.
+        """
+        try:
+            from core.model_sampling import _model_profile
+        except (ImportError, AttributeError):
+            _model_profile = None
+
+        candidates: list[tuple[int, float, ModelSlot]] = []
+        for _s in self._slots:
+            if not _s.is_running or getattr(_s, "_loading", False) or not _s.model:
+                continue
+            _aa = getattr(_s, "audio_active", None)
+            if _aa is True:
+                candidates.append((2, float(getattr(_s, "last_used", 0.0) or 0.0), _s))
+            elif _aa is None and callable(_model_profile):
+                try:
+                    _prof = _model_profile(_s.model)
+                    if isinstance(_prof, dict) and bool(_prof.get("audio", False)):
+                        candidates.append((1, float(getattr(_s, "last_used", 0.0) or 0.0), _s))
+                except (TypeError, ValueError, AttributeError, KeyError):
+                    pass
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return candidates[0][2]
 
 
 
@@ -127,7 +158,8 @@ class LlamaServerManager(LlamaLoadMixin, LlamaEvictMixin, LlamaProcessMixin,
 
 
 
-    # ── Interne Helpers ───────────────────────────────────────────────────────
+
+    # ── Internal helpers ───────────────────────────────────────────────────────
 
 
 

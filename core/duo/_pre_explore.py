@@ -17,7 +17,7 @@ from hive_functions.tree_scout import get_workspace_tree, partition_tree_async, 
 from hive_functions.prompts import EXPLORE_CODEBASE_PROMPT
 from core.duo._utils import _merge_down, _split_paths_by_parent
 from core.duo._portcheck import _p2_alive, _port_alive_with_retry
-from core.duo_helpers import _RE_FILE_EXT, _inject_no_think_directive  # noqa: F401 (_RE_FILE_EXT genutzt unten)
+from core.duo_helpers import _RE_FILE_EXT, _inject_no_think_directive  # noqa: F401 (_RE_FILE_EXT used below)
 from core.duo_helpers import _run_parallel_pre_explore
 from hive_functions.pre_explore import run_pre_explore
 
@@ -68,8 +68,8 @@ def _maybe_start_static_map_task(ctx, state: dict, partitions, ws_str: str, cur_
     return cur_task
 
 
-# ── Analyse-Fenster-Memo (2026-08-17) ──────────────────────────────────────────
-# PageRank-selektiertes Fenster (voller Walk + regex Import-Graph + PageRank →
+# ── Analysis window memo (2026-08-17) ──────────────────────────────────────────
+# PageRank-selected window (full walk + regex import graph + PageRank →
 _WINDOW_MEMO: dict[str, tuple[float, list[str]]] = {}
 _WINDOW_MEMO_TTL = 30.0
 _WINDOW_MEMO_MAX = 8
@@ -252,7 +252,7 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
     _effective_max_files = 10
     _static_map_task: asyncio.Task | None = None
 
-    # THINKING-OVERRIDE: Expliziter UI-Toggle (duo_coder_tool_thinking) gewinnt
+    # THINKING-OVERRIDE: an explicit UI toggle (duo_coder_tool_thinking) wins
     _x_thinking_override: bool | None = (
         ctx.duo_config.coder_tool_thinking
         if ctx.duo_config.coder_tool_thinking_explicit
@@ -568,7 +568,7 @@ async def _phase_pre_explore_cache(ctx, state: dict):
     })
 
 async def _phase_pre_explore_prepare(ctx, state: dict):
-    """P3: Setup (ctx/opts/budgets/msgs/tools/tree) — aus _phase_pre_explore extrahiert."""
+    """P3: Setup (ctx/opts/budgets/msgs/tools/tree) — extracted from _phase_pre_explore."""
     # PHASE-FIX (2026-09-02): unpack locals from state (lost during extraction).
     _xexplore_mdl_early = state.get("_xexplore_mdl_early") or ""
     _ws_str = state.get("_ws_str", "") or ""
@@ -612,7 +612,7 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
         "temperature": 0.1,
         "num_predict": int(ctx.settings.get("duo_pre_explore_tokens", 700)),
         "num_ctx":     _xctx,
-        # LLM-TIMEOUT-FIX: Per-Call Read-Timeout konfigurierbar.
+        # LLM-TIMEOUT-FIX: configurable per-call read timeout.
         "_llm_read_timeout_s": float(ctx.settings.get("duo_pre_explore_llm_timeout_s", 600.0) or 600.0),
     }
     _xmax  = int(ctx.settings.get("duo_pre_explore_max_tools", 20))
@@ -646,12 +646,12 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
         _xmsg_n_parallel_est = 1
     _xctx_slot_eff = max(512, _xctx // max(1, _xmsg_n_parallel_est))
     #
-    # Problem: Floor 28800 > echter KV-Budget bei kleinen ctx:
+    # Problem: floor 28800 > real KV budget at small ctx:
     #   → llama.cpp: "exceeds available context size" → Context-Limit-Recovery → 0 Reads
     #
-    #   - echter-KV-Budget: _xctx_slot_eff * CHARS_PER_TOKEN * 0.80 (80% Puffer),
-    #     CHARS_PER_TOKEN = zentrale Konstante (utils.token, 3.0).
-    #   - Beispiel ctx=16384: min(73728, 16384*3.0*0.80) = min(73728, 39321) ✓
+    #   - real KV budget: _xctx_slot_eff * CHARS_PER_TOKEN * 0.80 (80% headroom),
+    #     CHARS_PER_TOKEN = central constant (utils.token, 3.0).
+    #   - Example ctx=16384: min(73728, 16384*3.0*0.80) = min(73728, 39321) ✓
     _kv_budget_chars  = int(_xctx_slot_eff * _CPT * 0.80)
     _ratio_limit      = int(_xctx_slot_eff * _xctx_chars_ratio)
     _XCTX_CHARS_LIMIT = max(12000, min(_ratio_limit, _kv_budget_chars))
@@ -758,7 +758,7 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
 
 async def _phase_pre_explore_finalize(ctx, state: dict):
     """P7: Static-Map-Merge, Success-Emits, Unified-Evict, Persistence,
-    Contract-Merge — aus _phase_pre_explore extrahiert (mechanisch)."""
+    Contract-Merge — extracted from _phase_pre_explore (mechanically)."""
     _static_map_task = state.get("_static_map_task")
     _explore_ctx = state.get("_explore_ctx")
     _tree_ctx = state.get("_tree_ctx")
@@ -831,7 +831,7 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
             _x_models.append(_xexplore_mdl)
         if _x_models:
             yield await ctx.emit({"type": "run_meta", "models": {"pre_explore": _x_models}})
-        # n_files_total aus _partitions, n_files_read aus partition_done-Events (in all_results).
+        # n_files_total from _partitions, n_files_read from partition_done events (in all_results).
         if _use_parallel and _partitions:
             try:
                 _cov_total = sum(len(p.get("paths", [])) for p in _partitions)
@@ -1149,9 +1149,9 @@ async def _phase_pre_explore(ctx, state: dict):
         try:
             from backend.llama_server_manager import manager as _lsm2
 
-            # ── Parallel vs. sequenzieller Pre-Explore — VOR Port-Lookup ─
+            # ── Parallel vs. sequential pre-explore — BEFORE the port lookup ─
             #
-            # USER-TOGGLE: duo_parallel_preexplore = true/false (aus UI-Toggle).
+            # USER-TOGGLE: duo_parallel_preexplore = true/false (from the UI toggle).
             _raw_worker_cfgs = _xexplore_cfg.get("workers") or []
             _worker_cfgs = [
                 w for w in _raw_worker_cfgs
@@ -1207,8 +1207,8 @@ async def _phase_pre_explore(ctx, state: dict):
                     "content": f"🔍 Exploration agent: {_xexplore_mdl} (override for pre-explore)"})
 
             # exploration_agent.workers = [{"model": "qwen3.5:2b", "ctx": 4096}, ...]
-            # Fallback: single model (_xexplore_mdl / _xport) wie bisher.
-            # {"model":"qwen3.5:2b"}, {"model":"qwen3.5:2b"} → :2b + :2b#2 (selbe GGUF, 2 Ports)
+            # Fallback: single model (_xexplore_mdl / _xport) as before.
+            # {"model":"qwen3.5:2b"}, {"model":"qwen3.5:2b"} → :2b + :2b#2 (same GGUF, 2 ports)
             _worker_slots: list[dict] = []
             _workers_were_loaded: bool = False
             if _worker_cfgs and _use_parallel:
@@ -1338,7 +1338,7 @@ async def _phase_pre_explore(ctx, state: dict):
                         )
                     if not _wmdl_base:
                         continue
-                    # Auto-Alias: zweites "qwen3.5:2b" → "qwen3.5:2b#2", drittes → "#3" etc.
+                    # Auto-alias: second "qwen3.5:2b" → "qwen3.5:2b#2", third → "#3" etc.
                     _wmdl_seen[_wmdl_base] = _wmdl_seen.get(_wmdl_base, 0) + 1
                     _wmdl = _wmdl_base if _wmdl_seen[_wmdl_base] == 1 else f"{_wmdl_base}#{_wmdl_seen[_wmdl_base]}"
                     _planned_workers.append({
@@ -1370,7 +1370,7 @@ async def _phase_pre_explore(ctx, state: dict):
                                 _wmdl, sorted(_ws_loaded_names_post),
                             )
                         _worker_slots.append({"model": _wmdl, "port": _wport, "n_parallel": _wn_parallel, "num_ctx": _wctx})
-                        _alias_hint = f" [alias → selbe GGUF wie {_wmdl_base}]" if "#" in _wmdl else ""
+                        _alias_hint = f" [alias → same GGUF as {_wmdl_base}]" if "#" in _wmdl else ""
                         yield await ctx.emit({"type": "status",
                             "content": f"  ✓ Worker {_wi}: {_wmdl} (port {_wport}, ctx={_wctx}, parallel={_wn_parallel}){_alias_hint}"})
                     except Exception as _we:
@@ -1485,10 +1485,10 @@ async def _phase_pre_explore(ctx, state: dict):
                             _seen_ports.add(_rport)
                         else:
                             logger.warning(
-                                "STALE-PORT-GUARD Pass3: Port %d (%s) tot — entfernt",
+                                "STALE-PORT-GUARD Pass3: port %d (%s) dead — removed",
                                 _rs["port"], _rs["model"]
                             )
-                            _worker_fail_reasons[str(_rs["model"])] = "pass3_stale: Port tot nach Re-Verify"
+                            _worker_fail_reasons[str(_rs["model"])] = "pass3_stale: port dead after re-verify"
                             yield await ctx.emit({
                                 "type": "worker_slot_failed",
                                 "phase": "pass3_stale",
@@ -1569,8 +1569,8 @@ async def _phase_pre_explore(ctx, state: dict):
                             _ws_port_live = int(_ws_live.get("port", 0) or 0)
                             if _ws_port_live <= 0 or _ws_port_live in _seen_ports_live:
                                 continue
-                            # False-Negativ Problem wie Pass 2+3. 3×0.4s reichen.
-                            # FIX-PASS4: 3×0.4s=1.2s → 5×0.5s=2.5s — angleichen an
+                            # False-negative problem as in passes 2+3. 3×0.4s are enough.
+                            # FIX-PASS4: 3×0.4s=1.2s → 5×0.5s=2.5s — align with
                             _p4_ok = False
                             for _p4a in range(5):
                                 if await _lsm_workers._port_alive(_ws_port_live):
@@ -1584,7 +1584,7 @@ async def _phase_pre_explore(ctx, state: dict):
                             else:
                                 _ws_model_live = str(_ws_live.get("model") or "?")
                                 _worker_fail_reasons[_ws_model_live] = (
-                                    f"pass4_stale: Port {_ws_port_live} nach deferred load tot"
+                                    f"pass4_stale: port {_ws_port_live} dead after deferred load"
                                 )
                                 yield await ctx.emit({
                                     "type": "worker_slot_failed",
@@ -1660,7 +1660,7 @@ async def _phase_pre_explore(ctx, state: dict):
             if _worker_slots:
                 _workers_were_loaded = True
             _xq: asyncio.Queue = asyncio.Queue(maxsize=100)
-            _xq_open: bool = True  # BUG-2 FIX: Flag — Consumer aktiv?
+            _xq_open: bool = True  # BUG-2 FIX: flag — consumer active?
 
             async def _xemit_bridge(data: dict) -> str:
                 _etype = data.get("type", "?")
@@ -1680,7 +1680,7 @@ async def _phase_pre_explore(ctx, state: dict):
                 import math as _math  # MATH-IMPORT-FIX-356: _math.ceil in AUTO-PARTITION-COUNT-FIX
                 _pmax_files  = int(ctx.settings.get("duo_partition_max_files", 30))
 
-                # IDEAL-PART-SIZE-EARLY: Budget-Berechnung VOR partition_tree_async,
+                # IDEAL-PART-SIZE-EARLY: budget computation BEFORE partition_tree_async,
                 _n_workers_hint   = len(_worker_slots) if _worker_slots else 1
                 _slot_ctxs        = [int(_ws.get("num_ctx") or _ws.get("ctx") or _xctx) for _ws in (_worker_slots or [])]
                 _min_slot_ctx     = min(_slot_ctxs) if _slot_ctxs else _xctx
@@ -1703,7 +1703,7 @@ async def _phase_pre_explore(ctx, state: dict):
                                                  workspace_root=_ws_str,
                                                  preselect_paths=_window_paths)
                 else:
-                    # PageRank-selektierten Analyse-Fenster bauen (voller Walk + Ranking,
+                    # Build the PageRank-selected analysis window (full walk + ranking,
                     _walk_parts: list[dict] = []
                     if _window_paths:
                         _walk_parts = _partitions_from_window(_window_paths, _effective_max_files)
@@ -1894,7 +1894,7 @@ async def _phase_pre_explore(ctx, state: dict):
                                         (c for c in _worker_cfgs if (c.get("model") or "").strip() == _ws_base), {}
                                     )
                                     _ws_ctx2 = int(_ws_cfg_match.get("ctx") or _xctx)
-                                    # physischer Request-Overflow. Clamp auf 1 bei ctx < 8192.
+                                    # Physical request overflow: clamp to 1 when ctx < 8192.
                                     _at_n_parallel_clamped = (
                                         1 if _ws_ctx2 < 8192 else _parts_per_worker_final
                                     )

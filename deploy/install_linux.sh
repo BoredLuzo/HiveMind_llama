@@ -1,18 +1,46 @@
 #!/usr/bin/env bash
 # HiveMind Linux systemd installer: system deps + venv + llama.cpp + systemd service.
 # For an interactive local user install (no sudo), run ./install.sh instead.
-# Usage: sudo deploy/install_linux.sh [--autofit|--8gb] [--voice|--tts|--woof|--both]   (env: HIVEMIND_GPU_BACKEND=vulkan|cuda|rocm|cpu, HIVEMIND_PROFILE=autofit|8gb, HIVEMIND_VOICE=1, HIVEMIND_TTS=1, HIVEMIND_WOOF=1)
+# Usage: sudo deploy/install_linux.sh [--install-dir DIR] [--log-dir DIR] [--models-dir DIR] [--service-user USER] [--autofit|--8gb] [--voice|--tts|--woof|--both]
 set -euo pipefail
 
-INSTALL_DIR="/opt/hivemind"
-SERVICE_FILE="/etc/systemd/system/hivemind.service"
-LOG_DIR="/var/log/hivemind"
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+CALL_CWD="$PWD"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 # The script lives in deploy/ in the repo, but every sync path below is
 # relative to the repo root. Documented usage is `sudo deploy/install_linux.sh`.
 if [ -f "$SCRIPT_DIR/../pyproject.toml" ] && [ ! -f "$SCRIPT_DIR/pyproject.toml" ]; then
-  SCRIPT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+  SCRIPT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 fi
+
+_expand_and_resolve_path() {
+  local raw="$1"
+  raw="${raw%\"}"
+  raw="${raw#\"}"
+  raw="${raw%\'}"
+  raw="${raw#\'}"
+  case "$raw" in
+    "~")   raw="$HOME" ;;
+    "~/"*) raw="$HOME/${raw#~/}" ;;
+  esac
+  if [[ "$raw" != /* ]]; then
+    raw="$CALL_CWD/$raw"
+  fi
+  if command -v realpath >/dev/null 2>&1; then
+    realpath -m "$raw"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c "import os, sys; print(os.path.normpath(os.path.abspath(sys.argv[1])))" "$raw"
+  else
+    printf '%s\n' "${raw%/}"
+  fi
+}
+
+INSTALL_DIR="${HIVEMIND_INSTALL_DIR:-/opt/hivemind}"
+SERVICE_FILE="/etc/systemd/system/hivemind.service"
+LOG_DIR="${HIVEMIND_LOG_DIR:-/var/log/hivemind}"
+MODELS_DIR_ARG="${HIVEMIND_MODELS_DIR:-}"
+SVC_USER="${HIVEMIND_SERVICE_USER:-hivemind}"
 # VOICE=1 (or --voice) also downloads the optional speech-to-text engine
 # + model (English, CPU only, ~420 MB). Default: skip.
 VOICE="${HIVEMIND_VOICE:-0}"
@@ -23,16 +51,87 @@ PROFILE_EXPLICIT=0
 if [ -n "$PROFILE" ]; then
   PROFILE_EXPLICIT=1
 fi
-for _arg in "$@"; do
-  case "$_arg" in
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dir|--install-dir)
+      shift
+      if [ $# -eq 0 ] || [ -z "$1" ]; then
+        echo "Error: --install-dir requires a directory path." >&2
+        exit 2
+      fi
+      INSTALL_DIR="$1"
+      ;;
+    --install-dir=*|--dir=*)
+      INSTALL_DIR="${1#*=}"
+      ;;
+    --log-dir)
+      shift
+      if [ $# -eq 0 ] || [ -z "$1" ]; then
+        echo "Error: --log-dir requires a directory path." >&2
+        exit 2
+      fi
+      LOG_DIR="$1"
+      ;;
+    --log-dir=*)
+      LOG_DIR="${1#*=}"
+      ;;
+    --models-dir)
+      shift
+      if [ $# -eq 0 ] || [ -z "$1" ]; then
+        echo "Error: --models-dir requires a directory path." >&2
+        exit 2
+      fi
+      MODELS_DIR_ARG="$1"
+      ;;
+    --models-dir=*)
+      MODELS_DIR_ARG="${1#*=}"
+      ;;
+    --service-user)
+      shift
+      if [ $# -eq 0 ] || [ -z "$1" ]; then
+        echo "Error: --service-user requires a username." >&2
+        exit 2
+      fi
+      SVC_USER="$1"
+      ;;
+    --service-user=*)
+      SVC_USER="${1#*=}"
+      ;;
     --voice) VOICE=1 ;;
     --tts) TTS=1 ;;
     --woof) WOOF=1 ;;
     --both) VOICE=1; WOOF=1 ;;
     --autofit) PROFILE="autofit"; PROFILE_EXPLICIT=1 ;;
     --8gb|--reference-8gb) PROFILE="8gb"; PROFILE_EXPLICIT=1 ;;
+    --help|-h)
+      cat <<'EOF'
+Usage: sudo deploy/install_linux.sh [OPTIONS]
+
+Options:
+  --install-dir, --dir DIR   Target installation directory (default: /opt/hivemind)
+  --log-dir DIR              Log directory (default: /var/log/hivemind)
+  --models-dir DIR           Custom GGUF models directory (optional)
+  --service-user USER        Systemd service user (default: hivemind)
+  --autofit | --8gb          Hardware settings profile (default: autofit)
+  --voice | --tts | --woof   Optional speech-to-text / text-to-speech setup
+  --both                     Install speech-to-text + Underdog Woof TTS
+  -h, --help                 Show this help
+EOF
+      exit 0
+      ;;
+    *)
+      echo "Error: unknown option '$1' (run with --help for usage)." >&2
+      exit 2
+      ;;
   esac
+  shift
 done
+
+INSTALL_DIR="$(_expand_and_resolve_path "$INSTALL_DIR")"
+LOG_DIR="$(_expand_and_resolve_path "$LOG_DIR")"
+if [ -n "$MODELS_DIR_ARG" ]; then
+  MODELS_DIR_ARG="$(_expand_and_resolve_path "$MODELS_DIR_ARG")"
+fi
 if [ -z "$PROFILE" ]; then
   PROFILE="autofit"
 fi
@@ -71,15 +170,22 @@ if [ "$LLAMA_BACKEND" != "vulkan" ] && [ "$LLAMA_BACKEND" != "cpu" ] && [ "$LLAM
   exit 1
 fi
 
-if ! id -u hivemind &>/dev/null; then
-  echo "[1/8] Creating hivemind user..."
-  useradd --system --shell /usr/sbin/nologin --home-dir "$INSTALL_DIR" hivemind
+if ! id -u "$SVC_USER" &>/dev/null; then
+  echo "[1/8] Creating $SVC_USER user..."
+  useradd --system --shell /usr/sbin/nologin --home-dir "$INSTALL_DIR" "$SVC_USER"
 else
-  echo "[1/8] User hivemind already exists."
+  echo "[1/8] User $SVC_USER already exists."
+  _cur_home=""
+  if _ent="$(getent passwd "$SVC_USER" 2>/dev/null)"; then
+    _cur_home="$(printf '%s\n' "$_ent" | cut -d: -f6)"
+  fi
+  if [ -n "$_cur_home" ] && [ "$_cur_home" != "$INSTALL_DIR" ]; then
+    usermod -d "$INSTALL_DIR" "$SVC_USER" || echo "  [WARN] could not update $SVC_USER home dir to $INSTALL_DIR" >&2
+  fi
 fi
 for _grp in render video; do
   if getent group "$_grp" >/dev/null 2>&1; then
-    usermod -aG "$_grp" hivemind || echo "  [WARN] could not add hivemind to $_grp group" >&2
+    usermod -aG "$_grp" "$SVC_USER" || echo "  [WARN] could not add $SVC_USER to $_grp group" >&2
   fi
 done
 
@@ -102,16 +208,13 @@ else
   echo "  (unknown package manager — install curl manually)"
 fi
 
-_UV_BIN=""
-if command -v uv >/dev/null 2>&1; then
-  _UV_BIN="$(command -v uv)"
-fi
+_UV_BIN="$(command -v uv 2>/dev/null)" || _UV_BIN=""
 if [ -x "/usr/local/bin/uv" ]; then
   _UV_BIN="/usr/local/bin/uv"
   export PATH="/usr/local/bin:$PATH"
 fi
-if [ -z "$_UV_BIN" ] || [[ "$_UV_BIN" == /root/* ]]; then
-  echo "  Installing uv (astral.sh) into /usr/local/bin (accessible to hivemind user)..."
+if [ -z "$_UV_BIN" ] || [[ "$_UV_BIN" == /root/* ]] || [ ! -x /usr/local/bin/uvx ]; then
+  echo "  Installing uv (astral.sh) into /usr/local/bin (accessible to service user)..."
   # OFFLINE (audit r4): a failed curl|sh used to abort the whole installer
   # (pipefail + set -e). Fall through instead - step [4/8] has a
   # python3+pip fallback.
@@ -134,6 +237,10 @@ fi
 
 echo "[3/8] Syncing installation to $INSTALL_DIR ..."
 if [ "$SCRIPT_DIR" != "$INSTALL_DIR" ]; then
+  if [[ "$INSTALL_DIR" == "$SCRIPT_DIR"/* ]] || [[ "$SCRIPT_DIR" == "$INSTALL_DIR"/* ]]; then
+    echo "Error: INSTALL_DIR ($INSTALL_DIR) and source dir ($SCRIPT_DIR) must not be nested inside each other." >&2
+    exit 1
+  fi
   mkdir -p "$INSTALL_DIR"
   # COPY-WITHOUT-STATE (audit 2026-10-17): a plain `cp -r .` from a developer
   # checkout copied settings.json (the local workspace path!), sessions/ and
@@ -170,6 +277,7 @@ if [ "$SCRIPT_DIR" != "$INSTALL_DIR" ]; then
       --exclude '/gateway.pid' --exclude '/gateway.lock' \
       --exclude '/gateway_state.*' --exclude '/gateway_audit.jsonl.*' \
       --exclude '/update_removed_*' \
+      --exclude '/update_manifest_installed.txt' \
       --exclude 'BUILD_INFO.txt' \
       "$SCRIPT_DIR"/ "$INSTALL_DIR"/
   else
@@ -199,10 +307,10 @@ if [ "$SCRIPT_DIR" != "$INSTALL_DIR" ]; then
       --exclude='./gateway.pid' --exclude='./gateway.lock' \
       --exclude='./gateway_state.*' --exclude='./gateway_audit.jsonl.*' \
       --exclude='./update_removed_*' \
+      --exclude='./update_manifest_installed.txt' \
       --exclude='./BUILD_INFO.txt' \
       -cf - . | tar -C "$INSTALL_DIR" -xf -
   fi
-  rm -f "$INSTALL_DIR/deploy/install_linux.sh"
 fi
 
 echo "[4/8] Creating venv + installing Python dependencies..."
@@ -216,8 +324,8 @@ if command -v uv >/dev/null 2>&1 && [ -f pyproject.toml ]; then
   # root, that is /root (mode 0700), and the hivemind service user could not
   # execute .venv/bin/python at all. Provision under $INSTALL_DIR (chowned to
   # hivemind in step [6/8], protected from rsync --delete via /.cache).
-  if UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.cache/uv/python" uv python install 3.14 \
-     && UV_NO_DEV=1 UV_PYTHON=3.14 UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.cache/uv/python" uv sync --all-extras --frozen --inexact; then
+  if UV_CACHE_DIR="$INSTALL_DIR/.cache/uv" UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.cache/uv/python" uv python install 3.14 \
+     && UV_NO_DEV=1 UV_PYTHON=3.14 UV_CACHE_DIR="$INSTALL_DIR/.cache/uv" UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.cache/uv/python" uv sync --all-extras --frozen --inexact; then
     _uv_sync_ok=1
   else
     # OFFLINE (audit r4): a uv failure (no network, lock mismatch) used to
@@ -227,10 +335,15 @@ if command -v uv >/dev/null 2>&1 && [ -f pyproject.toml ]; then
 fi
 if [ "$_uv_sync_ok" != "1" ]; then
   if [ -f requirements.txt ]; then
-    # Legacy fallback: system python3 + pip + requirements.txt.
+    # Legacy fallback: system python3 + pip + requirements.txt (requires Python >= 3.12).
+    if ! python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)" 2>/dev/null; then
+      echo "  [ERROR] System python3 is older than 3.12 and uv sync failed." >&2
+      echo "          Install Python 3.12+ or ensure uv can reach astral.sh/PyPI." >&2
+      exit 1
+    fi
     python3 -m venv "$INSTALL_DIR/.venv"
-    "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip -q
-    "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt" -q
+    "$INSTALL_DIR/.venv/bin/python" -m pip install --upgrade pip -q
+    "$INSTALL_DIR/.venv/bin/python" -m pip install -r "$INSTALL_DIR/requirements.txt" -q
   elif [ -x "$INSTALL_DIR/.venv/bin/python" ]; then
     echo "  [WARN] keeping the existing .venv (uv failed and there is no requirements.txt)."
   else
@@ -238,11 +351,11 @@ if [ "$_uv_sync_ok" != "1" ]; then
     exit 1
   fi
 fi
-if [ -x "$INSTALL_DIR/.venv/bin/playwright" ]; then
-  "$INSTALL_DIR/.venv/bin/playwright" install-deps chromium \
+if [ -x "$INSTALL_DIR/.venv/bin/python" ] && "$INSTALL_DIR/.venv/bin/python" -c "import playwright" >/dev/null 2>&1; then
+  "$INSTALL_DIR/.venv/bin/python" -m playwright install-deps chromium \
     || echo "  [WARN] playwright install-deps chromium failed (non-Debian distro or offline?) - continuing" >&2
   HOME="$INSTALL_DIR" PLAYWRIGHT_BROWSERS_PATH="$INSTALL_DIR/.cache/ms-playwright" \
-    "$INSTALL_DIR/.venv/bin/playwright" install chromium \
+    "$INSTALL_DIR/.venv/bin/python" -m playwright install chromium \
     || echo "  [WARN] playwright chromium install failed - browser tool stays off" >&2
 fi
 
@@ -316,7 +429,7 @@ if [ "${TTS}" = "1" ]; then
         else
             rm -f "$_TTS_WAV"
             echo "[tts] model fetch failed. The model is gated:"
-            echo "      add Environment=HF_TOKEN=hf_... to /etc/systemd/system/hivemind.service"
+            echo "      add Environment=HF_TOKEN=hf_... to $SERVICE_FILE"
             echo "      after accepting https://huggingface.co/kyutai/pocket-tts" >&2
         fi
     fi
@@ -355,15 +468,42 @@ p.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
       || echo "  [WARN] could not persist tts_backend=$_TTS_BACKEND in settings.json" >&2
 fi
 
+if [ -n "$MODELS_DIR_ARG" ]; then
+  mkdir -p "$MODELS_DIR_ARG"
+  if [ -x "$INSTALL_DIR/.venv/bin/python" ]; then
+    "$INSTALL_DIR/.venv/bin/python" -c "
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+data = {}
+if p.is_file():
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+data['models_dir'] = sys.argv[2]
+p.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+" "$INSTALL_DIR/settings.json" "$MODELS_DIR_ARG" \
+      || echo "  [WARN] could not persist models_dir=$MODELS_DIR_ARG in settings.json" >&2
+  fi
+fi
+
 echo "[6/8] Creating log directory..."
 mkdir -p "$LOG_DIR"
 find "$INSTALL_DIR" -maxdepth 2 -name '*.sh' -exec chmod +x {} +
-chown -R hivemind:hivemind "$INSTALL_DIR" "$LOG_DIR"
+chown -R "$SVC_USER:$SVC_USER" "$INSTALL_DIR" "$LOG_DIR"
+if [ -n "$MODELS_DIR_ARG" ] && [ -d "$MODELS_DIR_ARG" ]; then
+  chown "$SVC_USER:$SVC_USER" "$MODELS_DIR_ARG" 2>/dev/null || echo "  [WARN] could not chown $MODELS_DIR_ARG to $SVC_USER" >&2
+fi
+if ! su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' -- "$INSTALL_DIR" 2>/dev/null; then
+  echo "  [WARN] Service user '$SVC_USER' cannot traverse parent directories of '$INSTALL_DIR'!" >&2
+  echo "         systemd will fail with status=200/CHDIR unless parent dirs grant execute (+x)," >&2
+  echo "         e.g. 'chmod o+x \"$(dirname "$INSTALL_DIR")\"' or 'setfacl -m u:$SVC_USER:x \"$(dirname "$INSTALL_DIR")\"'." >&2
+fi
 
 echo "[7/8] Installing systemd service..."
-cp "$INSTALL_DIR/deploy/hivemind.service" "$SERVICE_FILE"
-# Wire chosen backend & uv Python path directly into the installed unit file.
-sed -i -e "s|^#Environment=HIVEMIND_GPU_BACKEND=.*|Environment=HIVEMIND_GPU_BACKEND=$LLAMA_BACKEND|" "$SERVICE_FILE"
+_MEM_MAX_GB="48G"
 if [ -r /proc/meminfo ]; then
   _mem_kb=""
   while read -r _k _v _rest; do
@@ -375,10 +515,59 @@ if [ -r /proc/meminfo ]; then
   if [ -n "$_mem_kb" ] && [ "$_mem_kb" -gt 67108864 ] 2>/dev/null; then
     _mem_cap=$(( _mem_kb * 85 / 100 / 1048576 ))
     if [ "$_mem_cap" -gt 48 ]; then
-      sed -i -e "s|^MemoryMax=.*|MemoryMax=${_mem_cap}G|" "$SERVICE_FILE"
+      _MEM_MAX_GB="${_mem_cap}G"
     fi
   fi
 fi
+"$INSTALL_DIR/.venv/bin/python" -c "
+import pathlib, sys
+
+tpl_path, out_path, install_dir, log_dir, svc_user, backend, mem_max, models_dir = sys.argv[1:9]
+
+def sd_esc(val: str) -> str:
+    return val.replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"').replace('%', '%%')
+
+def sd_env(key: str, val: str) -> str:
+    return f'Environment=\"{key}={sd_esc(val)}\"'
+
+lines = pathlib.Path(tpl_path).read_text(encoding='utf-8').splitlines()
+out = []
+for ln in lines:
+    if ln.startswith('User='):
+        out.append(f'User={svc_user}')
+    elif ln.startswith('Group='):
+        out.append(f'Group={svc_user}')
+    elif ln.startswith('WorkingDirectory='):
+        out.append(f'WorkingDirectory={install_dir.replace(\"%\", \"%%\")}')
+    elif ln.startswith('ExecStart='):
+        out.append(f'ExecStart=\"{sd_esc(install_dir + \"/.venv/bin/python\")}\" run.py')
+    elif ln.startswith('Environment=PATH='):
+        path_val = f'{install_dir}/.venv/bin:{install_dir}/.local/bin:{install_dir}/.npm-global/bin:/usr/local/bin:/usr/bin:/bin'
+        out.append(sd_env('PATH', path_val))
+    elif ln.startswith('Environment=HOME='):
+        out.append(sd_env('HOME', install_dir))
+    elif ln.startswith('Environment=UV_CACHE_DIR='):
+        out.append(sd_env('UV_CACHE_DIR', f'{install_dir}/.cache/uv'))
+    elif ln.startswith('Environment=UV_PYTHON_INSTALL_DIR='):
+        out.append(sd_env('UV_PYTHON_INSTALL_DIR', f'{install_dir}/.cache/uv/python'))
+    elif ln.startswith('Environment=HF_HOME='):
+        out.append(sd_env('HF_HOME', f'{install_dir}/.cache/huggingface'))
+    elif ln.startswith('Environment=PLAYWRIGHT_BROWSERS_PATH='):
+        out.append(sd_env('PLAYWRIGHT_BROWSERS_PATH', f'{install_dir}/.cache/ms-playwright'))
+    elif ln.startswith('#Environment=HIVEMIND_GPU_BACKEND='):
+        out.append(sd_env('HIVEMIND_GPU_BACKEND', backend))
+        if models_dir:
+            out.append(sd_env('HIVEMIND_MODELS_DIR', models_dir))
+    elif ln.startswith('MemoryMax='):
+        out.append(f'MemoryMax={mem_max}')
+    elif ln.startswith('StandardOutput=append:'):
+        out.append(f'StandardOutput=append:{log_dir.replace(\"%\", \"%%\")}/hivemind.log')
+    elif ln.startswith('StandardError=append:'):
+        out.append(f'StandardError=append:{log_dir.replace(\"%\", \"%%\")}/hivemind.log')
+    else:
+        out.append(ln)
+pathlib.Path(out_path).write_text('\n'.join(out) + '\n', encoding='utf-8')
+" "$INSTALL_DIR/deploy/hivemind.service" "$SERVICE_FILE" "$INSTALL_DIR" "$LOG_DIR" "$SVC_USER" "$LLAMA_BACKEND" "$_MEM_MAX_GB" "$MODELS_DIR_ARG"
 # NON-SYSTEMD (audit r4): in a container/WSL1 without a running systemd,
 # `systemctl` used to fail here via set -e AFTER everything else succeeded -
 # a complete install that reported itself broken. Detect instead of crash.
@@ -390,7 +579,7 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
 else
   echo "[8/8] [WARN] systemd is not running (container?) - the unit is installed"
   echo "      at $SERVICE_FILE but was NOT enabled. Start manually with:"
-  echo "      cd $INSTALL_DIR && sudo -u hivemind ./.venv/bin/python run.py"
+  echo "      cd \"$INSTALL_DIR\" && sudo -H -u \"$SVC_USER\" env HOME=\"$INSTALL_DIR\" UV_CACHE_DIR=\"$INSTALL_DIR/.cache/uv\" HF_HOME=\"$INSTALL_DIR/.cache/huggingface\" PLAYWRIGHT_BROWSERS_PATH=\"$INSTALL_DIR/.cache/ms-playwright\" ./.venv/bin/python run.py"
 fi
 
 echo ""
@@ -402,12 +591,13 @@ echo "  sudo systemctl stop hivemind     # Stop"
 echo "  sudo systemctl restart hivemind  # Restart"
 echo "  sudo systemctl status hivemind   # Status"
 echo "  journalctl -u hivemind -f        # Live logs"
-echo "  tail -f $LOG_DIR/hivemind.log    # Log file"
+echo "  tail -f \"$LOG_DIR/hivemind.log\"    # Log file"
 echo ""
 echo "Configuration ($SERVICE_FILE):"
+echo "  - InstallDir=$INSTALL_DIR"
 echo "  - Environment=HIVEMIND_GPU_BACKEND=$LLAMA_BACKEND  (vulkan | cuda | rocm | cpu)"
-echo "  - MemoryMax=48G (adjust in $SERVICE_FILE for your RAM)"
+echo "  - MemoryMax=$_MEM_MAX_GB (adjust in $SERVICE_FILE for your RAM)"
 echo ""
-echo "Models: copy GGUFs into the models folder or run the interactive menu as hivemind:"
-echo "  sudo -u hivemind bash -lc 'cd $INSTALL_DIR && ./setup_models.sh'"
+echo "Models: copy GGUFs into the models folder or run the interactive menu as $SVC_USER:"
+echo "  sudo -H -u \"$SVC_USER\" bash -lc 'cd \"\$1\" && ./setup_models.sh' _ \"$INSTALL_DIR\""
 echo "After editing the unit: sudo systemctl daemon-reload && sudo systemctl restart hivemind"

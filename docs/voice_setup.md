@@ -81,3 +81,20 @@ PyTorch and fetch the model, but not accept the terms for you:
 - **Read aloud (UI, all off by default):** optional toggles per surface (`Direct`,
   `Agentic`, `Questions`, `Approvals`) + *Pre-load the engine when a run starts*
   (`tts_preload_run`, default on; *Keep engine warm* for Whisper STT).
+
+## Custom Voice Engines (OpenAI-compatible HTTP & Active Audio Slots)
+
+HiveMind can connect to any custom local or OpenAI-compatible voice server without hardcoding a specific engine or model family:
+
+### Custom TTS / STT HTTP endpoints (`custom_http`)
+
+- **TTS** (*Settings → Voice → Voice model → `Custom TTS Engine (OpenAI-compatible HTTP)`*):
+  Set **Custom TTS URL** (e.g. `http://127.0.0.1:8880` for Kokoro-FastAPI, OpenedAI-Speech, Chatterbox, Piper HTTP, or any custom server), optional **Custom TTS model** (default `tts-1`), and **Custom voice ID** (e.g. `alloy`, `af_bella`, `female`). HiveMind sends `POST /v1/audio/speech` with `{"model", "input", "voice", "response_format": "wav", "language"}` and applies WSOLA speed adjustment and Opus encoding as usual. Optional bearer auth can be provided via `HIVEMIND_CUSTOM_TTS_API_KEY`.
+- **STT** (*Settings → Voice → Model → `Custom STT Engine (OpenAI-compatible HTTP)`*):
+  Set **Custom STT URL** (e.g. `http://127.0.0.1:8000` for Speaches / faster-whisper-server, whisper.cpp server, or any custom server) and optional **Custom STT model** (default `whisper-1`). HiveMind sends standard OpenAI `multipart/form-data` (`file`, `model`, `language`) to `POST /v1/audio/transcriptions` and reads `{"text": "..."}`. Optional bearer auth can be provided via `HIVEMIND_CUSTOM_STT_API_KEY`.
+
+### Active Audio Model Slot (`audio_slot`) & Direct `input_audio`
+
+- Any loaded HiveMind model slot (whether `llama-server` or a custom engine configured in `model_configs/user/*.json`) that advertises `modalities.audio: true` on `GET /props` or `capabilities.audio: true` in its profile is automatically discovered as an **Active Audio Model Slot**.
+- Selecting `audio_slot` routes TTS to that slot's `POST /v1/audio/speech` and STT to `POST /v1/audio/transcriptions`. A model profile may optionally declare `tts_voices` (list of voice IDs or `{"key", "label", "note"}` objects) to populate the Voice dropdown dynamically.
+- Enabling **Direct audio to model (`stt_direct_audio`)** attaches recorded microphone WAV audio directly to `POST /v1/chat/completions` as an OpenAI `{"type": "input_audio", "input_audio": {"data": "<base64>", "format": "wav"}}` content part when the active model supports audio.

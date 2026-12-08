@@ -5,7 +5,9 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")/.." && pwd -P)"
 cd "$SCRIPT_DIR"
 
 DRY_RUN=0
@@ -37,12 +39,14 @@ MISS_DEC=0
 MISS_BROWSER=0
 
 # --- speech to text: binaries + at least one model ---
+STT_ROOT="${HIVEMIND_STT_DIR:-$SCRIPT_DIR/stt}"
+case "$STT_ROOT" in "~") STT_ROOT="$HOME" ;; "~/"*) STT_ROOT="$HOME/${STT_ROOT#~/}" ;; esac
 HAVE_STT_BIN=0
 HAVE_STT_MODEL=0
-if [ -d "stt/bin" ] && [ -n "$({ find stt/bin -maxdepth 2 -type f -executable 2>/dev/null || true; } | head -n 1)" ]; then
+if [ -d "$STT_ROOT/bin" ] && [ -n "$({ find "$STT_ROOT/bin" -maxdepth 2 -type f -executable 2>/dev/null || true; } | head -n 1)" ]; then
   HAVE_STT_BIN=1
 fi
-if [ -d "stt/models" ] && [ -n "$({ find stt/models -maxdepth 2 -type f 2>/dev/null || true; } | head -n 1)" ]; then
+if [ -d "$STT_ROOT/models" ] && [ -n "$({ find "$STT_ROOT/models" -maxdepth 2 -type f 2>/dev/null || true; } | head -n 1)" ]; then
   HAVE_STT_MODEL=1
 fi
 if [ "$HAVE_STT_BIN" -eq 0 ] || [ "$HAVE_STT_MODEL" -eq 0 ]; then
@@ -51,10 +55,14 @@ fi
 
 # --- text to speech: Pocket TTS cache OR Underdog Woof weights ---
 HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}/hub"
+HF_LOCAL_CACHE="$SCRIPT_DIR/.cache/huggingface/hub"
+WOOF_ROOT="${HIVEMIND_WOOF_DIR:-$SCRIPT_DIR/voice_models/underdog_woof}"
+case "$WOOF_ROOT" in "~") WOOF_ROOT="$HOME" ;; "~/"*) WOOF_ROOT="$HOME/${WOOF_ROOT#~/}" ;; esac
 HAVE_TTS=0
-if compgen -G "$HF_CACHE/models--kyutai--pocket-tts*" >/dev/null 2>&1; then
+if compgen -G "$HF_CACHE/models--kyutai--pocket-tts*" >/dev/null 2>&1 \
+  || compgen -G "$HF_LOCAL_CACHE/models--kyutai--pocket-tts*" >/dev/null 2>&1; then
   HAVE_TTS=1
-elif [ -f "voice_models/underdog_woof/woof_int8.npz" ]; then
+elif [ -f "$WOOF_ROOT/woof_int8.npz" ]; then
   HAVE_TTS=1
 fi
 if [ "$HAVE_TTS" -eq 0 ]; then
@@ -62,10 +70,15 @@ if [ "$HAVE_TTS" -eq 0 ]; then
 fi
 
 # --- routing decider ---
+MODELS_ROOT="${HIVEMIND_MODELS_DIR:-$SCRIPT_DIR/models}"
+case "$MODELS_ROOT" in "~") MODELS_ROOT="$HOME" ;; "~/"*) MODELS_ROOT="$HOME/${MODELS_ROOT#~/}" ;; esac
 HAVE_DEC=0
-if [ -d "models/decider/gliner25-decide" ] && [ -n "$(ls -A models/decider/gliner25-decide 2>/dev/null)" ]; then
+if [ -d "$MODELS_ROOT/decider/gliner25-decide" ] && [ -n "$(ls -A "$MODELS_ROOT/decider/gliner25-decide" 2>/dev/null)" ]; then
   HAVE_DEC=1
-elif compgen -G "$HF_CACHE/models--fastino--GLiNER2.5-Decide*" >/dev/null 2>&1; then
+elif [ -d "$SCRIPT_DIR/models/decider/gliner25-decide" ] && [ -n "$(ls -A "$SCRIPT_DIR/models/decider/gliner25-decide" 2>/dev/null)" ]; then
+  HAVE_DEC=1
+elif compgen -G "$HF_CACHE/models--fastino--GLiNER2.5-Decide*" >/dev/null 2>&1 \
+  || compgen -G "$HF_LOCAL_CACHE/models--fastino--GLiNER2.5-Decide*" >/dev/null 2>&1; then
   HAVE_DEC=1
 fi
 HAVE_DEC_PKG=0
@@ -80,7 +93,8 @@ fi
 HAVE_BROWSER=0
 if [ -n "$PY" ] && "$PY" -c "import os; import playwright.sync_api as sa; p = sa.sync_playwright().start(); ok = os.path.exists(p.chromium.executable_path); p.stop(); raise SystemExit(0 if ok else 1)" >/dev/null 2>&1; then
   HAVE_BROWSER=1
-elif compgen -G "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/chromium*" >/dev/null 2>&1; then
+elif compgen -G "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/chromium*" >/dev/null 2>&1 \
+  || compgen -G "$SCRIPT_DIR/.cache/ms-playwright/chromium*" >/dev/null 2>&1; then
   HAVE_BROWSER=1
 fi
 if [ "$HAVE_BROWSER" -eq 0 ]; then
@@ -151,11 +165,16 @@ fi
 if [ "$MISS_DEC" -eq 1 ] && [ -n "$PY" ]; then
   echo ""
   echo "  --- routing decider ----------------------------------------"
-  if [ "$HAVE_DEC_PKG" -eq 0 ] && [ -n "$UV_EXE" ] && [ -f "requirements-decider.txt" ]; then
-    "$UV_EXE" pip install --python "$PY" --index-url https://download.pytorch.org/whl/cpu torch --quiet \
-      || "$UV_EXE" pip install --python "$PY" torch --quiet || true
-    "$UV_EXE" pip install --python "$PY" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match -r requirements-decider.txt \
-      || "$UV_EXE" pip install --python "$PY" -r requirements-decider.txt || true
+  if [ "$HAVE_DEC_PKG" -eq 0 ] && [ -f "requirements-decider.txt" ]; then
+    if [ -n "$UV_EXE" ]; then
+      "$UV_EXE" pip install --python "$PY" --index-url https://download.pytorch.org/whl/cpu torch --quiet \
+        || "$UV_EXE" pip install --python "$PY" torch --quiet || true
+      "$UV_EXE" pip install --python "$PY" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match -r requirements-decider.txt \
+        || "$UV_EXE" pip install --python "$PY" -r requirements-decider.txt || true
+    else
+      "$PY" -m pip install --index-url https://download.pytorch.org/whl/cpu torch --quiet || true
+      "$PY" -m pip install -r requirements-decider.txt || true
+    fi
   fi
   if [ "$HAVE_DEC" -eq 0 ] && [ -f "deploy/fetch_decider.py" ]; then
     "$PY" deploy/fetch_decider.py || true

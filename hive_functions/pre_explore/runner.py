@@ -1,4 +1,4 @@
-"""Pre-Explore: run_pre_explore-Orchestrierung (Teil von hive_functions/pre_explore)."""
+"""Pre-explore: run_pre_explore orchestration (part of hive_functions/pre_explore)."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ async def run_pre_explore(
             return "", [], [], []
         logger.info("run_pre_explore: fallback partition generated (%d files)", len(partitions[0].get("paths", [])))
 
-    # Worker-Slots aufbauen
+    # Build the worker slots
     slots: list[dict] = []
     if parallel and worker_slots:
         slots = list(worker_slots)
@@ -64,7 +64,7 @@ async def run_pre_explore(
         n_parts, n_workers, pctx,
     )
 
-    # Sibling-Map vorab berechnen
+    # Precompute the sibling map
     _sibling_map: dict[str, list[str]] = {}
     for part in partitions:
         if part is None:
@@ -107,10 +107,13 @@ async def run_pre_explore(
         )
         tasks.append(task)
 
-    # GATHER-FIX (2026-10-20): gather() liefert ein Future, create_task() will
-    # eine Coroutine -> TypeError, die parallele Exploration lief nie.
+    # GATHER-FIX (2026-10-20): gather() returns a future, create_task() wants
+    # a coroutine -> TypeError, the parallel exploration never ran.
     _gather_task = asyncio.ensure_future(asyncio.gather(*tasks, return_exceptions=True))
     _last_live_emit = 0.0
+    _emitted_comp = 0
+    _emitted_prompt = 0
+    _emitted_cached = 0
     try:
         while not _gather_task.done():
             await asyncio.sleep(0.5)
@@ -119,17 +122,26 @@ async def run_pre_explore(
                 _last_live_emit = _now_mono
                 try:
                     _lu = _snapshot_pre_explore_usage()
-                    if _lu.get("completion_tokens"):
+                    _cur_comp = int(_lu.get("completion_tokens") or 0)
+                    _cur_prompt = int(_lu.get("prompt_tokens") or 0)
+                    _cur_cached = int(_lu.get("cached_tokens") or 0)
+                    _d_comp = max(0, _cur_comp - _emitted_comp)
+                    _d_prompt = max(0, _cur_prompt - _emitted_prompt)
+                    _d_cached = max(0, _cur_cached - _emitted_cached)
+                    if _d_comp or _d_prompt:
+                        _emitted_comp = max(_emitted_comp, _cur_comp)
+                        _emitted_prompt = max(_emitted_prompt, _cur_prompt)
+                        _emitted_cached = max(_emitted_cached, _cur_cached)
                         await emit_fn({"type": "usage_meta", "phase": "pre_explore",
-                                       "completion_tokens": int(_lu["completion_tokens"]),
-                                       "prompt_tokens": int(_lu.get("prompt_tokens") or 0),
-                                       "cached_tokens": int(_lu.get("cached_tokens") or 0)})
+                                       "completion_tokens": _d_comp,
+                                       "prompt_tokens": _d_prompt,
+                                       "cached_tokens": _d_cached})
                     if pctx and int(pctx) > 0:
-                        _est = int((_lu.get("prompt_tokens") or 0) + (_lu.get("completion_tokens") or 0))
+                        _est = _cur_prompt + _cur_comp
                         await emit_fn({"type": "ctx_meter", "est_tokens": _est,
                                        "ctx_limit": int(pctx), "compressing": False})
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("pre-explore usage emit skipped: %s", exc)
         _gather_out = await _gather_task
     finally:
         for _wt in tasks:
@@ -159,10 +171,10 @@ async def run_pre_explore(
 
     contracts = [r.get("contract", {}) for r in results if r.get("contract")]
 
-    # Explore-Context bauen
+    # Build the explore context
     explore_ctx = _build_explore_ctx(results)
 
-    # Statistiken
+    # Statistics
     total_files_read = sum(r.get("n_files_read", 0) for r in results)
     total_read_calls = sum(r.get("read_calls", 0) for r in results)
     total_files = sum(len(p.get("paths") or p.get("files") or []) for p in partitions if p is not None)
@@ -177,14 +189,21 @@ async def run_pre_explore(
     )
 
     _u = _snapshot_pre_explore_usage()
-    if _u.get("completion_tokens") and emit_fn:
-        try:
-            await emit_fn({"type": "usage_meta", "phase": "pre_explore",
-                           "completion_tokens": int(_u["completion_tokens"]),
-                           "prompt_tokens": int(_u.get("prompt_tokens") or 0),
-                           # TOKEN-TRACKER (2026-08-25): cached mitliefern — fehlte,
-                           "cached_tokens": int(_u.get("cached_tokens") or 0)})
-        except Exception:
-            pass
+    if emit_fn:
+        _fin_comp = int(_u.get("completion_tokens") or 0)
+        _fin_prompt = int(_u.get("prompt_tokens") or 0)
+        _fin_cached = int(_u.get("cached_tokens") or 0)
+        _d_comp = max(0, _fin_comp - _emitted_comp)
+        _d_prompt = max(0, _fin_prompt - _emitted_prompt)
+        _d_cached = max(0, _fin_cached - _emitted_cached)
+        if _d_comp or _d_prompt:
+            try:
+                await emit_fn({"type": "usage_meta", "phase": "pre_explore",
+                               "completion_tokens": _d_comp,
+                               "prompt_tokens": _d_prompt,
+                               # TOKEN-TRACKER (2026-08-25): pass cached along — this was missing,
+                               "cached_tokens": _d_cached})
+            except Exception as exc:
+                logger.debug("pre-explore usage emit skipped: %s", exc)
 
     return explore_ctx, results, contracts, all_msgs

@@ -16,7 +16,7 @@ class BuildStep:
     action: str           # "create", "edit", "delete", "test", "verify", "fail"
     file_path: Optional[str]
     success: bool
-    summary: str          # Max 100 Zeichen
+    summary: str          # max 100 characters
 
 
 @dataclass
@@ -52,7 +52,7 @@ class ProjectState:
                 action="summary",
                 file_path=None,
                 success=all(s.success for s in old),
-                summary=f"{len(old)} fruehe Steps zusammengefasst",
+                summary=f"{len(old)} early steps summarized",
             )
             self.build_history = [summary_step] + self.build_history[5:]
 
@@ -120,7 +120,7 @@ class ProjectStateManager:
                 return ProjectState.from_dict(data)
             except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
                 ProjectStateManager._lgr.warning(
-                    "[ProjectState] Korrupte JSON fuer chat_id=%s: %s — erstelle neu",
+                    "[ProjectState] corrupt JSON for chat_id=%s: %s — creating a new one",
                     chat_id, e,
                 )
                 return None

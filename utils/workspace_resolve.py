@@ -17,9 +17,9 @@ from utils.file import write_json_atomic
 
 logger = logging.getLogger("hivemind.workspace")
 
-# Identische Patterns wie core/duo_helpers.py (_RE_WIN_PATH/_RE_UNIX_PATH) —
+# Identical patterns to core/duo_helpers.py (_RE_WIN_PATH/_RE_UNIX_PATH) —
 RE_WIN_PATH = re.compile(r'[A-Za-z]:\\[^\s\n\'"<>|?*]+')
-RE_UNIX_PATH = re.compile(r'/(?:home|usr|var|opt|tmp|mnt)/[^\s\n\'"<>|?*]+')
+RE_UNIX_PATH = re.compile(r'(?:/(?:home|usr|var|opt|tmp|mnt|srv|media|root|data|workspace|run|Users|Volumes)/|~/)(?:[^\s\n\'"<>|?*]+)')
 
 _APP_ROOT = Path(__file__).resolve().parent.parent
 _LAST_WS_FILE = _APP_ROOT / "context" / "last_workspace.json"
@@ -85,9 +85,17 @@ def list_placeholder_entries(root: Path | None = None) -> list[str]:
     return sorted(set(entries))
 
 
+def _make_owner_writable(path: str | os.PathLike) -> None:
+    if os.name == "nt":
+        os.chmod(path, stat.S_IWRITE)
+    else:
+        st = os.stat(path)
+        os.chmod(path, st.st_mode | (0o700 if os.path.isdir(path) else 0o600))
+
+
 def _remove_readonly_and_retry(func, path, _exc) -> None:
     try:
-        os.chmod(path, stat.S_IWRITE)
+        _make_owner_writable(path)
     except OSError:
         pass
     func(path)
@@ -125,7 +133,7 @@ def clear_placeholder_workspace(root: Path | None = None) -> int:
             try:
                 child.unlink()
             except PermissionError:
-                os.chmod(child, stat.S_IWRITE)
+                _make_owner_writable(child)
                 child.unlink()
     base.mkdir(parents=True, exist_ok=True)
     return removed
@@ -142,7 +150,7 @@ class WorkspaceForceInvalid(RuntimeError):
 
 
 def _valid_dir(p: str | None) -> bool:
-    return bool(p) and Path(p).is_dir()  # H-audit: a FILE is not a workspace
+    return bool(p) and Path(p).expanduser().is_dir()  # H-audit: a FILE is not a workspace
 
 
 def load_last_workspace() -> str:
@@ -150,8 +158,8 @@ def load_last_workspace() -> str:
         if _LAST_WS_FILE.exists():
             data = json.loads(_LAST_WS_FILE.read_text(encoding="utf-8"))
             ws = str(data.get("workspace") or "")
-            if ws and Path(ws).exists():
-                return ws
+            if ws and Path(ws).expanduser().exists():
+                return str(Path(ws).expanduser())
     except Exception as _e:
         logger.debug("[WS-RESOLVE] last_workspace read failed: %s", _e)
     return ""
@@ -169,12 +177,12 @@ def save_last_workspace(ws: str) -> None:
 
 
 def sync_env_workspace(ws: str) -> None:
-    """Final genutzten Workspace ins Prozess-ENV spiegeln (Subprozess-Erbe)."""
+    """Mirror the finally used workspace into the process env (inherited by subprocesses)."""
     if not ws:
         return
     try:
         os.environ["HIVEMIND_WORKSPACE"] = str(ws)
-    except Exception as _e:
+    except (TypeError, ValueError) as _e:
         logger.debug("[WS-RESOLVE] env sync failed: %s", _e)
 
 
@@ -185,7 +193,7 @@ def extract_task_path(user_input: str) -> str:
     if m:
         cand = m.group()
         try:
-            _cand_p = Path(cand)
+            _cand_p = Path(cand).expanduser()
             # H-audit: 'C:\\.' resolves to the DRIVE ROOT and a file path
             # is not a workspace - both refuse.
             if _cand_p.exists() and _cand_p.is_dir() and _cand_p.resolve() != Path(_cand_p.anchor):  # H-audit: Path-vs-str always !=
@@ -222,7 +230,7 @@ def resolve_workspace(
     _ui_raw = str((settings or {}).get("workspace") or "").strip()
     _explicit_req = bool(_req) and _req != _ui_raw
     if _explicit_req and _valid_dir(_req):
-        return str(Path(_req).resolve()), "request"
+        return str(Path(_req).expanduser().resolve()), "request"
     if _explicit_req:
         logger.warning(
             "[WS-RESOLVE] request workspace '%s' does not exist or is not a "
@@ -246,7 +254,7 @@ def resolve_workspace(
 
     if _force:
         if ui_ws and _valid_dir(ui_ws):
-            return str(Path(ui_ws).resolve()), "force_ui"
+            return str(Path(ui_ws).expanduser().resolve()), "force_ui"
         raise WorkspaceForceInvalid(ui_ws)
 
     tp = extract_task_path(user_input)
@@ -255,19 +263,19 @@ def resolve_workspace(
 
     cw = str(((chat_ctx or {}).get("workspace")) or "").strip()
     if cw and _valid_dir(cw):
-        return str(Path(cw).resolve()), "chat_ctx"
+        return str(Path(cw).expanduser().resolve()), "chat_ctx"
 
     if ui_ws and _valid_dir(ui_ws):
-        return str(Path(ui_ws).resolve()), "ui_setting"
+        return str(Path(ui_ws).expanduser().resolve()), "ui_setting"
 
     if not _is_direct:
         lw = load_last_workspace()
         if lw:
-            return str(Path(lw).resolve()), "last_used"
+            return str(Path(lw).expanduser().resolve()), "last_used"
 
         env_ws = str(os.environ.get("HIVEMIND_WORKSPACE") or "").strip()
         if env_ws and _valid_dir(env_ws):
-            return str(Path(env_ws).resolve()), "env"
+            return str(Path(env_ws).expanduser().resolve()), "env"
 
     return str(get_placeholder_workspace()), "cwd_fallback"
 
@@ -293,7 +301,7 @@ def bootstrap_workspace(
     if req:
         cw = str(chat_run_workspace or "").strip()
         if cw:
-            return str(Path(cw).resolve()), "request"
+            return str(Path(cw).expanduser().resolve()), "request"
         # Request present but no chat_run resolution in scope (direct/test
         # call): re-resolve, never fall through to the stale resume block.
         if fallback_fn is not None:
@@ -301,10 +309,10 @@ def bootstrap_workspace(
         return str(get_placeholder_workspace()), "cwd_fallback"
     rw = str(resume_workspace or "").strip()
     if rw:
-        return str(Path(rw).resolve()), "resume"
+        return str(Path(rw).expanduser().resolve()), "resume"
     cw = str(chat_run_workspace or "").strip()
     if cw:
-        return str(Path(cw).resolve()), "chat_run"
+        return str(Path(cw).expanduser().resolve()), "chat_run"
     if fallback_fn is not None:
         return fallback_fn()
     return str(get_placeholder_workspace()), "cwd_fallback"
@@ -317,10 +325,10 @@ def effective_run_workspace(ctx_workspace: str = "", state_workspace: str = "") 
     process-global (sync_env_workspace) at any time."""
     ws = str(ctx_workspace or "").strip() or str(state_workspace or "").strip()
     if ws:
-        return str(Path(ws).resolve())
+        return str(Path(ws).expanduser().resolve())
     env_ws = str(os.environ.get("HIVEMIND_WORKSPACE") or "").strip()
     if env_ws:
-        return str(Path(env_ws).resolve())
+        return str(Path(env_ws).expanduser().resolve())
     return str(get_placeholder_workspace())
 
 

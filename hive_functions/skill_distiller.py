@@ -10,7 +10,7 @@ def _parse_iso_time(s: str) -> float:
     """Parse ISO timestamp string to epoch seconds. Returns 0 on failure."""
     try:
         return _time_mod.mktime(_time_mod.strptime(s, '%Y-%m-%dT%H:%M:%S'))
-    except Exception:
+    except (ValueError, TypeError, OverflowError, OSError):
         return 0.0
 
 

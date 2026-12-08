@@ -1,27 +1,27 @@
-"""Shell-Umgebung: welche POSIX-Werkzeuge gibt es wirklich?
+"""Shell environment: which POSIX tools really exist?
 
-Hintergrund (Hinweis von aussen, 21.10.): Modelle sind oft mit GNU coreutils
-trainiert und schreiben deshalb `grep -rn "foo" src/`, `head -50 x`, `sed -n`,
-`awk`, `find . -name "*.py"`. Auf Windows gibt es die nicht, und der Agent
-scheitert an Befehlen, die auf Linux selbstverstaendlich sind.
+Background (external hint, Oct 21): models are often trained with GNU coreutils
+and therefore write `grep -rn "foo" src/`, `head -50 x`, `sed -n`,
+`awk`, `find . -name "*.py"`. On Windows these do not exist, and the agent
+fails on commands that are a matter of course on Linux.
 
-Windows Core Utils (Microsoft, offiziell) schliessen die Luecke:
+Windows Core Utils (Microsoft, official) close the gap:
 
     winget install Microsoft.CoreUtils
 
-Dieses Modul prueft nur, was vorhanden ist, und liefert dem Coder-Prompt eine
-ehrliche Zeile: entweder "coreutils sind da" oder "nutze die HiveMind-Tools".
-Keine stillen Ersatzbefehle, keine Flag-Uebersetzung - das Modell soll wissen,
-womit es arbeitet.
+This module only checks what is available and gives the coder prompt one
+honest line: either "coreutils are there" or "use the HiveMind tools".
+No silent substitute commands, no flag translation - the model is supposed to
+know what it is working with.
 """
 from __future__ import annotations
 
 import shutil
 import sys
 
-# Die Befehle, die Modelle am haeufigsten schreiben und die Windows von Haus
-# aus NICHT kennt. In PowerShell sind `ls`/`cat` Aliase mit anderen Flags,
-# deshalb pruefen wir echte Executables ueber shutil.which.
+# The commands models write most often and that Windows does NOT know out of
+# the box. In PowerShell `ls`/`cat` are aliases with other flags,
+# so we check for real executables via shutil.which.
 POSIX_TOOLS = ("grep", "sed", "awk", "head", "tail", "find", "cat", "ls",
                "wc", "sort", "uniq", "cut", "xargs")
 
@@ -29,12 +29,12 @@ INSTALL_HINT = "winget install Microsoft.CoreUtils"
 
 
 def available() -> dict[str, bool]:
-    """{tool: found} fuer die gaengigen POSIX-Befehle."""
+    """{tool: found} for the common POSIX commands."""
     return {name: bool(shutil.which(name)) for name in POSIX_TOOLS}
 
 
 def coreutils_present() -> bool:
-    """True, wenn die wichtigsten Kernbefehle als echte Programme da sind."""
+    """True when the most important core commands exist as real programs."""
     have = available()
     return all(have.get(t) for t in ("grep", "sed", "awk", "find"))
 
@@ -45,7 +45,7 @@ def missing() -> list[str]:
 
 
 def runtime_hint() -> str:
-    """Eine Zeile fuer den System-Prompt (oder '' wenn Linux/macOS)."""
+    """One line for the system prompt (or '' on Linux/macOS)."""
     if sys.platform != "win32":
         return ""
     if coreutils_present():
@@ -61,7 +61,7 @@ def runtime_hint() -> str:
 
 
 def summary() -> dict:
-    """Diagnose-Datensatz (fuer env_check / die UI)."""
+    """Diagnostic record (for env_check / the UI)."""
     have = available()
     return {
         "platform": sys.platform,

@@ -1190,8 +1190,8 @@ class Gateway:
                   else self.cfg.max_text_chars)
         if len(q) > _limit:
             await self.reply(_chat_id,
-                             f"❌ Text zu lang ({len(q)} > "
-                             f"{_limit} Zeichen).",
+                             f"❌ Text too long ({len(q)} > "
+                             f"{_limit} characters).",
                              reply_to_message_id=p.message_id)
             return
         # G2 (audit r2): the run executes as a TASK - awaiting it inline
@@ -1630,109 +1630,110 @@ async def run() -> int:
                  cfg.force_approval_gate)
     api = TelegramApi(token)
     gw = Gateway(api, cfg, state)
-    # R8 (2026-11-05): the ENGINE owns scheduling now. Migrate legacy
-    # gateway cron_jobs into the engine's /automations store once, then
-    # drop them from the gateway state (the proxy reads only the engine).
-    await _migrate_cron_to_engine(gw)
-    # 2026-10-05: the startup filter only carries the ENV token — a token
-    # from the Credential Manager would never be in the literal scrub
-    # list. Feed the RESOLVED token to the same filter (its docstring
-    # promised exactly this).
-    gw._redaction.add_secret(token)
-    gw_render.register_secret(token)
-
-    # audit F3 + version-skew detection: probe the engine once. Not fatal
-    # (runs report engine problems readably), but the console should say
-    # upfront when nothing is listening — and WHEN THE ENGINE IS TOO OLD
-    # to honor the gateway's forced approval gate (gateway_overrides
-    # marker missing): in that state the body key would be ignored and
-    # phone runs would only be gated by the engine-global toggle.
+    mirror_task: asyncio.Task | None = None
     try:
-        h = await gw.hive.health()
-        gw.engine_gate_support = bool(h.get("gateway_overrides"))
-        gw.engine_version = str(h.get("version") or "?")
-        log.info("[HIVE] engine reachable at %s (gateway_overrides=%s)",
-                 cfg.hive_base_url, gw.engine_gate_support)
-        if not gw.engine_gate_support:
-            log.warning(
-                "[HIVE] ENGINE TOO OLD for the forced approval gate — "
-                "duo_action_approval_enabled from the run body will be "
-                "IGNORED. Update the engine, or switch the toggle on "
-                "globally in the UI (/status shows this too).")
-    except (HiveUnreachable, OSError, ValueError) as exc:
-        log.warning("[HIVE] engine NOT reachable at startup (%s) — runs "
-                    "will report offline until it is up", exc)
+        # R8 (2026-11-05): the ENGINE owns scheduling now. Migrate legacy
+        # gateway cron_jobs into the engine's /automations store once, then
+        # drop them from the gateway state (the proxy reads only the engine).
+        await _migrate_cron_to_engine(gw)
+        # 2026-10-05: the startup filter only carries the ENV token — a token
+        # from the Credential Manager would never be in the literal scrub
+        # list. Feed the RESOLVED token to the same filter (its docstring
+        # promised exactly this).
+        gw._redaction.add_secret(token)
+        gw_render.register_secret(token)
 
-    if kill_switch_active():
-        log.warning("kill switch active (gateway.disabled or env) — exiting")
-        return 0
+        # audit F3 + version-skew detection: probe the engine once. Not fatal
+        # (runs report engine problems readably), but the console should say
+        # upfront when nothing is listening — and WHEN THE ENGINE IS TOO OLD
+        # to honor the gateway's forced approval gate (gateway_overrides
+        # marker missing): in that state the body key would be ignored and
+        # phone runs would only be gated by the engine-global toggle.
+        try:
+            h = await gw.hive.health()
+            gw.engine_gate_support = bool(h.get("gateway_overrides"))
+            gw.engine_version = str(h.get("version") or "?")
+            log.info("[HIVE] engine reachable at %s (gateway_overrides=%s)",
+                     cfg.hive_base_url, gw.engine_gate_support)
+            if not gw.engine_gate_support:
+                log.warning(
+                    "[HIVE] ENGINE TOO OLD for the forced approval gate — "
+                    "duo_action_approval_enabled from the run body will be "
+                    "IGNORED. Update the engine, or switch the toggle on "
+                    "globally in the UI (/status shows this too).")
+        except (HiveUnreachable, OSError, ValueError) as exc:
+            log.warning("[HIVE] engine NOT reachable at startup (%s) — runs "
+                        "will report offline until it is up", exc)
 
-    if gw.owner_id is None:
-        code = gw.pairing.start_window()
-        print("=" * 60, file=sys.stderr)
-        print("  PAIRING CODE (valid 5 min, one-time):", file=sys.stderr)
-        print(f"      {code}", file=sys.stderr)
-        print("  Send:  /pair <code>   from your Telegram account",
-              file=sys.stderr)
-        print("=" * 60, file=sys.stderr)
-    else:
-        log.warning("owner already bound (%s) — pairing disabled",
-                    _mask_tid(gw.owner_id))
-        # CHAT-CONTINUITY (2026-11-04): keep the existing phone chat across
-        # gateway restarts by default. The old "fresh chat on every restart"
-        # reset history/workspace/image context and made continuity tests
-        # meaningless. Opt in with
-        # HIVEMIND_GATEWAY_FRESH_CHAT_ON_RESTART=1 if a clean chat is wanted.
-        _fresh_restart = os.environ.get(
-            "HIVEMIND_GATEWAY_FRESH_CHAT_ON_RESTART", "").strip().lower() in (
-                "1", "true", "yes", "on")
-        if _fresh_restart:
-            try:
-                _nc = await gw.bridge.new_chat()
-                log.info("[STARTUP] fresh chat for the phone: %s", _nc)
-                if "New HiveMind chat" in _nc:
-                    await gw.bridge.ms.send_message(
-                        "🆕 Fresh chat started (gateway restarted) - the old "
-                        "conversation is archived in the UI.")
-                else:
-                    log.warning("[STARTUP] fresh chat postponed: %s", _nc)
-            except (HiveUnreachable, HTTPError, OSError, TelegramApiError) as _nc_exc:
-                log.warning("[STARTUP] fresh chat failed (non-fatal): %s", _nc_exc)
+        if kill_switch_active():
+            log.warning("kill switch active (gateway.disabled or env) — exiting")
+            return 0
+
+        if gw.owner_id is None:
+            code = gw.pairing.start_window()
+            print("=" * 60, file=sys.stderr)
+            print("  PAIRING CODE (valid 5 min, one-time):", file=sys.stderr)
+            print(f"      {code}", file=sys.stderr)
+            print("  Send:  /pair <code>   from your Telegram account",
+                  file=sys.stderr)
+            print("=" * 60, file=sys.stderr)
         else:
-            _keep = (state.data.get("tg_chat") or {}).get("hive_chat_id")
-            log.info("[STARTUP] keeping phone chat across restart: %s",
-                     _keep or "(none yet)")
+            log.warning("owner already bound (%s) — pairing disabled",
+                        _mask_tid(gw.owner_id))
+            # CHAT-CONTINUITY (2026-11-04): keep the existing phone chat across
+            # gateway restarts by default. The old "fresh chat on every restart"
+            # reset history/workspace/image context and made continuity tests
+            # meaningless. Opt in with
+            # HIVEMIND_GATEWAY_FRESH_CHAT_ON_RESTART=1 if a clean chat is wanted.
+            _fresh_restart = os.environ.get(
+                "HIVEMIND_GATEWAY_FRESH_CHAT_ON_RESTART", "").strip().lower() in (
+                    "1", "true", "yes", "on")
+            if _fresh_restart:
+                try:
+                    _nc = await gw.bridge.new_chat()
+                    log.info("[STARTUP] fresh chat for the phone: %s", _nc)
+                    if "New HiveMind chat" in _nc:
+                        await gw.bridge.ms.send_message(
+                            "🆕 Fresh chat started (gateway restarted) - the old "
+                            "conversation is archived in the UI.")
+                    else:
+                        log.warning("[STARTUP] fresh chat postponed: %s", _nc)
+                except (HiveUnreachable, HTTPError, OSError, TelegramApiError) as _nc_exc:
+                    log.warning("[STARTUP] fresh chat failed (non-fatal): %s", _nc_exc)
+            else:
+                _keep = (state.data.get("tg_chat") or {}).get("hive_chat_id")
+                log.info("[STARTUP] keeping phone chat across restart: %s",
+                         _keep or "(none yet)")
 
-    # BACKLOG DROP: jump to the newest update, discard everything older.
-    try:
-        newest = await api.get_updates(offset=-1, timeout_s=0)
-    except TelegramApiError as exc:
-        log.error("getUpdates failed at startup: %s", exc)
-        return 1
-    if newest:
-        state.set_offset(newest[-1]["update_id"] + 1)
-        state.save()
-        log.info("backlog dropped: starting at offset %s", state.offset)
+        # BACKLOG DROP: jump to the newest update, discard everything older.
+        try:
+            newest = await api.get_updates(offset=-1, timeout_s=0)
+        except TelegramApiError as exc:
+            log.error("getUpdates failed at startup: %s", exc)
+            return 1
+        if newest:
+            state.set_offset(newest[-1]["update_id"] + 1)
+            state.save()
+            log.info("backlog dropped: starting at offset %s", state.offset)
 
-        # SILENT-LOSS FIX (2026-10-18): replay protection discards everything that
-        # arrived while the gateway was down - correct, but it looked like a dead
-        # bot (a voice note sent during a restart vanished without a word). One
-        # short note, only when the owner is already known.
-        if gw.owner_id is not None:
-            try:
-                await gw.reply(
-                    gw.owner_id,
-                    "\u26a0\ufe0f The gateway restarted and skipped the message(s) "
-                    "that arrived while it was offline (replay protection). "
-                    "Please send it again - text or voice.")
-            except (TelegramApiError, HiveUnreachable, HTTPError, OSError) as _bl:
-                log.info("backlog notice failed: %s", _bl)
+            # SILENT-LOSS FIX (2026-10-18): replay protection discards everything that
+            # arrived while the gateway was down - correct, but it looked like a dead
+            # bot (a voice note sent during a restart vanished without a word). One
+            # short note, only when the owner is already known.
+            if gw.owner_id is not None:
+                try:
+                    await gw.reply(
+                        gw.owner_id,
+                        "\u26a0\ufe0f The gateway restarted and skipped the message(s) "
+                        "that arrived while it was offline (replay protection). "
+                        "Please send it again - text or voice.")
+                except (TelegramApiError, HiveUnreachable, HTTPError, OSError) as _bl:
+                    log.info("backlog notice failed: %s", _bl)
 
-    await recover_orphan_run(gw)
+        await recover_orphan_run(gw)
 
-    mirror_task = asyncio.create_task(_mirror_loop(gw))
+        mirror_task = asyncio.create_task(_mirror_loop(gw))
 
-    try:
         while True:
             if kill_switch_active():
                 log.warning("kill switch activated — stopping")
@@ -1789,11 +1790,14 @@ async def run() -> int:
     except (KeyboardInterrupt, asyncio.CancelledError):
         log.warning("gateway stopped")
     finally:
-        mirror_task.cancel()
+        if mirror_task is not None:
+            mirror_task.cancel()
         _pending_bg = list(getattr(gw, "_bg_tasks", ()))
         for _bt in _pending_bg:
             _bt.cancel()
-        await asyncio.gather(mirror_task, *_pending_bg, return_exceptions=True)
+        _to_gather = ([mirror_task] if mirror_task is not None else []) + _pending_bg
+        if _to_gather:
+            await asyncio.gather(*_to_gather, return_exceptions=True)
         await api.close()
         await gw.hive.close()
     return 0
@@ -1820,6 +1824,12 @@ async def perform_token_setup(token: str, store=None) -> str:
             _keyring = _import_module("keyring")
         except ImportError:
             _venv_py = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
+            if sys.platform != "win32":
+                raise StartupError(
+                    f"keyring is not installed (optional on Linux). Set {TOKEN_ENV_VAR} "
+                    "in your environment or systemd service, or install keyring into "
+                    f"{_venv_py} (uv pip install --python {_venv_py} keyring)."
+                ) from None
             raise StartupError(
                 "keyring not installed — install it into the SAME "
                 "interpreter that runs the gateway:  python -m pip "

@@ -301,8 +301,8 @@ class Memory:
                             self._store[k] = v
                         else:
                             self._store[k] = {'value': str(v), 'saved_at': ''}
-                except Exception:
-                    pass  # Bei Lese Fehlern leere Store verwenden
+                except (OSError, ValueError, TypeError, AttributeError) as exc:
+                    logger.debug("memory store not loaded from %s: %s", self._path, exc)
             try:
                 self._insight_path = self._path.parent / 'learning_logs' / 'memories_db.json'
                 if self._insight_path.exists():
@@ -542,7 +542,7 @@ class Memory:
             return []
         msgs = []
         for m in self._session[-limit:]:
-            # Assistant-Messages (Code, lange Outputs) brauchen mehr Platz als User-Messages
+            # Assistant messages (code, long outputs) need more room than user messages
             cap = assistant_cap if m['role'] == 'assistant' else user_cap
             msgs.append({
                 'role':    m['role'] if m['role'] in ('user', 'assistant') else 'user',

@@ -120,7 +120,7 @@ function _updateSendState() {
   const inp = document.getElementById('input');
   const btn = document.getElementById('send');
   if (!inp || !btn) return;
-  btn.disabled = !(inp.value.trim() || S.pendingImgs.length);
+  btn.disabled = !(inp.value.trim() || S.pendingImgs.length || (S.pendingAudio && S.pendingAudio.length));
 }
 
 function _addFlowConnector(color, bgAlpha, agent, label, round) {
@@ -185,8 +185,8 @@ function _streamBriefingToBubble(briefing, research, onDone) {
       + '<span class="amodel">Briefing</span>';
   }
 
-  // BUG-2 FIX: planner-body existiert nicht mehr in Slim-Bubble.
-  // Briefing-Text in standalone plan-block in #chat streamen.
+  // BUG-2 FIX: planner-body no longer exists in the slim bubble.
+  // Stream the briefing text into a standalone plan block in #chat.
   var _cBrf = document.getElementById('chat');
   if (!briefing || !_cBrf) {
     wrap.classList.remove('live');
@@ -591,8 +591,8 @@ function _createThinkBlock() {
 }
 
 function renderDuoVerdict(verdict, elapsed, approved) {
-  // Rendert das strukturierte Critic-Verdict direkt in den Chat —
-  // kein Streaming, kein leerer Agent-Block.
+  // Renders the structured critic verdict straight into the chat —
+  // no streaming, no empty agent block.
   const c       = document.getElementById('chat');
   const issues  = verdict.issues  || [];
   const summary = verdict.verdict || (approved ? 'Code correct' : 'Issues found');

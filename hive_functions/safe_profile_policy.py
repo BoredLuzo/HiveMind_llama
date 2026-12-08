@@ -25,7 +25,7 @@ _AGENT_ROLES = {
     "duo_coder", "duo_critic",
 }
 
-# Duo-Rollen zusaetzlich auf ihre flachen Settings-Keys mappen (duo_runner liest sie).
+# Additionally map the duo roles to their flat settings keys (duo_runner reads them).
 _DUO_ROLE_SETTINGS = {
     "duo_coder": "duo_coder_model",
     "duo_critic": "duo_critic_model",
@@ -69,21 +69,21 @@ _DUO_CTX_USER_KEYS = {
 def _as_float(value, default=None):
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return default
 
 
 def _as_int(value, default=None):
     try:
         return int(value)
-    except Exception:
+    except (TypeError, ValueError):
         return default
 
 
 def _as_str(value, default=None):
     try:
         return str(value).strip()
-    except Exception:
+    except (TypeError, ValueError, AttributeError):
         return default
 
 
@@ -112,7 +112,7 @@ def _resolve_matrix_path(workspace_root: Path, matrix_file: str) -> Path:
 def _load_matrix(path: Path) -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError):
         return {}
 
 
@@ -133,7 +133,7 @@ def _matrix_policy(matrix: dict, policy_name: str) -> tuple[str, dict | None]:
         if not policy_name:
             policy_name = str(matrix.get("default_policy") or "").strip()
     else:
-        # NEU: flach {name: {...}}
+        # NEW: flat {name: {...}}
         policies = matrix
         if not policy_name and isinstance(matrix.get("default_policy"), str):
             policy_name = str(matrix["default_policy"]).strip()
@@ -151,7 +151,7 @@ def _matrix_policy(matrix: dict, policy_name: str) -> tuple[str, dict | None]:
 
 
 def _policy_patch(policy: dict) -> dict:
-    """Policy -> flaches Settings-Patch (+ agents-Unterpatch)."""
+    """Policy -> flat settings patch (+ agents sub-patch)."""
     patch: dict = {}
     if not isinstance(policy, dict):
         return patch
@@ -176,7 +176,7 @@ def _policy_patch(policy: dict) -> dict:
     ):
         _put_if_not_none(patch, _dst_key, _as_int(_src.get(_src_key), None))
 
-    # model_overrides -> settings["agents"][role] (+ flache Duo-Keys)
+    # model_overrides -> settings["agents"][role] (+ flat duo keys)
     agent_patch: dict = {}
     for role, cfg in _dict_or_empty(policy.get("model_overrides")).items():
         if not isinstance(cfg, dict) or role not in _AGENT_ROLES:
@@ -264,7 +264,7 @@ def apply_safe_profile_policy(settings: dict, workspace_root: Path) -> dict:
     # factory default.
     try:
         from settings import DEFAULT_AGENT_CFG as _DEFAULT_AGENTS
-    except Exception:
+    except (ImportError, AttributeError):
         _DEFAULT_AGENTS = {}
     _user_choice = settings.get("agents_user_model_choice")
     if not isinstance(_user_choice, dict):

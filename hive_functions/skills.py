@@ -47,7 +47,7 @@ def parse_skill(text: str, path: str = "") -> dict | None:
     skill["trigger_paths"] = [str(p).strip() for p in (fm.get("trigger_paths") or []) if str(p).strip()]
     try:
         skill["priority"] = int(fm.get("priority", 5))
-    except Exception:
+    except (AttributeError, TypeError, ValueError, KeyError):
         skill["priority"] = 5
     skill["enabled"] = bool(fm.get("enabled", True))
     skill["source"] = str(fm.get("source", "user")).strip() or "user"
@@ -61,11 +61,11 @@ def _skill_dirs(workspace_root: str | Path) -> list[Path]:
     dirs: list[Path] = []
     try:
         dirs.append(Path(workspace_root) / SKILLS_DIR_NAME)
-    except Exception:
+    except (TypeError, ValueError, RuntimeError, OSError):
         pass
     try:
         dirs.append(Path.home() / SKILLS_DIR_NAME)
-    except Exception:
+    except (TypeError, ValueError, RuntimeError, OSError):
         pass
     return dirs
 
@@ -79,7 +79,7 @@ def load_skills(workspace_root: str | Path, include_disabled: bool = False) -> l
         for _f in sorted(_d.glob("*.md")):
             try:
                 _text = _f.read_text(encoding="utf-8")
-            except Exception:
+            except (OSError, ValueError):
                 continue
             _skill = parse_skill(_text, str(_f))
             if _skill is None:
@@ -162,7 +162,7 @@ def format_skill_planner(skill: dict) -> str:
 
 
 def set_skill_enabled(skill_path: str, enabled: bool) -> bool:
-    """Schreibt das `enabled:`-Feld im Frontmatter der Skill-.md um (UI-Toggle)."""
+    """Rewrites the `enabled:` field in the skill .md frontmatter (UI toggle)."""
     try:
         p = Path(skill_path)
         if not p.exists():
@@ -182,7 +182,7 @@ def set_skill_enabled(skill_path: str, enabled: bool) -> bool:
         return False
 
 
-# ── Phase 2: Destillation aus Erfolgsmustern ────────────────────────────────
+# ── Phase 2: Distillation from success patterns ────────────────────────────────
 
 
 def select_skill_candidates(insights: list[dict], max_candidates: int = 3) -> list[dict]:
@@ -199,11 +199,11 @@ def select_skill_candidates(insights: list[dict], max_candidates: int = 3) -> li
             continue
         try:
             score = float(ins.get("relevance_score", 0) or 0)
-        except Exception:
+        except (AttributeError, TypeError, ValueError, KeyError):
             score = 0.0
         try:
             merge_count = int(ins.get("merge_count", 1) or 1)
-        except Exception:
+        except (AttributeError, TypeError, ValueError, KeyError):
             merge_count = 1
         is_pattern = (src == "insight_extractor:pattern") and score >= 0.7
         is_recurring = (merge_count >= 2) and score >= 0.7
@@ -257,7 +257,7 @@ def write_skill_md(workspace_root: str | Path, skill: dict) -> bool:
         _paths = [str(p) for p in (skill.get("trigger_paths") or []) if str(p).strip()]
         try:
             _priority = int(skill.get("priority", 5) or 5)
-        except Exception:
+        except (AttributeError, TypeError, ValueError, KeyError):
             _priority = 5
 
         _fm = [

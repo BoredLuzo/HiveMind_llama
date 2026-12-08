@@ -81,14 +81,14 @@ _UI_REV_PROTECTED_KEYS = {
     "duo_git_checkpoints",
 }
 
-# Secrets / maschinen-spezifische Werte werden nie in ein Preset gespeichert
-# und nie aus einem geladen. models_dir ist ein absoluter Install-Pfad (vom
-# Installer gesetzt) - ein Preset-Snapshot/-Auto-Load darf ihn nicht auf ""
-# zuruecksetzen (live beobachtet: startup auto-load hat models_dir gekillt).
-# UI-STATE KEYS (2026-10-03): image_processing_mode/vision_agent_mode haben
-# keinen Backend-Leser - die eine Wahrheit fuer Preprocessing lebt in
-# vision_model.json (/vision/config), der Pipeline-Runner ist sequenziell.
-# Ein Preset darf diesen Zustand weder einfrieren noch zurueckspielen.
+# Secrets / machine-specific values are never stored in a preset
+# and never loaded from one. models_dir is an absolute install path (set by
+# the installer) - a preset snapshot / auto-load must not reset it to ""
+# (observed live: startup auto-load killed models_dir).
+# UI-STATE KEYS (2026-10-03): image_processing_mode/vision_agent_mode have
+# no backend reader - the one truth for preprocessing lives in
+# vision_model.json (/vision/config), the pipeline runner is sequential.
+# A preset must neither freeze nor replay this state.
 # POLICY (2026-10-18, owner): a preset is a FULL settings snapshot - voice, STT,
 # Telegram voice and the git identity belong to it, so loading "phone + voice"
 # actually restores the phone + voice setup. Only two things are never stored:
@@ -129,9 +129,9 @@ _PRESET_NEVER_KEYS = {"git_token", "_registry", "models_dir",
 # read at runtime and must survive a preset apply (P1, audit 2026-11-03).
 _PRESET_EXTRA_KEYS = {"mcp_client_max_calls_per_run", "telegram_gateway_enabled"}
 
-# PRESET-CTX-OVERLAY (2026-09-04): nur diese Keys darf der Client beim
-# Preset-Save explizit uebergeben (verhindert das Race zwischen debounced
-# postSettings und dem Snapshot). Alles andere bleibt Server-seitig gesnapshottet.
+# PRESET-CTX-OVERLAY (2026-09-04): only these keys may the client pass
+# explicitly on preset save (prevents the race between the debounced
+# postSettings and the snapshot). Everything else stays snapshotted server-side.
 _PRESET_OVERLAY_KEYS = {
     "duo_coder_ctx_agentic",
     "duo_coder_ctx_normal",
@@ -147,7 +147,7 @@ def _sync_pipeline_agents() -> int:
     model, so
       * a run right after the load used the OLD budget (answers truncated), and
       * the next preset save overlaid those stale pipeline values back into the
-        snapshot, silently storing the old budget ("speichert nicht komplett").
+                snapshot, silently storing the old budget (reported as "does not save completely").
     Returns the number of fields applied (0 without a pipeline, e.g. in tests).
     """
     pipeline = getattr(_state, "pipeline", None)
@@ -188,7 +188,7 @@ def _preset_snapshot(extra: dict | None = None) -> dict:
         for key in _PRESET_OVERLAY_KEYS:
             if key in extra and key not in _PRESET_NEVER_KEYS:
                 snap[key] = copy.deepcopy(extra[key])
-    # Agent-Karten: keep every stored per-agent field (model, temperature,
+    # Agent cards: keep every stored per-agent field (model, temperature,
     # max_tokens, thinking, thinking_budget, plus any extra keys a preset may
     # carry) and overlay the LIVE pipeline values so a just-changed card
     # setting is what gets persisted.
@@ -275,13 +275,15 @@ async def _apply_preset_internal(name: str, *, persist: bool = True,
             logger.warning("[PRESET] key %r has no default - skipped", key)
             continue
         if key == "workspace" and isinstance(value, str) and value.strip():
-            if not Path(value.strip()).exists():
+            _ws_p = Path(value.strip()).expanduser()
+            if not _ws_p.is_dir():
                 _warn = (f"workspace '{value.strip()}' from preset '{name}' does not "
                          f"exist — kept the current workspace")
                 logger.warning("[PRESET] %s", _warn)
                 if warnings is not None:
                     warnings.append(_warn)
                 continue
+            value = str(_ws_p)
         if key in ("reasoning_effort", "planner_reasoning_effort"):
             from core.model_sampling import normalize_reasoning_effort as _norm_preset_re
             settings[key] = _norm_preset_re(value)
@@ -508,7 +510,7 @@ async def get_settings():
             detect_moe_count as _moe_detect,
             is_moe_model as _moe_check,
         )
-        # MOE-AUTODETECT (2026-08-27): moe_expert_defaults = kalibrierte Tabelle
+        # MOE-AUTODETECT (2026-08-27): moe_expert_defaults = calibrated table
         _defaults = dict(_moe_tbl)
         _autodetect: dict[str, bool] = {}
         _cands: set[str] = set()
@@ -857,15 +859,18 @@ async def post_settings(req: Request):
     # the whole workspace chain was crippled (follow-up ran on repo root).
     if "workspace" in data:
         _ws_raw = str(data.get("workspace") or "").strip()
-        if _ws_raw and not Path(_ws_raw).exists():
-            logger.warning(
-                "[SETTINGS-GUARD] workspace '%s' does not exist - rejected "
-                "(previous value stays active)", _ws_raw,
-            )
-            return JSONResponse({
-                "error": f"Workspace path does not exist: {_ws_raw}",
-            }, status_code=400)
-        data["workspace"] = _ws_raw  # trim durchreichen (leer = Env/Default)
+        if _ws_raw:
+            _ws_exp = Path(_ws_raw).expanduser()
+            if not _ws_exp.is_dir():
+                logger.warning(
+                    "[SETTINGS-GUARD] workspace '%s' does not exist - rejected "
+                    "(previous value stays active)", _ws_raw,
+                )
+                return JSONResponse({
+                    "error": f"Workspace path does not exist: {_ws_raw}",
+                }, status_code=400)
+            _ws_raw = str(_ws_exp)
+        data["workspace"] = _ws_raw  # trimmed & tilde-expanded (empty = env/default)
     _prev_direct_model = str(
         ((settings.get("agents") or {}).get("direct") or {}).get("model") or ""
     ).strip()
@@ -901,11 +906,11 @@ async def post_settings(req: Request):
                 if _ak == "duo_coder" and isinstance(_av, dict):
                     try:
                         _in_mt = int(_av.get("max_tokens") or 0)
-                    except Exception:
+                    except (AttributeError, TypeError, ValueError, KeyError):
                         _in_mt = 0
                     try:
                         _cur_mt = int((settings.get("agents", {}).get("duo_coder") or {}).get("max_tokens") or 0)
-                    except Exception:
+                    except (AttributeError, TypeError, ValueError, KeyError):
                         _cur_mt = 0
                     # 20.08.-bug (stale tab POSTs a cached snapshot, 8000→2800)
                     #   external clients.)

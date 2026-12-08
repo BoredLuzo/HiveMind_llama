@@ -2,8 +2,8 @@
 """
 run.py  Hivemind Launcher
 =========================
-Setzt PYTHONPATH und sys.path VOR uvicorn-Start.
-os.environ wird von multiprocessing.spawn-Children vererbt (sys.path nicht).
+Sets PYTHONPATH and sys.path BEFORE uvicorn starts.
+os.environ is inherited by multiprocessing.spawn children (sys.path is not).
 """
 from __future__ import annotations
 import sys
@@ -187,7 +187,7 @@ os.environ.setdefault("PYTHONWARNINGS", "ignore::DeprecationWarning")
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Wachstum (10 MB je Datei, 3 Backups). [COMPRESSION]/[PLAN-INJECT]/[PASS-FILES]
+# Growth (10 MB per file, 3 backups). [COMPRESSION]/[PLAN-INJECT]/[PASS-FILES]
 _LOG_DIR = os.path.join(THIS_DIR, "logs")
 os.makedirs(_LOG_DIR, exist_ok=True)
 try:
@@ -197,7 +197,7 @@ try:
         backupCount=3,               # 3 Backups -> max ~40 MB
         encoding="utf-8",
     )
-    _file_handler.setLevel(logging.INFO)            # identisch zur Console
+    _file_handler.setLevel(logging.INFO)            # same as the console
     _file_handler.setFormatter(logging.Formatter(_LOG_FMT))
     logging.getLogger().addHandler(_file_handler)
 except Exception as _log_err:
@@ -235,7 +235,7 @@ if _missing:
     # TTY-GUARD (2026-09-19): detached/container starts have no TTY — the
     # input() would die with EOFError and mask the actual error listing.
     if sys.stdin.isatty():
-        input("\nEnter druecken zum Beenden...")
+        input("\nPress Enter to exit...")
     sys.exit(1)
 
 import asyncio
@@ -318,7 +318,7 @@ if __name__ == "__main__":
         print("       'x-hivemind-internal-token' header - local UI unaffected.")
     else:
         os.environ["HIVEMIND_EXTERNAL_BIND"] = "0"
-    # Port-Aufloesung: HIVEMIND_PORT env > settings.json "server_port" > 8001.
+    # Port resolution: HIVEMIND_PORT env > settings.json "server_port" > 8001.
     _env_port = os.environ.get("HIVEMIND_PORT", "").strip()
     base_port = int(_env_port) if _env_port.isdigit() else 0
     if not base_port:

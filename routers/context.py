@@ -1,12 +1,12 @@
-"""HTTP-Endpoint fuer Editor-Kontext (IDE -> HiveMind).
+"""HTTP endpoint for the editor context (IDE -> HiveMind).
 
-Die Gegenrichtung (HiveMind -> IDE, MCP auf Port 8090) gibt es schon. Was fehlte,
-war der Kontext *aus* dem Editor: offene Datei, Selektion, Diagnostics. Ein
-schlanker Client (JetBrains/VS Code/Neovim) schickt ihn hierher, und der naechste
-Run in diesem Workspace kann ihn nutzen.
+The opposite direction (HiveMind -> IDE, MCP on port 8090) already exists. What
+was missing was the context *from* the editor: open file, selection, diagnostics.
+A lean client (JetBrains/VS Code/Neovim) sends it here, and the next
+run in this workspace can use it.
 
     POST   /context/editor   {"workspace": "...", "file": "...", "selection": "...", ...}
-    GET    /context/editor?workspace=...     (Debug: was liegt gerade an)
+    GET    /context/editor?workspace=...     (debug: what is currently pending)
     DELETE /context/editor?workspace=...
 """
 from __future__ import annotations
@@ -21,10 +21,10 @@ from infra import editor_context as ec
 logger = logging.getLogger("hivemind.context")
 
 context_router = APIRouter()
-# Paket-Konvention: routers/__init__.py importiert `router` aus jedem Modul
+# Package convention: routers/__init__.py imports `router` from every module
 router = context_router
 
-# 256 KB reichen fuer Selektion + Diagnostics; schuetzt den Prozess vor Riesen-POSTs
+# 256 KB is enough for selection + diagnostics; protects the process from giant POSTs
 _MAX_BODY_BYTES = 256 * 1024
 
 

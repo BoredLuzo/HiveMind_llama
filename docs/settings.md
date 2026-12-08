@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**315 settings keys.**
+**321 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -266,6 +266,9 @@ its comment) in either file, then re-run the generator.
 | `soul_skill_writing` | bool | `False` | yes |  |
 | `spec_decode_mode` | str | `auto` | yes | Speculative decoding mode ("auto" or "off"). |
 | `startup_preload_enabled` | bool | `False` | yes |  |
+| `stt_custom_model` | str | `` | yes |  |
+| `stt_custom_url` | str | `` | yes | Optional custom OpenAI-compatible STT HTTP server (when stt_model == "custom_http"). |
+| `stt_direct_audio` | bool | `False` | yes | Send recorded mic WAV directly as input_audio to an audio-capable chat model instead of running a separate STT transcription step first. |
 | `stt_enabled` | bool | `False` | yes | English only: one CLI call per request, tier chosen by RAM unless set. |
 | `stt_language` | str | `en` | yes | English only |
 | `stt_log_transcripts` | bool | `False` | yes |  |
@@ -293,7 +296,10 @@ its comment) in either file, then re-run the generator.
 | `telegram_voice_in` | bool | `False` | yes | Telegram gateway voice (per bot, opt-in). The gateway reads these from the engine, so the UI switches drive it; greying follows stt_enabled / tts_enabled (a voice note needs STT, a voice answer needs TTS). |
 | `telegram_voice_out` | bool | `False` | yes |  |
 | `total_vram_mib_override` | int | `0` | yes | Manual total GPU VRAM override in MiB (0 = auto-detect). |
-| `tts_backend` | str | `pocket` | yes | TTS engine: "pocket" (Kyutai Pocket TTS via uvx, CC BY 4.0) or "woof" (ConwayResearch/Underdog-Woof CPU NumPy ~41 MB, non-commercial only). |
+| `tts_backend` | str | `pocket` | yes | TTS engine: "pocket", "woof", "audio_slot" (active audio-capable model slot), or "custom_http" (any OpenAI-compatible /v1/audio/speech server). |
+| `tts_custom_model` | str | `` | yes |  |
+| `tts_custom_url` | str | `` | yes |  |
+| `tts_custom_voice` | str | `` | yes |  |
 | `tts_enabled` | bool | `False` | yes | Opt-in like STT: nothing starts until tts_enabled is on. Default voice is anna (CC BY 4.0) at 1.08x; WSOLA applies speed factor. |
 | `tts_idle_stop_s` | int | `900` | yes |  |
 | `tts_normalize` | bool | `True` | yes | Server-side levelling of the sidecar output (measured -15.5 dBFS peak). |

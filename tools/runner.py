@@ -215,7 +215,7 @@ def _read_guard_enabled() -> bool:
     try:
         from core.state import settings as _ws_settings
         return bool(_ws_settings.get("read_guard_enabled", True))
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         return True
 
 
@@ -224,9 +224,9 @@ def _write_guard_enabled() -> bool:
     try:
         from core.state import settings as _ws_settings
         return bool(_ws_settings.get("duo_write_guard_enabled", True))
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         return True
-# DROPPED → Loop). ContextVar propagiert in asyncio.create_task-Child-Tasks.
+# DROPPED → loop). The ContextVar propagates into asyncio.create_task child tasks.
 _write_budget_cv: _contextvars.ContextVar = _contextvars.ContextVar(
     "_write_budget_cv", default=None
 )
@@ -271,7 +271,7 @@ def _consume_budget(
     try:
         from core.state import settings as _ws_settings
         _limit = int(_ws_settings.get(setting_key, default))
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         _limit = default
     _c = counter_var.get(None)
     if _c is None:
@@ -410,7 +410,7 @@ def _note_tool_use(run_id: str, tool: str, outcome: str) -> None:
     )
 
 
-# in tool_call-arguments -> ungueltiges JSON -> llama-server 500 "Failed to parse
+# in tool_call arguments -> invalid JSON -> llama-server 500 "Failed to parse
 _RE_META_WINPATH = re.compile(r"[A-Za-z]:\\[^\s'\"\]\n)]*")
 
 
@@ -1177,7 +1177,7 @@ async def _check_action_approval(name: str, args: dict, workspace,
     try:
         from core.state import settings as _appr_ws
         _appr_to_s = int(_appr_ws.get("duo_action_approval_timeout_s", 0) or 0)
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         _appr_to_s = 0
     _appr_wait_s = 3600 if _appr_to_s <= 0 else _appr_to_s
     _pending_approvals[run_id] = {"tool": name, "preview": _preview,
@@ -1640,8 +1640,8 @@ _refresh_offered_tool_names()
 
 # ── 2.9 CENTRAL ENFORCEMENT FUNNEL (2026-08-24) ─────────────────────────────
 #
-# Regeln:
-#   - Legitime Intra-Modul-Delegationen (z.B. write_file → edit_file in
+# Rules:
+#   - Legitimate intra-module delegations (e.g. write_file → edit_file in
 _dispatch_active_cv: _contextvars.ContextVar = _contextvars.ContextVar(
     "_dispatch_active", default=False
 )
@@ -1787,7 +1787,7 @@ _DESTRUCTIVE_PYTHON_PATTERNS = [
     r"\bos\.system\s*\(",
     r"\bos\.popen\s*\(",
     r"\bcommands\.(getoutput|getstatusoutput)\s*\(",
-    # Dateisystem destruktiv
+    # Destructive on the file system
     r"\bshutil\.rmtree\s*\(",
     r"\bos\.remove\s*\(",
     r"\bos\.unlink\s*\(",
@@ -2021,13 +2021,13 @@ def _prepare_inline_call(
         _read_set = set()
         _files_read_in_run.set(_read_set)
 
-    # ANY-READ-SET (2026-08-19): getrennt vom SKIP-Set — siehe Deklaration oben.
+    # ANY-READ-SET (2026-08-19): separate from the SKIP set — see the declaration above.
     _any_read_set = _files_seen_in_run.get(None)
     if _any_read_set is None:
         _any_read_set = set()
         _files_seen_in_run.set(_any_read_set)
 
-    # WRITTEN-SET (2026-08-21): Session-eigene Schreibziele — siehe Deklaration.
+    # WRITTEN-SET (2026-08-21): write targets owned by the session — see the declaration.
     _written_set = _files_written_in_run.get(None)
     if _written_set is None:
         _written_set = set()
@@ -2538,11 +2538,11 @@ async def _post_dispatch_inline_hooks(
         if name in ("write_file", "edit_file"):
             _action = "create" if name == "write_file" else "edit"
             _ps.add_build_step(_action, _path, _is_success,
-                               f"{'Erstellt' if _action == 'create' else 'Bearbeitet'}: {Path(_path).name}")
+                               f"{'Created' if _action == 'create' else 'Edited'}: {Path(_path).name}")
         elif name == "apply_patch":
             for _pt_step in (_ap_targets or ["patch"]):
                 _ps.add_build_step("edit", _pt_step, _is_success,
-                                   f"Bearbeitet: {Path(_pt_step).name}")
+                                   f"Edited: {Path(_pt_step).name}")
         elif name == "run_bash":
             _cmd = args.get("cmd", "") or args.get("command", "")
             _action = "test" if any(kw in str(_cmd).lower() for kw in ("test", "pytest", "npm test", "cargo test", "go test")) else "verify"

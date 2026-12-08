@@ -14,6 +14,49 @@ _logger = logging.getLogger("hivemind.server")
 
 router = APIRouter(tags=["Voice"])
 
+
+async def _ensure_audio_slot_loaded(settings: dict) -> bool:
+    """Auto-load the configured audio-capable direct model when audio_slot is selected.
+
+    Avoids cold-start STT_NO_AUDIO_SLOT / TTS_NO_AUDIO_SLOT errors before the
+    first chat turn has loaded the user's audio-capable model into VRAM.
+    """
+    try:
+        from backend.llama_client import find_active_audio_slot, manager
+        if find_active_audio_slot() is not None:
+            return True
+        from core.model_sampling import _model_profile
+        raw_agents = settings.get("agents")
+        agents_cfg = raw_agents if isinstance(raw_agents, dict) else {}
+        raw_direct = agents_cfg.get("direct")
+        direct_cfg = raw_direct if isinstance(raw_direct, dict) else {}
+        raw_choices = settings.get("agents_user_model_choice")
+        user_choices = raw_choices if isinstance(raw_choices, dict) else {}
+        candidates = [
+            str(direct_cfg.get("model") or "").strip(),
+            str(user_choices.get("direct") or "").strip(),
+        ]
+        seen: set[str] = set()
+        for cand in candidates:
+            if not cand or cand in seen:
+                continue
+            seen.add(cand)
+            prof = _model_profile(cand) or {}
+            if not bool(prof.get("audio", False)):
+                continue
+            num_ctx = 8192
+            try:
+                raw_ctx = direct_cfg.get("ctx") or prof.get("num_ctx") or 8192
+                num_ctx = max(2048, int(raw_ctx))
+            except (TypeError, ValueError):
+                num_ctx = 8192
+            _logger.info("[VOICE] auto-loading audio-capable model '%s' (ctx=%d)", cand, num_ctx)
+            await manager.ensure_loaded(cand, num_ctx=num_ctx)
+            return find_active_audio_slot() is not None
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
+        _logger.warning("[VOICE] audio-slot auto-load failed: %s", exc)
+    return False
+
 # ── Speech-to-text (1.4) ────────────────────────────────────────
 # English only in 1.4 (owner decision, docs/plan_1.4_voice.md). The audio is
 # the RAW REQUEST BODY, not a multipart upload: that keeps python-multipart out
@@ -47,13 +90,15 @@ async def tts_status():
 
 @router.get("/tts/voices")
 async def tts_voices(backend: str = ""):
-    """Voices for the active (or requested) TTS backend (`pocket` | `woof`)."""
+    """Voices for the active (or requested) TTS backend."""
     from core import tts_engine
     cfg = load_settings()
     b = (backend or "").strip().lower() or tts_engine.resolve_backend(cfg)
-    if b not in ("pocket", "woof"):
+    if b == "omni_slot":
+        b = "audio_slot"
+    if b not in ("pocket", "woof", "audio_slot", "custom_http"):
         b = tts_engine.DEFAULT_BACKEND
-    voices, default_v, attr = tts_engine.voices_for(b)
+    voices, default_v, attr = tts_engine.voices_for(b, settings=cfg)
     return JSONResponse({
         "backend": b,
         "backends": list(tts_engine.BACKENDS),
@@ -135,13 +180,16 @@ async def tts_speak(request: Request):
         return JSONResponse(tts_engine.TtsError("TTS_EMPTY", "nothing to say").as_dict(),
                             status_code=400)
     fmt = str(body.get("format") or "wav").lower()
+    req_voice = str(body.get("voice") or "")
+    if tts_engine.resolve_backend(settings, voice=req_voice) == "audio_slot":
+        await _ensure_audio_slot_loaded(settings)
     try:
         # THREAD (audit 2026-10-17): the first request starts the sidecar (up to
         # ~20 s) - on the event loop that froze the whole UI, status polling
         # included. Every blocking part moves into a worker thread.
         res = await asyncio.to_thread(
             tts_engine.synthesize, text, settings,
-            voice=str(body.get("voice") or ""), speed=body.get("speed"))
+            voice=req_voice, speed=body.get("speed"))
         if fmt == "opus":
             payload = await asyncio.to_thread(tts_audio.to_ogg_opus, res["wav"], 1.0)
             media = "audio/ogg"
@@ -177,6 +225,11 @@ async def stt_fetch(request: Request):
     except (ValueError, TypeError):
         body = {}
     key = str((body or {}).get("model") or "").strip() or stt_engine.resolve_model(load_settings())
+    if key in (stt_engine.AUDIO_SLOT_KEY, stt_engine.CUSTOM_HTTP_KEY, "omni_slot"):
+        return JSONResponse(stt_engine.SttError(
+            "STT_NO_AUDIO_SLOT",
+            "External or audio-slot STT engines need no download",
+        ).as_dict(), status_code=400)
     if key not in stt_engine.MODELS:
         return JSONResponse(stt_engine.SttError(
             "STT_NO_MODEL", f"unknown model {key!r}").as_dict(), status_code=400)
@@ -250,6 +303,8 @@ async def stt_transcribe(request: Request):
         # the event loop (a long clip blocked SSE and every other request).
         wav_path, duration = await asyncio.to_thread(
             stt_audio.to_wav16k, raw, max_seconds=max_seconds)
+        if stt_engine.resolve_model(settings) == stt_engine.AUDIO_SLOT_KEY:
+            await _ensure_audio_slot_loaded(settings)
         text = await asyncio.to_thread(stt_engine.transcribe, wav_path, settings=settings)
         if not settings.get("stt_log_transcripts", False):
             _logger.info("[STT] transcribed %.1fs -> %d chars", duration, len(text))

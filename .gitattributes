@@ -4,6 +4,7 @@
 
 # Shell scripts need LF endings - CRLF breaks shebangs on Linux
 *.sh text eol=lf
+*.service text eol=lf
 *.py text eol=lf
 *.md text eol=lf
 *.json text eol=lf

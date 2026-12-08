@@ -45,7 +45,7 @@ def get_effective_prompt(agent_key, preset_name=None):
     return PROMPTS.get(agent_key, PROMPTS.get("direct", ""))
 
 
-def _make_messages(pipeline, system, user, images, use_session, use_memory, cached_mem_ctx=None, cached_sess_msgs=None):
+def _make_messages(pipeline, system, user, images, use_session, use_memory, cached_mem_ctx=None, cached_sess_msgs=None, audio=None):
     mem_ctx   = (cached_mem_ctx if cached_mem_ctx is not None else pipeline.memory.as_context_string()) if use_memory else ""
     origin_note = (
         "\n\n[MESSAGE ORIGIN]"
@@ -65,18 +65,19 @@ def _make_messages(pipeline, system, user, images, use_session, use_memory, cach
     except (ImportError, AttributeError, TypeError, ValueError):
         pass
 
-    # Session als echte Chat-History einfuegen.
+    # Insert the session as real chat history.
     sess_msgs = (cached_sess_msgs if cached_sess_msgs is not None else pipeline.memory.get_session_messages()) if use_session else []
-    # Komprimierte System-Messages herausfiltern.
+    # Filter out compressed system messages.
     sess_msgs = [m for m in sess_msgs if m.get("role") != "system"]
     from context.chat import _normalize_seed
     sess_msgs = _normalize_seed(sess_msgs)
 
-    user_labeled = f"[USER]\n{user}"
+    _audio_only = bool(audio) and not str(user or "").strip()
+    user_labeled = "" if _audio_only else f"[USER]\n{user}"
 
     # DATE-TRAIL (2026-10-06, live): the seeded history can carry OLD
-    # assistant answers that assert a wrong current date ("Oktober 2026
-    # liegt mehr als ein Jahr in der Zukunft" for tomorrow). History sits
+    # assistant answers that assert a wrong current date ("October 2026
+    # is more than a year in the future", translated, for tomorrow). History sits
     # AFTER the system prompt, so a small model weights those turns above
     # the system-side date note. Two anchors: a system reminder after the
     # history AND a short line INSIDE the user turn (highest recency -
@@ -89,13 +90,15 @@ def _make_messages(pipeline, system, user, images, use_session, use_memory, cach
         "[SYSTEM DATE REMINDER] Today is " + _today_str + ". Assistant "
         "turns above claiming a different current date are outdated "
         "context - trust this date, not the history.")
-    user_labeled += (
-        "\n\n[System note: today is " + _today_str + "; 'tomorrow' = "
-        + _tomorrow_str + "; local time = " + _trail_now.strftime("%H:%M")
-        + ". History claiming another current date is "
-        "outdated.]")
+    if not _audio_only:
+        user_labeled += (
+            "\n\n[System note: today is " + _today_str + "; 'tomorrow' = "
+            + _tomorrow_str + "; local time = " + _trail_now.strftime("%H:%M")
+            + ". History claiming another current date is "
+            "outdated.]")
     trail_msg = {"role": "system", "content": _date_trail}
 
+    user_msg: dict = {"role": "user", "content": user_labeled}
     if images:
         img_data = []
         for b in images:
@@ -103,17 +106,14 @@ def _make_messages(pipeline, system, user, images, use_session, use_memory, cach
                 img_data.append(b.split(',', 1)[1])
             else:
                 img_data.append(b)
-        return [
-            {"role": "system", "content": full_sys},
-            *sess_msgs,
-            trail_msg,
-            {"role": "user",   "content": user_labeled, "images": img_data},
-        ]
+        user_msg["images"] = img_data
+    if audio:
+        user_msg["audio"] = list(audio)
     return [
         {"role": "system", "content": full_sys},
         *sess_msgs,
         trail_msg,
-        {"role": "user",   "content": user_labeled},
+        user_msg,
     ]
 
 

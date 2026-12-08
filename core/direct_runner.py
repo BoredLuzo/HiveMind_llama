@@ -414,13 +414,28 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             resolve_view_image_enabled as _dt_resolve_vi,
         )
         _dt_slot_vision = None
+        _dt_slot_audio = None
         try:
             for _dt_s in getattr(_mgr, "_slots", []) or []:
                 if getattr(_dt_s, "port", None) == _port:
                     _dt_slot_vision = getattr(_dt_s, "vision_active", None)
+                    _dt_slot_audio = getattr(_dt_s, "audio_active", None)
                     break
         except (AttributeError, TypeError, ValueError):
             _dt_slot_vision = None
+            _dt_slot_audio = None
+        if _dt_slot_audio is False:
+            try:
+                from backend.llama_client import LlamaClient as _LC_dt
+                if _LC_dt._has_audio(msgs):
+                    msgs = _LC_dt._strip_audio_parts(msgs)
+                    _direct_log.warning(
+                        "[Direct-Tools] model '%s' runs WITHOUT audio support "
+                        "(audio_active=False) - audio dropped",
+                        model,
+                    )
+            except (ImportError, AttributeError, TypeError, ValueError):
+                pass
         _dt_allow_view_image = (tool_mode != "direct") and _dt_resolve_vi(
             slot_vision_active=_dt_slot_vision,
             coder_images_off=False,
@@ -559,8 +574,8 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         finally:
             try:
                 await _loop._client.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                _direct_log.debug("tool-loop client close failed: %s", exc)
             if _written_token is not None and _fw_ctx is not None:
                 _fw_ctx.reset(_written_token)
             if _epoch_token is not None and _epoch_ctx is not None:
@@ -680,7 +695,7 @@ async def _direct_websearch_tool_round(ctx, model: str, msgs: list, num_ctx: int
                 _args = _ws_json.loads((_tc.get("function") or {}).get("arguments") or "{}")
                 if not isinstance(_args, dict):
                     _args = {}
-            except Exception:
+            except (ValueError, TypeError, AttributeError, KeyError, IndexError):
                 _args = {}
             _ws_what = str(_args.get("query") or _args.get("url") or "")[:120]
             events.append(await ctx.emit({
@@ -892,7 +907,7 @@ async def _run_direct_inner(ctx):
         # mid-prompt it sat before the tool/websearch notes and the small
         # direct models ignored it, confidently claiming "tomorrow" was a
         # year in the future.
-        # SOUL INJECTION (2026-10-05, user: 'Soul soll auch im direct sein'):
+        # SOUL INJECTION (2026-10-05, user, translated: 'Soul must also be in direct'):
         # the soul's style/stance/convictions prepended to the system prompt.
         # style_only=True keeps it compact (no full immutable text). Duo does
         # NOT get soul (user decision) — agentic runs are task-focused.
@@ -911,6 +926,27 @@ async def _run_direct_inner(ctx):
 
         _direct_caps = ctx.model_profile(_direct_model) if ctx.model_profile else {}
         _direct_vision = bool(_direct_caps.get("vision", False))
+        _direct_audio_cap = bool(_direct_caps.get("audio", False))
+        if not _direct_audio_cap:
+            try:
+                from backend.llama_client import find_active_audio_slot as _find_as
+                _as_hit = _find_as()
+                if _as_hit is not None and _as_hit[1] == _direct_model:
+                    _direct_audio_cap = True
+            except (ImportError, AttributeError, RuntimeError):
+                pass
+        _raw_audio = list(getattr(ctx, "audio", None) or [])
+        _direct_audio = _raw_audio if (_direct_audio_cap and _raw_audio) else []
+        if _raw_audio and not _direct_audio_cap:
+            _direct_log.info(
+                "[Direct-Audio] final model %r does not support direct audio — dropping "
+                "%d audio clip(s) from the request",
+                _direct_model, len(_raw_audio),
+            )
+            yield await ctx.emit({
+                "type": "status",
+                "content": "⚠ Active model does not support direct audio input — audio attachment dropped",
+            })
         _direct_images = ctx.images if (_direct_vision and ctx.images) else ctx.effective_images
         if not _direct_vision and _direct_images:
             # P9-override consistency (2026-10-06, live 11:45): the chat_run
@@ -1009,7 +1045,7 @@ async def _run_direct_inner(ctx):
         # DATE-FIX (2026-10-06): LAST position + explicit tomorrow anchor +
         # a direct anti-hallucination instruction - small models weight the
         # prompt tail most and this is exactly the failure that produced
-        # "Oktober 2026 liegt mehr als ein Jahr in der Zukunft".
+        # "October 2026 is more than a year in the future" (translated).
         # KV-CACHE-FIX (2026-11-24): omit per-minute HH:MM from sys_p so the
         # system prompt prefix stays byte-identical across turns (--cache-reuse
         # does not rescue mid-prompt mutations); live HH:MM rides in chat_util's
@@ -1028,6 +1064,13 @@ async def _run_direct_inner(ctx):
             "in (German question -> German answer). Match the user's language "
             "exactly, including on tool-only turns."
         )
+        if _direct_audio:
+            sys_p += (
+                "\n\n=== AUDIO INPUT ===\n"
+                "The user's latest message includes a direct audio recording (input_audio). "
+                "Listen directly to the spoken audio, understand its content, tone, and language, "
+                "and reply naturally in the SAME LANGUAGE the user spoke (even if system notes are in English)."
+            )
         _img_paths = getattr(ctx, "image_paths", None) or []
         if _img_paths:
             sys_p += (
@@ -1036,6 +1079,8 @@ async def _run_direct_inner(ctx):
                 + ". Reference them by path if needed (binary - do not read raw bytes)."
             )
         messages = ctx.make_messages(ctx.pipeline, sys_p, direct_input, _direct_images, True, True, cached_mem_ctx=ctx.pipeline_mem_ctx, cached_sess_msgs=ctx.pipeline_sess_msgs)
+        if _direct_audio and messages and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":
+            messages[-1]["audio"] = list(_direct_audio)
         _append_direct_capability_trail(
             messages,
             direct_tools_active=_direct_tools_active,
@@ -1102,6 +1147,8 @@ async def _run_direct_inner(ctx):
                         + f"\n\n[Web search results]\n{_direct_ws_result}\n[End search results]\n"
                     )
                     messages = ctx.make_messages(ctx.pipeline, sys_p, direct_input, _direct_images, True, True, cached_mem_ctx=ctx.pipeline_mem_ctx, cached_sess_msgs=ctx.pipeline_sess_msgs)
+                    if _direct_audio and messages and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":
+                        messages[-1]["audio"] = list(_direct_audio)
                     _append_direct_capability_trail(
                         messages,
                         direct_tools_active=_direct_tools_active,
@@ -1181,6 +1228,8 @@ async def _run_direct_inner(ctx):
                     pass
             _d_ct_sum = _d_pt_sum = _d_ca_sum = 0
             _d_gen_ms_sum = 0.0
+            _d_e2e_ms_sum = 0.0
+            _d_prompt_ms_sum = 0.0
             _d_pred_tps = 0.0
             try:
                 # _pick_direct_model(complex, ...) → qwen3:8b → 131072 default ctx → ~8GB KV-Cache → OVERFLOW
@@ -1306,6 +1355,11 @@ async def _run_direct_inner(ctx):
                         except (TypeError, ValueError):
                             _d_tim_ms = 0.0
                         _d_round_gen_ms = _d_tim_ms if _d_tim_ms > 0 else max(0.0, (time.monotonic() - (_d_first_tok_t or _d_round_t0)) * 1000.0)
+                        _d_round_e2e_ms = max(0.0, (time.monotonic() - _d_round_t0) * 1000.0)
+                        try:
+                            _d_round_pms = float((_d_tim.get("prompt_ms") if isinstance(_d_tim, dict) else 0.0) or 0.0)
+                        except (TypeError, ValueError):
+                            _d_round_pms = 0.0
                         _d_ca = int((_d_det.get("cached_tokens") if isinstance(_d_det, dict) else 0)
                                     or _usage.get("cached_tokens") or 0
                                     or (_d_tim.get("cache_n") if isinstance(_d_tim, dict) else 0) or 0)
@@ -1313,6 +1367,9 @@ async def _run_direct_inner(ctx):
                         _d_pt_sum += int(_usage.get("prompt_tokens") or 0)
                         _d_ca_sum += _d_ca
                         _d_gen_ms_sum += _d_round_gen_ms
+                        _d_e2e_ms_sum += _d_round_e2e_ms
+                        if _d_round_pms > 0:
+                            _d_prompt_ms_sum += _d_round_pms
                         try:
                             _d_round_pred = float((_d_tim.get("predicted_per_second") if isinstance(_d_tim, dict) else 0.0) or 0.0)
                         except (TypeError, ValueError):
@@ -1358,9 +1415,11 @@ async def _run_direct_inner(ctx):
                                 "prompt_tokens": _d_pt_sum,
                                 "cached_tokens": _d_ca_sum,
                                 "gen_ms": round(_d_gen_ms_sum, 1),
+                                "e2e_ms": round(_d_e2e_ms_sum, 1),
+                                "prompt_ms": round(_d_prompt_ms_sum, 1),
                                 "decode_tps": round(_d_tps_emit, 2)})
         content = "".join(parts).strip()  # REMOVED: implicit _re.sub() — Thinking now explicitly controlled
-        # Content (z.B. max_tokens/thinking_budget durch Reasoning verbraucht),
+        # Content (e.g. max_tokens/thinking_budget consumed by reasoning),
         if _direct_think and not content and not _aborted():
             _hint = ("[Note: The model only thought (🧠) but did not deliver an answer — "
                      "the thinking budget or max_tokens were consumed by reasoning. "

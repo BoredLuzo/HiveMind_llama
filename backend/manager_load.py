@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LlamaLoadMixin — Methoden aus LlamaServerManager extrahiert (M3c)."""
+"""LlamaLoadMixin — methods extracted from LlamaServerManager (M3c)."""
 from __future__ import annotations
 
 import os
@@ -16,7 +16,7 @@ from .llama_config import (
 from .llama_manager_utils import (
     CanFitResult, _WIN_CNF, VRAM_BUDGET_GB,
     _OLLAMA_ONLY_BASES, needs_vision_reload, SlotAbortedError, _kill_slot_async,
-    _needs_mmproj, _gguf_path_to_model_name, _build_llama_spawn_env,
+    _needs_mmproj, _gguf_path_to_model_name,
     _nm, resolve_default_idle_timeout,
 )
 from .llama_slots import ModelSlot
@@ -28,7 +28,7 @@ from .llama_start_phases import (
 from typing import Any, TYPE_CHECKING, Optional
 from pathlib import Path
 from .llama_vram_table import vram_of as _vram_of, vram_of_moe, moe_cfg_for, slot_effective_vram_gb, VRAM_OVERFLOW_MODELS, wait_for_vram_reclaim
-from .llama_models import _strip_alias
+from .llama_models import _strip_alias, resolve_model_path
 import asyncio
 import contextlib
 import httpx
@@ -40,8 +40,8 @@ logger = logging.getLogger("llama_manager")
 # ── Load-path family sets (module level so tests can pin them) ─────────────
 # --jinja fallback when the registry JSON sets no explicit "jinja" key.
 _JINJA_BASES = {"qwen3.5", "qwen3-vl", "qwen3", "qwen3.6", "qwen3.8", "qwen4", "omnicoder", "hermes3.6", "lfm2.5", "lfm3", "lfm3-omni", "minicpm-v", "minicpm-v-4.7", "twil", "air"}
-# Server <think>-Inhalte in reasoning_content → split_thinking +
-# thinking_budget greifen. Fallback when the registry sets no "reasoning".
+# Server <think> content goes to reasoning_content → split_thinking +
+# thinking_budget apply. Fallback when the registry sets no "reasoning".
 # NOTE: "lfm2.5" stays OUT on purpose — the small LFM models are
 # non-thinking; the 24B opts in per-model via registry reasoning:"on".
 _REASONING_ON_BASES = {"qwen3.6", "qwen4", "hermes3.6", "hermes", "minicpm-v", "minicpm-v-4.7",
@@ -176,7 +176,7 @@ def _slot_evictable(slot) -> bool:
 
 
 def _probe_all(llama_bin: str) -> tuple[int, bool, bool, bool, bool, bool]:
-    """Einmalige Probe: Build-Nummer + Flag-Tests aus einem --help-Aufruf."""
+    """One-time probe: build number + flag tests from a single --help call."""
     import re as _re3
     build_num = 0
     device_ok = False
@@ -184,15 +184,16 @@ def _probe_all(llama_bin: str) -> tuple[int, bool, bool, bool, bool, bool]:
     moe_ok    = False
     load_mode_ok = False
     dspark_ok = False
-    _probe_env = _build_llama_spawn_env(llama_bin)
+    from .llama_start_phases import build_llama_subprocess_env as _probe_env_fn
+    _probe_env = _probe_env_fn(llama_bin, for_probe=True)
     for flag in ["--version", "-v"]:
         try:
             r = subprocess.run(
                 [llama_bin, flag],
                 capture_output=True, text=True, timeout=10,
                 encoding="utf-8", errors="replace",
-                creationflags=_WIN_CNF,
                 env=_probe_env,
+                creationflags=_WIN_CNF,
             )
             text = (r.stdout or "") + (r.stderr or "")
             for pat in [r'build[:\s]+(\d{4,})', r'\bb(\d{4,})\b']:
@@ -209,8 +210,8 @@ def _probe_all(llama_bin: str) -> tuple[int, bool, bool, bool, bool, bool]:
             [llama_bin, "--help"],
             capture_output=True, text=True, timeout=10,
             encoding="utf-8", errors="replace",
-            creationflags=_WIN_CNF,
             env=_probe_env,
+            creationflags=_WIN_CNF,
         )
         help_text = (r.stdout or "") + (r.stderr or "")
         if build_num == 0:
@@ -225,12 +226,10 @@ def _probe_all(llama_bin: str) -> tuple[int, bool, bool, bool, bool, bool]:
         moe_ok    = "n-cpu-moe" in help_text.lower()
         load_mode_ok = "load-mode" in help_text.lower()
         dspark_ok = "draft-dspark" in help_text.lower()
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError) as exc:
+        logger.debug("--help probe failed for %s: %s", llama_bin, exc)
     if build_num == 0:
-        import os as _os
-        _fname = _os.path.basename(llama_bin)
-        _fm = _re3.search(r'b(\d{4,})', _fname, _re3.IGNORECASE)
+        _fm = _re3.search(r'b(\d{4,})', str(llama_bin), _re3.IGNORECASE)
         if _fm:
             build_num = int(_fm.group(1))
     if build_num >= 8278:
@@ -349,9 +348,11 @@ async def _binary_help(bin_path=None) -> str:
     if key in _BIN_HELP_CACHE:
         return _BIN_HELP_CACHE[key]
     try:
+        from .llama_start_phases import build_llama_subprocess_env as _probe_env_fn
+        _probe_env = _probe_env_fn(key, for_probe=True)
         _proc = await asyncio.to_thread(
             subprocess.run, [key, "--help"], capture_output=True, text=True,
-            timeout=30, encoding="utf-8", errors="replace")
+            timeout=30, encoding="utf-8", errors="replace", env=_probe_env)
         _txt = _proc.stdout or ""
     except (OSError, subprocess.SubprocessError):
         _txt = ""
@@ -618,6 +619,9 @@ class LlamaLoadMixin:
             _ctx_val = _dgs.get("n_ctx") or props.get("n_ctx")
             if _ctx_val and int(_ctx_val) > 0:
                 slot._num_ctx = int(_ctx_val)
+            _vm_raw = props.get("vram_mib")
+            if _vm_raw is not None and float(_vm_raw) > 0:
+                setattr(slot, "_reported_vram_mib", float(_vm_raw))
             _parallel_val = _dgs.get("n_parallel") or props.get("n_parallel")
             if _parallel_val and int(_parallel_val) > 0:
                 slot._n_parallel = int(_parallel_val)
@@ -694,9 +698,9 @@ class LlamaLoadMixin:
                 killed_ports.append(slot.port)
 
         if rehabilitated:
-            logger.info(f"startup_cleanup: Rehabilitiert: {rehabilitated}")
+            logger.info(f"startup_cleanup: rehabilitated: {rehabilitated}")
         if killed_ports:
-            logger.info(f"startup_cleanup: Zombie-Ports bereinigt: {killed_ports}")
+            logger.info(f"startup_cleanup: zombie ports cleaned up: {killed_ports}")
         if not rehabilitated and not killed_ports:
             logger.info("startup_cleanup: No leftovers found - clean start")
 
@@ -1194,6 +1198,7 @@ class LlamaLoadMixin:
                 active_slot._loading = False
                 active_slot.model = None
                 active_slot.pinned = False
+                active_slot._reported_vram_mib = 0.0
                 if hasattr(active_slot, "pinned_at"):
                     active_slot.pinned_at = 0.0
                 if hasattr(active_slot, "_entry_load_seq"):
@@ -1384,61 +1389,65 @@ class LlamaLoadMixin:
                     # finished WITHOUT the projector while an image request was
                     # waiting — reload WITH mmproj now. kill() swaps in a fresh
                     # ready event, so the second wait below is safe.
-                    _did_vision_upgrade = True
-                    logger.info(
-                        "ensure_loaded: %s loaded WITHOUT the projector while an "
-                        "image request was waiting — upgrade reload with mmproj.",
-                        model,
-                    )
-                    self._metric_inc("evictions_total")
-                    self._metric_inc("evictions_vision_race")
-                    _upgrade_gen = int(getattr(slot, "_lifecycle_gen", 0))
-                    if _slot_aborted(slot, _upgrade_gen):
-                        raise SlotAbortedError(
-                            f"Model load for '{model}' aborted (slot killed or purged)."
-                        )
-                    # Keep direct _kill_slot_async(slot) call so AST guard in test_vision_load_race stays intact.
-                    await _kill_slot_async(slot)
-                    if slot.model is not None or getattr(slot, "_loading", False):
-                        raise SlotAbortedError(
-                            f"Model load for '{model}' aborted (slot reclaimed by peer)."
-                        )
-                    _upgrade_gen = int(getattr(slot, "_lifecycle_gen", 0)) + 1
-                    slot._lifecycle_gen = _upgrade_gen
-                    slot._loading = True
-                    slot.model = model
-                    slot._idle_timeout = None if pin else _idle_to
-                    slot.set_pinned(pin)
-                    self._load_seq = getattr(self, "_load_seq", 0) + 1
-                    _my_load_seq = self._load_seq
-                    slot._entry_load_seq = _my_load_seq   # B1: for the AMD commit wait
-                    if hasattr(slot, "_ready_event"):
-                        slot._ready_event.clear()
-                    _owned_gen = _upgrade_gen
-                    try:
-                        # H4 (deep audit): same zombie-guard as upgrade_port_to_vision
-                        await self._start_process(slot, model, num_ctx or CONTEXT_SIZE_DEFAULT,
-                                                  vision=True, n_parallel=n_parallel,
-                                                  ctx_graceful=ctx_graceful)
-                    except SlotAbortedError:
-                        raise
-                    except Exception as _uv_exc:
+                    async with self._lock:
+                        _upgrade_gen = int(getattr(slot, "_lifecycle_gen", 0))
                         if _slot_aborted(slot, _upgrade_gen):
                             raise SlotAbortedError(
                                 f"Model load for '{model}' aborted (slot killed or purged)."
-                            ) from _uv_exc
-                        await _kill_if_owned(slot, _upgrade_gen)
-                        raise
-                    try:
-                        await asyncio.wait_for(slot._ready_event.wait(), timeout=240.0)
-                    except asyncio.TimeoutError:
-                        raise RuntimeError(f"llama-server for '{model}' did not start in time (240s timeout)")
-                    if slot.model is None:
-                        raise RuntimeError(
-                            f"Shared slot for '{model}' died during the vision upgrade — "
-                            f"the underlying llama-server process failed to load."
+                            )
+                        _need_upgrade_now = needs_vision_reload(slot._vision, vision)
+                    if _need_upgrade_now:
+                        _did_vision_upgrade = True
+                        logger.info(
+                            "ensure_loaded: %s loaded WITHOUT the projector while an "
+                            "image request was waiting — upgrade reload with mmproj.",
+                            model,
                         )
-                    _owned_gen = None
+                        self._metric_inc("evictions_total")
+                        self._metric_inc("evictions_vision_race")
+                        # Keep direct _kill_slot_async(slot) call so AST guard in test_vision_load_race stays intact.
+                        await _kill_slot_async(slot)
+                        async with self._lock:
+                            if slot.model is not None or getattr(slot, "_loading", False):
+                                raise SlotAbortedError(
+                                    f"Model load for '{model}' aborted (slot reclaimed by peer)."
+                                )
+                            _upgrade_gen = int(getattr(slot, "_lifecycle_gen", 0)) + 1
+                            slot._lifecycle_gen = _upgrade_gen
+                            slot._loading = True
+                            slot.model = model
+                            slot._idle_timeout = None if pin else _idle_to
+                            slot.set_pinned(pin)
+                            self._load_seq = getattr(self, "_load_seq", 0) + 1
+                            _my_load_seq = self._load_seq
+                            slot._entry_load_seq = _my_load_seq   # B1: for the AMD commit wait
+                            if hasattr(slot, "_ready_event"):
+                                slot._ready_event.clear()
+                            _owned_gen = _upgrade_gen
+                        try:
+                            # H4 (deep audit): same zombie-guard as upgrade_port_to_vision
+                            await self._start_process(slot, model, num_ctx or CONTEXT_SIZE_DEFAULT,
+                                                      vision=True, n_parallel=n_parallel,
+                                                      ctx_graceful=ctx_graceful)
+                        except SlotAbortedError:
+                            raise
+                        except Exception as _uv_exc:
+                            if _slot_aborted(slot, _upgrade_gen):
+                                raise SlotAbortedError(
+                                    f"Model load for '{model}' aborted (slot killed or purged)."
+                                ) from _uv_exc
+                            await _kill_if_owned(slot, _upgrade_gen)
+                            raise
+                        try:
+                            await asyncio.wait_for(slot._ready_event.wait(), timeout=240.0)
+                        except asyncio.TimeoutError:
+                            raise RuntimeError(f"llama-server for '{model}' did not start in time (240s timeout)")
+                        if slot.model is None:
+                            raise RuntimeError(
+                                f"Shared slot for '{model}' died during the vision upgrade — "
+                                f"the underlying llama-server process failed to load."
+                            )
+                        _owned_gen = None
 
                 if not _need_start and not _did_vision_upgrade:
                     _retry_waiter = False
@@ -1602,12 +1611,26 @@ class LlamaLoadMixin:
         try:
             _key = _strip_alias(model)
             _mtp = _key in _MTP_MODELS
+            _reg_mtp_val: bool | None = None
             if not _mtp:
                 try:
                     from model_configs.models_registry import is_mtp as _reg_mtp
-                    _mtp = bool(_reg_mtp(model))
-                except Exception:
+                    _reg_mtp_val = _reg_mtp(model)
+                    _mtp = bool(_reg_mtp_val)
+                except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
                     _mtp = True   # registry unreadable: assume spec (safe path)
+            _resolved_gp: Path | None = None
+            if not _mtp and _reg_mtp_val is None:
+                try:
+                    _gp_raw = resolve_model_path(_key)
+                    if _gp_raw:
+                        _resolved_gp = Path(_gp_raw)
+                        from backend.gguf_meta import read_gguf_metadata as _rgm_sp
+                        _gm_sp = _rgm_sp(_resolved_gp)
+                        if isinstance(_gm_sp, dict) and _gm_sp.get("has_mtp"):
+                            _mtp = True
+                except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError):
+                    pass
             if _mtp and os.environ.get("HIVEMIND_MTP_SPEC", "1") not in ("0", "false", "off"):
                 try:
                     from .llama_config import _try_registry_mtp_draft as _reg_md
@@ -1631,7 +1654,24 @@ class LlamaLoadMixin:
                     return True
                 if _df(_key) and os.environ.get("HIVEMIND_DFLASH_SPEC", "1") not in ("0", "false", "off"):
                     return True
-            except Exception:
+                if _resolved_gp is None:
+                    _gp_raw2 = resolve_model_path(_key)
+                    if _gp_raw2:
+                        _resolved_gp = Path(_gp_raw2)
+                if _resolved_gp is not None and _resolved_gp.is_file():
+                    from backend.gguf_meta import detect_sibling_files as _det_sib_sp
+                    _sibs_sp = _det_sib_sp(_resolved_gp) or {}
+                    if _sibs_sp.get("dspark") and os.environ.get("HIVEMIND_DSPARK_SPEC", "1") not in ("0", "false", "off"):
+                        return True
+                    if _sibs_sp.get("dflash") and os.environ.get("HIVEMIND_DFLASH_SPEC", "1") not in ("0", "false", "off"):
+                        return True
+                    if (
+                        _sibs_sp.get("mtp")
+                        and _reg_mtp_val is not False
+                        and os.environ.get("HIVEMIND_MTP_SPEC", "1") not in ("0", "false", "off")
+                    ):
+                        return True
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
                 return True   # unreadable: assume spec
             return False
         except Exception:
@@ -1789,7 +1829,7 @@ class LlamaLoadMixin:
                 int(CTX_CHECKPOINTS),
             )
 
-        # ── --device Flag (Vulkan-Device-Auswahl) ────────────────────────────
+        # ── --device Flag (Vulkan device selection) ────────────────────────────
         _all_flags_uncached = (
             type(self)._device_flag_supported is None
             or type(self)._kv_flag_supported is None
@@ -1966,7 +2006,7 @@ class LlamaLoadMixin:
             # log line already emitted above (profile-override vs normal path)
         elif (type(self)._binary_build_number or 0) >= NO_MMAP_MIN_BUILD:
             cmd += ["--no-mmap"]
-            logger.info("--no-mmap aktiv (Build %d >= %d, Windows-Vulkan mmap-Fix)",
+            logger.info("--no-mmap active (build %d >= %d, Windows-Vulkan mmap fix)",
                         type(self)._binary_build_number or 0, NO_MMAP_MIN_BUILD)
 
         # OUTSOURCED (split 4.4): MoE expert offload + cache flags → _phase_moe().

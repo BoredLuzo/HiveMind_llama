@@ -23,11 +23,11 @@ def parse_tool_args(raw) -> dict:
         try:
             _parsed = json.loads(raw)
             return _parsed if isinstance(_parsed, dict) else {}
-        except Exception:
+        except (ValueError, TypeError, RecursionError):
             try:
                 _parsed = json.loads(_repair_json_backslashes(raw))
                 return _parsed if isinstance(_parsed, dict) else {}
-            except Exception:
+            except (ValueError, TypeError, RecursionError):
                 return {}
     return raw if isinstance(raw, dict) else {}
 
@@ -213,7 +213,7 @@ def record_truncation_fixture(tool: str, raw: str, *, model: str = "",
             for _ln in _path.read_text(encoding="utf-8", errors="replace").splitlines():
                 try:
                     old.append(_json_tr.loads(_ln))
-                except Exception:
+                except ValueError:
                     pass
         old.append(entry)
         _path.parent.mkdir(parents=True, exist_ok=True)
@@ -368,7 +368,7 @@ def validate_tool_calls(tool_calls, *, finish_reason: str | None = None,
                             (resolve_write_char_limits(model, token_budget,
                                                        chars_per_token) or (0, 4000))[1]
                         ) or 4000
-                    except Exception:
+                    except (TypeError, ValueError, IndexError, AttributeError, OverflowError):
                         _append_hint = 4000
                     _salv_tail = str(_salv.get("_salvaged_tail", "") or "")
                     _salv_trimmed = int(_salv.get("_salvage_trimmed", 0) or 0)

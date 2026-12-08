@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Helper-Funktionen und Konstanten aus duo_runner.py extrahiert."""
+"""Helper functions and constants extracted from duo_runner.py."""
 from __future__ import annotations
 import asyncio
 import json as _json
@@ -321,7 +321,7 @@ def _preprocess_think_blocks(text: str) -> str:
 # ── Regexes ────────────────────────────────────────────────────────────
 
 _RE_WIN_PATH = re.compile(r'[A-Za-z]:\\[^\s\n\'"<>|?*]+')
-_RE_UNIX_PATH = re.compile(r'/(?:home|usr|var|opt|tmp|mnt)/[^\s\n\'"<>|?*]+')
+_RE_UNIX_PATH = re.compile(r'(?:/(?:home|usr|var|opt|tmp|mnt|srv|media|root|data|workspace|run|Users|Volumes)/|~/)(?:[^\s\n\'"<>|?*]+)')
 _RE_FILE_EXT = re.compile(r'[A-Za-z]:\\[^\s\n\'"<>|?*]+|/[^\s\n\'"<>|?*]+\.\w{1,8}')
 _RE_CRITIC_APPROVED = re.compile(r"approved=(true|false)", re.IGNORECASE)
 _RE_CRITIC_VERDICT = re.compile(r"verdict=(\S+)")
@@ -639,7 +639,7 @@ def _collect_new_explore_paths(tool_calls: list, seen: set[str]) -> list[str]:
             try:
                 import json as _json
                 _args = _json.loads(_args)
-            except Exception:
+            except (ValueError, TypeError):
                 _args = {}
         if not isinstance(_args, dict):
             _args = {}
@@ -776,7 +776,7 @@ def _resolve_tool_read_timeout_seconds(settings: dict | None = None,
     _s = settings or {}
     try:
         _base = float(_s.get("duo_read_timeout", 300))
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         _base = 300.0
     _scale = {"fast": 0.55, "balanced": 1.0, "critical": 1.35}.get(
         str(profile or "balanced").strip().lower(), 1.0)
@@ -873,8 +873,8 @@ def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ct
                 "OVER GUESSING: a wrong API assumption breaks the build, a search "
                 "takes 2 seconds. When in doubt: search."
             )
-    except Exception:
-        pass
+    except (AttributeError, KeyError, TypeError) as exc:
+        logger.debug("web-search availability hint skipped: %s", exc)
     try:
         if (str((ctx.settings or {}).get("source") or "").startswith("telegram")
                 and not bool((ctx.settings or {}).get("phone_restricted"))):
@@ -935,8 +935,8 @@ def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ct
         # the same info in a slightly different wording
         if "RUNTIME: This machine is Windows" not in sys_prompt:
             sys_prompt = sys_prompt.rstrip() + "\n\n" + _env_line
-    except Exception:
-        pass
+    except (AttributeError, TypeError, ValueError) as exc:
+        logger.debug("runtime-env line skipped: %s", exc)
     # EDITOR CONTEXT (2026-10-21): open file/selection from the IDE. Appended
     # last so the runtime line stays adjacent to the rest of the environment
     # info; prefix-cache-safe because it is built once per run.
@@ -987,7 +987,7 @@ async def _run_parallel_pre_explore(
     if llm_read_timeout is None:
         try:
             llm_read_timeout = float((xopts or {}).get("_llm_read_timeout_s", 300.0) or 300.0)
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             llm_read_timeout = 300.0
     parallel_on = bool(
         (settings_dict or {}).get("duo_parallel_preexplore", False)
@@ -1063,7 +1063,7 @@ async def _build_symbol_reference_hints(
         out.append({"symbol": sym, "matches": [ln[:180] for ln in lines[:3]]})
     return out
 
-# -- Run-Config-Helfer (aus server.py extrahiert) -----------------------------
+# -- Run config helpers (extracted from server.py) -----------------------------
 
 _DUO_RUNTIME_PROFILES = {"fast", "balanced", "critical"}
 
@@ -1090,11 +1090,11 @@ def _resolve_duo_run_timeout_seconds(profile: str) -> float:
     from core import state as _st
     try:
         _balanced = float(_st.settings.get("duo_run_timeout_seconds", 420))
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         _balanced = 420.0
     try:
         _critical = float(_st.settings.get("duo_run_timeout_critical_seconds", 900))
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         _critical = 900.0
 
     if profile == "critical":

@@ -1,15 +1,15 @@
-"""Empfiehlt eine Start-Konfiguration fuer DIESE Maschine ("Default, der passt").
+"""Recommends a starting configuration for THIS machine ("a default that fits").
 
-Warum: der groesste Einstiegshuerde ist die Modellwahl - Quant, Groesse, MoE-
-Offload, ctx. Dieses Skript liest die vorhandenen GGUFs, schaetzt VRAM/RAM,
-zieht die gemessenen Geschwindigkeiten aus `token_stats.json` (falls vorhanden)
-und schlaegt eine konkrete Rollenbelegung vor.
+Why: the biggest entry hurdle is the model choice - quant, size, MoE
+offload, ctx. This script reads the installed GGUFs, estimates VRAM/RAM,
+pulls the measured speeds from `token_stats.json` (if present)
+and proposes a concrete role assignment.
 
-    python deploy/recommend_models.py            # Bericht
-    python deploy/recommend_models.py --json     # maschinenlesbar (fuer Setup-Skripte)
+    python deploy/recommend_models.py            # report
+    python deploy/recommend_models.py --json     # machine-readable (for setup scripts)
 
-Es aendert nichts - die Ausgabe ist zum Abschreiben oder fuer ein spaeteres
-Setup-Skript gedacht.
+It changes nothing - the output is meant for copying by hand or for a later
+setup script.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODELS_JSON = ROOT / "models.json"
 STATS_JSON = ROOT / "token_stats.json"
 
-# Ab dieser Groesse gilt ein Modell als "muss teilweise in den RAM"
+# From this size on a model counts as "must partly go into RAM"
 VRAM_FIT_RATIO = 0.80
 
 
@@ -46,7 +46,7 @@ def _total_ram_gb() -> float:
 
 
 def _vram_gb() -> float:
-    """Freier VRAM ueber die vorhandene Tabellen-Hilfe (AMD/NVIDIA/Intel)."""
+    """Free VRAM via the existing table helper (AMD/NVIDIA/Intel)."""
     try:
         sys.path.insert(0, str(ROOT))
         from backend.llama_vram_table import get_live_gpu_free_mib
@@ -65,7 +65,7 @@ def _load_json(path: Path) -> dict:
 
 
 def _profile_for(tag: str) -> dict:
-    """Modellprofil (capabilities, moe_cpu_experts, num_ctx) suchen."""
+    """Look up the model profile (capabilities, moe_cpu_experts, num_ctx)."""
     try:
         sys.path.insert(0, str(ROOT))
         from model_configs.models_registry import get_profile

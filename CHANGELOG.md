@@ -1,3 +1,24 @@
+## [1.7.4] - 2026-12-08
+
+Generic custom voice engine support (OpenAI-compatible HTTP TTS/STT, Active
+Audio Model Slots, and direct `input_audio` chat), clean pure-decode vs.
+end-to-end speed metrics with historical telemetry backfill, generic custom
+engine CLI flag probing, and multi-phase deep audit hardening.
+
+### Added
+- **Generic Custom Voice Engines & Direct `input_audio` (`core/tts_engine.py`, `core/stt_engine.py`, `routers/voice.py`, `backend/llama_slots.py`, `backend/llama_server_manager.py`, `backend/llama_client.py`, `core/direct_runner.py`, `core/tool_loop.py`, `context/chat_util.py`, `utils/token.py`, `settings_defaults.py`, `docs/voice_setup.md`, `index.html`, `static/js/voice.js`, `static/js/stream_transport.js`, `tests/test_custom_voice_engines.py`):**
+  - Added `custom_http` TTS (`POST /v1/audio/speech`, `response_format="wav"`) and STT (`POST /v1/audio/transcriptions`, standard OpenAI `multipart/form-data`) backends with configurable URL/model/voice settings and optional `HIVEMIND_CUSTOM_TTS_API_KEY` / `HIVEMIND_CUSTOM_STT_API_KEY` bearer auth.
+  - Added generic `audio_slot` discovery via `/props -> modalities.audio` and `capabilities.audio`, dynamic profile `tts_voices`, cold-start auto-load, automatic TTS language detection (DE/FR/ES/EN), and direct `input_audio` chat turns with `ToolLoop` safety guarding, multi-round audio stripping, and audio token accounting.
+  - Upgraded Read-Aloud to 3,600-char sentence-boundary chunking, skipped KV-wiping warmups for `audio_slot`/`custom_http`, added mic audio conditioning + silence trimming + peak normalization, and added right-click `#mic-btn` Direct Audio push-to-talk with auto-send.
+- **Pure-Decode vs. End-to-End Speed Metrics & Backfill (`core/llm_transport.py`, `core/agentic_tool_loop.py`, `hive_functions/planner.py`, `core/direct_runner.py`, `core/chat_run.py`, `infra/phase_timer.py`, `infra/token_stats.py`, `deploy/backfill_speeds.py`, `static/js/stream_handlers.js`, `static/js/panels_token_stats.js`, `static/js/chats_history.js`, `tests/test_backfill_speeds.py`):**
+  - Separated pure decode time (`gen_ms`/`gen_s`) from end-to-end time (`e2e_ms`, incl. prefill/ViT) across live displays, persisted chat history, and long-term model stats, with telemetry backfill support.
+- **Generic Custom Engine CLI Flag Probing (`backend/custom_engine.py`, `tests/test_qwen4_hip_integration.py`):**
+  - Added cached `--help` flag probing and profile overrides (`server_pass_parallel`, `server_pass_no_mmproj`) for custom inference binaries.
+
+### Fixed
+- **5-Phase Deep Audit & Lifecycle Hardening (`backend/`, `core/`, `tools/`, `deploy/`, `hivemind_gateway/`, `infra/`, `tests/test_deep_audit_fixes.py`, `tests/test_gateway_run_lifecycle.py`, `tests/test_duo_compress_failure_paths.py`, `tests/test_browser_executor_lifecycle.py`, `tests/test_voice_engine_lifecycle.py`):**
+  - Hardened Linux custom installation paths, POSIX process/signal isolation, concurrency/security checks, browser/gateway/duo/voice lifecycle error paths, and pure LF line endings across all shell scripts and systemd units.
+
 ## [1.7.3] - 2026-12-07
 
 Linux parity and runtime hardening release fixing `setup_models.sh` CLI flags,

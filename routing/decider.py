@@ -30,10 +30,10 @@ from pathlib import Path
 
 logger = logging.getLogger("hivemind.routing")
 
-# ── Label-Taxonomie (eine Quelle fuer Encoder, Heuristik und Tests) ────────
-# Konkrete Aktions-Labels statt abstrakter Kategorien: ein Zero-Shot-Classifier
-# versteht "create or write a new file" deutlich besser als "agentic".
-# Gemessen: 12/12 Treffer gegenueber 9-10/14 mit abstrakten Labels.
+# ── Label taxonomy (one source for the encoder, the heuristic and the tests) ────────
+# Concrete action labels instead of abstract categories: a zero-shot classifier
+# understands "create or write a new file" much better than "agentic".
+# Measured: 12/12 hits versus 9-10/14 with abstract labels.
 ACTION_LABELS: dict[str, str] = {
     "asks_a_question": "the user asks how something works, wants an explanation, a definition, "
                        "a comparison or a summary of a topic",
@@ -44,12 +44,12 @@ ACTION_LABELS: dict[str, str] = {
                        "diagnosed before it can be fixed",
     "run_commands": "install packages, build the project, run tests or execute a command",
 }
-# Welche Aktionen bedeuten "das Projekt wird angefasst"?
+# Which actions mean "the project is being touched"?
 AGENTIC_ACTIONS = frozenset({"write_new_file", "edit_existing_code", "debug_a_problem", "run_commands"})
 DIRECT_ACTIONS = frozenset({"asks_a_question", "small_talk"})
 
-# Planner-Labels (nur noch fuer routing_planner="decider"); die Voreinstellung
-# entscheidet der Planner-Heuristik unten, weil der Encoder das schlechter kann.
+# Planner labels (only for routing_planner="decider" any more); the default
+# is decided by the planner heuristic below because the encoder does that worse.
 PLANNER_LABELS: dict[str, str] = {
     "one_small_edit": "a single obvious change in one place: rename a symbol, change a colour or "
                       "a value, fix a typo, adjust one line",
@@ -77,7 +77,7 @@ _PLANNER_SOURCES = ("auto", "heuristic", "decider", "judge", "always", "never")
 
 
 def _default(key: str, fallback):
-    """Default aus settings.DEFAULT_SETTINGS (Bestands-Settings haben die Keys nicht)."""
+    """Default from settings.DEFAULT_SETTINGS (existing settings lack the keys)."""
     try:
         from settings import DEFAULT_SETTINGS
     except (ImportError, OSError):
@@ -143,7 +143,7 @@ class Decision:
 
 
 def normalise_mode(value) -> str:
-    """off | shadow | on - alles andere gilt als 'off' (fail closed)."""
+    """off | shadow | on - everything else counts as 'off' (fail closed)."""
     text = str(value or "").strip().lower()
     return text if text in _MODES else "off"
 
@@ -154,10 +154,10 @@ def normalise_planner_source(value) -> str:
 
 
 def extract_features(text: str) -> dict:
-    """Lokale, deterministische Signale - kostenlos und erklaerbar.
+    """Local, deterministic signals - free and explainable.
 
-    Sie dienen (a) dem Regel-Fallback, wenn weder Decider noch Judge laufen, und
-    (b) als Diagnose im Log, wenn eine Entscheidung ueberrascht.
+    They serve (a) the rule fallback when neither decider nor judge run, and
+    (b) as a diagnostic in the log when a decision surprises.
     """
     body = str(text or "")
     lower = body.lower()
@@ -174,7 +174,7 @@ def extract_features(text: str) -> dict:
         # Word stems, not exact words: "stutters", "crashes", "renames" ...
         "bug_words": bool(re.search(r"\b(bug|crash|error|exception|stack ?trace|fail|broken|stutter|glitch|traceback|keyerror|np\.?exception)\w*", lower)),
         "build_words": bool(re.search(r"\b(create|build|make|add|implement|write|refactor|rename|fix|change|patch|generate|erstelle|baue|implementiere|schreib|ändere|aendere|repariere)\w*", lower)),
-        # mehrere Aufgaben in einem Satz ("add X and fix Y")
+        # several tasks in one sentence ("add X and fix Y")
         "multi_action": len(set(re.findall(
             r"\b(add|create|build|make|implement|write|refactor|rename|fix|change|patch|remove|delete|extend)\w*",
             lower))) >= 2,
@@ -195,10 +195,10 @@ def extract_features(text: str) -> dict:
 
 
 def rule_decision(text: str) -> Decision:
-    """Fallback ohne Modell: konservativ, aber nicht still 'simple'.
+    """Fallback without a model: conservative, but not silently 'simple'.
 
-    Code-Signal (Dateiendung/Pfad/Zeile/Fence/Code-Target/Bugwort + Bauwort) -> agentic,
-    sonst direct. Planner nur bei 'big' Signalen oder mehreren Signalen.
+    Code signal (file extension/path/line/fence/code target/bug word + build word)
+    -> agentic, otherwise direct. Planner only on 'big' or several signals.
     """
     f = extract_features(text)
     code = (
@@ -217,11 +217,11 @@ def rule_decision(text: str) -> Decision:
 
 
 def heuristic_planner(text: str, route: str = "agentic", features: dict | None = None) -> bool:
-    """Braucht dieser agentische Task einen Plan? Deterministisch, kostenlos.
+    """Does this agentic task need a plan? Deterministic, free of cost.
 
-    Im Zweifel NEIN: ein falsches "ja" kostet einen Modellwechsel plus Minuten,
-    ein falsches "nein" nur etwas Struktur im Vorgehen. "Ja" nur bei klarer
-    Evidenz: Projekt von null, mehrere Dateien, unbekannte Ursache, lange Aufgabe.
+    When in doubt NO: a wrong "yes" costs a model switch plus minutes,
+    a wrong "no" only some structure in the approach. "Yes" only on clear
+    evidence: project from scratch, several files, unknown cause, long task.
     """
     if route != "agentic":
         return False
@@ -231,13 +231,13 @@ def heuristic_planner(text: str, route: str = "agentic", features: dict | None =
     if int(f.get("file_mentions") or 0) >= 2:
         return True
     if f.get("bug_words") and not f.get("has_line_ref"):
-        # Fehlerbild ohne konkrete Stelle: erst diagnostizieren
+        # Error picture without a concrete location: diagnose first
         return True
     if f.get("multi_action") and int(f.get("words") or 0) > 10:
-        # "add a highscore ... and fix the tunnel wrap" - mehrere Aufgaben
+        # "add a highscore ... and fix the tunnel wrap" - several tasks
         return True
     if f.get("ui_words") and f.get("build_words") and int(f.get("words") or 0) > 12:
-        # "add a menu with three buttons and a settings screen" - mehrere Stellen
+        # "add a menu with three buttons and a settings screen" - several places
         return True
     if f.get("small_edit_words") and int(f.get("file_mentions") or 0) <= 1:
         return False
@@ -245,7 +245,7 @@ def heuristic_planner(text: str, route: str = "agentic", features: dict | None =
 
 
 def _labels_of(value) -> list[str]:
-    """gliner2 liefert je nach Task str, list[str] oder list[dict]."""
+    """gliner2 returns str, list[str] or list[dict] depending on the task."""
     if value is None:
         return []
     if isinstance(value, str):
@@ -263,7 +263,7 @@ def _labels_of(value) -> list[str]:
 
 
 def _scores_of(value) -> dict[str, float]:
-    """Label -> Confidence, soweit das Backend sie mitschickt."""
+    """Label -> confidence, as far as the backend sends it along."""
     if isinstance(value, dict):
         lab = value.get("label")
         if lab:
@@ -284,14 +284,14 @@ def _scores_of(value) -> dict[str, float]:
 
 
 class DeciderUnavailable(RuntimeError):
-    """Encoder-Backend ist nicht installiert oder liess sich nicht laden."""
+    """Encoder backend is not installed or could not be loaded."""
 
 
 class EncoderBackend:
-    """GLiNER2.5 als Route-/Planner-Klassifikator (CPU, optional).
+    """GLiNER2.5 as the route/planner classifier (CPU, optional).
 
-    Das Modell liefert seine Konfidenz selbst; wir nehmen den besten Label-Wert
-    als Confidence und eskalieren unterhalb der Schwelle an den Judge.
+    The model delivers its own confidence; we take the best label value
+    as confidence and escalate to the judge below the threshold.
     """
 
     def __init__(self, model_name: str = "fastino/GLiNER2.5-Decide") -> None:
@@ -300,11 +300,11 @@ class EncoderBackend:
         self._lock = threading.Lock()
 
     def unload(self) -> None:
-        """Modell freigeben (RAM) - DECIDER-UNLOAD (2026-10-22).
+        """Release the model (RAM) - DECIDER-UNLOAD (2026-10-22).
 
-        Nur das geladene Modell objekt wird verworfen (die ~1,8 GB
-        Safetensors - der groesste Brocken); torch/transformers bleiben
-        importiert. Der naechste decide() laedt bei Bedarf neu (~18 s)."""
+        Only the loaded model object is discarded (the ~1.8 GB
+        safetensors - the biggest chunk); torch/transformers stay
+        imported. The next decide() reloads it if needed (~18 s)."""
         with self._lock:
             self._model = None
 
@@ -324,7 +324,7 @@ class EncoderBackend:
                 return self._model
             try:
                 from gliner2 import AutoExtractor
-            except (ImportError, OSError) as exc:  # fehlendes Paket oder fehlende libs
+            except (ImportError, OSError) as exc:  # missing package or missing libs
                 raise DeciderUnavailable(f"gliner2 not installed: {exc}") from exc
             logger.info("[DECIDER] loading %s (CPU, once per process)", self.model_name)
             t0 = time.perf_counter()
@@ -333,10 +333,10 @@ class EncoderBackend:
             return self._model
 
     def decide(self, text: str, want_planner: bool = True) -> tuple[str, float, dict]:
-        """Aktion(en) klassifizieren und auf eine Route abbilden.
+        """Classify the action(s) and map them to a route.
 
-        Ein multi-label-Call fuer die Aktionen (plus optional den Planner-Head).
-        Gemessen: 12/12 Routen-Treffer, ~630 ms auf der CPU eines 8-Kern-Ryzen.
+        A multi-label call for the actions (plus optionally the planner head).
+        Measured: 12/12 route hits, ~630 ms on the CPU of an 8-core Ryzen.
         """
         model = self._ensure()
         _t_inf = time.perf_counter()
@@ -356,7 +356,7 @@ class EncoderBackend:
             route = "direct"
             conf = max((scores.get(l, 0.0) for l in direct), default=0.0)
         else:
-            # nichts gefeuert: keine Meinung -> Konfidenz 0, der Aufrufer eskaliert
+            # nothing fired: no opinion -> confidence 0, the caller escalates
             route = "direct"
             conf = 0.0
 
@@ -371,14 +371,14 @@ class EncoderBackend:
 
 
 class DecisionCache:
-    """Kleine LRU: identische Prompts kosten keine Inferenz (Testlaeufe!).
+    """Small LRU: identical prompts cost no inference (test runs!).
 
-    PERSISTENT (2026-10-22): mit `path` ueberlebt der Cache Engine-Restarts -
-    ohne ihn routet der erste Run nach einem Restart ungebuffert. Lesen und
-    Schreiben sind best-effort: jede IO-Stoerung degradiert auf In-Memory,
-    nie ein Routing-Fehler. Eintraege altern per TTL (Standard 7 Tage -
-    Aenderungen an Matchern/Kalibrierung machen alte Entscheidungen
-    unguenstig; der Key deckt nur Settings-Aenderungen ab).
+    PERSISTENT (2026-10-22): with `path` the cache survives engine restarts -
+    without it the first run after a restart routes unbuffered. Reads and
+    writes are best-effort: any IO disturbance degrades to in-memory,
+    never a routing error. Entries age via TTL (default 7 days -
+    changes to matchers/calibration make old decisions
+    unfavorable; the key only covers settings changes).
     """
 
     def __init__(self, size: int = 512, path: "Path | str | None" = None,
@@ -394,10 +394,10 @@ class DecisionCache:
 
     @staticmethod
     def key(text: str, model: str, settings: dict | None = None) -> str:
-        """Key aus Prompt + Modell + Entscheidungs-Parametern.
+        """Key from prompt + model + decision parameters.
 
-        Schwelle und Planner-Quelle gehoeren dazu: sonst liefert der Cache nach
-        einer Einstellungs-Aenderung weiter die alte Entscheidung.
+        Threshold and planner source belong to it: otherwise the cache keeps
+        delivering the old decision after a settings change.
         """
         _st = settings or {}
         _extra = f"{_threshold_from(_st)}|{_planner_from(_st)}"
@@ -406,7 +406,7 @@ class DecisionCache:
         return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()
 
     def _load_locked(self) -> None:
-        """Disk -> Memory (einmal pro Prozess). Best-effort."""
+        """Disk -> memory (once per process). Best-effort."""
         self._loaded = True
         if self.path is None:
             return
@@ -480,27 +480,27 @@ class DecisionCache:
             self._save_locked()
 
 
-# ── Resolver: die einzige Stelle, die aus Schaltern eine Route macht ──────
+# ── Resolver: the only place that turns switches into a route ──────
 def decide_from_signals(settings: dict, text: str, *,
                         forced_complexity: str | None = None,
                         encoder_decision: "Decision | None" = None,
                         judge_level: str = "",
                         judge_confidence: float = 0.0) -> Decision:
-    """Reine Entscheidungslogik - ohne I/O, ohne Threads, ohne Modell.
+    """Pure decision logic - no I/O, no threads, no model.
 
-    Praezedenz:  force  >  Decider (wenn sicher)  >  Judge  >  Regeln
-    `encoder_decision` und `judge_level` sind bereits ermittelte Signale; wer sie
-    nicht hat, laesst sie leer. Genau diese Funktion nutzen sync und async.
+    Precedence:  force  >  decider (when confident)  >  judge  >  rules
+    `encoder_decision` and `judge_level` are signals already determined; callers
+    without them leave them empty. Sync and async use exactly this function.
     """
     decider_mode = _mode_from(settings, "routing_decider")
     judge_mode = _mode_from(settings, "routing_judge")
     planner_src = _planner_from(settings)
     threshold = _threshold_from(settings)
     if planner_src == "auto":
-        # kostenlos und ohne GPU: die Heuristik (der Encoder kann den Planner nicht)
+        # free and without GPU: the heuristic (the encoder cannot do the planner)
         planner_src = "heuristic"
 
-    # 1. harte Overrides
+    # 1. hard overrides
     _forced = str(forced_complexity or "")
     if _forced == "trivial":
         return Decision(route="direct", planner=False, source="force",
@@ -530,7 +530,7 @@ def decide_from_signals(settings: dict, text: str, *,
             logger.info("[DECIDER] low confidence %.2f < %.2f -> escalate",
                         encoder_decision.confidence, threshold)
 
-    # 3. Judge (nur wenn noetig und aktiv)
+    # 3. Judge (only when necessary and active)
     if decision is None and judge_mode != "off" and str(judge_level or ""):
         lvl = str(judge_level).strip().lower()
         if lvl in ("trivial", "simple"):
@@ -542,36 +542,36 @@ def decide_from_signals(settings: dict, text: str, *,
                                 confidence=float(judge_confidence or 0.0),
                                 escalated=escalated, reason=f"judge level={lvl}")
 
-    # 4. Regeln
+    # 4. Rules
     if decision is None:
         decision = rule_decision(text)
         decision.escalated = escalated
         if escalated and encoder_decision is not None:
-            # Decider war unsicher und kein Judge: seine Route ist das bessere
-            # Signal als reine Keyword-Regeln - aber als "unsicher" markiert.
+            # The decider was unsure and there is no judge: its route is the better
+            # signal than pure keyword rules - but marked as "unsure".
             decision = Decision(**encoder_decision.to_dict())
             decision.source = "decider-partial"
             decision.escalated = True
 
-    # 5. Planner-Quelle anwenden
+    # 5. Apply the planner source
     if planner_src == "heuristic":
         decision.planner = heuristic_planner(text, decision.route)
     if planner_src == "judge" and str(judge_level or ""):
-        # Route kam evtl. vom Decider, die Planner-Frage beantwortet der Judge
+        # The route may have come from the decider; the judge answers the planner question
         decision.planner = str(judge_level).strip().lower() in ("complex", "code_duo", "duo")
     if planner_src == "never":
         decision.planner = False
     elif planner_src == "always":
         decision.planner = decision.route == "agentic"
     elif planner_src == "decider":
-        # Decider-Entscheidung gewinnt; ohne Encoder-Signal kein Planner
+        # The decider decision wins; without an encoder signal no planner
         decision.planner = bool(encoder_decision.planner) if encoder_decision is not None else False
-    # planner_src == "judge": der Judge hat planner oben schon gesetzt
+    # planner_src == "judge": the judge has already set planner above
     return decision
 
 
 def _encoder_decision_sync(encoder, text: str, want_planner: bool) -> "Decision | None":
-    """Encoder synchron befragen (Tests/CLI); None wenn er nicht kann."""
+    """Ask the encoder synchronously (tests/CLI); None when it cannot."""
     if encoder is None:
         return None
     t0 = time.perf_counter()
@@ -592,8 +592,8 @@ def _encoder_decision_sync(encoder, text: str, want_planner: bool) -> "Decision 
 def resolve(settings: dict, text: str, *, forced_complexity: str | None = None,
             encoder: EncoderBackend | None = None,
             judge_call=None, cache: DecisionCache | None = None) -> Decision:
-    """Sync-Variante (Tests, CLI, Skripte). Der Judge wird nur gefragt, wenn er
-    gebraucht wird und `judge_call` gesetzt ist."""
+    """Sync variant (tests, CLI, scripts). The judge is only asked when it is
+    needed and `judge_call` is set."""
     if str(forced_complexity or "").strip():
         # any forced value is a hard override: neither encoder nor judge
         return decide_from_signals(settings, text, forced_complexity=forced_complexity)
@@ -632,7 +632,7 @@ def resolve(settings: dict, text: str, *, forced_complexity: str | None = None,
 
 async def decide_async(settings: dict, text: str, *, forced_complexity: str | None = None,
                        judge_call_async=None) -> Decision:
-    """Runtime-Variante: Encoder im Worker-Thread, Judge im Event-Loop."""
+    """Runtime variant: encoder in a worker thread, judge in the event loop."""
     import asyncio
 
     _forced = str(forced_complexity or "").strip()
@@ -657,7 +657,7 @@ async def decide_async(settings: dict, text: str, *, forced_complexity: str | No
                 return enc.decide(text, want_planner=planner_goal)
 
             t0 = time.perf_counter()
-            # Kaltstart laedt ~1,8 GB Safetensors (gemessen 18 s) - 60 s Luft
+            # A cold start loads ~1.8 GB safetensors (measured 18 s) - 60 s headroom
             try:
                 route, conf, details = await asyncio.wait_for(
                     asyncio.to_thread(_run_encoder), timeout=60.0)
@@ -665,7 +665,7 @@ async def decide_async(settings: dict, text: str, *, forced_complexity: str | No
                     route=route,
                     planner=_encoder_planner_flag(details, route),
                     source="decider", confidence=conf,
-                    # ehrliche Latenz: die reine Inferenz, nicht der Kaltstart
+                    # honest latency: the pure inference, not the cold start
                     latency_ms=float(details.get("inference_ms")
                                      or (time.perf_counter() - t0) * 1000.0),
                     details=details,
@@ -696,7 +696,7 @@ async def decide_async(settings: dict, text: str, *, forced_complexity: str | No
 
 
 def complexity_for(decision: Decision) -> str:
-    """Resolver-Ergebnis -> engine-interner `complexity`-Wert (ohne pipeline)."""
+    """Resolver result -> engine-internal `complexity` value (without pipeline)."""
     return "code_duo" if decision.route == "agentic" else "simple"
 
 
@@ -707,7 +707,7 @@ _BACKEND_LOCK = threading.Lock()
 
 
 def backend(model_name: str = "fastino/GLiNER2.5-Decide") -> EncoderBackend:
-    """Prozessweit ein Backend (Modell nur einmal laden)."""
+    """One backend process-wide (load the model only once)."""
     global _BACKEND
     with _BACKEND_LOCK:
         if _BACKEND is None or _BACKEND.model_name != model_name:
@@ -720,9 +720,9 @@ def cache() -> DecisionCache:
 
 
 def unload_encoder() -> None:
-    """DECIDER-UNLOAD (2026-10-22, user request): routing_decider off soll
-    den RAM freigeben - das geladene Encoder-Modell (~1,8 GB) wird
-    verworfen. Der naechste enable laedt neu (~18 s Kaltstart)."""
+    """DECIDER-UNLOAD (2026-10-22, user request): routing_decider off shall
+    release the RAM - the loaded encoder model (~1.8 GB) is
+    discarded. The next enable reloads it (~18 s cold start)."""
     global _BACKEND
     with _BACKEND_LOCK:
         if _BACKEND is not None:
@@ -731,9 +731,9 @@ def unload_encoder() -> None:
 
 
 def react_to_routing_settings(settings: dict | None) -> None:
-    """Von der Settings-Anwendung aufrufen (POST /settings): gibt das
-    Encoder-Modell frei, wenn der Decider auf off steht. Best-effort -
-    routing darf hier nie brechen."""
+    """To be called from applying the settings (POST /settings): releases the
+    encoder model when the decider is off. Best-effort -
+    routing must never break here."""
     try:
         if _mode_from(settings or {}, "routing_decider") == "off":
             unload_encoder()

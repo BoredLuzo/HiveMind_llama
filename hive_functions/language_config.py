@@ -26,7 +26,7 @@ LANGUAGE_RUNNERS: dict[str, dict] = {
         "run_cmd":       "python {file}",
         "start_cmd":     None,
         # switched. Exit propagation is now handled runner-side
-        # (; exit $LASTEXITCODE), siehe tools/handlers.py.
+        # (; exit $LASTEXITCODE), see tools/handlers.py.
         "lint_cmd":      "python -m py_compile {file}",
         "install_cmd":   "python -m pip install {package}",
     },

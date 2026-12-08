@@ -126,7 +126,7 @@
       <button id="stop-btn" onclick="handleStopClick()" title="Abort run">&#9632;</button>
       <!-- VOICE (1.4): left of send, only rendered when Speech to text is on.
            Hidden by default so a voice-off install looks exactly as before. -->
-      <button id="mic-btn" onclick="voiceToggleMic()" title="Dictate a message (click to record, click to stop)"
+      <button id="mic-btn" onclick="voiceToggleMic()" oncontextmenu="return voiceToggleMicMode(event)" title="Dictate a message (click to record, click to stop; right-click to switch STT / Direct Audio)"
         style="display:none">&#127908;</button>
       <button id="send" onclick="sendMsg()">&#8593;</button>
     </div>
@@ -2063,11 +2063,29 @@
             style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:210px;flex-shrink:0"></select>
         </div>
         <div class="fld-hint" id="stt-model-hint" style="margin-top:4px">Default for this machine is picked once by RAM; the other tiers are optional downloads.</div>
+        <div id="stt-custom-row" style="display:none;margin-top:4px">
+          <div class="tgl-row">
+            <span class="tgl-text">Custom STT URL</span>
+            <input id="stt-custom-url" type="text" placeholder="http://127.0.0.1:8000"
+              onchange="S.sttCustomUrl=this.value.trim();postSettings({stt_custom_url:S.sttCustomUrl});_voiceCardRefresh();"
+              style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:210px;flex-shrink:0">
+          </div>
+          <div class="tgl-row">
+            <span class="tgl-text">Custom STT model</span>
+            <input id="stt-custom-model" type="text" placeholder="whisper-1 (optional)"
+              onchange="S.sttCustomModel=this.value.trim();postSettings({stt_custom_model:S.sttCustomModel});_voiceCardRefresh();"
+              style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:210px;flex-shrink:0">
+          </div>
+          <div class="fld-hint">OpenAI-compatible <code>POST /v1/audio/transcriptions</code> server (e.g. Speaches, faster-whisper-server, whisper.cpp server). Base URL or full endpoint path.</div>
+        </div>
         <div class="tgl-row">
           <span class="tgl-text">Language</span>
           <select id="stt-language-sel" onchange="postSettings({stt_language:this.value})"
             style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:120px;flex-shrink:0">
             <option value="en">English</option>
+            <option value="de">Deutsch (custom / exp.)</option>
+            <option value="fr">Fran&ccedil;ais (custom / exp.)</option>
+            <option value="es">Espa&ntilde;ol (custom / exp.)</option>
           </select>
         </div>
         <div class="fld-hint">Only English is supported. Other languages are experimental (the engine can transcribe them, but nothing is tested or promised).</div>
@@ -2080,6 +2098,15 @@
           </label>
         </div>
         <div class="fld-hint">ON = a whisper-server stays resident so the next voice note skips the model load (a few hundred ms). OFF = one process per note, nothing runs while idle.</div>
+        <div class="tgl-row">
+          <span class="tgl-text">Direct audio to model <em>(input_audio)</em></span>
+          <label class="cfl-sw">
+            <input type="checkbox" id="stt-direct-audio-toggle"
+              onchange="S.sttDirectAudio=this.checked;postSettings({stt_direct_audio:this.checked});if(typeof _syncMicBtn==='function')_syncMicBtn();">
+            <span class="sl"></span>
+          </label>
+        </div>
+        <div class="fld-hint">Send recorded mic audio directly to an audio-capable chat model (<code>input_audio</code>) instead of transcribing to text first.</div>
         <div class="tgl-row" style="align-items:flex-start">
           <span class="tgl-text" style="max-width:150px">Microphone test</span>
           <div style="flex:1">
@@ -2137,7 +2164,30 @@
             style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:210px;flex-shrink:0">
             <option value="pocket">Pocket TTS (Kyutai, HF login)</option>
             <option value="woof">Underdog Woof (41 MB NumPy, no HF login)</option>
+            <option value="audio_slot">Active Audio Model Slot (/v1/audio/speech)</option>
+            <option value="custom_http">Custom TTS Engine (OpenAI-compatible HTTP)</option>
           </select>
+        </div>
+        <div id="tts-custom-row" style="display:none;margin-top:4px">
+          <div class="tgl-row">
+            <span class="tgl-text">Custom TTS URL</span>
+            <input id="tts-custom-url" type="text" placeholder="http://127.0.0.1:8880"
+              onchange="S.ttsCustomUrl=this.value.trim();postSettings({tts_custom_url:S.ttsCustomUrl});_ttsStatusRefresh();"
+              style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:210px;flex-shrink:0">
+          </div>
+          <div class="tgl-row">
+            <span class="tgl-text">Custom TTS model</span>
+            <input id="tts-custom-model" type="text" placeholder="tts-1 (optional)"
+              onchange="S.ttsCustomModel=this.value.trim();postSettings({tts_custom_model:S.ttsCustomModel});"
+              style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:210px;flex-shrink:0">
+          </div>
+          <div class="tgl-row">
+            <span class="tgl-text">Custom voice ID</span>
+            <input id="tts-custom-voice" type="text" placeholder="alloy / af_bella / female"
+              onchange="S.ttsCustomVoice=this.value.trim();postSettings({tts_custom_voice:S.ttsCustomVoice});_ttsFillVoices(document.getElementById('tts-voice-sel'),true,'custom_http');"
+              style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:210px;flex-shrink:0">
+          </div>
+          <div class="fld-hint">OpenAI-compatible <code>POST /v1/audio/speech</code> server returning WAV (e.g. Kokoro-FastAPI, OpenedAI-Speech, Chatterbox, Piper HTTP).</div>
         </div>
         <div class="tgl-row">
           <span class="tgl-text">Voice</span>
@@ -3163,7 +3213,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div class="fld-label">Default Mode</div>
           <select id="qs-mode" class="fld-input" onchange="_qsUpdateModeDesc()">
             <option value="auto">Auto (Recommended)</option>
-            <option value="chat">Direct Chat</option>
+            <option value="simple">Direct Chat</option>
             <option value="code_duo">Code Duo (Agentic)</option>
             <option value="pipeline">Pipeline (Multi-Agent)</option>
           </select>

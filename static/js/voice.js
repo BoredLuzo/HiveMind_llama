@@ -10,6 +10,18 @@ var _voicePollTimer = null;
 function _voiceStatusText(st) {
   if (!st) return 'status unavailable';
   if (st.error) return 'status error: ' + st.error;
+  if (st.model === 'audio_slot' || st.model === 'omni_slot') {
+    if (!st.audio_slot_ready) {
+      return 'no audio-capable model slot loaded - load an audio-capable model';
+    }
+    return 'ready \u00b7 ' + (st.audio_slot_model || 'audio slot') + ' (/v1/audio/transcriptions)';
+  }
+  if (st.model === 'custom_http') {
+    if (!st.custom_configured) {
+      return 'enter a custom OpenAI-compatible STT URL below';
+    }
+    return 'ready \u00b7 ' + (st.custom_url || 'custom STT') + (st.custom_model ? ' (' + st.custom_model + ')' : '');
+  }
   if (!st.engine_installed) {
     return 'engine not installed - use Download here, deploy\\setup_voice.bat, '
            + 'or the installer';
@@ -30,6 +42,9 @@ function _voiceErrorText(j) {
     STT_DISABLED: 'speech to text is off in the settings',
     STT_NO_ENGINE: 'engine not installed - use Download',
     STT_NO_MODEL: 'model not installed - use Download',
+    STT_NO_AUDIO_SLOT: 'no running audio-capable model slot - load an audio-capable model first',
+    STT_NO_CUSTOM_URL: 'custom STT URL is not configured in settings',
+    STT_BAD_URL: 'custom STT URL must start with http:// or https://',
     STT_NO_AUDIO_LIB: 'audio support missing: pip install -r requirements-voice.txt',
     STT_DECODE_FAILED: 'the audio could not be decoded',
     STT_TIMEOUT: 'the engine took too long',
@@ -69,8 +84,12 @@ async function _voiceCardRefresh() {
         st.available_models.forEach(function (m) {
           var o = document.createElement('option');
           o.value = m.key;
-          o.textContent = m.label + ' - ' + Math.round(m.size_mb) + ' MB' +
-            (m.installed ? '' : ' (not installed)');
+          if (m.key === 'audio_slot' || m.key === 'custom_http' || m.downloadable === false) {
+            o.textContent = m.label + (m.installed ? ' (ready)' : '');
+          } else {
+            o.textContent = m.label + ' - ' + Math.round(m.size_mb) + ' MB' +
+              (m.installed ? '' : ' (not installed)');
+          }
           modelSel.appendChild(o);
         });
       }
@@ -99,7 +118,12 @@ async function _voiceCardRefresh() {
     if (langSel) langSel.value = st.language || 'en';
     if (thrSel) thrSel.value = String(st.threads || 0);
     if (maxEl && !maxEl.value) maxEl.value = 300;
-    var ready = !!(st.engine_installed && st.model_installed);
+    var isExternalStt = (st.model === 'audio_slot' || st.model === 'omni_slot' || st.model === 'custom_http');
+    var sttCustomRow = document.getElementById('stt-custom-row');
+    if (sttCustomRow) sttCustomRow.style.display = (st.model === 'custom_http') ? 'block' : 'none';
+    var ready = (st.model === 'audio_slot' || st.model === 'omni_slot')
+      ? !!st.audio_slot_ready
+      : (st.model === 'custom_http' ? !!st.custom_configured : !!(st.engine_installed && st.model_installed));
     var fetching = !!(st.fetch && st.fetch.state === 'running');
     if (line) {
       line.textContent = fetching
@@ -107,7 +131,7 @@ async function _voiceCardRefresh() {
         : _voiceStatusText(st);
       line.style.color = ready ? '#6ee7a8' : '#f5c451';
     }
-    if (dlRow) dlRow.style.display = (ready || fetching) ? 'none' : 'block';
+    if (dlRow) dlRow.style.display = (isExternalStt || ready || fetching) ? 'none' : 'block';
     if (btn) btn.textContent = st.engine_installed ? 'Download model' : 'Download engine + model';
     if (prog) prog.textContent = '';
     if (fetching && !_voicePollTimer) {
@@ -167,7 +191,35 @@ async function _voiceBlobToWav16k(blob) {
   src.connect(off.destination);
   src.start(0);
   var rendered = await off.startRendering();
-  var pcm = rendered.getChannelData(0);
+  var rawPcm = rendered.getChannelData(0);
+  // Trim leading/trailing silence (keeping 0.20 s padding, min 0.35 s total)
+  // so long silent pauses do not waste audio encoder tokens or cause ASR drift.
+  var startIdx = 0;
+  var endIdx = rawPcm.length;
+  var silThr = 0.012;
+  var firstLoud = -1;
+  var lastLoud = -1;
+  var peak = 0.0;
+  for (var si = 0; si < rawPcm.length; si++) {
+    var av = Math.abs(rawPcm[si]);
+    if (av > peak) peak = av;
+    if (av >= silThr) {
+      if (firstLoud === -1) firstLoud = si;
+      lastLoud = si;
+    }
+  }
+  if (firstLoud !== -1 && lastLoud >= firstLoud) {
+    startIdx = Math.max(0, firstLoud - 3200);
+    endIdx = Math.min(rawPcm.length, lastLoud + 3200);
+    if (endIdx - startIdx < 5600 && rawPcm.length >= 5600) {
+      var mid = Math.floor((firstLoud + lastLoud) / 2);
+      startIdx = Math.max(0, mid - 2800);
+      endIdx = Math.min(rawPcm.length, startIdx + 5600);
+    }
+  }
+  var pcm = rawPcm.subarray(startIdx, endIdx);
+  // Gentle peak normalization for quiet microphones (never amplify pure silence).
+  var gain = (peak > 0.005 && peak < 0.5) ? (0.85 / peak) : 1.0;
   var out = new ArrayBuffer(44 + pcm.length * 2);
   var v = new DataView(out);
   function wstr(off0, s) { for (var i = 0; i < s.length; i++) v.setUint8(off0 + i, s.charCodeAt(i)); }
@@ -185,7 +237,7 @@ async function _voiceBlobToWav16k(blob) {
   wstr(36, 'data');
   v.setUint32(40, pcm.length * 2, true);
   for (var i = 0; i < pcm.length; i++) {
-    var s = Math.max(-1, Math.min(1, pcm[i]));
+    var s = Math.max(-1, Math.min(1, pcm[i] * gain));
     v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
   }
   return new Blob([out], {type: 'audio/wav'});
@@ -295,6 +347,9 @@ function _ttsErrorText(j) {
     TTS_DISABLED: 'text to speech is off in the settings',
     TTS_NO_UV: 'uv is not installed - Pocket TTS needs uvx',
     TTS_NO_NUMPY: 'numpy is missing in the Python venv',
+    TTS_NO_AUDIO_SLOT: 'no running audio-capable model slot - load an audio-capable model first',
+    TTS_NO_CUSTOM_URL: 'custom TTS URL is not configured in settings',
+    TTS_BAD_URL: 'custom TTS URL must start with http:// or https://',
     TTS_BUSY: 'voice model download is already running',
     TTS_EMPTY: 'nothing to speak',
     TTS_TIMEOUT: 'the engine took too long',
@@ -324,7 +379,8 @@ async function voiceSpeakText(text, btn) {
   if (btn && btn.classList) btn.classList.add('playing');
   showStatus('Speaking...');
   try {
-    var blob = await _ttsFetchBlob(text.slice(0, (S && S.ttsMaxChars) || 600), {});
+    var speakCap = Math.max(3600, (S && S.ttsMaxChars) || 600);
+    var blob = await _ttsFetchBlob(text.slice(0, speakCap), {});
     _voiceStopAudio();
     _ttsAudio = _ttsAudioFromBlob(blob);
     _ttsAudio.onended = function () { if (btn && btn.classList) btn.classList.remove('playing'); };
@@ -410,45 +466,39 @@ function _readAloud(kind, text) {
   if (!_readAloudWanted(kind)) return;
   text = String(text || '').replace(/\s+/g, ' ').trim();
   if (!text) return;
-  // cap before sending: the engine caps at 600 chars, a long answer should not
-  // be truncated mid-word by the server, so cut here at a sentence/word edge
-  var _cap = (S && S.ttsMaxChars) || 600;   // server truth: tts_audio.MAX_CHARS
+  // Cap at backend MAX_TOTAL_CHARS (3600) rather than per-chunk 600 so full
+  // answers are read aloud without silent truncation, cutting at sentence edges.
+  var _cap = Math.max(3600, (S && S.ttsMaxChars) || 600);
   if (text.length > _cap) {
     var cut = text.slice(0, _cap);
     var lastStop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
     text = (lastStop > _cap * 0.4 ? cut.slice(0, lastStop + 1)
                                   : cut.slice(0, cut.lastIndexOf(' ') || _cap)).trim();
   }
-  // Keep the kind with the text: a switch flipped off while items are queued
-  // must drop exactly those items; a mid-run flip ON takes the next event.
-  // PREFIX-FIRST + PREFETCH (2026-10-18): the very first chunk is deliberately
-  // small (a clause, <=90 chars) - it is the only one the listener waits for.
-  // Everything after it may be longer, because the next chunk is fetched while
-  // the previous one plays.
-  var _parts = text.match(/[^.!?;,\n]+[.!?;,]?[\s]*/g) || [text];
+  // Split strictly on sentence boundaries (never commas/semicolons) so neural
+  // TTS keeps natural prosody without jarring mid-sentence pauses.
+  var _parts = text.match(/[^.!?\n]+[.!?\n]+|[^.!?\n]+$/g) || [text];
   var _chunks = [];
   var _buf = '';
-  // MEASURED (2026-10-18, warm sidecar): a 71-character chunk needs ~1.9 s before
-  // it is audible, 146 chars ~3.9 s. The first chunk is therefore kept to ~60
-  // chars (~1.3 s); the model runs at ~1.3-1.9x realtime on CPU, so this is the
-  // floor without streaming the model output.
-  var _limit = 60;                     // first chunk: short, so audio starts fast
+  var _isFastTts = !!(S && (S.ttsBackend === 'audio_slot' || S.ttsBackend === 'custom_http' || S.ttsBackend === 'woof'));
+  var _limit = 60;                     // Pocket CPU prefix-first floor
+  if (_isFastTts) _limit = 120;        // fast GPU/custom backends: full first sentence
   _parts.forEach(function (p) {
     if ((_buf + p).length > _limit && _buf.trim()) {
       _chunks.push(_buf.trim());
       _buf = p;
-      _limit = 240;                    // after the first, chunks may be bigger
+      _limit = 240;                    // subsequent chunks prefetch while previous plays
+      if (_isFastTts) _limit = 280;
     } else {
       _buf += p;
     }
   });
   if (_buf.trim()) _chunks.push(_buf.trim());
-  // a clause can be longer than the first-chunk limit (no punctuation at all, a
-  // pasted URL): cut it at the last space so the fast start still holds
-  if (_chunks.length && _chunks[0].length > 90) {
+  // If the very first sentence has no punctuation and is overly long, split at a word boundary.
+  if (_chunks.length && _chunks[0].length > 180) {
     var _long = _chunks.shift();
-    var _cut = _long.lastIndexOf(' ', 90);
-    if (_cut < 30) _cut = 90;
+    var _cut = _long.lastIndexOf(' ', 150);
+    if (_cut < 50) _cut = 150;
     _chunks.unshift(_long.slice(0, _cut).trim());
     var _rest = _long.slice(_cut).trim();
     if (_rest) _chunks.splice(1, 0, _rest);
@@ -695,6 +745,11 @@ function _readAloudStop() {
 // runs in the background and its audio is thrown away.
 function voiceWarmup() {
   if (!(S && S.ttsEnabled)) return;
+  // Audio slots and custom HTTP engines do not need a throwaway "Ready."
+  // synthesis (for single-slot audio models it would clear the LLM KV cache).
+  if (S.ttsBackend === 'audio_slot' || S.ttsBackend === 'omni_slot' || S.ttsBackend === 'custom_http') {
+    return;
+  }
   fetch('/tts', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
@@ -842,7 +897,8 @@ function _ttsFillVoices(sel, force, backendOverride) {
 }
 
 function onTtsBackendChange(backend) {
-  backend = (backend === 'woof') ? 'woof' : 'pocket';
+  if (backend === 'omni_slot') backend = 'audio_slot';
+  backend = (backend === 'woof' || backend === 'audio_slot' || backend === 'custom_http') ? backend : 'pocket';
   if (S) S.ttsBackend = backend;
   _ttsVoicesBackend = '';
   postSettings({tts_backend: backend});
@@ -878,7 +934,9 @@ function _syncTtsCard() {
     else { _voiceStopAudio(); _readAloudQueue = []; _readAloudBusy = false; }
   }
   var bSel = document.getElementById('tts-backend-sel');
-  if (bSel && S && S.ttsBackend) bSel.value = S.ttsBackend;
+  if (bSel && S && S.ttsBackend) bSel.value = (S.ttsBackend === 'omni_slot') ? 'audio_slot' : S.ttsBackend;
+  var customRow = document.getElementById('tts-custom-row');
+  if (customRow) customRow.style.display = (S && S.ttsBackend === 'custom_http') ? 'block' : 'none';
   var btn = document.getElementById('tts-speak-all');
   if (btn) btn.style.display = on ? '' : 'none';
   var sel = document.getElementById('tts-voice-sel');
@@ -926,6 +984,28 @@ async function _ttsStatusRefresh() {
           line.style.color = '#f5c451';
         }
       }
+    } else if (backend === 'audio_slot' || backend === 'omni_slot') {
+      if (dlRow) dlRow.style.display = 'none';
+      if (line) {
+        if (st.audio_slot_ready) {
+          line.textContent = 'ready (audio model slot) \u00b7 ' + (st.audio_slot_model || 'audio slot') + ' \u00b7 ' + st.voice + ' \u00b7 ' + st.speed + 'x';
+          line.style.color = '#6ee7a8';
+        } else {
+          line.textContent = 'no audio-capable model slot loaded - load an audio-capable model first';
+          line.style.color = '#f5c451';
+        }
+      }
+    } else if (backend === 'custom_http') {
+      if (dlRow) dlRow.style.display = 'none';
+      if (line) {
+        if (st.custom_configured) {
+          line.textContent = 'ready (custom HTTP) \u00b7 ' + (st.custom_url || '') + ' \u00b7 ' + st.voice + ' \u00b7 ' + st.speed + 'x';
+          line.style.color = '#6ee7a8';
+        } else {
+          line.textContent = 'enter a custom OpenAI-compatible TTS URL below';
+          line.style.color = '#f5c451';
+        }
+      }
     } else {
       if (dlRow) dlRow.style.display = 'none';
       if (line) {
@@ -951,6 +1031,25 @@ function _syncMicBtn() {
   var btn = document.getElementById('mic-btn');
   if (!btn) return;
   btn.style.display = (S && S.sttEnabled) ? 'flex' : 'none';
+  var direct = !!(S && S.sttDirectAudio);
+  if (btn.classList) btn.classList.toggle('mic-direct', direct);
+  btn.style.borderColor = direct ? '#6ee7a8' : '';
+  btn.title = direct
+    ? 'Direct voice to model (input_audio) - click to record, click again to send; right-click to switch to STT'
+    : 'Dictate a message (STT) - click to record, click again to stop; right-click to switch to Direct Audio';
+}
+
+function voiceToggleMicMode(ev) {
+  if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+  if (!S) return false;
+  S.sttDirectAudio = !S.sttDirectAudio;
+  postSettings({stt_direct_audio: S.sttDirectAudio});
+  if (typeof _syncFlagCheck === 'function') _syncFlagCheck('stt-direct-audio-toggle', S.sttDirectAudio);
+  _syncMicBtn();
+  showStatus(S.sttDirectAudio
+    ? 'Mic mode: Direct audio to model (input_audio, auto-send)'
+    : 'Mic mode: Speech-to-text (/stt)');
+  return false;
 }
 
 function _micInsertTranscript(text) {
@@ -980,7 +1079,13 @@ async function voiceToggleMic() {
     return;
   }
   try {
-    _micStream = await navigator.mediaDevices.getUserMedia({audio: true});
+    try {
+      _micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}
+      });
+    } catch (_mcErr) {
+      _micStream = await navigator.mediaDevices.getUserMedia({audio: true});
+    }
     _micChunks = [];
     _micRec = new MediaRecorder(_micStream);
     _micRec.ondataavailable = function (e) {
@@ -994,9 +1099,32 @@ async function voiceToggleMic() {
       var blob = new Blob(_micChunks,
         {type: (_micChunks[0] && _micChunks[0].type) || 'audio/webm'});
       if (!blob.size) { showStatus('Nothing was recorded'); return; }
-      showStatus('Transcribing...');
+      showStatus((S && S.sttDirectAudio) ? 'Preparing audio clip...' : 'Transcribing...');
       try {
         var wav = await _voiceBlobToWav16k(blob);
+        if (S && S.sttDirectAudio) {
+          var ab = await wav.arrayBuffer();
+          var bytes = new Uint8Array(ab);
+          var bin = '';
+          for (var bi = 0; bi < bytes.length; bi += 0x8000) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(bi, bi + 0x8000));
+          }
+          var b64 = btoa(bin);
+          if (!Array.isArray(S.pendingAudio)) S.pendingAudio = [];
+          if (S.pendingAudio.length >= 2) S.pendingAudio.shift();
+          S.pendingAudio.push({data: b64, format: 'wav', bytes: wav.size});
+          if (typeof renderImgPreview === 'function') renderImgPreview();
+          if (typeof _updateSendState === 'function') _updateSendState();
+          var inpEl = document.getElementById('input');
+          var hasTyped = !!(inpEl && inpEl.value && inpEl.value.trim());
+          if (!hasTyped && !S.streaming && typeof sendMsg === 'function') {
+            showStatus('Sending direct audio to model...');
+            sendMsg();
+          } else {
+            showStatus('Audio clip attached (will be sent directly as input_audio)');
+          }
+          return;
+        }
         var r = await fetch('/stt', {
           method: 'POST',
           headers: {'Content-Type': 'audio/wav'},

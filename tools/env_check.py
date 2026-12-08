@@ -221,16 +221,23 @@ def repair(packages: list) -> tuple[bool, str]:
             if _run([sys.executable, "-m", "pip", "install", "--no-cache-dir",
                      "--only-binary", ":all:", *packages]) == 0:
                 return True, "pip (uninstall + install)"
-    if _run(["uv", "--version"]) == 0:
+    _uv_bin = "uv"
+    if _run([_uv_bin, "--version"]) != 0 and sys.platform != "win32":
+        from pathlib import Path as _P
+        for _cand in (_P.home() / ".local" / "bin" / "uv", _P("/usr/local/bin/uv")):
+            if _cand.is_file() and _run([str(_cand), "--version"]) == 0:
+                _uv_bin = str(_cand)
+                break
+    if _run([_uv_bin, "--version"]) == 0:
         tried.append("uv")
-        if _run(["uv", "pip", "install", "--python", sys.executable,
+        if _run([_uv_bin, "pip", "install", "--python", sys.executable,
                  "--reinstall", "--no-binary", ":none:", *packages]) == 0:
             return True, "uv"
         # --reinstall overwrites but never deletes an orphaned file (a leftover
         # .pyd, an empty namespace folder). Uninstall first, then install.
-        if _run(["uv", "pip", "uninstall", "--python", sys.executable,
+        if _run([_uv_bin, "pip", "uninstall", "--python", sys.executable,
                  *packages]) == 0:
-            if _run(["uv", "pip", "install", "--python", sys.executable,
+            if _run([_uv_bin, "pip", "install", "--python", sys.executable,
                      "--no-binary", ":none:", *packages]) == 0:
                 return True, "uv (uninstall + install)"
     if not tried:
@@ -328,17 +335,17 @@ def main() -> int:
         print(f"     uv pip install --python {sys.executable} --reinstall "
               "--no-cache-dir --only-binary :all: pydantic pydantic-core")
         print("     (this venv has no pip - it was created by uv)")
-    _inst_hint = "install.bat" if os.name == "nt" else "./install.sh"
-    if os.name == "nt":
+    _inst_hint = "install.bat" if sys.platform == "win32" else "./install.sh"
+    if sys.platform == "win32":
         print("  3. Deterministic fix for a broken/partial pydantic_core (PowerShell):")
         _sp = _site_packages()[0] if _site_packages() else "<venv>\\Lib\\site-packages"
         print(f"     Remove-Item -Recurse -Force '{_sp}\\pydantic_core', "
               f"'{_sp}\\pydantic'")
         print(f"     Remove-Item -Force '{_sp}\\_pydantic_core*'")
     else:
-        print("  3. Deterministic fix for a broken/partial pydantic_core:")
+        print("  3. Deterministic fix for a broken/partial pydantic_core (bash):")
         _sp = _site_packages()[0] if _site_packages() else "<venv>/lib/python3.14/site-packages"
-        print(f"     rm -rf '{_sp}/pydantic_core' '{_sp}/pydantic' '{_sp}/'_pydantic_core*")
+        print(f"     rm -rf '{_sp}/pydantic_core' '{_sp}/pydantic' '{_sp}'/_pydantic_core*")
     print(f"     uv pip install --python {sys.executable} --no-cache-dir "
           "--only-binary :all: pydantic pydantic-core")
     print(f"  4. Only if that fails: delete .venv and run {_inst_hint} again.")

@@ -158,6 +158,7 @@ async def run_stream(
     model_overrides: dict | None = None,
     request_workspace: str = "",
     agentic_force: bool = False,
+    audio: list | None = None,
 ):
     """Serialize top-level runs so concurrent triggers do not thrash slot caches."""
     from infra.run_control import (
@@ -188,6 +189,7 @@ async def run_stream(
                 model_overrides=model_overrides,
                 request_workspace=request_workspace,
                 agentic_force=agentic_force,
+                audio=audio,
             )
             async with contextlib.aclosing(_locked_stream):
                 async for _ev in _locked_stream:
@@ -204,6 +206,22 @@ async def run_stream(
             set_active_top_run_id("")
             if _rid_cleanup:
                 _unregister_abort(_rid_cleanup)
+            try:
+                from tools.browser import (
+                    close_browser as _close_browser,
+                    is_browser_open as _is_browser_open,
+                )
+                if _is_browser_open():
+                    _close_fut = asyncio.ensure_future(asyncio.to_thread(_close_browser, 5.0))
+                    _close_fut.add_done_callback(
+                        lambda f: f.exception() if not f.cancelled() else None
+                    )
+                    try:
+                        await asyncio.shield(_close_fut)
+                    except asyncio.CancelledError:
+                        raise
+            except (ImportError, OSError, RuntimeError, TimeoutError):
+                pass
 
 
 async def _run_stream_locked(
@@ -221,6 +239,7 @@ async def _run_stream_locked(
     model_overrides: dict | None = None,
     request_workspace: str = "",
     agentic_force: bool = False,
+    audio: list | None = None,
 ):
     # CYCLE-BREAK (2026-11-05): category-A names come from their home
     # modules now — server only re-exported them. The 15 real server-owned
@@ -273,7 +292,7 @@ async def _run_stream_locked(
     if duo_config is None:
         duo_config = DuoConfig()
 
-    _ui_mode_entry = mode   # MODE-TRACKING: `mode` wird spaeter ueberschrieben
+    _ui_mode_entry = mode   # MODE-TRACKING: `mode` is overwritten later
     # EDITOR CONTEXT (2026-10-21): what the IDE has open right now. The block
     # itself goes into the prompts (chat_util / duo_helpers); here we only keep
     # the summary for the run record.
@@ -294,7 +313,7 @@ async def _run_stream_locked(
     )
 
     async def _decide_route(text: str):
-        """Route/Planner ueber den Resolver; der Judge laeuft nur, wenn er gefragt wird."""
+        """Route/planner via the resolver; the judge only runs when it is asked to."""
         _d = await _decide_route_impl(
             text,
             _run_settings,
@@ -321,7 +340,7 @@ async def _run_stream_locked(
         and str(((_run_settings.get("agents") or {}).get("direct") or {}).get("model") or "").strip()
     ):
         _run_settings.pop("direct_model", None)
-    logger.warning("[RUN-TRACE] settings-kopie ok (overrides=%s)", sorted(model_overrides or {}))
+    logger.warning("[RUN-TRACE] settings copy ok (overrides=%s)", sorted(model_overrides or {}))
     # F10 (2026-11-08): lift the merged run settings into the tool-layer
     # snapshot ContextVar. Handlers that must not re-read the live dict
     # mid-run (LSP lsp_auto_* knobs) take their values from this snapshot:
@@ -350,7 +369,7 @@ async def _run_stream_locked(
         _ps_cv.set(True)
 
     def _pt_key_for_phase(phase: str) -> str:
-        """Phase -> PhaseTimer-Schluessel (Pipeline-Stages haben eigene Toepfe)."""
+        """Phase -> PhaseTimer key (pipeline stages have their own pots)."""
         return {
             "coder": "coder_loop", "planner": "soft_planner",
             "pre_explore": "pre_explore", "critic": "coder_loop",
@@ -386,7 +405,7 @@ async def _run_stream_locked(
             n = _estimate_tokens_from_content(str(data["content"]))
             _ledger.token_estimate += n
             _phase_timer.add_tokens(n)
-        # A-P2-7: echte Token-Statistiken vom llama.cpp-Server akkumulieren (pro Phase).
+        # A-P2-7: accumulate real token statistics from the llama.cpp server (per phase).
         if data.get("type") == "usage_meta" and (data.get("completion_tokens") or data.get("prompt_tokens")):
             _ph = str(data.get("phase") or "coder")
             _ct_n = int(data.get("completion_tokens") or 0)
@@ -409,14 +428,20 @@ async def _run_stream_locked(
                 logger.debug("[CHAT-RUN] cache telemetry log skipped: %s", _e)
             _pt_key = str(data.get("timer_key") or _pt_key_for_phase(_ph))
             if _ct_n > 0:
-                _phase_timer.add_real(_pt_key, _ct_n, float(data.get("gen_ms") or 0.0))
+                _phase_timer.add_real(
+                    _pt_key,
+                    _ct_n,
+                    float(data.get("gen_ms") or 0.0),
+                    e2e_ms=float(data.get("e2e_ms") or 0.0),
+                    prompt_ms=float(data.get("prompt_ms") or 0.0),
+                )
         if data.get("type") == "run_meta" and isinstance(data.get("models"), dict):
             _ledger.models.update(data["models"])
             return ""
         return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
     def _pipeline_timer_key(phase: str) -> str:
-        """Eigener PhaseTimer-Topf je Pipeline-Stage (critic kollidiert sonst mit duo)."""
+        """Own PhaseTimer bucket per pipeline stage (critic otherwise collides with duo)."""
         return "pipeline_" + str(phase or "pipeline")
 
     def _phase_from_role(role) -> str:
@@ -436,13 +461,13 @@ async def _run_stream_locked(
         return "pipeline"
 
     async def _pipeline_stream_tracked(model, msgs, temp, max_tok, phase=None, **kw):
-        """PIPELINE-METRICS (2026-10-20): eine Stage = ein LLM-Call.
+        """PIPELINE-METRICS (2026-10-20): one stage = one LLM call.
 
-        Phase kommt aus `agent_role` (die pipeline_runner ohnehin mitschickt),
-        damit der Aufrufer nichts aendern muss. Misst Generierungszeit, holt die
-        echten usage-Zahlen (stream_options.include_usage) und meldet das Modell
-        der Stage als run_meta - daraus baut der Collector Phasen, Zeiten und die
-        Modellzuordnung wie bei den anderen Modi.
+        The phase comes from `agent_role` (which pipeline_runner sends anyway),
+        so the caller has to change nothing. Measures generation time, fetches the
+        real usage numbers (stream_options.include_usage) and reports the stage's
+        model as run_meta - the collector builds phases, timings and the
+        model mapping from it, as with the other modes.
         """
         phase = phase or _phase_from_role(kw.get("agent_role"))
         if phase == "critic":
@@ -460,11 +485,20 @@ async def _run_stream_locked(
                     _t_first = time.perf_counter()
                 yield tok
         _end = time.perf_counter()
-        _gen_ms = max(0.0, (_end - (_t_first if _t_first is not None else _t0)) * 1000.0)
+        _e2e_ms = max(0.0, (_end - _t0) * 1000.0)
         _ct = int(_usage.get("completion_tokens") or 0)
         _pt = int(_usage.get("prompt_tokens") or 0)
         _det = _usage.get("prompt_tokens_details") or {}
         _tim = _usage.get("timings") or {}
+        try:
+            _pred_ms = float((_tim.get("predicted_ms") if isinstance(_tim, dict) else 0.0) or 0.0)
+        except (TypeError, ValueError):
+            _pred_ms = 0.0
+        try:
+            _prompt_ms = float((_tim.get("prompt_ms") if isinstance(_tim, dict) else 0.0) or 0.0)
+        except (TypeError, ValueError):
+            _prompt_ms = 0.0
+        _gen_ms = _pred_ms if _pred_ms > 0 else max(0.0, (_end - (_t_first if _t_first is not None else _t0)) * 1000.0)
         _ca = int((_det.get("cached_tokens") if isinstance(_det, dict) else 0)
                   or _usage.get("cached_tokens") or 0
                   or (_tim.get("cache_n") if isinstance(_tim, dict) else 0) or 0)
@@ -478,11 +512,13 @@ async def _run_stream_locked(
             await emit({"type": "usage_meta", "phase": phase,
                         "timer_key": _pipeline_timer_key(phase),
                         "completion_tokens": _ct, "prompt_tokens": _pt,
-                        "cached_tokens": _ca, "gen_ms": _gen_ms,
+                        "cached_tokens": _ca, "gen_ms": round(_gen_ms, 1),
+                        "e2e_ms": round(_e2e_ms, 1),
+                        "prompt_ms": round(_prompt_ms, 1),
                         "decode_tps": round(_p_tps, 2)})
         else:
-            # Server ohne usage-Block: Zeit wenigstens als Phase verbuchen
-            _phase_timer.add_real(_pipeline_timer_key(phase), 0, _gen_ms)
+            # Server without a usage block: at least book the time as a phase
+            _phase_timer.add_real(_pipeline_timer_key(phase), 0, _gen_ms, e2e_ms=_e2e_ms, prompt_ms=_prompt_ms)
 
     def _stop_reason_bucket(stop_reason: str) -> str:
         return _bucket_stop_reason(stop_reason)
@@ -501,6 +537,8 @@ async def _run_stream_locked(
         if _record_ok and _tokens_to_record > 0:
             _phases = dict(_ledger.real_by_phase)
             _phases_ms: dict = {}
+            _phases_gen_ms: dict = {}
+            _phases_e2e_ms: dict = {}
             try:
                 _snap = _phase_timer.snapshot()
                 _PIPELINE_PHASES = (("analyst", "pipeline_analyst"),
@@ -513,13 +551,19 @@ async def _run_stream_locked(
                                       ("coder", "coder_loop"),
                                       ("direct", "direct_chat")) + _PIPELINE_PHASES:
                     _ent = _snap.get(_skey) or {}
-                    # Pipeline-Stages kennen nur die reine Generierungszeit
-                    # (add_real fuellt gen_s, kein start/end) -> als Dauer nutzen
+                    # Pipeline stages only know the pure generation time
+                    # (add_real fills gen_s, no start/end) -> use it as the duration
                     _ds = _ent.get("duration_s")
                     if _ds is None:
                         _ds = _ent.get("gen_s")
                     if _ds:
                         _phases_ms[_pname] = int(round(float(_ds) * 1000))
+                    _gs = _ent.get("gen_s")
+                    if _gs:
+                        _phases_gen_ms[_pname] = int(round(float(_gs) * 1000))
+                    _es = _ent.get("e2e_s")
+                    if _es:
+                        _phases_e2e_ms[_pname] = int(round(float(_es) * 1000))
                 for _pname, _skey in (("pre_explore", "pre_explore"), ("planner", "soft_planner"),
                                       ("coder", "coder_loop"), ("direct", "direct_chat")) + _PIPELINE_PHASES:
                     if not _phases.get(_pname):
@@ -563,6 +607,8 @@ async def _run_stream_locked(
                     "phases_cached": dict(_ledger.cached_by_phase),
                     # METRICS-EXPAND (2026-10-19)
                     "phases_ms": _phases_ms,
+                    "phases_gen_ms": _phases_gen_ms,
+                    "phases_e2e_ms": _phases_e2e_ms,
                     # MODE-TRACKING (2026-10-20): what actually ran, not just what
                     # the UI requested - pipeline/direct/code_duo are the routes.
                     "mode": _route_for_stats,
@@ -691,7 +737,7 @@ async def _run_stream_locked(
                             "(auto-commit is off)."),
             })
             _ws_str, _ws_src = _fb_ws, _fb_src
-    # ENV-Sync: Subprozesse (run_bash/run_python/browser) + Fallback-Lesezugriffe
+    # ENV sync: subprocesses (run_bash/run_python/browser) + fallback reads
     _sync_env_workspace(_ws_str)
     # WS-FALLBACK-WARN: with nothing configured the resolver falls back to the
     # isolated default_workspace placeholder instead of the engine root (so
@@ -711,7 +757,7 @@ async def _run_stream_locked(
     logger.warning("[RUN-TRACE] workspace=%s (source=%s)", _ws_str, _ws_src)
 
     _exec_ctrl                = None  # duo_runner / pipeline_runner
-    _resolve_resume_block     = None  # Runner bei Resume
+    _resolve_resume_block     = None  # runner on resume
     _prefetch_judge_once: object = None  # bound as an inner coroutine when used
     run_peer_ratings          = None
 
@@ -740,7 +786,7 @@ async def _run_stream_locked(
     except (ImportError, AttributeError) as _rf_err:
         logger.debug("[READ-STATS] reset failed: %s", _rf_err)
     logger.warning("[RUN-TRACE] abort/stepskip registered run_id=%s", run_id)
-    _agent_elapsed: dict = {}   # agent_key - elapsed seconds, fÃƒÂ¼r Log + Prefetch-Kalibrierung
+    _agent_elapsed: dict = {}   # agent_key - elapsed seconds, for the log + prefetch calibration
     _pf = PrefetchCoordinator(
         vram_cache=await _get_loaded_models_set() if smart_preload else set())
 
@@ -768,7 +814,7 @@ async def _run_stream_locked(
     def _runtime_delta(now: dict, key: str) -> int:
         try:
             return int(now.get(key, 0)) - int(_runtime_telemetry_start.get(key, 0))
-        except Exception:
+        except (AttributeError, TypeError, ValueError, KeyError):
             return 0
 
     def _collect_done_metrics() -> dict:
@@ -883,7 +929,7 @@ async def _run_stream_locked(
 
         spawn(_do_prefetch())
 
-    logger.warning("[RUN-TRACE] vor run_id-yield")
+    logger.warning("[RUN-TRACE] before run_id-yield")
     yield await emit({"type": "run_id", "run_id": run_id})
 
     if use_learned:
@@ -1139,6 +1185,7 @@ async def _run_stream_locked(
         return RunContext(
             user_input=user_input,
             images=images,
+            audio=list(audio or []),
             mode=mode,
             iterations=iterations,
             active_preset=active_preset,
@@ -1244,7 +1291,7 @@ async def _run_stream_locked(
 
     # --- Route to extracted runner ---
     _ctx = _build_run_context()
-    logger.warning("[RUN-TRACE] vor runner-dispatch complexity=%s", _ctx.complexity)
+    logger.warning("[RUN-TRACE] before runner dispatch complexity=%s", _ctx.complexity)
     async with contextlib.aclosing(run_stream_orchestrated(_ctx)) as _orch_stream:
         async for event in _orch_stream:
             if isinstance(event, dict) and event.get("type") == "ctx_meter":

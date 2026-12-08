@@ -34,7 +34,7 @@
       if (!demo || !demo.parentElement) return false;
       return demo.parentElement.contains(el);
     }
-    // DUO CTX SLIDERS (2026-10-05, user: 'ctx settings schwer zu finden'):
+    // DUO CTX SLIDERS (2026-10-05, user, translated: 'ctx settings hard to find'):
     // the VRAM-block lever lives in wrappers hidden by submode - indexed
     // explicitly (once, panel=agents), visible or not.
     [['wrapper-ctx-agentic', 'Context Coder (Agentic)', 'duo coder agentic'],
@@ -335,8 +335,8 @@
       _push('configs', d[1], card || el, d[3], null, d[2] ? d[2] + ' ' + d[4] : d[4]);
     });
 
-    // TABS AS ENTRIES (2026-10-05, user: 'soul, tokens, chats etc sollen
-    // auch in die suche') - the seven panels are searchable destinations
+    // TABS AS ENTRIES (2026-10-05, user, translated: 'soul, tokens, chats etc
+    // should show up in the search too') - the seven panels are searchable destinations
     // with curated keywords; the click lands on the tab itself.
     [['agents', 'AGENTS panel', 'agents planner coder duo execution settings vision ctx context temperature'],
      ['presets', 'PRESETS panel', 'presets prompts save load'],

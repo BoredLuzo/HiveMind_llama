@@ -28,7 +28,7 @@ def tool_error_response(
     if details:
         try:
             base += f"\n[TOOL_ERROR_META] {json.dumps(details, ensure_ascii=False)}"
-        except Exception:
+        except (TypeError, ValueError):
             pass
     return base
 
@@ -84,7 +84,7 @@ def parse_tool_error(result: str) -> dict | None:
             mode = paren_m.group(2) or ""
         # READ-REQUIRED/BLOCKED-Format (tools/runner.py ~:467):
         #   "[TOOL_ERROR: READ_REQUIRED]\nAction: edit_file BLOCKED on '<path>'"
-        # parse_tool_error las tool="Action" -> tool_call_failed(txt, "edit_file")
+        # parse_tool_error read tool="Action" -> tool_call_failed(txt, "edit_file")
         if tool == "Action":
             _m2 = re.match(r"(edit_file|patch_file|write_file|write_file_append|replace_lines|apply_patch|edit_ast|lsp_format|read_file|search_code|find_files|list_dir|run_bash|run_tests|run_python|task_complete|git_commit)\b", msg)
             if _m2:

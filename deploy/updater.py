@@ -106,7 +106,7 @@ APPLY_SUB_XF = [
 APPLY_XD = [
     "sessions", ".hive_uploads", "learning_logs", "logs", ".venv", ".cache",
     "llama", "voice_models", "stt", "tts-venv", "custom_prompts",
-    "default_workspace",
+    "default_workspace", ".cache", ".local", ".git", "node_modules",
 ]
 
 # ── backup excludes ─────────────────────────────────────────────────────────
@@ -116,7 +116,7 @@ APPLY_XD = [
 BACKUP_XD = [
     ".venv", ".cache", "llama", "logs", "sessions", "learning_logs",
     "voice_models", "stt", "tts-venv", ".hive_uploads",
-    "default_workspace",
+    "default_workspace", ".cache", ".local", ".git", "node_modules",
     "__pycache__", TMPDIR_NAME, "update_backup_*", "update_removed_*",
 ]
 
@@ -376,12 +376,14 @@ def running_install_processes(base: Path) -> list[str]:
                 if pid == my_pid:
                     continue
                 try:
-                    cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+                    raw_cmd = (entry / "cmdline").read_bytes()
+                    argv0 = raw_cmd.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
+                    cmdline = raw_cmd.replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
                 except OSError:
                     continue
                 if not cmdline or not _proc_re.search(cmdline):
                     continue
-                in_base = base_str in cmdline
+                in_base = bool(re.search(re.escape(base_str) + r"(?:[/\\]|\s|$)", cmdline))
                 if not in_base:
                     try:
                         cwd_str = os.readlink(entry / "cwd")
@@ -389,7 +391,7 @@ def running_install_processes(base: Path) -> list[str]:
                     except OSError:
                         in_base = False
                 if in_base:
-                    exe_name = Path(cmdline.split()[0]).name if cmdline.split() else "proc"
+                    exe_name = Path(argv0).name if argv0 else "proc"
                     desc = f"{exe_name} (pid {pid})"
                     if desc not in found:
                         found.append(desc)
@@ -691,6 +693,9 @@ def refresh_deps(base: Path) -> None:
         print(f"         If the new release needs new packages, run {inst_hint} once.")
         return
     env = dict(os.environ, UV_NO_DEV="1")
+    if (base / ".cache" / "uv" / "python").is_dir():
+        env.setdefault("UV_PYTHON_INSTALL_DIR", str(base / ".cache" / "uv" / "python"))
+        env.setdefault("UV_CACHE_DIR", str(base / ".cache" / "uv"))
     if (base / "uv.lock").exists() and (base / "pyproject.toml").exists() and venv_py.exists():
         cmd = [uv, "sync", "--frozen", "--all-extras", "--inexact",
                "--python", str(target_py), "--project", str(base), "--quiet"]
@@ -811,6 +816,7 @@ def run_prune_posix(base: Path, exroot: Path, tagnum: str) -> tuple[int, bool]:
         "sessions", "logs", "custom_prompts", ".hive_uploads",
         "learning_logs", ".venv", ".cache", "llama", "models", "voice_models",
         "stt", "tts-venv", "default_workspace",
+        ".local", ".git", "node_modules",
     })
     prot_sub = (
         "context/projects", "learning/sessions",
@@ -1237,8 +1243,9 @@ def main(argv: list[str] | None = None) -> int:
         # auto-restart a possibly mixed tree.
         return 1
     info("9 done: verify passed.")
-    stage_new_bat(exroot, base)
-    if not _IS_WIN:
+    if _IS_WIN:
+        stage_new_bat(exroot, base)
+    else:
         stage_new_sh(exroot, base)
     write_build_info_fallback(base, newver, tagnum)
 

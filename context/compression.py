@@ -1,4 +1,4 @@
-"""Kontext-Kompression (aus server.py extrahiert)."""
+"""Context compression (extracted from server.py)."""
 from __future__ import annotations
 
 import hashlib
@@ -369,7 +369,7 @@ def _evict_stale_tool_outputs(
     return evicted
 
 
-# ── Rule-based Kompression (Fallback bei LLM-Fail) ─────────────────────────
+# ── Rule-based compression (fallback on LLM failure) ─────────────────────────
 _RULE_NOTICE_MARKERS = (
     "[RUNTIME NOTICE]", "[CTX CRITICAL:", "[CTX: ~", "[CTX:",
     "[PLAN-PIN", "[SYSTEM]", "[READ LADDER]", "[LOOP DETECTED]",
@@ -500,23 +500,23 @@ def _merge_drop_marker(out: list, dropped: int) -> None:
 def _compress_rule_based(messages: list, target_tokens: int = 0,
                          keep_recent_msgs: int = 12,
                          tail_tool_max_chars: int = 0) -> tuple:
-    """Deterministische, regelbasierte Kompression.
+    """Deterministic, rule-based compression.
 
-    Fallback wenn die LLM-Zusammenfassung wiederholt fehlschlaegt oder zu
-    teuer ist: ersetzt aeltere grosse Tool-Outputs (ausserhalb der letzten
-    keep_recent_msgs) durch Recall-Marker, entfernt ueberfluessige
-    Notice-Meldungen und droppt zuletzt ganze alte Nachrichten/Turns, bis
-    target_tokens unterschritten sind. System, erste User-Aufgabe und der
-    Recent-Tail bleiben erhalten.
+    Fallback for when the LLM summary fails repeatedly or is too
+    expensive: replaces older large tool outputs (outside the last
+    keep_recent_msgs) with recall markers, removes redundant
+    notices and finally drops whole old messages/turns until
+    target_tokens is undershot. System, the first user task and the
+    recent tail are preserved.
 
-    Bewusster Cache-Bust (wie jede Kompression); der Aufrufer setzt danach
-    LRU/Horizon neu. Rein deterministisch und ohne weitere Inferenz.
+    A deliberate cache bust (like every compression); the caller then resets
+    LRU/horizon. Purely deterministic and without further inference.
 
-    Returns (messages, evicted_paths) — evicted_paths fuer den Read-Guard.
+    Returns (messages, evicted_paths) — evicted_paths for the read guard.
     """
     if not messages:
         return list(messages), []
-    out = [dict(m) for m in messages]  # flache Kopien, Indizes bleiben stabil
+    out = [dict(m) for m in messages]  # shallow copies, indices stay stable
     target_tokens = max(0, int(target_tokens or 0))
     _keep = max(0, int(keep_recent_msgs or 0))
     _est = _estimate_ctx_tokens(out)
@@ -533,7 +533,7 @@ def _compress_rule_based(messages: list, target_tokens: int = 0,
             _protected.add(id(_m))
             break
 
-    # 1) Aelteste grosse Tool-Outputs -> Recall-Marker
+    # 1) Oldest large tool outputs -> recall marker
     for _m in out:
         if _est <= target_tokens:
             break
@@ -552,7 +552,7 @@ def _compress_rule_based(messages: list, target_tokens: int = 0,
         if _paths_in:
             _evicted_paths.extend(_paths_in)
 
-    # 2) Ueberfluessige Notice-User-Messages entfernen
+    # 2) Remove redundant notice user messages
     if _est > target_tokens:
         _kept: list = []
         for _m in out:
@@ -563,7 +563,7 @@ def _compress_rule_based(messages: list, target_tokens: int = 0,
             _kept.append(_m)
         out = _kept
 
-    # 3) Ganze alte Nachrichten/Turns droppen (nicht nur Payloads)
+    # 3) Drop whole old messages/turns (not only payloads)
     if _est > target_tokens and target_tokens > 0:
         out, _dropped, _drop_paths = _drop_whole_oldest(
             out, target_tokens, keep_recent=_keep, protect_first_user=True)
@@ -623,7 +623,7 @@ def _validate_compression_summary(summary: str,
                 len(_missing), len(known_partitions), ", ".join(_missing[:5]))
             return False
     if plan_anchor:
-        # Mindesttreffer 2: erzwingt echte inhaltliche Uebernahme, toleriert
+        # Minimum of 2 hits (25% of the plan words): forces real content takeover, tolerates omissions
         import re as _re_plan
         _plan_words = list(dict.fromkeys(
             w.lower() for w in _re_plan.findall(
@@ -707,12 +707,11 @@ async def _compress_tool_context(
             if not (m.get("role") == goal_pin.get("role") and m.get("content") == goal_pin.get("content"))
         ]
     if _partial and 0 < _cut < len(messages):
-        # PARTIAL-KOMPRESSION (2026-09-04): nur die Nachrichten bis _cut
-        # verdichten. Der Tail ab _cut bleibt byte-identisch am Ende -> der
-        # llama.cpp --cache-reuse KV-Shift kann diesen Suffix nach dem Rebuild
-        # wiederverwenden. _cut referenziert Indizes der ORIGINAL-messages
-        # (system steht an [0] und wird unten separat als _system_msg neu
-        # aufgebaut).
+        # PARTIAL COMPRESSION (2026-09-04): condense only the messages up to _cut.
+        # The tail from _cut on stays byte-identical at the end -> the
+        # llama.cpp --cache-reuse KV shift can reuse this suffix after the rebuild.
+        # _cut references indexes of the ORIGINAL messages
+        # (system sits at [0] and is rebuilt separately below as _system_msg).
         _older_msgs = list(messages[:_cut])
         _recent_tail_msgs = list(messages[_cut:])
     elif _keep_recent > 0 and int(ctx_tokens or 0) > 0 and len(_history_msgs) >= 4:
@@ -902,12 +901,15 @@ async def _compress_tool_context(
         _summary = _build_local_fallback_summary(original_task, written_files, done_tasks, explore_ctx)
     else:
         try:
-            _c_gen_t0 = time.monotonic()  # GEN-TIME: Compression-POST-Dauer
+            _c_gen_t0 = time.monotonic()  # GEN-TIME: duration of the compression POST
             _comp_req_payload = {
                 "model":          model,
                 "messages":       [{"role": "user", "content": _compress_prompt}],
                 "stream":         False,
+                "cache_prompt":   False,
                 "temperature":    0.1,
+                "repeat_penalty": 1.0,
+                "repetition_penalty": 1.0,
                 "max_tokens":     800,
                 "thinking": False, "thinking_budget": 0,
                 "reasoning_format": "none",
@@ -923,10 +925,10 @@ async def _compress_tool_context(
             _data = _resp.json()
             _u = _data.get("usage") or {}
             if _u.get("completion_tokens"):
-                # TOKEN-TRACKER (2026-08-25): cached_tokens aus prompt_tokens_details.
+                # TOKEN-TRACKER (2026-08-25): cached_tokens from prompt_tokens_details.
                 try:
                     _cu_cached = int((_u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-                except Exception:
+                except (AttributeError, TypeError, ValueError, KeyError):
                     _cu_cached = 0
                 _compress_usage = {"completion_tokens": int(_u["completion_tokens"]),
                                    "prompt_tokens": int(_u.get("prompt_tokens") or 0),
@@ -957,7 +959,7 @@ async def _compress_tool_context(
             )
             _summary = _build_local_fallback_summary(original_task, written_files, done_tasks, explore_ctx)
 
-    # Neue komprimierte Message-Liste
+    # New compressed message list
     _explored_paths: list[str] = []
     for _m in messages:
         _mc = _m.get("content", "")
@@ -1003,7 +1005,7 @@ async def _compress_tool_context(
             "content": goal_pin.get("content", "") + "\n\n" + _summary_msg["content"]
         }
     _compressed = [_system_msg, _summary_msg]
-    # TAIL-TOOL-CAP (2026-10-30, user decision "after typisch <= 15k"):
+    # TAIL-TOOL-CAP (2026-10-30, user decision "after: typically <= 15k"):
     # kept-tail tool outputs are the after-size driver (12-18 raw messages,
     # single read_file dumps reach 20k+ chars). Cap each kept tool output;
     # 0 = off. Setting: duo_compress_tail_tool_max_chars.
@@ -1206,14 +1208,29 @@ async def _compress_chat_session(sess_msgs: list) -> list:
             if _reg_get is None or _pipe_stream is None:
                 raise RuntimeError("compression pipeline not initialized")
             if _sum_model:
+                import inspect as _inspect
+                _ps_kw: dict = {}
+                try:
+                    _ps_params = _inspect.signature(_pipe_stream).parameters
+                    _has_varkw = any(
+                        p.kind == _inspect.Parameter.VAR_KEYWORD
+                        for p in _ps_params.values()
+                    )
+                    if _has_varkw or "think" in _ps_params:
+                        _ps_kw["think"] = False
+                    if _has_varkw or "no_cache" in _ps_params:
+                        _ps_kw["no_cache"] = True
+                except (TypeError, ValueError):
+                    pass
                 _parts: list[str] = []
                 async for tok in _pipe_stream(
                     _sum_model,
                     [{"role": "user", "content": _compress_prompt}],
-                    0.1, 400
+                    0.1, 400,
+                    **_ps_kw,
                 ):
                     _parts.append(tok)
-                _summary = "".join(_parts).strip()
+                _summary = _RE_THINK_BLOCK.sub("", "".join(_parts)).strip()
                 if _summary:
                     _used_llm_summary = True
         except Exception as _sess_compress_err:

@@ -247,6 +247,8 @@ SUITES = [
     ("verify_gate",           "tests/test_verify_gate.py",               15),
     ("stuck_handler",         "tests/test_stuck_handler_callable.py",        20),
     ("audit_fixes",           "tests/test_audit_fixes_lock_debug.py",      30),
+    ("deep_audit_fixes",      "tests/test_deep_audit_fixes.py",            30),
+    ("custom_voice_engines",  "tests/test_custom_voice_engines.py",        30),
     ("presets_bom",            "tests/test_presets_bom.py",                     30),
     ("preset_never_keys",      "tests/test_preset_never_keys_apply.py",          30),
     ("preset_agent_merge",     "tests/test_preset_agent_merge.py",               30),
@@ -523,6 +525,14 @@ SUITES = [
     ("jinja_templates", "tests/test_jinja_templates.py", 30),
     ("qwen4_and_compression_polish", "tests/test_qwen4_and_compression_polish.py", 30),
     ("qwen4_vram_and_engram", "tests/test_qwen4_vram_and_engram.py", 30),
+    ("qwen4_hip_integration", "tests/test_qwen4_hip_integration.py", 30),
+    # polish & technical-debt sweep (2026-12-08): behavior suites for edges the
+    # earlier suites left unpinned (see the module docstrings).
+    ("backfill_speeds", "tests/test_backfill_speeds.py", 30),
+    ("gateway_run_lifecycle", "tests/test_gateway_run_lifecycle.py", 30),
+    ("duo_compress_failure_paths", "tests/test_duo_compress_failure_paths.py", 30),
+    ("browser_executor_lifecycle", "tests/test_browser_executor_lifecycle.py", 30),
+    ("voice_engine_lifecycle", "tests/test_voice_engine_lifecycle.py", 30),
 
 ]
 

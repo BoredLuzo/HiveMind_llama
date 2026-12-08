@@ -1,4 +1,4 @@
-"""Pre-Explore: LLM-Client, Prompts, Usage-Tracking (Teil von hive_functions/pre_explore)."""
+"""Pre-explore: LLM client, prompts, usage tracking (part of hive_functions/pre_explore)."""
 
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ from .contracts import logger
 # starting up recovers in seconds); a ReadTimeout is not retried at all.
 _LLM_MAX_ATTEMPTS = 5
 
-# MODUL-GLOBALS (2026-10-20): diese drei Namen wurden in Funktionen per `global`
-# benutzt, aber nie auf Modulebene angelegt - jedes Lesen warf NameError und die
-# LLM-gestuetzte Pre-Explore lief 30 Versuche in den Fehler.
+# MODULE GLOBALS (2026-10-20): these three names were used via `global` in functions
+# but never declared at module level - every read raised NameError and the
+# LLM-driven pre-explore ran 30 attempts into the error.
 _llm_client: "httpx.AsyncClient | None" = None
 _llm_client_lock: "asyncio.Lock | None" = None
 _pre_explore_usage: dict = {"completion_tokens": 0, "prompt_tokens": 0, "cached_tokens": 0}
@@ -50,8 +50,8 @@ def _is_thinking_model(model_name: str) -> bool:
 
 
 def _resolve_worker_thinking(thinking_override: bool | None, model_name: str) -> bool:
-    """Worker-Thinking-Entscheidung: expliziter UI-Override gewinnt 1:1,
-    sonst Modell-Name-Heuristik (_is_thinking_model)."""
+    """Worker thinking decision: an explicit UI override wins 1:1,
+    otherwise the model name heuristic (_is_thinking_model) applies."""
     if thinking_override is not None:
         return bool(thinking_override)
     return _is_thinking_model(model_name)
@@ -137,7 +137,7 @@ def _usage_add(_u: dict) -> None:
         return
     try:
         _cached = int((_u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-    except Exception:
+    except (AttributeError, TypeError, ValueError, KeyError):
         _cached = 0
     _pre_explore_usage["completion_tokens"] += int(_u["completion_tokens"])
     _pre_explore_usage["prompt_tokens"] += int(_u.get("prompt_tokens") or 0)
@@ -162,6 +162,7 @@ async def _llm(
 
     payload = {
         "model": model, "messages": ms, "stream": stream,
+        "cache_prompt": False,
         "temperature": temp, "max_tokens": max_tok, "n_predict": max_tok,
         "repeat_penalty": penalty, "repeat_last_n": 128, "frequency_penalty": 0.1,
         "top_p": top_p, "top_k": top_k, "min_p": min_p,
@@ -228,7 +229,7 @@ async def _llm(
                     args_raw = fn.get("arguments", "{}")
                     try:
                         args_parsed = json.loads(args_raw) if isinstance(args_raw, str) else args_raw or {}
-                    except Exception:
+                    except (ValueError, TypeError):
                         args_parsed = {}
                     tool_calls.append({"name": fn.get("name", ""), "args": args_parsed})
             return {"content": content, "tool_calls": tool_calls}

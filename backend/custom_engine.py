@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import subprocess
 import sys
 import time
@@ -33,6 +34,44 @@ _DENY_BIN_STEMS = frozenset({
     "node", "bash", "sh", "zsh", "explorer", "svchost", "conhost",
     "system", "init", "systemd", "services", "wininit", "lsass",
 })
+_CLI_FLAG_RE = re.compile(r"--[a-z0-9][a-z0-9_-]*", re.IGNORECASE)
+_PROBED_FLAGS_CACHE: dict[tuple[str, int, int], frozenset[str] | None] = {}
+
+
+def _probe_custom_bin_flags(bin_path: Path) -> frozenset[str] | None:
+    """Probe ``<bin> --help`` once (cached by path/mtime/size) to detect supported CLI flags."""
+    try:
+        st = bin_path.stat()
+        if int(st.st_size) < 1024:
+            return None
+        cache_key = (str(bin_path), int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return None
+    if cache_key in _PROBED_FLAGS_CACHE:
+        return _PROBED_FLAGS_CACHE[cache_key]
+    flags: frozenset[str] | None = None
+    try:
+        from backend.llama_manager_utils import _build_llama_spawn_env
+        run_kw: dict = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": 3.0,
+            "cwd": str(bin_path.parent),
+            "env": _build_llama_spawn_env(bin_path, for_probe=True),
+        }
+        if sys.platform == "win32":
+            run_kw["creationflags"] = _WIN_CNF
+        res = subprocess.run([str(bin_path), "--help"], **run_kw)
+        combined = f"{res.stdout or ''}\n{res.stderr or ''}"
+        found = frozenset(m.group(0).lower() for m in _CLI_FLAG_RE.finditer(combined))
+        if found & {"--model", "--serve", "--help"}:
+            flags = found
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        flags = None
+    _PROBED_FLAGS_CACHE[cache_key] = flags
+    return flags
 
 
 def custom_engine_profile(model: str) -> dict:
@@ -159,6 +198,18 @@ async def start_custom_engine_process(
     elif isinstance(extra_raw, list):
         extra_args = [str(tok).strip() for tok in extra_raw if str(tok).strip()]
 
+    probed_flags = await asyncio.to_thread(_probe_custom_bin_flags, bin_path)
+
+    def _supports_flag(prof_key: str, flag_name: str) -> bool:
+        override = ce_prof.get(prof_key)
+        if override is True:
+            return True
+        if override is False:
+            return False
+        if probed_flags is None:
+            return True
+        return flag_name in probed_flags
+
     ea_low = {a.lower() for a in extra_args}
     vis_args: list[str] = []
     _ce_caps_raw = ce_prof.get("capabilities")
@@ -167,7 +218,8 @@ async def start_custom_engine_process(
     mmp_fn = str(ce_prof.get("mmproj_filename") or "").strip()
     if not ({"--mmproj", "--no-mmproj", "--no-vision"} & ea_low):
         if vis_cap is False or _omit_mmproj_for(model, vision=bool(vision or vis_cap)):
-            vis_args.append("--no-mmproj")
+            if _supports_flag("server_pass_no_mmproj", "--no-mmproj"):
+                vis_args.append("--no-mmproj")
         elif mmp_fn:
             def _resolve_custom_mmproj() -> Path | None:
                 cand = Path(gguf_path).resolve().parent / mmp_fn
@@ -182,13 +234,23 @@ async def start_custom_engine_process(
             if mmp_cand is not None:
                 vis_args.extend(["--mmproj", str(mmp_cand)])
 
+    ctx_args: list[str] = (
+        []
+        if ({"--ctx", "-c", "--ctx-size"} & ea_low)
+        else ["--ctx-size", str(num_ctx)]
+    )
+    parallel_args: list[str] = (
+        ["--parallel", str(max(1, n_parallel))]
+        if (not ({"--parallel", "-np"} & ea_low) and _supports_flag("server_pass_parallel", "--parallel"))
+        else []
+    )
     cmd = [
         str(bin_path),
         "--model", str(gguf_path),
         "--host", "127.0.0.1",
         "--port", str(slot.port),
-        "--ctx-size", str(num_ctx),
-        "--parallel", str(max(1, n_parallel)),
+        *ctx_args,
+        *parallel_args,
         "--serve",
         *vis_args,
         *extra_args,
@@ -245,15 +307,13 @@ async def start_custom_engine_process(
                     f"Model load for '{model}' aborted while waiting for GPU-init semaphore."
                 )
 
-            from backend.llama_manager_utils import _build_llama_spawn_env
-            _custom_env = _build_llama_spawn_env(bin_path)
-
             def _spawn_custom_proc():
+                from backend.llama_manager_utils import _build_llama_spawn_env
                 _popen_kw: dict = {
                     "stdout": log_file,
                     "stderr": log_file,
                     "cwd": str(bin_path.parent),
-                    "env": _custom_env,
+                    "env": _build_llama_spawn_env(bin_path),
                 }
                 if sys.platform == "win32":
                     _popen_kw["creationflags"] = _WIN_CNF
@@ -359,6 +419,25 @@ async def start_custom_engine_process(
             else:
                 async with httpx.AsyncClient(timeout=props_timeout) as client:
                     props = (await client.get(f"http://127.0.0.1:{slot.port}/props")).json()
+            if isinstance(props, dict):
+                dgs = props.get("default_generation_settings")
+                dgs_dict = dgs if isinstance(dgs, dict) else {}
+                props_ctx = props.get("n_ctx") or dgs_dict.get("n_ctx")
+                if props_ctx is not None:
+                    try:
+                        n_ctx_int = int(props_ctx)
+                        if n_ctx_int > 0:
+                            slot._num_ctx = n_ctx_int
+                    except (TypeError, ValueError):
+                        pass
+                vram_mib_raw = props.get("vram_mib")
+                if vram_mib_raw is not None:
+                    try:
+                        vram_mib_f = float(vram_mib_raw)
+                        if vram_mib_f > 0:
+                            setattr(slot, "_reported_vram_mib", vram_mib_f)
+                    except (TypeError, ValueError):
+                        pass
             attn = props.get("attention", {}) if isinstance(props, dict) else {}
             slot.swa_window = int(
                 attn.get("sliding_window_size")
@@ -367,12 +446,15 @@ async def start_custom_engine_process(
                 or 0
             )
             slot.hybrid_swa_window = int(attn.get("hybrid_swa_window") or 0)
-            slot.vision_active = bool(((props.get("modalities") or {}) if isinstance(props, dict) else {}).get("vision"))
+            _mods = (props.get("modalities") or {}) if isinstance(props, dict) else {}
+            slot.vision_active = bool(_mods.get("vision"))
             slot._vision = slot.vision_active
+            slot.audio_active = bool(_mods.get("audio"))
         except (OSError, RuntimeError, ValueError, TypeError, KeyError,
                 AttributeError, IndexError, httpx.HTTPError):
             slot.swa_window = 0
             slot.hybrid_swa_window = 0
+            setattr(slot, "_reported_vram_mib", 0.0)
 
         if entry_slot_gen is not None and getattr(slot, "_lifecycle_gen", entry_slot_gen) != entry_slot_gen:
             raise SlotAbortedError(f"Model load for '{model}' aborted (slot killed or purged).")

@@ -423,7 +423,7 @@ async def _duo_planner_phase(
         # IMAGE PLAN (2026-10-01): pure decision over planner/coder roles
         # (raw | description | none) — computed once per run, before the
         # coder load so a needed projector reload is visible in the
-        # status stream. Planner-aus runs: _planner_model is set anyway.
+        # status stream. Runs without a planner: _planner_model is set anyway.
         _img_plan = resolve_image_plan(_planner_model, exec_mdl, ctx.settings, ctx)
         _rm_models = {"planner": _planner_model, "coder": exec_mdl}
         if critic_mdl:
@@ -868,7 +868,7 @@ async def _duo_planner_phase(
                 from hive_functions.skills import format_skill_planner
                 _skills_plan = "\n".join(format_skill_planner(_sk) for _sk in _matched_skills[:5])
                 _planner_ctx = (
-                    "[Relevante Skills (use these patterns when planning)]\n"
+                    "[Relevant skills (use these patterns when planning)]\n"
                     + _skills_plan + "\n\n---\n\n" + (_planner_ctx or "")
                 )
             except Exception as _skp_err:
@@ -942,6 +942,9 @@ async def _duo_planner_phase(
             try:
                 # Yield events from the bridge as they arrive
                 while not _plan_task.done() or not _plan_event_q.empty():
+                    if is_ctx_aborted(ctx):
+                        _plan_task.cancel()
+                        break
                     # Enforce the run deadline even while the planner runs;
                     # otherwise a 600s planner overshoots a 90-420s run timeout.
                     if _duo_deadline_at and time.monotonic() >= _duo_deadline_at:
@@ -1038,8 +1041,8 @@ async def _duo_planner_phase(
                 if not _plan_task.done():
                     _plan_task.cancel()
                     try:
-                        await _plan_task
-                    except asyncio.CancelledError:
+                        await asyncio.wait_for(_plan_task, timeout=2.0)
+                    except (asyncio.CancelledError, asyncio.TimeoutError):
                         pass
 
             # ── Extract result from PlannerResult ────────────────────────────
@@ -1077,7 +1080,7 @@ async def _duo_planner_phase(
                 if _project_state is not None and _plan_result.plan_content:
                     try:
                         _pt = _plan_result.plan_content
-                        # Offene Tasks
+                        # Open tasks
                         _ot = re.search(r"###\s*(?:Offene Tasks|Open Tasks)\s*\n((?:\d+\.\s*.*\n?)+)", _pt, re.IGNORECASE)
                         if _ot:
                             # OPEN-TASKS DISPLAY FIX (2026-10-07, owner):
@@ -1092,7 +1095,7 @@ async def _duo_planner_phase(
                                 if _t:
                                     _ot_lines.append(_t)
                             _project_state.open_tasks = _ot_lines
-                        # Abgeschlossene Tasks
+                        # Completed tasks
                         _ct = re.search(r"###\s*(?:Abgeschlossene Tasks|Completed Tasks)\s*\n((?:-\s*\[x\]\s*.*\n?)+)", _pt, re.IGNORECASE)
                         if _ct:
                             _new_completed = [
@@ -1126,7 +1129,7 @@ async def _duo_planner_phase(
                     except Exception as _exc_s:
                         logger.debug("[DUO] suppressed error at L1125: %s", _exc_s)
 
-                # PATCH-1: Plan-Tracker aus Planner-Result anreichern.
+                # PATCH-1: enrich the plan tracker from the planner result.
                 if _plan_tracker is None or _plan_tracker.total <= 1:
                     _enriched = _build_tracker_from_planner(_plan_result, _contracts_raw if _contracts_raw else None, workspace=_ws_str)
                     if _enriched is not None and _enriched.total > 0:
@@ -1248,8 +1251,8 @@ def _build_critic_payload(
         payload["seed"] = int(critic_profile["seed"])
     if "min_p" in critic_profile:
         payload["min_p"] = critic_profile["min_p"]
-    if critic_profile.get("cache_prompt"):
-        payload["cache_prompt"] = True
+    # Single-shot critic review must never clobber the coder's KV prefix cache.
+    payload["cache_prompt"] = False
     payload = _apply_thinking_kwargs(
         payload, critic_profile, critic_thinking, coder_tool_think=critic_thinking,
     )
@@ -2079,7 +2082,7 @@ async def _duo_final_cleanup(ctx, ps: _DuoFinalCleanupState):
                 # save said success=False). Mirror the stop reason instead.
                 _project_state.last_run_success = (getattr(ctx, "duo_stop_reason", "") == "completed")
             ProjectStateManager().save(_project_state)
-            logger.info("[PROJECT] State gesichert in finally (Run #%d, success=%s)",
+            logger.info("[PROJECT] State saved in finally (run #%d, success=%s)",
                         _project_state.total_runs, _project_state.last_run_success)
         except Exception as _save_err:
             logger.warning("[PROJECT] Save in finally failed: %s", _save_err)
@@ -2161,8 +2164,32 @@ async def _duo_coder_post_wait(
         )
         _hb_start = time.monotonic()
         _hb_last = _hb_start
+        _ds_get = getattr(_duo_state, "get", None)
+        _raw_dl = (
+            _ds_get("_duo_deadline_at", 0.0) if callable(_ds_get)
+            else getattr(_duo_state, "_duo_deadline_at", 0.0)
+        )
+        _post_deadline_at = float(_raw_dl) if isinstance(_raw_dl, (int, float)) else 0.0
+        _post_timed_out = False
         try:
             while True:
+                if is_ctx_aborted(ctx):
+                    if not _post_task.done():
+                        _post_task.cancel()
+                        try:
+                            await asyncio.wait_for(_post_task, timeout=2.0)
+                        except (asyncio.CancelledError, asyncio.TimeoutError):
+                            pass
+                    break
+                if _post_deadline_at and time.monotonic() >= _post_deadline_at:
+                    _post_timed_out = True
+                    if not _post_task.done():
+                        _post_task.cancel()
+                        try:
+                            await asyncio.wait_for(_post_task, timeout=2.0)
+                        except (asyncio.CancelledError, asyncio.TimeoutError):
+                            pass
+                    break
                 _hb_had = False
                 while not _coder_event_q.empty():
                     _hb_had = True
@@ -2224,6 +2251,34 @@ async def _duo_coder_post_wait(
                 if ctx.chat_id and ctx.chat_id != ctx.run_id:
                     _cleanup_governor(ctx.chat_id)
                 ctx.duo_stop_reason = "aborted"
+                yield await ctx.emit(ctx.done_event(
+                    round(time.time() - ctx.t_total, 1),
+                    ctx.duo_stop_reason,
+                    **ctx.collect_done_metrics(),
+                ))
+                _run_ended = True; return
+            except (asyncio.CancelledError, asyncio.InvalidStateError):
+                if not is_ctx_aborted(ctx) and not _post_timed_out:
+                    raise
+                logger.warning(
+                    "[CODER-ROUND-FAIL] post task interrupted (%s)",
+                    "aborted" if is_ctx_aborted(ctx) else "timeout",
+                )
+                ctx.phase_timer.skip("coder_loop")
+                if _inuse_slot is not None:
+                    try:
+                        _inuse_slot.clear_in_flight()
+                    except (AttributeError, TypeError):
+                        pass
+                    _inuse_slot = None
+                clear_graceful_stop(ctx.run_id)
+                _cleanup_pause_state(ctx.run_id)
+                if ctx.chat_id:
+                    _clear_pause_state(ctx.chat_id)
+                _cleanup_governor(ctx.run_id or ctx.chat_id)
+                if ctx.chat_id and ctx.chat_id != ctx.run_id:
+                    _cleanup_governor(ctx.chat_id)
+                ctx.duo_stop_reason = "aborted" if is_ctx_aborted(ctx) else "timeout"
                 yield await ctx.emit(ctx.done_event(
                     round(time.time() - ctx.t_total, 1),
                     ctx.duo_stop_reason,
@@ -3698,7 +3753,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         ctx.unregister_abort(ctx.run_id)
         ctx.unregister_step_skip(ctx.run_id)
         # VRAM-GUARD-DONE (2026-09-15): this used to be a silent return — no
-        # done event, so the UI just showed nothing happening ("passiert nix").
+        # done event, so the UI just showed nothing happening ("nothing happens", translated).
         # The vram guard already emitted the reason as a status event; close
         # the stream properly now.
         logger.warning(
@@ -3744,7 +3799,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
     _recent_focus_paths = state["_recent_focus_paths"]
 
 
-    # WORKSPACE-FIX (2026-08-25 REWORK): Zentrale Aufloesung via
+    # WORKSPACE-FIX (2026-08-25 REWORK): central resolution via
     # utils/workspace_resolve.py. WS-PROVENANCE (2026-10-15): the chat_run
     # resolution (ctx.workspace, request-aware) is authoritative — the old
     # re-resolution here ignored request_workspace and chat_ctx, so a request
@@ -3795,10 +3850,10 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         len(_project_state.build_history))
         _current_project_state.set(_project_state)
 
-    # PRE-EXPLORE-GUARD (2026-10-20): ein Fehler in der Exploration hat bisher
-    # den kompletten Run abgebrochen. Die statische Repo-Map ist ohnehin schon
-    # der Fallback, wenn LLM-Pre-Explore aus ist - also hier genauso behandeln:
-    # loggen, dem Nutzer sagen, ohne Exploration weitermachen.
+    # PRE-EXPLORE-GUARD (2026-10-20): an error in the exploration used to abort
+    # the complete run. The static repo map is already the fallback when
+    # LLM pre-explore is off - so handle it the same way here:
+    # log it, tell the user, continue without the exploration.
     try:
         async for _ev in _phase_pre_explore(ctx, state):
             yield _ev
@@ -4027,7 +4082,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         _written_files = _cs.written_files
         _coder_outputs = _cs.coder_outputs
 
-        # Fortschritt). No-Overwrite-Guard wie im Safety-Net.
+        # Progress). No-overwrite guard as in the safety net.
         _total_tool_rounds: int = 0
         # C1 (2026-11-07): loop-scoped names read by the finalize/save paths.
         # Defaults here make every former `in dir()` / `locals().get()` probe
@@ -4114,8 +4169,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         _verify_gate_blocks = 0
         _verify_warned = False
         _completion_unverified = False   # completion accepted without a green test
-        # laufen via asyncio.gather (tool_executor _PARALLEL_SAFE) in Child-Tasks
-        # bliebe _files_read_in_run im Parent None (Compression-Removal + SKIP-
+        # run via asyncio.gather (tool_executor _PARALLEL_SAFE) in child tasks
+        # _files_read_in_run would stay None in the parent (compression removal + SKIP-
         try:
             from tools.runner import init_run_file_tracking as _init_file_tracking
             # Fresh epoch per run: send_file may deliver a file produced by
@@ -4126,7 +4181,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         _last_test_status = ""
         try:
             _auto_tool_promote_cap = int(ctx.settings.get("duo_tool_autopromote_max_rounds", 4))
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             _auto_tool_promote_cap = 4
         _auto_tool_promote_cap = max(0, _auto_tool_promote_cap)
 
@@ -4290,7 +4345,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         # [DUO] Cached port ctx mismatch + immediate LD-SET-2497 stop.
         if _coder_ctx_override and _coder_ctx_eff > int(_coder_ctx_override):
             logger.warning(
-                "[CODER-FALLBACK-CTX] clamp coder ctx %d -> %d (VRAM-Fallback, Modell %s)",
+                "[CODER-FALLBACK-CTX] clamp coder ctx %d -> %d (VRAM fallback, model %s)",
                 int(_coder_ctx_eff), int(_coder_ctx_override), coder_mdl,
             )
             _coder_ctx_eff = int(_coder_ctx_override)
@@ -4820,7 +4875,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             "type": "status",
                             "content": "\U0001f512 Read-only mode active: only read/research tools allowed.",
                         })
-                    # chat_template_kwargs.enable_thinking im Tool-Payload unten.
+                    # chat_template_kwargs.enable_thinking in the tool payload below.
                     # Set run_id ContextVar for ask_user tool handler
                     from tools.runner import init_run_budgets as _init_run_budgets
                     # APPROVAL-SCOPE FIX (2026-09-20): run_id FIRST.

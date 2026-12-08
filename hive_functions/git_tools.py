@@ -51,7 +51,7 @@ async def _paths_on_disk_or_head(
 
 
 def _git_prefix() -> str:
-    """Commit-Prefix aus Runtime-Settings (live gelesen, nicht Import-Snapshot)."""
+    """Commit prefix from the runtime settings (read live, not an import snapshot)."""
     try:
         return (str(_load_settings().get("git_commit_prefix", "") or "").strip()
                 or "hivemind:")
@@ -85,7 +85,7 @@ def _panel_git_identity() -> tuple[str, str]:
 def _hivemind_install_dir() -> str:
     try:
         return str(Path(__file__).resolve().parents[1])
-    except Exception:
+    except (OSError, IndexError, TypeError, AttributeError):
         return ""
 
 
@@ -106,7 +106,7 @@ def auto_commit_block_reason(workspace: str) -> str:
         if workspace and _os.path.normcase(_os.path.abspath(workspace)) == \
                 _os.path.normcase(_hivemind_install_dir()):
             return "workspace resolves to the HiveMind install directory"
-    except Exception:
+    except (OSError, TypeError, ValueError, AttributeError):
         pass
     return ""
 
@@ -243,7 +243,7 @@ async def exec_git_commit(message: str, workspace: str,
 # ── 2.1 GIT-CHECKPOINTS (2026-08-24) ─────────────────────────────────────────
 #
 # History policy:
-#                     Checkpoint zusammengelegt (begrenzt, Edge-Case c).
+#                     checkpoint merged (limited, edge case c).
 
 
 async def exec_git_checkpoint(label: str, workspace: str,
@@ -480,7 +480,7 @@ async def exec_git_squash_checkpoints(message: str, workspace: str,
                             "--", *_fold_scope)
         if cc.returncode != 0:
             return f"❌ squash-consolidate failed: {cc.stderr.strip()}"
-        return f"✅ {cp_count} Checkpoints konsolidiert"
+        return f"✅ {cp_count} checkpoints consolidated"
 
     _add_list = [f for f in _scope if (Path(workspace) / f).exists()]
     if _add_list:
@@ -499,7 +499,7 @@ async def exec_git_squash_checkpoints(message: str, workspace: str,
     if cc.returncode != 0:
         return f"❌ squash-commit failed: {cc.stderr.strip()}"
     h = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
-    return f"✅ Committed (Checkpoints gefaltet): [{h.stdout.strip()}] {message[:72]}"
+    return f"✅ Committed (checkpoints folded): [{h.stdout.strip()}] {message[:72]}"
 
 
 async def _files_new_since_cp(workspace: str, cp_hash: str) -> list[str]:
@@ -581,8 +581,8 @@ async def exec_git_undo_full(workspace: str) -> str:
                     except OSError:
                         pass
                 removed.append(rel)
-        except Exception:
-            pass
+        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, TypeError) as exc:
+            logger.debug("git undo: untracked file %s not backed up: %s", rel, exc)
     h = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
     msg = f"restored to checkpoint [{h.stdout.strip()}]"
     if _backed_up:

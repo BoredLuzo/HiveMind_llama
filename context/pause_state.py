@@ -45,7 +45,7 @@ def load_pause_state(chat_id: str) -> dict | None:
         return None
     try:
         return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError):
         return None
 
 
@@ -54,5 +54,5 @@ def clear_pause_state(chat_id: str) -> None:
     if p and p.exists():
         try:
             p.unlink()
-        except Exception:
-            pass
+        except OSError as exc:
+            logger.debug("pause-state file not removed (%s): %s", p, exc)

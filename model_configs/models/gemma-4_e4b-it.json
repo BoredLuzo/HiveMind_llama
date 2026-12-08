@@ -1,5 +1,5 @@
 {
-  "model": "gemma-4:e4b-it-qat",
+  "model": "gemma-4:e4b-it",
   "capabilities": {
     "thinking": true,
     "vision": true,

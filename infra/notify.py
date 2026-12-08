@@ -18,7 +18,7 @@ _lock = threading.Lock()
 
 
 def _notifications_enabled() -> bool:
-    """settings['desktop_notifications'] == false schaltet Toasts ab (still)."""
+    """settings['desktop_notifications'] == false switches the toasts off (silently)."""
     try:
         from settings import load_settings
         return bool(load_settings().get("desktop_notifications", True))
@@ -99,9 +99,9 @@ def _do_notify(title: str, message: str):
 
 
 def notify(title: str, message: str, dedup_sig: str = "") -> bool:
-    """Feuert eine Notification ab. Rate-limited + Dedup. Non-blocking."""
-    # OS-GUARD (2026-09-19): winotify ist Windows-only — auf POSIX stumm
-    # aussteigen, statt pro Event eine ModuleNotFound-warning zu spammen.
+    """Fires a notification. Rate-limited + dedup. Non-blocking."""
+    # OS-GUARD (2026-09-19): winotify is Windows-only — on POSIX exit
+    # silently instead of spamming a ModuleNotFound warning per event.
     if sys.platform != "win32":
         return False
     if os.environ.get("HIVEMIND_NO_NOTIFY", "").strip().lower() in ("1", "true", "yes"):

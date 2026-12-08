@@ -59,15 +59,19 @@ _FORMAT_LABELS = {
 
 
 def _venv_python() -> str:
-    """The python start_mcp.bat would use: the project .venv first, then a
-    bare `python`. Both start scripts resolve the venv first because a bare
-    `python` may lack the dependencies; the .venv of THIS checkout wins."""
-    for rel in (Path(".venv") / "Scripts" / "python.exe",
-                Path(".venv") / "bin" / "python"):
+    """The python start_mcp.{bat,sh} would use: the project .venv first, then
+    python/python3. Both start scripts resolve the venv first because a bare
+    interpreter may lack the dependencies; the .venv of THIS checkout wins."""
+    rels = (
+        (Path(".venv") / "Scripts" / "python.exe", Path(".venv") / "bin" / "python")
+        if os.name == "nt" else
+        (Path(".venv") / "bin" / "python", Path(".venv") / "bin" / "python3", Path(".venv") / "Scripts" / "python.exe")
+    )
+    for rel in rels:
         cand = REPO_ROOT / rel
         if cand.is_file():
             return str(cand)
-    return "python"
+    return "python" if os.name == "nt" else "python3"
 
 
 def _engine_port() -> int | None:

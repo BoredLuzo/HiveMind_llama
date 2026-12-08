@@ -15,6 +15,7 @@ class RunContext:
     # ── Request-level data ──
     user_input: str = ""
     images: list = field(default_factory=list)
+    audio: list = field(default_factory=list)
     mode: str = "auto"
     iterations: int = 2
     active_preset: str = ""

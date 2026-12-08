@@ -32,11 +32,13 @@ _REPLACE_RETRIES = (0.02, 0.05, 0.1, 0.2)
 def state_home() -> Path:
     env = os.environ.get(HOME_ENV_VAR, "").strip()
     if env:
-        return Path(env)
+        return Path(env).expanduser()
     base = os.environ.get("LOCALAPPDATA", "").strip()
+    if not base and os.name != "nt":
+        base = os.environ.get("XDG_DATA_HOME", "").strip()
     if not base:
         base = os.path.join(os.path.expanduser("~"), ".local", "share")
-    return Path(base) / DEFAULT_HOME_SUBDIR
+    return Path(base).expanduser() / DEFAULT_HOME_SUBDIR
 
 
 def state_path() -> Path:

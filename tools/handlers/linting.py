@@ -45,12 +45,20 @@ def _resolve_pyright_cmd() -> list[str] | None:
     except Exception:
         _custom = ""
     if _custom:
-        _cp = Path(_custom)
+        _cp = Path(_custom).expanduser()
         if _cp.is_file():
             return [str(_cp)]
     _which = shutil.which("pyright")
     if _which:
         return [_which]
+    if sys.platform != "win32":
+        for _cand in (
+            Path(sys.executable).parent / "pyright",
+            Path.home() / ".local" / "bin" / "pyright",
+            Path.home() / ".npm-global" / "bin" / "pyright",
+        ):
+            if _cand.is_file():
+                return [str(_cand)]
     return None
 
 

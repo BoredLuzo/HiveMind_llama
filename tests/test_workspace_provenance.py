@@ -101,7 +101,10 @@ _srv = (
     )
 )
 check("T13 server.py v1 lock: settings before env",
-      '(settings.get("workspace") or "").strip()\n        or os.environ.get("HIVEMIND_WORKSPACE") or "."' in _srv)
+      '(settings.get("workspace") or "").strip()' in _srv
+      and 'os.environ.get("HIVEMIND_WORKSPACE")' in _srv
+      and 'get_placeholder_workspace' in _srv
+      and _srv.index('(settings.get("workspace") or "").strip()') < _srv.index('os.environ.get("HIVEMIND_WORKSPACE")'))
 _git = (Path(__file__).parent.parent / "routers" / "git.py").read_text(
     encoding="utf-8", errors="replace")
 check("T14 routers/git.py: settings-first default, no raw env reads",

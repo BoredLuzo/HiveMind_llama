@@ -111,6 +111,9 @@ async def _post_chat(port: int, model: str, messages: list[dict]) -> dict:
         "temperature": 0.4,  # repair task: low temperature, deterministic edits
         "max_tokens": int(_s("duo_wedge_handoff_max_tokens", 1200)),
         "tools": _tool_schemas(),
+        "cache_prompt": False,
+        "repeat_penalty": 1.0,
+        "repetition_penalty": 1.0,
     }
     res = await post_chat_json(
         port,
@@ -133,7 +136,7 @@ async def _resolve_port(model: str, num_ctx: int, port: int | None,
                 r = await c.get(f"http://127.0.0.1:{port}/health")
                 if r.status_code < 500:
                     return int(port)
-        except Exception:
+        except (httpx.HTTPError, RuntimeError, OSError):
             pass
     _loaded_port = await manager.ensure_loaded(model, num_ctx=num_ctx, pin=True)
     if pinned_out is not None and model not in pinned_out:
@@ -229,7 +232,7 @@ async def _run_fix_loop(*, path: str, handover: str, model: str,
                 raw_args = fn.get("arguments", "{}")
                 try:
                     args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
-                except Exception:
+                except (ValueError, TypeError):
                     args = {}
                 if name not in _ALLOWED_TOOLS:
                     result = f"[blocked] '{name}' is not allowed in the fix agent (minimal repair only)."

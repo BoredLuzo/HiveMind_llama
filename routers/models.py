@@ -282,7 +282,11 @@ def _build_models_profiles(models: list[str]) -> list[dict]:
         _explicit_think_off = ("thinking" in _mp and _mp["thinking"] is False)
         try:
             _reg_prof = _gp(_mname) or {}
-            p["mtp"] = bool(_im(_mname))
+            _im_val = _im(_mname)
+            if _im_val is not None:
+                p["mtp"] = bool(_im_val)
+            else:
+                p["mtp"] = bool((_gguf_meta.read_gguf_metadata(_mname) or {}).get("has_mtp"))
             p["load_mode"] = _glm(_mname) or _reg_prof.get("load_mode") or "auto"
             _tb = _gtb(_mname)
             p["thinking_budget"] = _tb if _tb is not None else _reg_prof.get("thinking_budget")
@@ -359,8 +363,8 @@ async def get_models():
     if not models:
         try:
             models = await _bk_tags()
-        except Exception:
-            pass
+        except (OSError, ValueError, RuntimeError) as exc:
+            _logger.debug("model tag listing failed: %s", exc)
 
     if not models and S_models_cache:
         models = list(S_models_cache)

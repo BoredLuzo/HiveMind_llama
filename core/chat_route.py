@@ -201,10 +201,10 @@ async def _chat_route_pre(ps):
 
     # Mode decision (with force_complexity + judge_bias support)
     _complexity_source = "judge"  # Default
-    _judge_verdict: dict = {}     # VollstÃƒÂ¤ndiges Judge-Urteil (route, task_type, tool_model)
+    _judge_verdict: dict = {}     # Complete judge verdict (route, task_type, tool_model)
     _effective_task_type = _task_type
 
-    logger.warning("[RUN-TRACE] vor mode-decision")
+    logger.warning("[RUN-TRACE] before mode-decision")
     logger.warning("[AGENTIC-RULE] mode=%s agentic=%s use_pipeline=%s force=%s",
                    mode, duo_config.agentic_mode, duo_config.use_pipeline, force_complexity)
 

@@ -160,7 +160,7 @@ def _warn_duplicate_write_targets(tool_calls, dtool_msgs) -> None:
 
 
 def _track_focus_path(dargs, dname, tool_ctx_lru, recent_focus_paths, max_focus_paths: int) -> str:
-    """Focus-Pfad normalisieren + LRU-Decay + Ring-Puffer (S4)."""
+    """Normalize the focus path + LRU decay + ring buffer (S4)."""
     _focus_path = str(dargs.get("path", "") or dargs.get("file", "")).strip()
     if not _focus_path and dname == "apply_patch":
         try:
@@ -168,7 +168,7 @@ def _track_focus_path(dargs, dname, tool_ctx_lru, recent_focus_paths, max_focus_
             _ap_f = _pt_focus(str(dargs.get("patch") or dargs.get("diff") or ""))
             if _ap_f:
                 _focus_path = str(_ap_f[0]).strip()
-        except Exception:
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError):
             _focus_path = ""
     if not _focus_path and dname == "run_bash":
         # WEDGE-AWARE (audit 2026-10-24): a run_bash wedge has no path arg —
@@ -231,7 +231,7 @@ def _noop_hint_enabled() -> bool:
     try:
         from core.state import settings as _ws_settings
         return bool(_ws_settings.get("duo_noop_hint_enabled", True))
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError):
         return True
 
 
@@ -284,7 +284,7 @@ def _track_edit_noop(dname, dresult, path, round_state) -> str | None:
 # get_background_output is a legitimate polling tool: identical args every
 # call are the NORMAL usage. Feeding it into the identical-call loop detector
 # aborted whole runs after three polls (live: 19:52 and 20:02, both
-# "loop_detected gesetzt (tool=get_background_output)"). It is therefore kept
+# "loop_detected set (tool=get_background_output)"). It is therefore kept
 # out of call_sigs; a run-persistent streak only triggers a spacing hint.
 BG_POLL_TOOLS = frozenset({"get_background_output"})
 BG_POLL_HINT_START = 5
@@ -405,7 +405,7 @@ def _update_read_ladder(trs, dname, args_parse_failed, read_path: str = "",
         trs.read_ladder_fired[0] = False
 
 
-# ── Recovery-Saturation (aus tool_executor extrahiert) ──
+# ── Recovery-Saturation (extracted from tool_executor) ──
 
 _RECOVERY_PHRASES = (
     "Do NOT retry", "Do NOT call", "Use write_file",
@@ -901,7 +901,7 @@ async def _handle_ask_user(_dname, _dargs, hooks, exec_model, cached_coder_port,
         from tools.runner import _ask_user_gate as _ask_gate_cv
         _ask_gate_val = _ask_gate_cv.get("open")
         _ask_pauses = _ask_gate_val == "open"
-    except Exception:
+    except (ImportError, AttributeError, TypeError, LookupError):
         _ask_gate_val = "?"
         _ask_pauses = True
     import logging as _ask_s6_log
@@ -913,8 +913,8 @@ async def _handle_ask_user(_dname, _dargs, hooks, exec_model, cached_coder_port,
         try:
             await hooks.evict_model(exec_model)
             cached_coder_port[0] = None
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("ask_user evict of %s skipped: %s", exec_model, exc)
     # Emit agent_asking for duo_runner (runner.py only emits via _tool_loop_emit)
     # initiate_pause + wait_for_resume handled by runner.py's _handle_ask_user
     await hooks.emit({"type": "agent_asking",
@@ -1140,7 +1140,7 @@ async def _run_bash_fail_fix_pass_insight(_dname, _dargs, _dresult, result, hook
             if _insight_sig and _insight_sig != result.last_learned_insight_sig:
                 _insight_path = _files_for_hint[0] if _files_for_hint else workspace_lock
                 if hooks.remember_insight:
-                    # ~4 Decay-Zyklen (0.08/Cycle) evictet (MIN 0.10).
+                    # ~4 decay cycles (0.08/cycle) evict it (MIN 0.10).
                     hooks.remember_insight(_insight, trigger_path=_insight_path, source="critic_fail_fix_loop", relevance_score=0.4)
                 result.last_learned_insight_sig = _insight_sig
                 await hooks.emit({

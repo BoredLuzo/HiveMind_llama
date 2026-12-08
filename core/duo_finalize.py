@@ -67,7 +67,7 @@ async def _duo_run_finalize(ctx, ps):
         )
     else:
         ctx.duo_stop_reason = "completed"
-    # ── B8.3 FINAL AUTO-COMMIT (Run-Abschluss) ─────────────────────────────
+    # ── B8.3 FINAL AUTO-COMMIT (run end) ─────────────────────────────
     # LOOP-AUTO-STOP COMMIT (2026-10-08, user feedback: unexpected run stops): the
     # owner aborts stay commit-free by design.
     if (ctx.duo_config.git_autocommit
@@ -229,7 +229,7 @@ async def _duo_run_finalize(ctx, ps):
         _cleanup_governor(ctx.chat_id)
     from tools.runner import _current_project_state
     _current_project_state.set(None)
-    # AUDIT-FIX 2026-08-03 (preload_workers_after_run, strenges Opt-in, Default False):
+    # AUDIT-FIX 2026-08-03 (preload_workers_after_run, strict opt-in, default False):
     if bool(ctx.settings.get("preload_workers_after_run", False)):
         _wk_slots_run = ps.carry.get("_worker_slots") or []
         if _wk_slots_run:

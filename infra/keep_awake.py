@@ -74,7 +74,7 @@ def release() -> int:
         if stop is not None:
             stop.set()
         thread.join(timeout=2)
-    except Exception:
-        pass
+    except (RuntimeError, AttributeError, TypeError) as exc:
+        logger.debug("keep-awake thread stop failed: %s", exc)
     logger.info("[KEEP-AWAKE] off")
     return _refs

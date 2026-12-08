@@ -234,7 +234,7 @@ class HiveClient:
         return await self._put_json(f"/chats/{chat_id}", fields)
 
     async def get_chats(self) -> list:
-        """Chat-Liste des Engines (id, title, updated_at, msg_count ...)."""
+        """Chat list of the engine (id, title, updated_at, msg_count ...)."""
         r = await self._get("/chats")
         self._check_status(r, "/chats")
         data = r.json()

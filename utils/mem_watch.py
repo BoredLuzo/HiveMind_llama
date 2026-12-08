@@ -137,8 +137,8 @@ def _llama_children() -> list[tuple[str, int]]:
                 port = getattr(slot, "port", 0)
                 out.append((f"llama[{model}@{port}]" if port
                             else f"llama[{model}]", int(proc.pid)))
-    except Exception:
-        pass
+    except (ImportError, AttributeError, TypeError, ValueError, KeyError, IndexError, RuntimeError) as exc:
+        logger.debug("llama child enumeration skipped: %s", exc)
     return out
 
 
@@ -148,8 +148,8 @@ def _tts_child() -> list[tuple[str, int]]:
         proc = (_state or {}).get("proc")
         if proc is not None and getattr(proc, "pid", None):
             return [("tts", int(proc.pid))]
-    except Exception:
-        pass
+    except (ImportError, AttributeError, TypeError, ValueError, KeyError, IndexError, RuntimeError) as exc:
+        logger.debug("TTS child enumeration skipped: %s", exc)
     return []
 
 
@@ -163,8 +163,8 @@ def _lsp_children() -> list[tuple[str, int]]:
                 proc = getattr(conn, "_proc", None)
                 if proc is not None and getattr(proc, "pid", None):
                     out.append((f"lsp[{lang}]", int(proc.pid)))
-    except Exception:
-        pass
+    except (ImportError, AttributeError, TypeError, ValueError, KeyError, IndexError, RuntimeError) as exc:
+        logger.debug("LSP child enumeration skipped: %s", exc)
     return out
 
 
@@ -198,8 +198,8 @@ def log_snapshot(label: str) -> None:
         payload = snapshot_parts(str(label or ""))
         if payload:
             logger.info("[MEM] %s", payload)
-    except Exception:
-        pass
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError, ImportError) as exc:
+        logger.debug("memory snapshot failed: %s", exc)
 
 
 def settings_path_hint() -> str:

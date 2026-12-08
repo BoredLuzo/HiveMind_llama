@@ -6,7 +6,7 @@ Implements Plan Object + Trigger-Logic spec:
 - Plan dataclass with intent, criteria, allowed/disallowed paths, steps
 - DeviationState tracking with streak counting
 - Hard rules (DEVIATES), soft rules (MAYBE), optional classifier
-- Graduated reminder: NONE→normal, MAYBE→warning, DEVIATES→warning, streak>=3→replan signal, hard DEVIATES streak>=2→replan signal (siehe needs_replan)
+- Graduated reminder: NONE→normal, MAYBE→warning, DEVIATES→warning, streak>=3→replan signal, hard DEVIATES streak>=2→replan signal (see needs_replan)
 
 Backward-compatible with existing API:
   .should_advance(tool_name, tool_result) -> bool

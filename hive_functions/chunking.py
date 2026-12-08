@@ -98,12 +98,12 @@ def _normalize_cached_signature(cached) -> dict | None:
     if "mtime" in cached:
         try:
             out["mtime"] = float(cached["mtime"])
-        except Exception:
+        except (TypeError, ValueError, KeyError):
             pass
     if "size" in cached:
         try:
             out["size"] = int(cached["size"])
-        except Exception:
+        except (TypeError, ValueError, KeyError):
             pass
     _sha = cached.get("sha1")
     if isinstance(_sha, str) and _sha.strip():
@@ -247,7 +247,7 @@ def normalize_resume_candidate_path(raw: str, workspace_root: Path | None) -> st
     if workspace_root:
         try:
             p.relative_to(workspace_root)
-        except Exception:
+        except (ValueError, TypeError, AttributeError):
             return None
     return str(p)
 
@@ -310,7 +310,7 @@ def resume_block_is_valid(resume_block: dict) -> bool:
         return False
     try:
         chunks_total = int(resume_block.get("chunks_total", 0) or 0)
-    except Exception:
+    except (AttributeError, TypeError, ValueError, KeyError):
         return False
     if chunks_total <= 0 or chunks_total > 300:
         return False

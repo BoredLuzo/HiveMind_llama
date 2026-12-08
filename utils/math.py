@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Mathematische Hilfsfunktionen (aus server.py extrahiert)."""
+"""Math helpers (extracted from server.py)."""
 
 
 def percentile_float(values: list[float], q: float) -> float:

@@ -22,7 +22,7 @@ logger = logging.getLogger("hivemind.model_automap")
 # legacy "spark-x2.5" aliases, etc.).
 MODEL_PROFILES: dict[str, dict] = {}
 
-# ── VRAM-Estimation: Modellname → geschaetzte Parameterzahl (Milliarden) ────
+# ── VRAM estimation: model name → estimated parameter count (billions) ────
 # Boundary regex avoids substring collisions ("35b-a3b" != 5B, "24b-a2b" != 4B,
 # "1.7b" != 7B, "0.8b" != 8B) and handles Gemma edge tags ("e4b" -> 4.0B).
 _PARAM_TOKEN_RE = re.compile(r"(?<![a0-9.])(?:e)?(\d+(?:\.\d+)?)b(?![a-z0-9])")
@@ -291,14 +291,14 @@ def get_automap(query: str = "", available: list | None = None, *,
                 score += 2
             elif reqs["size"] == "large" and _pb >= 8.0:
                 score += 2
-            # z.B. qwen3.6:27b auf 8GB GPU → -8 Penalty
+            # e.g. qwen3.6:27b on an 8GB GPU → -8 penalty
             if _vram_per_model > 0:
                 _model_vram = _estimate_vram_gb_for_model(m)
                 if _model_vram > _vram_per_model:
                     _overshoot = _model_vram - _vram_per_model
-                    score -= int(_overshoot * 4)  # 4 Punkte pro GB Overshoot
+                    score -= int(_overshoot * 4)  # 4 points per GB overshoot
                 elif _model_vram > _vram_per_model * 0.85:
-                    # Knapp dran: leichter Malus
+                    # Close to the limit: small penalty
                     score -= 1
             if score > best_score:
                 best_score = score

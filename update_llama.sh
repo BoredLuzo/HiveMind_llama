@@ -4,7 +4,9 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 cd "$SCRIPT_DIR"
 
 echo ""
@@ -42,10 +44,11 @@ if pgrep -x llama-server >/dev/null 2>&1; then
 fi
 
 BACKEND="vulkan"
+_CFG_BACKEND=""
 if [ -f "$SCRIPT_DIR/settings.json" ]; then
   _b="$("$PY" -c "import json; d=json.load(open('settings.json', encoding='utf-8')); print(d.get('gpu_backend') or '')" 2>/dev/null || true)"
   case "$_b" in
-    cuda|rocm|cpu|vulkan) BACKEND="$_b" ;;
+    cuda|rocm|cpu|vulkan) BACKEND="$_b"; _CFG_BACKEND="$_b" ;;
   esac
 fi
 
@@ -55,13 +58,16 @@ if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name --format
 fi
 
 DEFAULT_KEY="V"
-if [ "$HM_NVIDIA" -eq 1 ]; then
+if [ -n "$_CFG_BACKEND" ]; then
+  case "$_CFG_BACKEND" in
+    cuda)   DEFAULT_KEY="C" ;;
+    rocm)   DEFAULT_KEY="R" ;;
+    cpu)    DEFAULT_KEY="P" ;;
+    vulkan) DEFAULT_KEY="V" ;;
+  esac
+elif [ "$HM_NVIDIA" -eq 1 ]; then
   echo "  NVIDIA GPU detected."
   DEFAULT_KEY="C"
-elif [ "$BACKEND" = "rocm" ]; then
-  DEFAULT_KEY="R"
-elif [ "$BACKEND" = "cpu" ]; then
-  DEFAULT_KEY="P"
 else
   echo "  No NVIDIA GPU detected - Vulkan recommended for AMD/Intel."
   DEFAULT_KEY="V"

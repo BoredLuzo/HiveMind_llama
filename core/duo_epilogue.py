@@ -140,7 +140,7 @@ async def _duo_session_epilogue(ctx, ps):
         _duo_run_count = 0
         logger.warning("[RUN-COUNTER] Duo increment failed: %s", _rc_err)
 
-    # soul_evolve_agent.enabled + Run-Intervall (server.py).
+    # soul_evolve_agent.enabled + run interval (server.py).
     if _duo_run_count:
         try:
             spawn(ctx.maybe_trigger_soul_evolution(_duo_run_count))

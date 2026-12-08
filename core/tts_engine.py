@@ -45,8 +45,20 @@ logger = logging.getLogger(__name__)
 BACKENDS = [
     {"key": "pocket", "label": "Pocket TTS (Kyutai - CC BY 4.0, HF login)"},
     {"key": "woof", "label": "Underdog Woof (CPU NumPy, 41 MB, no HF login, non-commercial)"},
+    {"key": "audio_slot", "label": "Active Audio Model Slot (OpenAI /v1/audio/speech)"},
+    {"key": "custom_http", "label": "Custom TTS Engine (OpenAI-compatible HTTP)"},
 ]
 DEFAULT_BACKEND = "pocket"
+
+AUDIO_SLOT_DEFAULT_VOICES: list[tuple[str, str, str, str, str]] = [
+    ("female", "Female", "model voice", "custom", "Active audio model slot"),
+    ("male", "Male", "model voice", "custom", "Active audio model slot"),
+    ("default", "Default", "engine default voice", "custom", "Active audio model slot"),
+]
+DEFAULT_AUDIO_SLOT_VOICE = "female"
+DEFAULT_CUSTOM_HTTP_VOICE = "alloy"
+AUDIO_SLOT_ATTRIBUTION = "Voice: Active Audio Model Slot (local OpenAI-compatible /v1/audio/speech)"
+CUSTOM_HTTP_ATTRIBUTION = "Voice: Custom OpenAI-compatible TTS endpoint"
 
 #: The shipped voices: (key, label, note, license, source). The license column is
 #: the reason this table is the single source - see docs/voice_licenses.md.
@@ -166,28 +178,148 @@ _http_client = None
 
 # ── settings helpers ────────────────────────────────────────────────────────
 def resolve_backend(settings: dict | None = None, *, voice: str = "") -> str:
-    """Resolve the active TTS backend (``pocket`` or ``woof``)."""
+    """Resolve the active TTS backend (``pocket``, ``woof``, ``audio_slot``, or ``custom_http``)."""
+    raw = str((settings or {}).get("tts_backend") or DEFAULT_BACKEND).strip().lower()
+    if raw == "omni_slot":
+        raw = "audio_slot"
+    if raw in ("audio_slot", "custom_http"):
+        return raw
     v = str(voice or "").strip().lower()
     if v:
         if v in {item[0] for item in tts_woof.WOOF_VOICES}:
             return "woof"
         if v in {item[0] for item in VOICES}:
             return "pocket"
-    raw = str((settings or {}).get("tts_backend") or DEFAULT_BACKEND).strip().lower()
     return "woof" if raw == "woof" else DEFAULT_BACKEND
 
 
-def voices_for(backend: str | None = None):
+def _find_audio_slot():
+    """Return ``(port, model_name, slot)`` for an active audio-capable slot, or None."""
+    try:
+        from backend.llama_client import find_active_audio_slot
+        return find_active_audio_slot()
+    except (ImportError, AttributeError, RuntimeError):
+        return None
+
+
+def _audio_slot_voices() -> tuple[list[tuple[str, str, str, str, str]], str]:
+    """Return ``(voices, default_voice)`` for the active audio model slot.
+
+    Reads optional ``tts_voices`` from the running slot's model profile
+    (list of strings or ``{"key", "label", "note"}`` dicts) so any custom
+    audio model can advertise its own voice IDs without hardcoding.
+    """
+    found = _find_audio_slot()
+    if found is not None:
+        _port, model_name, _slot = found
+        try:
+            from model_configs.models_registry import get_profile
+            prof = get_profile(model_name) or {}
+            raw_voices = prof.get("tts_voices")
+            if isinstance(raw_voices, list) and raw_voices:
+                parsed: list[tuple[str, str, str, str, str]] = []
+                for item in raw_voices:
+                    if isinstance(item, str) and item.strip():
+                        k = item.strip()
+                        parsed.append((k, k.replace("_", " ").title(), "profile voice",
+                                       "custom", f"Active slot ({model_name})"))
+                    elif isinstance(item, dict):
+                        k = str(item.get("key") or item.get("id") or "").strip()
+                        if not k:
+                            continue
+                        lbl = str(item.get("label") or k.replace("_", " ").title()).strip()
+                        note = str(item.get("note") or "profile voice").strip()
+                        parsed.append((k, lbl, note, "custom", f"Active slot ({model_name})"))
+                if parsed:
+                    return parsed, parsed[0][0]
+        except (ImportError, AttributeError, TypeError, ValueError, OSError):
+            pass
+    return list(AUDIO_SLOT_DEFAULT_VOICES), DEFAULT_AUDIO_SLOT_VOICE
+
+
+def _normalize_openai_tts_url(raw_url: str) -> str:
+    """Normalize a user-configured OpenAI-compatible TTS base or endpoint URL."""
+    url = str(raw_url or "").strip().rstrip("/")
+    if not url:
+        raise TtsError("TTS_NO_CUSTOM_URL", "custom TTS URL is not configured in settings")
+    low = url.lower()
+    if not (low.startswith("http://") or low.startswith("https://")):
+        raise TtsError("TTS_BAD_URL", "custom TTS URL must start with http:// or https://")
+    if low.endswith("/audio/speech") or low.endswith("/speech") or low.endswith("/tts"):
+        return url
+    if low.endswith("/v1"):
+        return f"{url}/audio/speech"
+    return f"{url}/v1/audio/speech"
+
+
+def voices_for(backend: str | None = None, settings: dict | None = None):
     """Return ``(voices_list, default_voice, attribution)`` for ``backend``."""
-    if str(backend or "").strip().lower() == "woof":
+    b = str(backend or "").strip().lower()
+    if b == "omni_slot":
+        b = "audio_slot"
+    if b == "woof":
         return tts_woof.WOOF_VOICES, tts_woof.DEFAULT_WOOF_VOICE, tts_woof.WOOF_ATTRIBUTION
+    if b == "audio_slot":
+        vlist, def_v = _audio_slot_voices()
+        return vlist, def_v, AUDIO_SLOT_ATTRIBUTION
+    if b == "custom_http":
+        cv = str((settings or {}).get("tts_custom_voice") or "").strip() or DEFAULT_CUSTOM_HTTP_VOICE
+        vlist = [(cv, cv, "custom engine voice", "custom", "Custom TTS endpoint")]
+        return vlist, cv, CUSTOM_HTTP_ATTRIBUTION
     return VOICES, DEFAULT_VOICE, ATTRIBUTION
 
 
+_LANG_DE_WORDS = frozenset({
+    "ich", "nicht", "und", "das", "ist", "ein", "eine", "wir", "mit", "auf",
+    "für", "aber", "auch", "oder", "wie", "kann", "dir", "dich", "mein", "dein",
+    "hallo", "danke", "bitte", "gerne", "heute", "morgen", "warum", "sehr",
+    "sind", "hast", "haben", "wird", "dass", "hier", "noch", "schon", "geht",
+})
+_LANG_FR_WORDS = frozenset({
+    "bonjour", "merci", "avec", "pour", "dans", "vous", "nous", "mais",
+    "très", "c'est", "est", "une", "les", "des", "pas", "je", "suis", "qui",
+})
+_LANG_ES_WORDS = frozenset({
+    "hola", "gracias", "para", "como", "está", "pero", "muy", "con",
+    "los", "las", "una", "por", "qué", "esto", "todo", "bien",
+})
+
+
+def _resolve_custom_language(settings: dict | None = None) -> str:
+    """Return configured 2-letter ISO language code (or ``auto``/``en``)."""
+    import re
+    raw = str((settings or {}).get("stt_language") or "en").strip().lower()
+    if raw == "auto":
+        return "auto"
+    return raw if re.fullmatch(r"[a-z]{2}", raw) else "en"
+
+
+def _detect_speech_language(text: str, configured: str = "en") -> str:
+    """Resolve TTS language: honor explicit non-English settings, else auto-detect clear DE/FR/ES cues."""
+    import re
+    cfg = str(configured or "").strip().lower()
+    if cfg and cfg not in ("en", "auto") and re.fullmatch(r"[a-z]{2}", cfg):
+        return cfg
+    s = str(text or "")
+    if not s:
+        return "en"
+    words = set(re.findall(r"[a-zA-ZäöüßÄÖÜéèêëàùçœæñáíóú']+", s.lower()))
+    if any(ch in s for ch in "äöüßÄÖÜ") or len(words & _LANG_DE_WORDS) >= 2:
+        return "de"
+    if (any(ch in s for ch in "çœæéèêëàù") and len(words & _LANG_FR_WORDS) >= 1) or len(words & _LANG_FR_WORDS) >= 3:
+        return "fr"
+    if (any(ch in s for ch in "ñ¿¡") and len(words & _LANG_ES_WORDS) >= 1) or len(words & _LANG_ES_WORDS) >= 3:
+        return "es"
+    return "en"
+
+
 def resolve_voice(settings: dict | None = None, *, backend: str | None = None) -> str:
-    want = str((settings or {}).get("tts_voice") or "").strip()
     b = backend or resolve_backend(settings)
-    voices, default_v, _ = voices_for(b)
+    if b == "custom_http":
+        cv = str((settings or {}).get("tts_custom_voice") or "").strip()
+        return cv or DEFAULT_CUSTOM_HTTP_VOICE
+    want = str((settings or {}).get("tts_voice") or "").strip()
+    voices, default_v, _ = voices_for(b, settings=settings)
     keys = {v[0] for v in voices}
     if want in keys:
         return want
@@ -213,7 +345,6 @@ def _find_uvx() -> str | None:
     exe = shutil.which("uvx")
     if exe:
         return exe
-    from pathlib import Path
     cands: list[Path] = []
     try:
         home = Path.home()
@@ -229,9 +360,10 @@ def _find_uvx() -> str | None:
     else:
         if home is not None:
             cands.append(home / ".local" / "bin" / "uvx")
+            cands.append(home / ".cargo" / "bin" / "uvx")
         cands.extend([Path("/usr/local/bin/uvx"), Path("/usr/bin/uvx")])
     for cand in cands:
-        if cand.is_file():
+        if cand.is_file() and (os.name == "nt" or os.access(cand, os.X_OK)):
             return str(cand)
     return None
 
@@ -266,8 +398,14 @@ def _pocket_running() -> bool:
 
 
 def is_running(settings: dict | None = None) -> bool:
-    if settings is not None and resolve_backend(settings) == "woof":
-        return tts_woof.is_running()
+    if settings is not None:
+        b = resolve_backend(settings)
+        if b == "woof":
+            return tts_woof.is_running()
+        if b == "audio_slot":
+            return _find_audio_slot() is not None
+        if b == "custom_http":
+            return bool(str(settings.get("tts_custom_url") or "").strip())
     return _pocket_running() or tts_woof.is_running()
 
 
@@ -294,16 +432,57 @@ def stop(force: bool = False) -> None:
             pass
     if proc is None:
         return
+    _pid = getattr(proc, "pid", None)
     try:
-        if force:
-            proc.kill()
+        if os.name == "nt" and _pid:
+            if force:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(_pid)],
+                    capture_output=True, timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            else:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(_pid)],
+                        capture_output=True, timeout=5,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
         else:
-            proc.terminate()
-        proc.wait(timeout=10)
+            import signal as _sig
+            _killpg = getattr(os, "killpg", None)
+            _getpgid = getattr(os, "getpgid", None)
+            _getpgrp = getattr(os, "getpgrp", None)
+            _pgid = None
+            if _pid and callable(_killpg) and callable(_getpgid) and callable(_getpgrp):
+                try:
+                    _cand = _getpgid(int(_pid))
+                    if isinstance(_cand, int) and _cand > 0 and _cand != _getpgrp():
+                        _pgid = _cand
+                except OSError:
+                    _pgid = None
+            if _pgid is not None and callable(_killpg):
+                _sigkill = getattr(_sig, "SIGKILL", _sig.SIGTERM)
+                _killpg(_pgid, _sigkill if force else _sig.SIGTERM)
+            elif force:
+                proc.kill()
+            else:
+                proc.terminate()
+            proc.wait(timeout=10)
     except (OSError, subprocess.SubprocessError):
         try:
-            proc.kill()
-        except OSError:
+            if os.name == "nt" and _pid:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(_pid)],
+                    capture_output=True, timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            else:
+                proc.kill()
+        except (OSError, subprocess.SubprocessError):
             pass
 
 
@@ -388,25 +567,53 @@ def _start(settings: dict | None = None, voice: str = "") -> str:
             stop(force=True)
         # process died while waiting - fall through to a fresh start
     with _lock:
-        # FAILURE-BUDGET DECAY (2026-10-25 audit): the 3-strikes counter had
-        # no reset path short of a process restart - three slow/hung startups
-        # (cold disk, missing HF token) wedged TTS permanently, even after
-        # the user fixed the cause. Failures older than 10 minutes no longer
-        # count; a healthy start still clears the budget.
-        _fails = int(_state.get("failures", 0))
-        _fails_at = float(_state.get("failures_at") or 0.0)
-        if _fails >= 3 and _fails_at and (time.time() - _fails_at) > 600.0:
-            _fails = 0
-            _state["failures"] = 0
-        if _fails >= 3:
-            raise TtsError("TTS_FAILED",
-                           "the TTS engine failed to start three times - see logs/")
+        # TOCTOU re-check: a concurrent _start() may have spawned the sidecar
+        # while we were waiting outside the lock.
+        if _pocket_running():
+            if _state.get("ready"):
+                _state["last_used"] = time.time()
+                return base_url()
+            _recheck_pending = True
+        else:
+            _recheck_pending = False
+        if not _recheck_pending:
+            # FAILURE-BUDGET DECAY (2026-10-25 audit): the 3-strikes counter had
+            # no reset path short of a process restart - three slow/hung startups
+            # (cold disk, missing HF token) wedged TTS permanently, even after
+            # the user fixed the cause. Failures older than 10 minutes no longer
+            # count; a healthy start still clears the budget.
+            _fails = int(_state.get("failures", 0))
+            _fails_at = float(_state.get("failures_at") or 0.0)
+            if _fails >= 3 and _fails_at and (time.time() - _fails_at) > 600.0:
+                _fails = 0
+                _state["failures"] = 0
+            if _fails >= 3:
+                raise TtsError("TTS_FAILED",
+                               "the TTS engine failed to start three times - see logs/")
+    if _recheck_pending:
+        return _start(settings, voice)
+    with _lock:
+        if _pocket_running():
+            if _state.get("ready"):
+                _state["last_used"] = time.time()
+                return base_url()
+            return _start(settings, voice)
         uvx = _uvx()
         port = _free_port()
         voice = voice or resolve_voice(settings)
-        cmd = [uvx, "--python", "3.12", "pocket-tts", "serve",
-               "--host", "127.0.0.1", "--port", str(port),
-               "--default-voice", voice]
+        import sys as _sys
+        cmd = [uvx, "--python", "3.12"]
+        if _sys.platform == "linux":
+            cmd.extend([
+                "--index-url", "https://download.pytorch.org/whl/cpu",
+                "--extra-index-url", "https://pypi.org/simple",
+                "--index-strategy", "unsafe-best-match",
+            ])
+        cmd.extend([
+            "pocket-tts", "serve",
+            "--host", "127.0.0.1", "--port", str(port),
+            "--default-voice", voice,
+        ])
         log_path = Path(__file__).resolve().parent.parent / "logs" / "pocket_tts.log"
         log = None
         try:
@@ -525,8 +732,13 @@ def preload(settings: dict | None = None) -> bool:
         return False
     if not settings.get("tts_preload_run", True):
         return False
-    if resolve_backend(settings) == "woof":
+    b = resolve_backend(settings)
+    if b == "woof":
         return tts_woof.preload(resolve_voice(settings, backend="woof"))
+    if b == "audio_slot":
+        return _find_audio_slot() is not None
+    if b == "custom_http":
+        return bool(str(settings.get("tts_custom_url") or "").strip())
     if _pocket_running() and _state.get("ready"):
         _state["last_used"] = time.time()
         return True
@@ -551,6 +763,114 @@ def _synthesize_woof(text: str, voice: str, settings: dict) -> bytes:
         raise TtsError("TTS_FAILED", f"Underdog Woof download/load failed: {exc}") from exc
 
 
+def _synthesize_openai_http(
+    url: str,
+    *,
+    text: str,
+    voice: str,
+    model: str,
+    language: str,
+    timeout: float,
+    api_key: str = "",
+    slot=None,
+) -> bytes:
+    """Render WAV audio via any OpenAI-compatible ``POST /v1/audio/speech`` endpoint."""
+    import httpx
+
+    payload = {
+        "model": model or "tts-1",
+        "input": text,
+        "voice": voice,
+        "response_format": "wav",
+        "language": language,
+    }
+    headers: dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    if slot is not None:
+        touch_fn = getattr(slot, "touch", None)
+        if callable(touch_fn):
+            touch_fn()
+        mark_fn = getattr(slot, "mark_in_flight", None)
+        if callable(mark_fn):
+            mark_fn()
+    try:
+        resp = _client().post(
+            url,
+            json=payload,
+            headers=headers or None,
+            timeout=httpx.Timeout(connect=5.0, read=timeout, write=10.0, pool=5.0),
+        )
+        resp.raise_for_status()
+        part_wav = resp.content
+    except httpx.TimeoutException as exc:
+        raise TtsError("TTS_TIMEOUT", f"the TTS endpoint took longer than {timeout:.0f}s") from exc
+    except httpx.HTTPError as exc:
+        raise TtsError("TTS_FAILED", f"custom TTS endpoint error: {type(exc).__name__}") from exc
+    finally:
+        if slot is not None:
+            touch_fn = getattr(slot, "touch", None)
+            if callable(touch_fn):
+                touch_fn()
+            clear_fn = getattr(slot, "clear_in_flight", None)
+            if callable(clear_fn):
+                clear_fn()
+    if len(part_wav) > 32 * 1024 * 1024:
+        raise TtsError("TTS_FAILED", "TTS endpoint returned an oversized audio payload")
+    if not tts_audio.looks_like_wav(part_wav):
+        raise TtsError(
+            "TTS_FAILED",
+            "TTS endpoint did not return WAV audio (ensure it supports response_format='wav')",
+        )
+    return part_wav
+
+
+def _synthesize_audio_slot(text: str, voice: str, settings: dict) -> bytes:
+    """Render WAV audio via a running audio-capable model slot."""
+    found = _find_audio_slot()
+    if found is None:
+        raise TtsError(
+            "TTS_NO_AUDIO_SLOT",
+            "no running audio-capable model slot is loaded (load an audio-capable model first)",
+        )
+    port, model_name, slot = found
+    try:
+        timeout = float(settings.get("tts_timeout_s") or 120)
+    except (TypeError, ValueError):
+        timeout = 120.0
+    timeout = max(5.0, min(600.0, timeout))
+    return _synthesize_openai_http(
+        f"http://127.0.0.1:{int(port)}/v1/audio/speech",
+        text=text,
+        voice=voice,
+        model=model_name or "tts-1",
+        language=_detect_speech_language(text, _resolve_custom_language(settings)),
+        timeout=timeout,
+        slot=slot,
+    )
+
+
+def _synthesize_custom_http(text: str, voice: str, settings: dict) -> bytes:
+    """Render WAV audio via a user-configured OpenAI-compatible TTS HTTP endpoint."""
+    url = _normalize_openai_tts_url(str(settings.get("tts_custom_url") or ""))
+    model = str(settings.get("tts_custom_model") or "").strip() or "tts-1"
+    api_key = str(os.environ.get("HIVEMIND_CUSTOM_TTS_API_KEY") or "").strip()
+    try:
+        timeout = float(settings.get("tts_timeout_s") or 120)
+    except (TypeError, ValueError):
+        timeout = 120.0
+    timeout = max(5.0, min(600.0, timeout))
+    return _synthesize_openai_http(
+        url,
+        text=text,
+        voice=voice,
+        model=model,
+        language=_detect_speech_language(text, _resolve_custom_language(settings)),
+        timeout=timeout,
+        api_key=api_key,
+    )
+
+
 # ── synthesis ───────────────────────────────────────────────────────────────
 def synthesize(text: str, settings: dict | None = None, *,
                voice: str = "", speed: float | None = None,
@@ -561,12 +881,14 @@ def synthesize(text: str, settings: dict | None = None, *,
     settings = settings or {}
     if not settings.get("tts_enabled", False):
         raise TtsError("TTS_DISABLED", "text-to-speech is disabled in the settings")
-    _cool = _broken_remaining()
-    if _cool > 0:
-        raise TtsError(
-            "TTS_ENGINE_BROKEN",
-            f"{_state.get('broken_reason') or 'the voice engine failed'} "
-            f"(retrying in {int(_cool)}s)")
+    backend = resolve_backend(settings, voice=voice)
+    if backend == "pocket":
+        _cool = _broken_remaining()
+        if _cool > 0:
+            raise TtsError(
+                "TTS_ENGINE_BROKEN",
+                f"{_state.get('broken_reason') or 'the voice engine failed'} "
+                f"(retrying in {int(_cool)}s)")
     text = (text or "").strip()
     if not text:
         raise TtsError("TTS_EMPTY", "nothing to say")
@@ -579,10 +901,26 @@ def synthesize(text: str, settings: dict | None = None, *,
     if not chunks:
         raise TtsError("TTS_EMPTY", "nothing to say")
     cache_text = "\n".join(chunks)
-    backend = resolve_backend(settings, voice=voice)
-    voice = voice if voice in {v[0] for v in voices_for(backend)[0]} else resolve_voice(settings, backend=backend)
+    if backend == "custom_http":
+        voice = str(voice or "").strip() or resolve_voice(settings, backend="custom_http")
+    else:
+        voice = (
+            voice
+            if voice in {v[0] for v in voices_for(backend, settings=settings)[0]}
+            else resolve_voice(settings, backend=backend)
+        )
     spd = tts_audio.clamp_speed(speed if speed is not None else resolve_speed(settings))
-    _key = (voice, spd, cache_text)
+    if backend == "audio_slot":
+        _lang = _detect_speech_language(cache_text, _resolve_custom_language(settings))
+        _cache_voice = f"audio_slot:{voice}:{_lang}"
+    elif backend == "custom_http":
+        _lang = _detect_speech_language(cache_text, _resolve_custom_language(settings))
+        _curl = str(settings.get("tts_custom_url") or "").strip()
+        _cmod = str(settings.get("tts_custom_model") or "").strip()
+        _cache_voice = f"custom_http:{_curl}:{_cmod}:{voice}:{_lang}"
+    else:
+        _cache_voice = voice
+    _key = (_cache_voice, spd, cache_text)
     _hit = _cache_get(_key)
     if _hit is not None:
         _state["last_used"] = time.time()
@@ -590,6 +928,18 @@ def synthesize(text: str, settings: dict | None = None, *,
 
     if backend == "woof":
         wav_parts = [_synthesize_woof(ch, voice, settings) for ch in chunks]
+        wav = tts_audio.concat_wavs(wav_parts)
+        _state["last_used"] = time.time()
+        stretched = tts_audio.stretch_wav(wav, spd, normalize_out=bool(settings.get(
+            "tts_normalize", True)))
+        result = {"wav": stretched, "duration": tts_audio.duration_seconds(stretched),
+                  "voice": voice, "speed": spd}
+        _cache_put(_key, result)
+        return dict(result)
+
+    if backend in ("audio_slot", "custom_http"):
+        synth_fn = _synthesize_audio_slot if backend == "audio_slot" else _synthesize_custom_http
+        wav_parts = [synth_fn(ch, voice, settings) for ch in chunks]
         wav = tts_audio.concat_wavs(wav_parts)
         _state["last_used"] = time.time()
         stretched = tts_audio.stretch_wav(wav, spd, normalize_out=bool(settings.get(
@@ -668,7 +1018,7 @@ def hf_token_set() -> bool:
     home = os.environ.get("HF_HOME") or ""
     cand = []
     if home:
-        cand.append(os.path.join(home, "token"))
+        cand.append(os.path.join(os.path.expanduser(home), "token"))
     cand.append(os.path.join(os.path.expanduser("~"), ".cache",
                              "huggingface", "token"))
     return any(os.path.isfile(p) and os.path.getsize(p) > 8 for p in cand)
@@ -677,7 +1027,17 @@ def hf_token_set() -> bool:
 def status(settings: dict | None = None) -> dict:
     settings = settings or {}
     backend = resolve_backend(settings)
-    voices, default_v, attr = voices_for(backend)
+    voices, default_v, attr = voices_for(backend, settings=settings)
+    audio_slot = _find_audio_slot()
+    custom_url = str(settings.get("tts_custom_url") or "").strip()
+    custom_model = str(settings.get("tts_custom_model") or "").strip()
+    custom_voice = str(settings.get("tts_custom_voice") or "").strip()
+    if backend == "pocket":
+        port = _state.get("port") or 0
+    elif backend == "audio_slot":
+        port = audio_slot[0] if audio_slot else 0
+    else:
+        port = 0
     return {
         "enabled": bool(settings.get("tts_enabled", False)),
         "backend": backend,
@@ -689,12 +1049,18 @@ def status(settings: dict | None = None) -> dict:
         "uv": bool(_find_uvx()),
         "woof_installed": tts_woof.is_installed(),
         "woof_fetch": tts_woof.fetch_state(),
+        "audio_slot_ready": bool(audio_slot),
+        "audio_slot_model": audio_slot[1] if audio_slot else "",
+        "custom_url": custom_url,
+        "custom_model": custom_model,
+        "custom_voice": custom_voice,
+        "custom_configured": bool(custom_url),
         "voices": [{"key": k, "label": label, "note": note, "license": lic,
                     "source": src} for k, label, note, lic, src in voices],
         "attribution": attr,
         "idle_stop_s": resolve_idle_stop(settings),
         "max_chars": tts_audio.MAX_CHARS,
-        "port": (_state.get("port") or 0) if backend == "pocket" else 0,
+        "port": port,
         # gated model: without a token the first download fails with 401. The UI
         # turns this into a pointer to docs/huggingface_token.md.
         "hf_token": hf_token_set(),

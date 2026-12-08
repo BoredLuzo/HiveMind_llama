@@ -151,7 +151,7 @@ try:
           len(hist.build_history) == 17
           and hist.build_history[0].action == "summary"
           and hist.build_history[0].success is False  # early step 2 failed
-          and "5 fruehe Steps" in hist.build_history[0].summary)
+          and "5 early steps" in hist.build_history[0].summary)
     check("condensed-away steps are gone",
           all(s.summary != "step 0" for s in hist.build_history[1:])
           and hist.build_history[1].summary == "step 5")

@@ -449,7 +449,7 @@ function updateChatToolsBadge() {
   else { b.textContent = '\u2699 Tools: ' + (_TIER_LABEL[tier] || tier); b.style.display = ''; }
 }
 
-// MODUS-BESCHREIBUNG (2026-08-31): Ein-Zeilen-Text unter den Mode-Buttons.
+// MODE DESCRIPTION (2026-08-31): one-line text under the mode buttons.
 var _MODE_DESC = {
   auto:      'Auto \u2014 the decider picks direct or agentic (see Routing below). Tool requests run in the Direct chat loop (when Chat Tools on).',
   simple:    'Chat (Direct) \u2014 fast single-model chat. Chat Tools (read/python/web) available.',
@@ -741,7 +741,7 @@ async function applyAutomap(assignments) {
   } catch(e) {}
 }
 
-// Nach Automap-Query: Dropdown mit ⟳-Label aktualisieren
+// After an automap query: refresh the dropdown with the ⟳ label
 function updateAgentDropdownAutomap(agent, automapModel) {
   const sel = document.querySelector('select[data-agent="' + agent + '"]');
   if (!sel) return;
@@ -1172,7 +1172,7 @@ async function loadSettings() {
     if (dcmEl && S.duoCoderModel) dcmEl.value = S.duoCoderModel;
     var dcrmEl = document.getElementById('duo-critic-model-sel');
     if (dcrmEl) dcrmEl.value = S.duoCriticModel || '';
-    // COMPRESSION-MODELL + FIX-FLAGS (2026-09-07)
+    // COMPRESSION MODEL + FIX FLAGS (2026-09-07)
     S.duoCompressModel = s.duo_compress_model || '';
     S.duoErrorRollup   = s.duo_error_rollup !== false;
     S.duoPinStaticMap  = s.duo_pin_static_map !== false;
@@ -1215,12 +1215,20 @@ async function loadSettings() {
     // only renders a status line and the controls stay inert.
     S.sttEnabled = s.stt_enabled === true;
     S.sttModel = String(s.stt_model || '');
+    if (S.sttModel === 'omni_slot') S.sttModel = 'audio_slot';
     S.sttLanguage = String(s.stt_language || 'en');
     S.sttPreload = s.stt_preload === true;
+    S.sttDirectAudio = s.stt_direct_audio === true;
+    S.sttCustomUrl = String(s.stt_custom_url || '');
+    S.sttCustomModel = String(s.stt_custom_model || '');
     // TTS (1.4): opt-in, same rule - nothing happens while it is off.
     S.ttsEnabled = s.tts_enabled === true;
     S.ttsBackend = String(s.tts_backend || 'pocket');
+    if (S.ttsBackend === 'omni_slot') S.ttsBackend = 'audio_slot';
     S.ttsVoice = String(s.tts_voice || 'anna');
+    S.ttsCustomUrl = String(s.tts_custom_url || '');
+    S.ttsCustomModel = String(s.tts_custom_model || '');
+    S.ttsCustomVoice = String(s.tts_custom_voice || '');
     S.ttsSpeed = _clampTtsSpeed(s.tts_speed);
     S.tgVoiceIn = s.telegram_voice_in === true;
     S.tgImageIn = s.telegram_image_in !== false;
@@ -1237,7 +1245,7 @@ async function loadSettings() {
     S.ttsReadAgentic = s.tts_read_agentic === true;
     S.ttsReadAsk = s.tts_read_ask === true;
     S.ttsReadGate = s.tts_read_gate === true;
-    // ROUTING (2026-10-21): wer entscheidet im auto-Modus
+    // ROUTING (2026-10-21): who decides in auto mode
     S.routingDecider = s.routing_decider || 'off';
     S.routingJudge = s.routing_judge || 'on';
     S.routingPlanner = s.routing_planner || 'auto';
@@ -1261,6 +1269,12 @@ async function loadSettings() {
     if (typeof _syncSpeakButtons === 'function') _syncSpeakButtons();
     if (typeof _syncTtsCard === 'function') _syncTtsCard();
     _syncFlagCheck('stt-preload-toggle', S.sttPreload);
+    _syncFlagCheck('stt-direct-audio-toggle', S.sttDirectAudio);
+    var _scu = document.getElementById('stt-custom-url'); if (_scu) _scu.value = S.sttCustomUrl;
+    var _scm = document.getElementById('stt-custom-model'); if (_scm) _scm.value = S.sttCustomModel;
+    var _tcu = document.getElementById('tts-custom-url'); if (_tcu) _tcu.value = S.ttsCustomUrl;
+    var _tcm = document.getElementById('tts-custom-model'); if (_tcm) _tcm.value = S.ttsCustomModel;
+    var _tcv = document.getElementById('tts-custom-voice'); if (_tcv) _tcv.value = S.ttsCustomVoice;
     if (typeof _voiceCardRefresh === 'function') _voiceCardRefresh();
     if (S.ttsEnabled && typeof voiceWarmup === 'function') setTimeout(voiceWarmup, 4000);
     if (typeof _syncTgVoice === 'function') _syncTgVoice();
@@ -1278,7 +1292,7 @@ async function loadSettings() {
     if (dpttlEl) dpttlEl.value = S.duoPlannerTtl;
     var dcttlEl = document.getElementById('duo-coder-ttl');
     if (dcttlEl) dcttlEl.value = S.duoCoderTtl;
-    // Ctx-Cap: entfernt — Nutzer kontrolliert Context selbst
+    // Ctx cap: removed — the user controls the context themselves
     S.duoVramGuard = 0;
     updateCtxScopeHint();
     var drtEl = document.getElementById('duo-read-timeout');
@@ -1618,21 +1632,51 @@ function postSettings(patch) {
 // WS-GUARD-FEEDBACK (2026-08-25): the server rejects invalid workspace paths
 // ('sampleproj#' finding). postSettings is debounced/batched → feedback via
 // re-fetch: if the stored value differs, the patch was rejected.
-function commitWorkspaceInput() {
-  var _sent = S.workspace;
-  postSettings({workspace: _sent});
-  setTimeout(async function() {
-    try {
+async function commitWorkspaceInput() {
+  var _sent = (S.workspace || '').toString().trim();
+  try {
+    if (_settingsFlushPromise) {
+      try { await _settingsFlushPromise; } catch (_fe) {}
+    }
+    var _wsPayload = {workspace: _sent};
+    if (S.settingsRev !== undefined && S.settingsRev !== null) {
+      _wsPayload.ui_rev = S.settingsRev;
+    }
+    var resp = await fetch('/settings', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(_wsPayload)
+    });
+    if (!resp.ok) {
       var s = await (await fetch('/settings')).json();
-      var stored = (s.workspace || '').toString();
-      if (stored !== _sent) {
-        alert('Workspace "' + _sent + '" was rejected (path does not exist).\nActive remains: ' + (stored || '(empty = env/default)'));
-        S.workspace = stored;
-        var el = document.getElementById('workspace-input');
-        if (el) el.value = stored;
+      if (s && s.settings_rev !== undefined && s.settings_rev !== null) {
+        var _errRev = parseInt(s.settings_rev, 10);
+        if (!isNaN(_errRev) && _errRev >= 0) S.settingsRev = _errRev;
       }
-    } catch(e) { /* Netzwerkfehler: still */ }
-  }, 450);
+      var stored = (s.workspace || '').toString();
+      alert('Workspace "' + _sent + '" was rejected (path does not exist).\nActive remains: ' + (stored || '(empty = env/default)'));
+      S.workspace = stored;
+      var el = document.getElementById('workspace-input');
+      if (el) el.value = stored;
+      return;
+    }
+    try {
+      var _postData = await resp.json();
+      if (_postData && _postData.settings_rev !== undefined && _postData.settings_rev !== null) {
+        var _pRev = parseInt(_postData.settings_rev, 10);
+        if (!isNaN(_pRev) && _pRev >= 0) S.settingsRev = _pRev;
+      }
+    } catch (_pje) {}
+    var cur = await (await fetch('/settings')).json();
+    if (cur && cur.settings_rev !== undefined && cur.settings_rev !== null) {
+      var _curRev = parseInt(cur.settings_rev, 10);
+      if (!isNaN(_curRev) && _curRev >= 0) S.settingsRev = _curRev;
+    }
+    var normalized = (cur.workspace || '').toString();
+    S.workspace = normalized;
+    var elOk = document.getElementById('workspace-input');
+    if (elOk && elOk.value !== normalized) elOk.value = normalized;
+  } catch(e) { /* Netzwerkfehler: still */ }
 }
 
 function updateDuoPairVramHint(budgetGb) {
@@ -1748,7 +1792,7 @@ function populateDuoModelGroup() {
   buildOptions(plannerSel, '– no planner –');
   buildOptions(coderSel, '');
   buildOptions(criticSel, 'Follow Duo-Coder');
-  // COMPRESSION-MODELL (2026-09-07): eigener Select — "auto" = Coder, sonst Light-Modell.
+  // COMPRESSION MODEL (2026-09-07): own select — "auto" = coder, otherwise the light model.
   var compressSel = document.getElementById('duo-compress-model-sel');
   if (compressSel) {
     var _curComp = compressSel.value || S.duoCompressModel || 'auto';
@@ -1829,7 +1873,7 @@ function onDuoCriticModelChange(model) {
   _applyDuoModelChange('duo_critic', 'duoCriticModel', 'duo_critic_model', model);
 }
 
-// COMPRESSION-MODELL + FIX-FLAGS (2026-09-07): UI-Schalter fuer Backend-Keys.
+// COMPRESSION MODEL + FIX FLAGS (2026-09-07): UI switches for backend keys.
 
 
 function _syncFlagCheck(id, on) {
@@ -1839,7 +1883,7 @@ function _syncFlagCheck(id, on) {
 
 function onDuoCompressModelChange(model) {
   S.duoCompressModel = (model === 'auto') ? '' : (model || '');
-  // '' (auto) => Coder-Modell; sonst Light-Modell fuer die Zusammenfassung.
+  // '' (auto) => coder model; otherwise the light model for the summary.
   postSettings({duo_compress_model: S.duoCompressModel});
 }
 
@@ -1986,7 +2030,7 @@ function setModeUI(mode) {
   S.mode = mode;
   S._lastDirectRunModel = '';
   updateDuoImageUI();
-  // FIX: scope auf #mode-btns-row
+  // FIX: scope to #mode-btns-row
   document.querySelectorAll('#mode-btns-row .mbtn').forEach(function(b) {
     b.classList.toggle('on', b.dataset.mode === mode);
   });
@@ -2093,13 +2137,13 @@ function setDuoSubMode(mode, opts) {
       ? 'Coder writes → Critic reviews JSON → Coder fixes. Tool calls optional.'
       : 'Coder runs autonom: one model, solo in VRAM (ctx=' + _ctxK + '), no critic. Explore → Implement → Test → Fix.';
   }
-  // Settings anpassen
+  // Adjust settings
   S.duoAgenticMode = !isCritic;
   var critRow = document.getElementById('duo-critic-model-row');
   if (critRow) critRow.style.display = isCritic ? 'flex' : 'none';
   var critCard = document.querySelector('.acard[data-agent="duo_critic"]');
   if (critCard) critCard.style.display = (S.mode === 'code_duo' && !isCritic) ? 'none' : '';
-  // h-mode Tag oben links: "⇄ duo" im Critic-Modus, "⇄ coder" im Agentic-Modus
+  // h-mode tag top left: "⇄ duo" in critic mode, "⇄ coder" in agentic mode
   if (S.mode === 'code_duo') {
     var _hm = document.getElementById('h-mode');
     if (_hm) _hm.textContent = '\u21C4 ' + (isCritic ? 'duo' : 'coder');

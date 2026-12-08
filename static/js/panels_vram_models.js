@@ -117,7 +117,7 @@ function onChunkingChange(persist) {
         }
         if (thinkHint) thinkHint.textContent = 'Default when Planner Effort is Auto';
         if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
-        // Test-Feedback pro Chunk ausblenden (nur bei Chunking relevant)
+        // Hide the test feedback per chunk (only relevant for chunking)
         S.duoTestFeedbackChunk = false;
         if (tfChunkToggle) { tfChunkToggle.checked = false; }
         if (tfChunkRow) tfChunkRow.style.display = 'none';
@@ -185,9 +185,9 @@ function togglePlannerUseCoderCtx(on, persist) {
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
 }
 
-// CONTEXT-SLOT (2026-10-20): die Context-Felder leben in der Advanced-Leiste,
-// gehoeren aber sichtbar in die Code/Agentic-Karte. Wir merken uns den
-// Ursprungsplatz einmalig und schieben sie bei Bedarf hin und zurueck.
+// CONTEXT-SLOT (2026-10-20): the context fields live in the advanced bar,
+// but visibly belong in the code/agentic card. We remember their place of
+// origin once and move them there and back as needed.
 function _ctxMoveTo(wrap, target) {
   if (!wrap || !target) return;
   if (!wrap.dataset.ctxOrigin) {
@@ -297,7 +297,7 @@ function updateCtxScopeHint() {
     if (plWrap) _ctxRestore(plWrap);
   }
   if (isAgentic) {
-    // agentic mode: eine Karte mit Kopfzeile, nicht drei lose Bloecke
+    // agentic mode: one card with a header, not three loose blocks
     if (_card) _card.style.display = 'block';
     agWrap.style.display = 'block';
     if (plTog) plTog.style.display = 'block';
@@ -899,7 +899,7 @@ async function refreshVram(fromTimer) {
     if (mmLabel) mmLabel.textContent = used.toFixed(1)+' / '+TOTAL.toFixed(1)+' GB';
     if (budgetEl) budgetEl.textContent = TOTAL.toFixed(1)+' GB Budget';
 
-    // ── Segmentierte Bar ─────────────────────────────────────────────────────
+    // ── Segmented bar ─────────────────────────────────────────────────────
     if (segBar) {
       segBar.style.display = 'flex';
       if (!models.length) {
@@ -1200,8 +1200,8 @@ async function preloadPipelineModels() {
 // ── Available Models List ─────────────────────────────────────────────────────
 var _availModels = [];        // {name, vram_gb}
 var _loadedModelNames = new Set();
-var _vramTableCache = null;   // einmalig von /vram/table gecacht
-var _availRefreshTimer = null; // Debounce-Timer
+var _vramTableCache = null;   // cached once from /vram/table
+var _availRefreshTimer = null; // debounce timer
 var _vramBudgetGb = 8.0;
 
 async function _getVramTable() {
@@ -1226,7 +1226,7 @@ function _vramOf(name, table) {
 }
 
 async function refreshAvailableModels() {
-  // Debounce: max 1 Aufruf pro 300ms
+  // Debounce: max 1 call per 300ms
   if (_availRefreshTimer) return;
   _availRefreshTimer = setTimeout(function(){ _availRefreshTimer = null; }, 300);
 

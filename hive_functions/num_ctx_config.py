@@ -3,25 +3,25 @@
 
 from __future__ import annotations
 
-# ── Basis-Limits ──────────────────────────────────────────────────────────────
-# Modelfile 21GB KV in RAM!). Faustregel: 4096 ≈ 0.5GB KV, 8192 ≈ 1.0GB.
+# ── Base limits ──────────────────────────────────────────────────────────────
+# Modelfile 21GB KV in RAM!). Rule of thumb: 4096 ≈ 0.5GB KV, 8192 ≈ 1.0GB.
 
 MODEL_NUM_CTX: dict[str, int] = {
     "rnj-1":             4096,   # default 32768
     "ministral-3":       4096,   # :3b und :8b
     "omnicoder":         4096,
     "ternary-bonsai":    4096,
-    # ── Granite-Familie ──
+    # ── Granite family ──
     "granite4":          4096,
     "granite3":          8192,   # granite3.x series
     "granite3.2-vision": 8192,
-    # ── Gemma-Familie ──
+    # ── Gemma family ──
     "gemma3":            8192,
     # gemma-4-E4B-it-OBLITERATED (4B Q5_K_M ~3GB) — Soul-Agent:
     "gemma-4-e4b-it":    4096,
     "qwen3.5":           4096,
     "qwen3.6":           8192,
-    # ── Weitere ──
+    # ── Others ──
     "lfm2.5":            16384,
     "ling-3.0-tiny":     16384,
     "k2-horizon":        16384,  # dense 36-layer full-attention: KV-heavy
@@ -37,9 +37,9 @@ MODEL_NUM_CTX_ANALYST: dict[str, int] = {
     "qwen3.6":       8192,
 }
 
-# ── Duo-Coder-Override ────────────────────────────────────────────────────────
-# Code-Generierung: Input = user_input + coder_out(~1500tok) + issues → leicht > 4096.
-# qwen3.5:4b als Duo-Coder: 6144 ctx → ~5.1GB VRAM. 8192 = CPU-Split-Grenze!
+# ── Duo coder override ────────────────────────────────────────────────────────
+# Code generation: input = user_input + coder_out (~1500 tok) + issues → slightly above 4096.
+# qwen3.5:4b as duo coder: 6144 ctx → ~5.1GB VRAM. 8192 = CPU split limit!
 
 MODEL_NUM_CTX_DUO_CODER: dict[str, int] = {
     "qwen3.5":      8192,
@@ -70,7 +70,7 @@ def get_num_ctx(model: str, agent_role: str | None = None) -> int | None:
         _user_ctx = _reg_ctx(model, agent_role)
         if _user_ctx:
             return _user_ctx
-    except Exception:
+    except (ImportError, AttributeError, TypeError, ValueError, OSError):
         pass
 
     if agent_role == "vision":
@@ -88,7 +88,7 @@ def get_num_ctx(model: str, agent_role: str | None = None) -> int | None:
             return MODEL_NUM_CTX_DUO_CODER[base]
         return base_val
 
-    # 3. Role-spezifischer Override
+    # 3. Role-specific override
     if agent_role == "analyst" and base in MODEL_NUM_CTX_ANALYST:
         return MODEL_NUM_CTX_ANALYST[base]
     if agent_role == "duo_coder" and base in MODEL_NUM_CTX_DUO_CODER:

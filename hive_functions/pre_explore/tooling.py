@@ -1,4 +1,4 @@
-"""Pre-Explore: Tool-Ausfuehrung (exec_tool, FileTransaction) (Teil von hive_functions/pre_explore)."""
+"""Pre-explore: tool execution (exec_tool, FileTransaction) (part of hive_functions/pre_explore)."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ class FileTransaction:
             return
         try:
             self._snap[k] = p.read_text("utf-8", errors="replace") if p.exists() else None
-        except Exception:
+        except OSError:
             pass
 
     def rollback(self):
@@ -90,7 +90,7 @@ class FileTransaction:
                 else:
                     p.write_text(c, "utf-8")
                     done.append(p.name)
-            except Exception:
+            except OSError:
                 pass
         self._snap.clear()
         self._on = False

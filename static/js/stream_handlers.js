@@ -34,6 +34,10 @@ var EVENT_HANDLERS = {
       }
     }
     if (_ctok) S.perfRealTokens = (S.perfRealTokens || 0) + _ctok;
+    var _gms = parseFloat(d.gen_ms || 0);
+    if (isFinite(_gms) && _gms > 0) S.perfRunGenMs = (S.perfRunGenMs || 0) + _gms;
+    var _ems = parseFloat(d.e2e_ms || d.gen_ms || 0);
+    if (isFinite(_ems) && _ems > 0) S.perfRunE2eMs = (S.perfRunE2eMs || 0) + _ems;
     S.perfInFlightChars = 0;
     S.perfInFlightTokens = 0;
     S.perfTurnActiveMs = 0;
@@ -168,7 +172,7 @@ var EVENT_HANDLERS = {
   },
 
   'planner_start': function(d) {
-    // Planner beginnt — slim Bubble + standalone Thinking-Block in #chat
+    // Planner starts — slim bubble + standalone thinking block in #chat
     rmEl('status-el');
     rmEl('soft-plan-panel');
     // remove old standalone planner blocks from the chat
@@ -261,7 +265,7 @@ var EVENT_HANDLERS = {
       var _detProg = document.getElementById('planner-think-block');
       if (_detProg && !_detProg.open) _detProg.open = true;
     }
-    // Token-Count auf "buffered" setzen solange kein echter Token da ist
+    // Set the token count to "buffered" as long as there is no real token
     var _tcProg = document.getElementById('planner-think-token-count');
     if (_tcProg && !window._plannerFirstRealToken) {
       _tcProg.textContent = 'buffered\u2026';
@@ -339,7 +343,7 @@ var EVENT_HANDLERS = {
     // first plan token: close the thinking block, create the plan block in #chat
     if (!window._plannerPlanStarted) {
       window._plannerPlanStarted = true;
-      // Thinking-Block finalisieren
+      // Finalize the thinking block
       var _indEl2 = document.getElementById('planner-thinking-indicator');
       if (_indEl2) _indEl2.remove();
       var _tcFin = document.getElementById('planner-think-token-count');
@@ -788,7 +792,7 @@ var EVENT_HANDLERS = {
       _tcWarn2.innerHTML = '<span class="no-tc-badge">NO TC</span> ' + esc(d.critic) + ' (Critic) no tool-call support \u2014 JSON analysis only';
       c.appendChild(_tcWarn2);
     }
-    // Im Agentic-Mode: exec==coder → kein separater Executor
+    // In agentic mode: exec==coder → no separate executor
     if (d.executor && d.executor !== d.coder && d.tool_rounds && !d.agentic_mode) {
       var _execInfo = document.createElement('div');
       _execInfo.style.cssText = 'font-family:"IBM Plex Mono",monospace;font-size:9px;color:#7a8fa8;padding:2px 12px 5px;display:flex;align-items:center;gap:6px';
@@ -808,7 +812,7 @@ var EVENT_HANDLERS = {
     rmEl('status-el');
     _prexMarkDone(false); // pre-explore is complete when the planner is done
 
-    // ── Soft-Planner: Briefing finalisieren ────────────────────────────────
+    // ── Soft planner: finalize the briefing ────────────────────────────────
     if (d.soft_plan) {
       var _briefing = (d.briefing || '').trim();
       var _research = Array.isArray(d.research) ? d.research : [];
@@ -879,7 +883,7 @@ var EVENT_HANDLERS = {
       : 'Briefing created';
     _renderPlanMarkdown();
     finalizePlannerBubble(_planLabel);
-    // SUBTASK-CHECKLIST (2026-08-31): chunks merken + Checkliste im UI rendern.
+    // SUBTASK-CHECKLIST (2026-08-31): remember chunks + render the checklist in the UI.
     if (_chunkCount > 0) {
       S._planChunks = (Array.isArray(d.chunks) ? d.chunks : []).map(function(c){ return (c && c.title) ? c.title : String(c || ''); });
       _renderPlanChecklist();
@@ -1182,7 +1186,7 @@ var EVENT_HANDLERS = {
     document.getElementById('chat').appendChild(_tDiv);
     scrollBtmIfNearBottom(120);
   },
-  // ── Partition Events (paralleler Pre-Explore) ─────────────────────────────
+  // ── Partition events (parallel pre-explore) ─────────────────────────────
 
   'partition_start': function(d) {
     window._partRunning = true;
@@ -1264,7 +1268,7 @@ var EVENT_HANDLERS = {
         _laneNodes.forEach(function(n) { _lanesHost.appendChild(n); });
       }
     }
-    // Lane existiert bereits — kein Re-Sort, kein DOM-Glitch
+    // Lane already exists — no re-sort, no DOM glitch
 
     var _pid = 'part-' + _safeLane + '-' + d.label.replace(/[^a-zA-Z0-9]/g,'_');
     if (!document.getElementById(_pid)) {
@@ -1295,7 +1299,7 @@ var EVENT_HANDLERS = {
   },
 
   'partition_done': function(d) {
-    // Live-Read-Counter in prex-info-Bar aktualisieren
+    // Update the live read counter in the prex-info bar
     if (typeof d.n_files_read === 'number' && d.n_files_read > 0) {
       window._prexFilesRead = (window._prexFilesRead || 0) + d.n_files_read;
       var _prexRc = document.getElementById('prex-read-count');
@@ -1608,7 +1612,7 @@ var EVENT_HANDLERS = {
       }
     }
   },
-  // ── Partition-Token (Tool-Call-Log in Card-Log, nicht in Haupt-Stream) ────
+  // ── Partition tokens (tool-call log goes to the card log, not the main stream) ────
 
   'partition_token': function(d) {
     var _ptLaneKey = d.worker_key || ((d.worker_model || '?') + '@' + ((typeof d.worker_port === 'number') ? d.worker_port : 0));
@@ -1716,7 +1720,7 @@ var EVENT_HANDLERS = {
       scrollBtmIfNearBottom(200);
     }
   },
-  // ── File-Read: Live-Counter im Card-Header updaten ────────────────────────
+  // ── File read: update the live counter in the card header ────────────────────────
 
   'file_read': function(d) {
     var _frLaneKey = d.worker_key || ((d.worker_model || '?') + '@' + ((typeof d.worker_port === 'number') ? d.worker_port : 0));
@@ -2052,7 +2056,9 @@ var EVENT_HANDLERS = {
       S._lastRunStats = {elapsed: parseFloat(d.elapsed) || 0, out: _genTok,
                          prompt: _pTok, cached: _cTok, requests: _rCnt,
                          model: String(d.model || ''),
-                         tps: (S.perfTokRate > 0 ? S.perfTokRate : 0)};
+                         tps: (S.perfTokRate > 0 ? S.perfTokRate : 0),
+                         e2e_tps: (S.perfE2eRate > 0 ? Math.round(S.perfE2eRate * 10) / 10 : 0),
+                         tps_kind: 'decode'};
       if (typeof renderRunStatsLine === 'function') renderRunStatsLine(S._lastRunStats);
     }
     S.runPromptTokens = 0;
@@ -2244,7 +2250,7 @@ var EVENT_HANDLERS = {
       _tcBody.appendChild(_tcRow);
     }
     _liveMdReset(_tcBody);  // next text token starts a fresh live-md segment after this tool chip
-    // Close current think-block: naechster thinking_token erzeugt neuen Inline-Block
+    // Close the current think block: the next thinking_token creates a new inline block
     if (S._thinkBlockId) {
       var _tkOld = document.getElementById(S._thinkBlockId);
       if (_tkOld) _tkOld.classList.remove('live');
@@ -2275,7 +2281,7 @@ var EVENT_HANDLERS = {
         S.perfLastToolTxt = S.perfToolLabel + ' ' + (_td / 1000).toFixed(1) + 's';
       }
     }
-    // Output des Tool-Calls — aufklappbar unter dem letzten Chip
+    // Output of the tool call — collapsible under the last chip
     // Flush pending text tokens first
     _flushTokenQueueSync();
     // TOOL-GEN-DONE: close the live streaming block

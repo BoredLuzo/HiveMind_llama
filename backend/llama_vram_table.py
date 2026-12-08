@@ -496,16 +496,16 @@ class _TightVramOverflowModels(_AbstractSet[str]):
 VRAM_OVERFLOW_MODELS: _AbstractSet[str] = _TightVramOverflowModels()
 
 # ── ctx-Overhead ───────────────────────────────────────────────────────────────
-# KV-Cache Overhead pro 1024 ctx-Tokens (q4_0 Quantisierung).
+# KV cache overhead per 1024 ctx tokens (q4_0 quantization).
 #   KV per token = 2 * 36 * 4 * 128 * 0.5 = 18432 bytes ≈ 18KB
 #   Per 1024 extra tokens: 18KB * 1024 ≈ 18MB ≈ 0.018GB
-#   falsche Evictions → exit=-1 → CPU-Fallback (alles im RAM).
+#   wrong evictions → exit=-1 → CPU fallback (everything in RAM).
 _CTX_OVERHEAD_BASE_GB: float = 0.03
-_CTX_OVERHEAD_REF_SIZE_B: float = 4.0  # Referenz-Groesse in Milliarden Parametern
+_CTX_OVERHEAD_REF_SIZE_B: float = 4.0  # reference size in billions of parameters
 
 
 def _extract_size_gb(model_name: str) -> float | None:
-    """Extrahiert die Modellgroesse aus dem Namen (z.B. '4b' → 4.0, '1.5b' → 1.5)."""
+    """Extracts the model size from the name (e.g. '4b' → 4.0, '1.5b' → 1.5)."""
     m = re.search(r'[:\-](0?\d{1,3}(?:\.\d+)?)[bB](?:[\-]|$)', model_name)
     if m:
         return float(m.group(1))
@@ -585,10 +585,10 @@ def vram_of(model_name: str) -> float:
     # 4. size heuristic
     size = _extract_size_gb(name)
     if size is not None:
-        # Q4_K_M Faustregel: ~0.6 GB pro Milliarde Parameter
+        # Q4_K_M rule of thumb: ~0.6 GB per billion parameters
         return round(size * 0.6, 1)
 
-    # 4. Konservativer Fallback
+    # 4. Conservative fallback
     _logger.debug(f"VRAM estimate for '{model_name}': fallback 4.0GB")
     return 4.0
 
@@ -618,13 +618,13 @@ def vram_of_with_ctx(model_name: str, num_ctx: int = 4096) -> float:
     if _kv_bpt is not None:
         return round(base_vram + ((num_ctx - 4096) * _kv_bpt) / (1024 ** 3), 2)
 
-    # QWEN35-HYBRID-KV (2026-10-10, gemessen): qwen3.5 traegt KV nur auf
-    # 8 von 33 Layern (4 KV-Koepfe x 256 key_length, Rest SSM). Gemessen
-    # (llama-server -v, q4_0/FA-on): 72 MiB @8192, 1062 MiB @120832 =
-    # 9,08 KB/Token; f16 = 32 KB/Token. Die generische Formel unten
-    # (36x4x128 -> 30 MB/1k) ueberschaetzt die qwen35-KV ~2x und blockte
-    # Realruns am PRE-FLIGHT-Gate (VRAMPreFlightError, 09.10.). Nur der
-    # belegte 4B-Wert; andere Groessen unbestaetigt (alter Pfad).
+    # QWEN35-HYBRID-KV (2026-10-10, measured): qwen3.5 carries KV on only
+    # 8 of 33 layers (4 KV heads x 256 key_length, the rest SSM). Measured
+    # (llama-server -v, q4_0/FA on): 72 MiB @8192, 1062 MiB @120832 =
+    # 9.08 KB/token; f16 = 32 KB/token. The generic formula below
+    # (36x4x128 -> 30 MB/1k) overestimates the qwen35 KV ~2x and blocked
+    # real runs at the PRE-FLIGHT gate (VRAMPreFlightError, Oct 9). Only the
+    # measured 4B value; other sizes are unconfirmed (old path).
     _cands = [c.lower() for c in _ud_candidates(model_name) if c]
     _kb = None
     for _cand in _cands:
@@ -980,8 +980,8 @@ def get_live_gpu_free_mib() -> float | None:
             try:
                 _typ, _val = win32pdh.GetFormattedCounterValue(c, win32pdh.PDH_FMT_LARGE)
                 _by_path[p] = float(_val)
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("get_live_gpu_free_mib: counter %s skipped: %s", p, exc)
         win32pdh.CloseQuery(h)
         h = None
         if not _by_path:
@@ -1036,8 +1036,8 @@ def get_live_gpu_free_mib() -> float | None:
             if h is not None:
                 import win32pdh as _w
                 _w.CloseQuery(h)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("get_live_gpu_free_mib: CloseQuery cleanup failed: %s", exc)
         return None
 
 
@@ -1052,7 +1052,7 @@ async def wait_for_vram_reclaim(target_mib: int, timeout_sec: int = 45,
         from .llama_config import GPU_BACKEND as _wvr_gb
         if _wvr_gb == "cpu":
             return True  # CPU-BACKEND: no VRAM to reclaim
-    except Exception:
+    except (ImportError, AttributeError):
         pass
     # NO-LIVE-SOURCE SHORT-CIRCUIT (2026-09-19): without a live VRAM source
     # the loop below can never observe a reclaim — it spun the full timeout
@@ -1065,7 +1065,7 @@ async def wait_for_vram_reclaim(target_mib: int, timeout_sec: int = 45,
                 target_mib,
             )
             return True
-    except Exception:
+    except (OSError, RuntimeError):
         pass
     start = _time.time()
     _first_free: float | None = None
@@ -1080,7 +1080,7 @@ async def wait_for_vram_reclaim(target_mib: int, timeout_sec: int = 45,
                 _best_free = max(_best_free, free_mib)
             if free_mib is not None and free_mib >= target_mib:
                 _logger.info(
-                    "[VRAM-RECLAIM] %d MiB frei nach %.1fs — OK (target: %d)",
+                    "[VRAM-RECLAIM] %d MiB free after %.1fs — OK (target: %d)",
                     free_mib, _time.time() - start, target_mib,
                 )
                 return True
@@ -1104,7 +1104,7 @@ async def wait_for_vram_reclaim(target_mib: int, timeout_sec: int = 45,
         await _asyncio.sleep(poll_interval)
     try:
         free_mib = await _asyncio.to_thread(get_live_gpu_free_mib)
-    except Exception:
+    except (OSError, RuntimeError):
         free_mib = -1
     _logger.warning(
         "[VRAM-RECLAIM] timeout after %ds — only %d MiB free (target: %d, initially %s) — "
@@ -1149,10 +1149,13 @@ def slot_mmproj_vram_mib(model_name: str, is_vision: bool) -> float:
 
 
 def slot_effective_vram_gb(slot: object, *, vram_fn=None) -> float:
-    """Return effective slot VRAM (GB), honoring runtime all-GPU MoE lifts."""
+    """Return effective slot VRAM (GB), honoring reported /props VRAM and all-GPU MoE lifts."""
     model = getattr(slot, "model", None)
     if not model:
         return 0.0
+    reported_mib = float(getattr(slot, "_reported_vram_mib", 0.0) or 0.0)
+    if reported_mib > 0.0:
+        return round(reported_mib / 1024.0, 2)
     ctx = int(getattr(slot, "_num_ctx", 0) or 0)
     if ctx <= 0:
         ctx = 4096

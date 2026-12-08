@@ -75,7 +75,7 @@ def _read_hb_interval(settings: dict | None) -> int:
     try:
         _iv = int((settings or {}).get(_DUO_HEARTBEAT_KEY, _DUO_HEARTBEAT_DEFAULT) or _DUO_HEARTBEAT_DEFAULT)
         return max(3, _iv)
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         return _DUO_HEARTBEAT_DEFAULT
 
 
@@ -369,11 +369,11 @@ def _resolve_fallback_model(preferred: str, exclude_mdl: str = "", num_ctx: int 
     try:
         from backend.llama_models import resolve_model_path as _resolve_path, list_available_models as _list_avail
         from backend.llama_server_manager import manager as _lsm_fb
-    except Exception:
+    except (ImportError, AttributeError):
         return preferred
     try:
         _avail = set(_list_avail() or [])
-    except Exception:
+    except (OSError, ValueError, TypeError, RuntimeError, AttributeError):
         _avail = set()
 
     _cands: list[str] = []
@@ -507,8 +507,8 @@ def coder_briefing_text(thinking: str, plan_content: str = "",
 
 
 def _build_plan_anchor_text(subtasks: list, plan_tracker, plan_content: str = "") -> str:
-    # FULL PLAN (2026-10-04, user decision: "600 zu wenig, der fertige Plan
-    # soll als Ganzes durchgegeben werden"): the anchor is the ONLY part of
+    # FULL PLAN (2026-10-04, user decision, translated: "600 is too little,
+    # the finished plan must be passed along as a whole"): the anchor is the ONLY part of
     # the plan that survives compression (verified in
     # tests/test_compression_plan_survival.py), so the COMPLETE plan body
     # rides along - no truncation. The anchor is re-injected verbatim, so

@@ -17,6 +17,7 @@ TimeoutStopSec=30
 LimitMEMLOCK=infinity
 
 Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/opt/hivemind/.venv/bin:/opt/hivemind/.local/bin:/opt/hivemind/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
 
 # VOICE (1.4): the TTS sidecar runs `uvx pocket-tts serve` as THIS user, so uv
 # needs a writable HOME/cache and the gated model needs a Hugging Face home.

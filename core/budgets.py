@@ -236,7 +236,7 @@ def tokens_for_text(text: str, model: str = "", cpt: float | None = None) -> int
 # from ONE live probe on one model) or that constant. When a slot for the exec
 # model is already loaded, the run can ask the server itself: POST /tokenize on
 # the exact tool-schema JSON returns the true token count, and chars/tokens is
-# this model's real chars-per-token - no staffel, no assumption.
+# this model's real chars-per-token - no tier, no assumption.
 CPT_PROBE_MIN_CHARS = 200      # below this the per-call overhead dominates
 CPT_PROBE_MIN = 1.5            # same plausibility window as the EMA sampler
 CPT_PROBE_MAX = 12.0
@@ -305,5 +305,5 @@ def prefill_tps_for(model: str) -> float:
     try:
         v = float(_load_prefill_state().get(str(model or ""), 0) or 0)
         return v if v > 1 else PREFILL_TPS_DEFAULT
-    except Exception:
+    except (AttributeError, TypeError, ValueError, KeyError):
         return PREFILL_TPS_DEFAULT

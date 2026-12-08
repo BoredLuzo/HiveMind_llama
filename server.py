@@ -87,7 +87,7 @@ from core.version import HIVEMIND_VERSION
 # version from THIS file (Select-String, first match) before applying a zip.
 # The literal below is text only — core/version.py stays the executable
 # source. Keep it in sync; test_split_audit_fixes (h2) pins the match.
-# HIVEMIND_VERSION = "1.7.3"
+# HIVEMIND_VERSION = "1.7.4"
 
 # ─── Early logger definition ───
 logger = logging.getLogger("hivemind.server")
@@ -193,7 +193,7 @@ from routing.model_automap import (
 )
 
 # ─── Model Capability Overrides (P1 FIX) ─────────────────────────────────────────
-# Kanonische Implementierung: core/model_sampling._model_profile
+# Canonical implementation: core/model_sampling._model_profile
 # (hardcoded hints + user config from model_configs/models/*.json + cap overrides).
 
 # ─── Websearch ───────────────────────────────────────────────────────────────────
@@ -260,7 +260,7 @@ memory   = Memory(THIS_FILE.parent / "memory.json")  # FIX: persistent
 settings = _state.settings
 settings.clear()
 settings.update(load_settings())
-_SESSIONS_DIR = Path(os.environ.get("HIVEMIND_SESSIONS_DIR", THIS_FILE.parent / "sessions"))
+_SESSIONS_DIR = Path(os.environ.get("HIVEMIND_SESSIONS_DIR", str(THIS_FILE.parent / "sessions"))).expanduser()
 _SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
 _state._SESSIONS_DIR = _SESSIONS_DIR
 init_pause_state(_SESSIONS_DIR)
@@ -516,6 +516,16 @@ async def _shutdown():
     except Exception as _se:
         _logger.debug("[Hivemind] Manager-shutdown error: %s", _se)
     try:
+        from core import tts_engine as _tts_mod
+        _tts_mod.stop(force=True)
+    except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as _tts_stop_exc:
+        _logger.debug("[Hivemind] TTS shutdown skipped: %s", _tts_stop_exc)
+    try:
+        from core import stt_engine as _stt_mod
+        _stt_mod.stop_warm()
+    except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as _stt_stop_exc:
+        _logger.debug("[Hivemind] STT shutdown skipped: %s", _stt_stop_exc)
+    try:
         from core.llm_transport import close_shared_local_client as _close_llm_http
         await _close_llm_http()
     except (ImportError, OSError, RuntimeError) as _lte:
@@ -683,7 +693,8 @@ async def _startup():
             if not isinstance(_ags, dict):
                 return
             try:
-                if not any(Path(MODELS_DIR).rglob("*.gguf")):
+                from backend.llama_models import _walk_gguf_files
+                if not Path(MODELS_DIR).exists() or not _walk_gguf_files(Path(MODELS_DIR)):
                     logger.info("[AGENT-MODEL-SANITIZE] models dir empty/missing — skip")
                     return
             except OSError:
@@ -870,6 +881,7 @@ async def _startup():
                         "max_tokens": 1,
                         "temperature": 0.0,
                         "stream": False,
+                        "cache_prompt": False,
                     },
                 )
             logger.info("Planner warmup OK: status=%d", _wr.status_code)
@@ -896,12 +908,12 @@ except (ImportError, AttributeError):
 # Quality: qwen3.5:9b-ud(5.5) + qwen3.5:2b(1.5) = 7.0 GB ─ Strong Coder + Lightweight Critic
 
 
-# PHASE B4-B6: Adaptive Thinking-Budget ─ delegiert an core.duo_helpers
+# PHASE B4-B6: Adaptive thinking budget ─ delegated to core.duo_helpers
 
 
-# PHASE B2: Planner-Funktionen -> hive_functions.planner; DUO defaults -> core/duo_runner.py
+# PHASE B2: Planner functions -> hive_functions.planner; DUO defaults -> core/duo_runner.py
 
-# ─── run_stream Kernfunktion ────────────────────────────────────────────────────
+# ─── run_stream core function ────────────────────────────────────────────────────
 
 
 def apply_learned_configs_for_run():
@@ -985,7 +997,7 @@ _bg_insight_sem = asyncio.Semaphore(1)
 
 _state._vision_cfg = _vision_cfg
 
-# ─── KV-Cache-Poisoning-Erkennung ───────────────────────────────────────────────
+# ─── KV cache poisoning detection ───────────────────────────────────────────────
 # Marker for obvious prompt-leak / KV-poisoning.
 _VISION_POISON_MARKERS: tuple[str, ...] = (
     "ich bin hivemind",
@@ -1018,7 +1030,7 @@ def _update_prefetch_lead(agent_key: str, actual_elapsed: float, state: dict | N
 
     target = state if isinstance(state, dict) else settings
 
-    # EMA avg pro Agent updaten
+    # Update the EMA average per agent
     avgs = target.setdefault("prefetch_agent_avgs", {})
     alpha = 0.25
     prev = avgs.get(agent_key, 0)
@@ -1075,7 +1087,7 @@ def _flush_prefetch_settings(run_prefetch_state: dict | None = None):
 
 
 
-# ─── run_stream (aus server.py extrahiert, M2b) ───
+# ─── run_stream (extracted from server.py, M2b) ───
 from core.chat_run import run_stream
 
 
@@ -1202,6 +1214,30 @@ async def stream(req: Request):
     if _img_raw_count != len(images):
         logger.warning("[STREAM] image intake clamped: %d -> %d part(s)",
                        _img_raw_count, len(images))
+    raw_audio = body.get("audio", [])
+    if not isinstance(raw_audio, list):
+        raw_audio = []
+    _aud_raw_count = len(raw_audio)
+    audio: list[dict[str, str]] = []
+    for _ai in raw_audio:
+        if len(audio) >= 2:
+            break
+        if isinstance(_ai, dict):
+            _ad = str(_ai.get("data") or "").strip()
+            _af = str(_ai.get("format") or "wav").strip().lower()
+            if _af not in ("wav", "mp3", "ogg", "flac"):
+                _af = "wav"
+        elif isinstance(_ai, str):
+            _ad = _ai.strip()
+            _af = "wav"
+        else:
+            continue
+        if len(_ad) < 32 or len(_ad) > 14_000_000:
+            continue
+        audio.append({"data": _ad, "format": _af})
+    if _aud_raw_count != len(audio):
+        logger.warning("[STREAM] audio intake clamped: %d -> %d clip(s)",
+                       _aud_raw_count, len(audio))
     mode = body.get("mode", settings.get("mode", "auto"))
     iters = body.get("iterations", body.get("iters", 1))
     preset = ""  # prompts come from built-ins unless a preset was explicitly Loaded
@@ -1212,7 +1248,7 @@ async def stream(req: Request):
     skip_agents = body.get("skip_agents", [])
     judge_bias = int(body.get("judge_bias", 50))
 
-    #   1. body (vom Frontend gesendet ─ User-Entscheidung)
+    #   1. body (sent by the frontend - user decision)
 #   2. settings (settings.json ─ persisted user preference)
 
     _MISSING = object()
@@ -1227,7 +1263,7 @@ async def stream(req: Request):
         return default
 
     def _as_bool(v, default=False):
-        """String/Bool/Zahl -> bool. Verhindert bool(\"false\") == True."""
+        """String/bool/number -> bool. Prevents bool("false") == True."""
         if v is None or v is _MISSING:
             return bool(default)
         if isinstance(v, bool):
@@ -1437,6 +1473,7 @@ async def stream(req: Request):
                    chat_id=chat_id,
                    request_workspace=request_workspace,
                    model_overrides=_model_overrides,
+                   audio=audio,
                    duo_config=DuoConfig.from_legacy_params(
                        duo_tool_rounds=duo_tool_rounds,
                        duo_coding_mode=duo_coding_mode,
@@ -1571,9 +1608,9 @@ async def stream(req: Request):
                         await _q.put(("aborted", None))
                 else:
                     _state["error"] = _se
-                    # TRACEBACK-KEEP (2026-10-20): der Handler loggt in einem
-                    # anderen Block, deshalb war der Traceback bisher weg
-                    # ("NoneType: None") und jeder Fehler unauffindbar.
+                    # TRACEBACK-KEEP (2026-10-20): the handler logs in a different
+                    # block, which is why the traceback was lost so far
+                    # ("NoneType: None") and every error was impossible to find.
                     _state["error_tb"] = traceback.format_exc()
                     if _state["jr_reg"] is not None:
                         _state["jr_reg"]["aborted"] = True

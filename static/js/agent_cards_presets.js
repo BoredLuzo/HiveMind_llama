@@ -183,7 +183,7 @@ function renderAgentCards(agents) {
     tempCell.appendChild(tempRow);
     grid.appendChild(tempCell);
 
-    // ── Zelle: Output-Budget (max_tokens + thinking_budget vs Context) ──
+    // ── Cell: output budget (max_tokens + thinking_budget vs Context) ──
     const tkId = 'tk-' + key;
     const tokCell = document.createElement('div');
     tokCell.className = 'acard-cell';
@@ -724,15 +724,15 @@ function _agentCardsPayload() {
 
 async function savePresetAs(name) {
   if (!name) return;
-  // PRESET-CTX-FIX (2026-09-04): die Ctx-Werte leben in den DOM-Feldern und
-  // werden nur debounced (180ms) nach /settings gepostet. Beim Preset-Save
-  // wuerde der Server-Snapshot sonst den noch nicht geflushten (alten) Stand
-  // speichern. Deshalb: erst den laufenden Ctx-Commit erzwingen+abwarten,
-  // dann die aktuellen Werte explizit als Overlay-Body mitschicken.
+  // PRESET-CTX-FIX (2026-09-04): the ctx values live in the DOM fields and
+  // are only posted debounced (180ms) to /settings. On preset save the server
+  // snapshot would otherwise store the not yet flushed (old) state.
+  // So: first force + await the running ctx commit, then explicitly send the
+  // current values along as the overlay body.
   try {
     var _ctxCommit = commitDuoCtx();
     if (_ctxCommit && typeof _ctxCommit.then === 'function') await _ctxCommit;
-  } catch (e) { /* stillen Fehler ignorieren - Overlay-Body sichert den Wert */ }
+  } catch (e) { /* ignore silent errors - the overlay body secures the value */ }
   var body = _duoCtxPayload();
   try {
     var _agCards = _agentCardsPayload();
@@ -768,9 +768,9 @@ async function loadPreset(name) {
     _setPresetHeader();
     await loadSettings();
     await loadPresets();
-    // PRESET-CTX-FIX (2026-09-04): abgeleitete Ctx-Zustaende nach dem Load neu
-    // auswerten, damit das Duo-Tab-Feld den geladenen Wert zeigt und bei
-    // "Planner = coder" korrekt gespiegelt/disabled ist.
+    // PRESET-CTX-FIX (2026-09-04): re-evaluate the derived ctx states after the
+    // load, so that the duo tab field shows the loaded value and is mirrored /
+    // disabled correctly for "planner = coder".
     var _plAfter = document.getElementById('duo-ctx-planner');
     if (_plAfter) {
       if (S.duoPlannerUseCoderCtx) { _plAfter.disabled = true; _plAfter.value = S.duoCtxAgentic != null ? S.duoCtxAgentic : ''; }

@@ -420,7 +420,7 @@ def _analyze_file(abs_path: str, rel_path: str) -> Optional[FileInfo]:
             _raw = _bf.read(512_000)
         if b"\x00" in _raw[:4096]:
             return None
-    except Exception:
+    except (OSError, ValueError):
         return None
 
     symbols = _extract_symbols_tree_sitter(abs_path, _raw)
@@ -490,7 +490,7 @@ def _build_file_graph(
     """File import graph across ALL partitions.
 
     Nodes = normalized file paths, edges = resolved imports
-    (source -> target). Rueckgabe: (path->index, index->[target-indices]).
+    (source -> target). Returns: (path->index, index->[target-indices]).
     """
     node_index: dict[str, int] = {}
     all_files: list[FileInfo] = []
@@ -648,7 +648,7 @@ def _json_digest(raw: str) -> str:
     """Compact digest for JSON configs (package.json/tsconfig.json)."""
     try:
         data = json.loads(raw)
-    except Exception:
+    except (ValueError, TypeError, RecursionError):
         return raw.strip()
     if not isinstance(data, dict):
         return raw.strip()
@@ -679,7 +679,7 @@ def _config_summary(workspace_root: str, char_budget: int = 1600) -> str:
         _fp = root / _fname
         if not _fp.is_file():
             continue
-        # Case-insensitive Dateisysteme (Windows): README.md == readme.md.
+        # Case-insensitive file systems (Windows): README.md == readme.md.
         _resolved = str(_fp.resolve()).lower()
         if _resolved in _seen:
             continue

@@ -56,6 +56,7 @@ _WANT_SUFFIXES = frozenset({
     ".loop.count",
     ".loop.start",
     ".loop.end",
+    ".nextn_predict_layers",
 })
 
 # Cache keyed by resolved path string -> (mtime_ns, size, parsed dict)
@@ -309,7 +310,10 @@ def detect_sibling_files(path: Path) -> dict[str, str | None]:
         entries = cached_dir[1]
     else:
         try:
-            all_ggufs = sorted(path.parent.glob("*.gguf"), key=lambda p: p.name.lower())
+            all_ggufs = sorted(
+                (p for p in path.parent.iterdir() if p.suffix.lower() == ".gguf"),
+                key=lambda p: p.name.lower(),
+            )
         except OSError:
             return found
         entries = []
@@ -593,6 +597,12 @@ def _parse_gguf_file(path: Path, size_bytes: int) -> dict[str, Any]:
     loop_start_raw = _arch_get(".loop.start")
     loop_end_raw = _arch_get(".loop.end")
     loop_start = int(loop_start_raw) if isinstance(loop_start_raw, int) else None
+    nextn_raw = _arch_get(".nextn_predict_layers")
+    nextn_predict_layers = (
+        int(nextn_raw)
+        if isinstance(nextn_raw, int) and not isinstance(nextn_raw, bool) and nextn_raw > 0
+        else 0
+    )
     loop_end = int(loop_end_raw) if isinstance(loop_end_raw, int) else None
     expert_count = int(_arch_get(".expert_count") or 0)
     expert_used = int(_arch_get(".expert_used_count") or 0)
@@ -668,6 +678,8 @@ def _parse_gguf_file(path: Path, size_bytes: int) -> dict[str, Any]:
         "engram_gb": tensor_breakdown["engram_gb"],
         "non_expert_gb": tensor_breakdown["non_expert_gb"],
         "has_engram": tensor_breakdown["has_engram"],
+        "nextn_predict_layers": nextn_predict_layers,
+        "has_mtp": bool(nextn_predict_layers > 0),
         "kv_bytes_per_token_q4": kv_q4,
         "kv_bytes_per_token_f16": kv_f16,
     }

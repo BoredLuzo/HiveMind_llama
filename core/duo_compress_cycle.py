@@ -676,29 +676,13 @@ async def _duo_compress_cycle(ctx, ps):
             )
             yield await ctx.emit({"type": "status",
                 "content": f"🧰 LLM compression failed — rule-based compression ({int(_est_tokens_before_compress)} → {int(_est_rule)} est. tokens)"})
-            # Manual cleanup analogous to the LLM success
-            # path (the else branch doesn't run for the
-            # fallback): reset LRU/rounds/read-guard/plan pin.
-            _tool_ctx_lru.reset()
+            # Reset round counters and pressure warnings; the shared post-compress
+            # path below handles LRU reset, fail-streak update, read-guard eviction,
+            # and plan-pin re-injection once without duplicating them.
             _total_tool_rounds = 0
             ctx.exec_ctrl.sync_tool_rounds(0)
             _ctx_pressure_warned = False
             _ctx_critical_warned = False
-            _compress_fail_streak, _compress_stop = _compress_fail_streak_update(
-                _compress_fail_streak, True, 3,
-            )
-            try:
-                _evict_condensed_from_read_guard(_rule_evicted, _ws_str)
-            except (OSError, RuntimeError, ValueError, TypeError, KeyError,
-                    AttributeError, IndexError, ImportError) as _rg_err:
-                logger.debug("[COMPRESS-READ-GUARD] rule-evict read-guard update skipped: %s", _rg_err)
-            try:
-                _pin = _build_plan_pin_msg(_subtasks, _di, _n_items)
-                if _pin:
-                    _dtool_msgs.append({"role": "user", "content": _pin})
-                    logger.warning("[COMPRESS-PLAN-PIN] %d subtasks re-injected (current=%d)", _n_items, _di + 1)
-            except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError) as _pp_err:
-                logger.debug("[COMPRESS-PLAN-PIN] Pin failed: %s", _pp_err)
         else:
             _rule_compress_fails += 1
             yield await ctx.emit({"type": "status",
@@ -720,6 +704,15 @@ async def _duo_compress_cycle(ctx, ps):
                     _sync_state()
                     ps.stop = True
                     return
+            yield await ctx.emit({
+                "type": "ctx_meter",
+                "est_tokens": int(_coder_real_prompt_tokens[0] or _est_tokens_before_compress),
+                "real_tokens": int(_coder_real_prompt_tokens[0]),
+                "ctx_limit": int(_dtool_ctx),
+                "compressing": False,
+            })
+            _sync_state()
+            return
     else:
         _ctx_compressions += 1
         _ctx_full_skips = 0

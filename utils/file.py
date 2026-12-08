@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Datei-Utilities (aus server.py extrahiert)."""
+"""File utilities (extracted from server.py)."""
 from __future__ import annotations
 import hashlib as _hashlib
 import json
@@ -295,7 +295,7 @@ def write_json_atomic(path: Path, payload: dict | list):
                 _tp = Path(tmp_name)
                 if _tp.exists():
                     _tp.unlink()
-            except Exception:
+            except OSError:
                 pass
 
 
@@ -369,17 +369,18 @@ def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
             tool=tool_name,
             details={"path": str(p)},
         )
-    for _idx, _part in enumerate(Path(_raw_str).parts):
-        if _idx == 0 and (len(_part) >= 2 and _part[1] == ":" and _part[0].isalpha() or _part in ("\\", "/")):
-            continue
-        if ":" in _part or (_part not in (".", "..") and _part != _part.rstrip(". ")):
-            from tools.errors import tool_error_response as _tool_error_response
-            return _tool_error_response(
-                "PATH_OUTSIDE_WORKSPACE",
-                f"Refusing ambiguous path component '{_part}' in '{p}'.",
-                tool=tool_name,
-                details={"path": str(p), "component": _part},
-            )
+    if _sys.platform == "win32":
+        for _idx, _part in enumerate(Path(_raw_str).parts):
+            if _idx == 0 and (len(_part) >= 2 and _part[1] == ":" and _part[0].isalpha() or _part in ("\\", "/")):
+                continue
+            if ":" in _part or (_part not in (".", "..") and _part != _part.rstrip(". ")):
+                from tools.errors import tool_error_response as _tool_error_response
+                return _tool_error_response(
+                    "PATH_OUTSIDE_WORKSPACE",
+                    f"Refusing ambiguous path component '{_part}' in '{p}'.",
+                    tool=tool_name,
+                    details={"path": str(p), "component": _part},
+                )
     if _is_protected_path(p):
         from tools.errors import tool_error_response as _tool_error_response
         try:
@@ -446,12 +447,12 @@ def normalize_tool_path(file_path: str, workspace: str | Path | None = None) -> 
     if os.name == "nt" and _WIN_DRIVE_PREFIX_RE.match(file_path):
         file_path = file_path[1:]
     try:
-        p = Path(file_path)
+        p = Path(file_path).expanduser()
         if not p.is_absolute() and workspace:
-            p = Path(workspace) / p
+            p = Path(workspace).expanduser() / p
         p = p.resolve()
-    except Exception:
-        p = Path(file_path)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        p = Path(file_path).expanduser()
     _out = str(p).replace("\\", "/")
     # Linux audit 2026-11-03: POSIX is case-sensitive; App.py and app.py are
     # different files and must not share a read-guard/claim key.

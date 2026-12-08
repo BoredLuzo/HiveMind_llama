@@ -170,7 +170,7 @@ def find_references_report(path_or_root: str | Path, symbol: str, max_items: int
         scanned += 1
         try:
             text = fp.read_text(encoding="utf-8", errors="replace")
-        except Exception:
+        except OSError:
             continue
 
         ext = fp.suffix.lower()
@@ -195,7 +195,7 @@ def find_references_report(path_or_root: str | Path, symbol: str, max_items: int
             kind = "def" if _looks_like_definition_line(line, short, ext) else "use"
             try:
                 rel = fp.relative_to(base)
-            except Exception:
+            except (ValueError, TypeError, AttributeError):
                 rel = fp
             snippet = re.sub(r"\s+", " ", line).strip()[:220]
             out.append(f"{kind} {rel}:{lineno}: {snippet}")
@@ -492,7 +492,7 @@ def get_signatures_report(filepath: str | Path, max_items: int = 400, *, char_ca
 
     try:
         text = p.read_text(encoding="utf-8", errors="replace")
-    except Exception as e:
+    except OSError as e:
         return f"[get_signatures error: {e}]"
 
     ext = p.suffix.lower()
@@ -669,11 +669,11 @@ def edit_ast_file(filepath: str | Path, target_type: str, target_name: str, new_
     try:
         tmp.write_text(patched, encoding="utf-8", newline="")
         tmp.replace(p)
-    except Exception as e:
+    except (OSError, ValueError, TypeError) as e:
         try:
             if tmp.exists():
                 tmp.unlink()
-        except Exception:
+        except OSError:
             pass
         return False, f"[edit_ast error: failed to write file: {e}]"
 

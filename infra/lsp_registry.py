@@ -213,8 +213,10 @@ def posix_extra_bin_dirs() -> list[str]:
     if sys.platform == "win32":
         return []
     home = Path.home()
+    repo_root = Path(__file__).resolve().parent.parent
     candidates = [
         Path(sys.executable).parent,
+        repo_root / "lsp" / "lua" / "bin",
         home / ".npm-global" / "bin",
         home / ".local" / "bin",
         Path(os.environ.get("CARGO_HOME", home / ".cargo")) / "bin",
@@ -231,18 +233,22 @@ def posix_extra_bin_dirs() -> list[str]:
     return out
 
 
+def extra_bin_dirs() -> list[str]:
+    return windows_extra_bin_dirs() if sys.platform == "win32" else posix_extra_bin_dirs()
+
+
 def _find_exe(name: str) -> str | None:
-    """Resolve one executable: absolute paths are used as-is, anything else
-    goes through shutil.which (PATH + PATHEXT on Windows), falling back to
-    standard platform language-server install directories."""
-    p = Path(name)
+    """Resolve one executable: absolute paths (with ~ expansion) are used as-is,
+    anything else goes through shutil.which, falling back to standard platform
+    language-server install directories."""
+    p = Path(name).expanduser()
     if p.is_absolute():
         return str(p) if p.exists() else None
     hit = shutil.which(name)
     if hit is not None:
         return hit
     if "/" not in name and "\\" not in name:
-        extra = windows_extra_bin_dirs() if sys.platform == "win32" else posix_extra_bin_dirs()
+        extra = extra_bin_dirs()
         if extra:
             return shutil.which(name, path=os.pathsep.join(extra))
     return None

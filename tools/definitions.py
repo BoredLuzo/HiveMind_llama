@@ -611,7 +611,7 @@ _TOOL_MODE_ALLOWLISTS: dict[str, set[str]] = {
 }
 
 
-# ── L2: Tool-Subset-Gruppierungen ────────────────────────────────────
+# ── L2: Tool subset groupings ────────────────────────────────────
 
 _TOOL_SUBSETS: dict[str, set[str]] = {
     "explore": {
@@ -1000,7 +1000,7 @@ def _get_inline_tools(include_websearch: bool = False, mode: str | None = None,
         try:
             from core.budgets import active as _b_active
             tools = _apply_budget_texts(tools, _b_active())
-        except Exception:
+        except (ImportError, AttributeError, TypeError, ValueError, KeyError):
             pass
         tools = fit_tools_to_budget(tools, budget_chars, mode=mode or "")
     if include_subagent is False or (

@@ -278,8 +278,8 @@ class _BridgeRelayMixin:
                         _saw = m.setdefault("tool_relay_seen", {})
                         _saw[_tl] = _saw.get(_tl, 0) + 1
                         # CATCHUP-TOOL-DIGEST (2026-10-11): tool calls made
-                        # before the mirror bound were relayed never (user request:
-                        # "alle tool calls, nicht nur write/read"). The last
+                        # before the mirror bound were relayed never (user request,
+                        # translated: "all tool calls, not only write/read"). The last
                         # ones ride the adoption note below.
                         _ctl = m.setdefault("catchup_tool_lines", [])
                         if not _ctl or _ctl[-1] != _tl:

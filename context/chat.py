@@ -1,4 +1,4 @@
-"""Chat-Context-Persistenz (aus server.py extrahiert)."""
+"""Chat context persistence (extracted from server.py)."""
 from __future__ import annotations
 from html import unescape as _html_unescape
 from html.parser import HTMLParser
@@ -433,7 +433,7 @@ def _load_chat_context_locked(chat_id: str) -> dict:
         return {}
     try:
         return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError):
         return {}
 
 

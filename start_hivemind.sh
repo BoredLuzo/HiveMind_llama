@@ -4,7 +4,9 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"
 cd "$SCRIPT_DIR"
 
 echo ""
@@ -40,13 +42,14 @@ elif command -v python3 >/dev/null 2>&1; then
 fi
 
 # Resolve server port from settings.json (default 8001)
-HM_PORT="8001"
-if [ -f "$SCRIPT_DIR/settings.json" ] && [ -n "$PY" ]; then
+HM_PORT="${HIVEMIND_PORT:-}"
+if [ -z "$HM_PORT" ] && [ -f "$SCRIPT_DIR/settings.json" ] && [ -n "$PY" ]; then
   _p="$("$PY" -c "import json; d=json.load(open('settings.json', encoding='utf-8')); print(d.get('server_port') or 8001)" 2>/dev/null || true)"
   if [ -n "$_p" ]; then
     HM_PORT="$_p"
   fi
 fi
+HM_PORT="${HM_PORT:-8001}"
 
 find_port_pid() {
   local port="$1"
@@ -58,8 +61,8 @@ find_port_pid() {
   fi
   if [ -z "$pid" ] && [ -n "$PY" ]; then
     pid="$("$PY" -c "
-import os, glob, re
-port = int('$port')
+import os, glob, re, sys
+port = int(sys.argv[1])
 want = f'{port:04X}'
 inodes = set()
 for pf in ('/proc/net/tcp', '/proc/net/tcp6'):
@@ -79,7 +82,7 @@ for fd in glob.glob('/proc/[0-9]*/fd/*'):
             break
     except OSError:
         pass
-" 2>/dev/null || true)"
+" "$port" 2>/dev/null || true)"
   fi
   printf '%s' "$pid"
 }
@@ -137,6 +140,14 @@ fi
 echo "  [OK] Python: $PY"
 echo ""
 
+# Expose project venv and standard user bin dirs on PATH (for uvx/TTS, LSPs, etc.)
+for _pdir in "/usr/local/bin" "$HOME/go/bin" "$HOME/.cargo/bin" "$HOME/.npm-global/bin" "$HOME/.local/bin" "$SCRIPT_DIR/.venv/bin"; do
+  if [ -d "$_pdir" ] && [[ ":$PATH:" != *":$_pdir:"* ]]; then
+    PATH="$_pdir:$PATH"
+  fi
+done
+export PATH
+
 # Quick dependency check (only cross-platform core deps; keyring & tzdata are win32-only in pyproject.toml)
 if ! "$PY" -c "import httpx, fastapi, uvicorn, rich, pydantic, pypdf, watchfiles" >/dev/null 2>&1; then
   echo "  [..] Installing missing packages..."
@@ -176,7 +187,12 @@ if [ -z "${HIVEMIND_NO_UPDATE_CHECK:-}" ]; then
   fi
 fi
 
-if [ ! -d "$SCRIPT_DIR/llama" ]; then
+_ll_bin="${HIVEMIND_LLAMA_BIN:-}"
+case "$_ll_bin" in
+  "~")   _ll_bin="$HOME" ;;
+  "~/"*) _ll_bin="$HOME/${_ll_bin#~/}" ;;
+esac
+if [ ! -d "$SCRIPT_DIR/llama" ] && { [ -z "$_ll_bin" ] || [ ! -f "$_ll_bin" ]; }; then
   echo "  [NOTE] Folder 'llama/' is missing - run ./install.sh first or"
   echo "         extract llama.cpp manually into it."
   echo ""

@@ -8,7 +8,9 @@
 # ==============================================================================
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_src_path="${BASH_SOURCE[0]}"
+_real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
+SCRIPT_DIR="$(cd "$(dirname "$_real_src")/.." && pwd -P)"
 cd "$SCRIPT_DIR"
 
 PY=""
@@ -90,6 +92,16 @@ echo ""
 if [ "$DOSTT" -eq 1 ]; then
   echo "  [1/2] Speech to text - engine + model: $MODEL"
   echo ""
+  if [ -f "$SCRIPT_DIR/requirements-voice.txt" ] && ! "$PY" -c "import soundfile, numpy" >/dev/null 2>&1; then
+    echo "  [..] Installing voice Python dependencies (requirements-voice.txt)..."
+    if command -v uv >/dev/null 2>&1; then
+      uv pip install --python "$PY" -r "$SCRIPT_DIR/requirements-voice.txt" --quiet \
+        || echo "  [WARN] Could not install requirements-voice.txt via uv."
+    else
+      "$PY" -m pip install -r "$SCRIPT_DIR/requirements-voice.txt" --quiet \
+        || echo "  [WARN] Could not install requirements-voice.txt via pip."
+    fi
+  fi
   if ! "$PY" "$SCRIPT_DIR/deploy/fetch_whisper.py" --model "$MODEL"; then
     echo "  [WARN] Speech-to-text download failed - retry via Settings -> Voice."
   fi

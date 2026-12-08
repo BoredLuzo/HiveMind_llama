@@ -1,4 +1,4 @@
-"""Pre-Explore (Fassade) — re-exportiert run_pre_explore."""
+"""Pre-explore (facade) — re-exports run_pre_explore."""
 from __future__ import annotations
 
 from .runner import run_pre_explore

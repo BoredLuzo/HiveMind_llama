@@ -47,8 +47,8 @@ def load_soul(base_path: Path) -> dict:
             for k, v in _SEED_SOUL.items():
                 data.setdefault(k, v)
             return data
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            _logger.debug("soul file not loaded from %s: %s", p, exc)
     return dict(_SEED_SOUL)
 
 
@@ -134,8 +134,8 @@ async def maybe_evolve_soul(
         try:
             entries = learning_log_reader(base_path, model_name, limit=30)
             all_logs.extend([e for e in entries if e.get("event") == "peer_rating"])
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            _logger.debug("learning log read for %s skipped: %s", model_name, exc)
 
     all_logs.sort(key=lambda e: e.get("ts", ""), reverse=True)
     recent = all_logs[:20]
@@ -244,14 +244,14 @@ def _write_skills(insights: list[dict], base_path: Path | None = None):
         try:
             fname.write_text(content, encoding='utf-8')
             written.add(fname)
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             _logger.warning("Skill write failed for %s: %s", fname.name, e)
 
     # Remove old skill files that are no longer in top-20
     for old in existing - written:
         try:
             old.unlink()
-        except Exception:
+        except OSError:
             pass
 
 
@@ -333,5 +333,5 @@ def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None,
     if not _distilled and hasattr(memory, 'flush_insights_if_dirty'):
         try:
             memory.flush_insights_if_dirty()
-        except Exception:
-            pass
+        except (OSError, TypeError, ValueError, AttributeError) as exc:
+            _logger.debug("insight flush skipped: %s", exc)

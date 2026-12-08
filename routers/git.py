@@ -82,23 +82,27 @@ async def _ws_from_body(request: Request) -> str | None:
     except Exception:
         return None
     cand = str((data or {}).get("workspace") or "").strip()
-    if cand and Path(cand).is_dir():
-        return cand
+    if cand:
+        _p = Path(cand).expanduser()
+        if _p.is_dir():
+            return str(_p)
     return None
 
 
 def _ws_from_query(request: Request) -> str | None:
     """Workspace override from ?workspace=... (GET routes)."""
     cand = str(request.query_params.get("workspace") or "").strip()
-    if cand and Path(cand).is_dir():
-        return cand
+    if cand:
+        _p = Path(cand).expanduser()
+        if _p.is_dir():
+            return str(_p)
     return None
 
 
 def _resolve_ws(ws_override: str | None) -> str:
     if ws_override:
-        return str(Path(ws_override).resolve())
-    return str(Path(_ws_default()).resolve())
+        return str(Path(ws_override).expanduser().resolve())
+    return str(Path(_ws_default()).expanduser().resolve())
 
 
 async def _ws_reject_reason(request: Request, body: dict | None = None) -> str | None:
@@ -115,7 +119,7 @@ async def _ws_reject_reason(request: Request, body: dict | None = None) -> str |
             cand = ""
     if not cand:
         cand = str(request.query_params.get("workspace") or "").strip()
-    if cand and not Path(cand).is_dir():
+    if cand and not Path(cand).expanduser().is_dir():
         return cand
     return None
 
@@ -392,21 +396,33 @@ async def git_init_ep(request: Request):
         data = {}
     if not isinstance(data, dict):
         data = {}
+    _bad_ws = await _ws_reject_reason(request, body=data)
+    if _bad_ws:
+        return JSONResponse(
+            {"ok": False, "error": f"workspace does not exist on this machine: {_bad_ws}"},
+            status_code=400,
+        )
     # WORKSPACE-PARAM (2026-09-22): init the user-selected project, not the env
     _ws_cand = str((data or {}).get("workspace") or "").strip()
-    if _ws_cand and Path(_ws_cand).is_dir():
-        ws = str(Path(_ws_cand).resolve())
+    if _ws_cand:
+        _ws_exp = Path(_ws_cand).expanduser()
+        if not _ws_exp.is_dir():
+            return JSONResponse(
+                {"ok": False, "error": f"workspace does not exist on this machine: {_ws_cand}"},
+                status_code=400,
+            )
+        ws = str(_ws_exp.resolve())
     else:
         # NO-WS GUARD (2026-10-25 audit): with neither a configured workspace
         # nor an env override, _ws_default() resolves to the HiveMind INSTALL
         # directory - `git init` there would put settings.json (plaintext
         # git_token) under version control. The old `if not ws:` guard could
         # never fire (Path(".").resolve() is always truthy).
-        if not _ws_cand and not str(settings.get("workspace") or "").strip() \
+        if not str(settings.get("workspace") or "").strip() \
                 and not str(os.environ.get("HIVEMIND_WORKSPACE") or "").strip():
             return {"ok": False,
                     "error": "no workspace configured - pick a project folder first"}
-        ws = str(Path(_ws_default()).resolve())
+        ws = str(Path(_ws_default()).expanduser().resolve())
     if not ws:
         return {"ok": False, "error": "No workspace configured"}
 
@@ -537,7 +553,11 @@ async def _git_body_ws(request: Request) -> tuple[dict, str, JSONResponse | None
             status_code=400,
         )
     raw_ws = str(body.get("workspace") or "").strip() or str(request.query_params.get("workspace") or "").strip()
-    ws_override = raw_ws if raw_ws and Path(raw_ws).is_dir() else None
+    ws_override = None
+    if raw_ws:
+        _raw_exp = Path(raw_ws).expanduser()
+        if _raw_exp.is_dir():
+            ws_override = str(_raw_exp.resolve())
     return body, _resolve_ws(ws_override), None
 
 

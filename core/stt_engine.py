@@ -39,7 +39,6 @@ import re
 import platform
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -120,7 +119,7 @@ def stt_root() -> Path:
     """Where the binaries and models live (``HIVEMIND_STT_DIR`` wins)."""
     env = (os.environ.get("HIVEMIND_STT_DIR") or "").strip()
     if env:
-        return Path(env)
+        return Path(env).expanduser()
     return Path(__file__).resolve().parent.parent / "stt"
 
 
@@ -134,6 +133,11 @@ def binary_path(engine: str, root: Path | None = None) -> Path | None:
     for cand in (base / "bin" / _exe(engine), base / "bin" / engine):
         if cand.is_file():
             return cand
+    if root is None:
+        import shutil as _shutil
+        hit = _shutil.which(_exe(engine)) or _shutil.which(engine)
+        if hit:
+            return Path(hit)
     return None
 
 
@@ -159,9 +163,45 @@ def total_ram_gb() -> float:
         return 0.0
 
 
+AUDIO_SLOT_KEY = "audio_slot"
+AUDIO_SLOT_LABEL = "Active Audio Model Slot (OpenAI /v1/audio/transcriptions)"
+CUSTOM_HTTP_KEY = "custom_http"
+CUSTOM_HTTP_LABEL = "Custom STT Engine (OpenAI-compatible HTTP)"
+# Backward-compatible alias for earlier audio-slot configs.
+OMNI_SLOT_KEY = AUDIO_SLOT_KEY
+
+
+def _find_audio_slot():
+    """Return ``(port, model_name, slot)`` for an active audio-capable slot, or None."""
+    try:
+        from backend.llama_client import find_active_audio_slot
+        return find_active_audio_slot()
+    except (ImportError, AttributeError, RuntimeError):
+        return None
+
+
+def _normalize_openai_stt_url(raw_url: str) -> str:
+    """Normalize a user-configured OpenAI-compatible STT base or endpoint URL."""
+    url = str(raw_url or "").strip().rstrip("/")
+    if not url:
+        raise SttError("STT_NO_CUSTOM_URL", "custom STT URL is not configured in settings")
+    low = url.lower()
+    if not (low.startswith("http://") or low.startswith("https://")):
+        raise SttError("STT_BAD_URL", "custom STT URL must start with http:// or https://")
+    if low.endswith("/audio/transcriptions") or low.endswith("/transcriptions") or low.endswith("/inference"):
+        return url
+    if low.endswith("/v1"):
+        return f"{url}/audio/transcriptions"
+    return f"{url}/v1/audio/transcriptions"
+
+
 def resolve_model(settings: dict | None = None) -> str:
     """Model key for this machine: explicit setting, else the RAM-based default."""
     want = str((settings or {}).get("stt_model") or "").strip()
+    if want in (AUDIO_SLOT_KEY, "omni_slot"):
+        return AUDIO_SLOT_KEY
+    if want == CUSTOM_HTTP_KEY:
+        return CUSTOM_HTTP_KEY
     if want and want in MODELS:
         return want
     if want:
@@ -257,13 +297,18 @@ def _stt_subprocess_env(exe: Path | str) -> dict[str, str]:
     from infra.child_env import scrubbed_env
 
     env = scrubbed_env()
-    if os.name != "nt":
+    if sys.platform != "win32":
         try:
-            bin_dir = str(Path(exe).parent)
+            bin_dir = Path(exe).parent
             cur = env.get("LD_LIBRARY_PATH", "")
             parts = [p for p in cur.split(":") if p]
-            if bin_dir and bin_dir not in parts:
-                env["LD_LIBRARY_PATH"] = f"{bin_dir}:{cur}".rstrip(":")
+            prepend: list[str] = []
+            for cand_dir in (bin_dir, bin_dir / "lib", bin_dir.parent / "lib"):
+                s = str(cand_dir)
+                if s and s not in parts and s not in prepend:
+                    prepend.append(s)
+            if prepend:
+                env["LD_LIBRARY_PATH"] = ":".join(prepend + parts)
         except (TypeError, ValueError):
             pass
     return env
@@ -281,17 +326,137 @@ def build_argv(engine: str, exe: Path, model: Path, wav: Path, *, threads: int,
     return argv
 
 
+def _transcribe_openai_http(
+    url: str,
+    wav: Path,
+    *,
+    model: str,
+    language: str,
+    timeout: float,
+    api_key: str = "",
+    slot=None,
+    allow_raw_fallback: bool = False,
+) -> str:
+    """Transcribe a WAV file via any OpenAI-compatible ``POST /v1/audio/transcriptions`` endpoint."""
+    import httpx
+
+    headers: dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    form_data: dict[str, str] = {}
+    if model:
+        form_data["model"] = model
+    if language:
+        form_data["language"] = language
+    if slot is not None:
+        touch_fn = getattr(slot, "touch", None)
+        if callable(touch_fn):
+            touch_fn()
+        mark_fn = getattr(slot, "mark_in_flight", None)
+        if callable(mark_fn):
+            mark_fn()
+    try:
+        raw_wav = wav.read_bytes()
+        with httpx.Client(
+            timeout=httpx.Timeout(connect=5.0, read=timeout, write=15.0, pool=5.0),
+            follow_redirects=False,
+        ) as client:
+            resp = client.post(
+                url,
+                files={"file": (wav.name or "audio.wav", raw_wav, "audio/wav")},
+                data=form_data or None,
+                headers=headers or None,
+            )
+            if allow_raw_fallback and resp.status_code in (400, 415):
+                raw_headers = dict(headers)
+                raw_headers["Content-Type"] = "audio/wav"
+                resp = client.post(url, content=raw_wav, headers=raw_headers)
+            resp.raise_for_status()
+            ctype = str(resp.headers.get("content-type") or "").lower()
+            if "json" in ctype or resp.text.lstrip().startswith("{"):
+                data = resp.json()
+                text = str((data.get("text") if isinstance(data, dict) else "") or "").strip()
+            else:
+                text = str(resp.text or "").strip()
+    except httpx.TimeoutException as exc:
+        raise SttError("STT_TIMEOUT", f"STT endpoint took longer than {timeout:.0f}s") from exc
+    except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
+        raise SttError("STT_FAILED", f"custom STT endpoint error: {type(exc).__name__}") from exc
+    finally:
+        if slot is not None:
+            touch_fn = getattr(slot, "touch", None)
+            if callable(touch_fn):
+                touch_fn()
+            clear_fn = getattr(slot, "clear_in_flight", None)
+            if callable(clear_fn):
+                clear_fn()
+    if is_blank_transcript(text):
+        raise SttError("STT_EMPTY", "no speech detected in the audio")
+    return text
+
+
+def _transcribe_audio_slot(wav: Path, settings: dict) -> str:
+    """Transcribe a WAV file via a running audio-capable model slot."""
+    found = _find_audio_slot()
+    if found is None:
+        raise SttError(
+            "STT_NO_AUDIO_SLOT",
+            "no running audio-capable model slot is loaded (load an audio-capable model first)",
+        )
+    port, model_name, slot = found
+    return _transcribe_openai_http(
+        f"http://127.0.0.1:{int(port)}/v1/audio/transcriptions",
+        wav,
+        model=model_name or "whisper-1",
+        language=resolve_language(settings),
+        timeout=resolve_timeout(settings),
+        slot=slot,
+        allow_raw_fallback=True,
+    )
+
+
+def _transcribe_custom_http(wav: Path, settings: dict) -> str:
+    """Transcribe a WAV file via a user-configured OpenAI-compatible STT HTTP endpoint."""
+    url = _normalize_openai_stt_url(str(settings.get("stt_custom_url") or ""))
+    model = str(settings.get("stt_custom_model") or "").strip() or "whisper-1"
+    api_key = str(os.environ.get("HIVEMIND_CUSTOM_STT_API_KEY") or "").strip()
+    return _transcribe_openai_http(
+        url,
+        wav,
+        model=model,
+        language=resolve_language(settings),
+        timeout=resolve_timeout(settings),
+        api_key=api_key,
+        allow_raw_fallback=False,
+    )
+
+
 def transcribe(wav_path: str | Path, *, settings: dict | None = None,
                model_key: str | None = None) -> str:
     """Transcribe a 16 kHz mono WAV file and return the text.
 
     Raises :class:`SttError` with one of STT_DISABLED / STT_NO_ENGINE /
-    STT_NO_MODEL / STT_FAILED / STT_TIMEOUT / STT_EMPTY.
+    STT_NO_MODEL / STT_NO_AUDIO_SLOT / STT_NO_CUSTOM_URL / STT_BAD_URL /
+    STT_FAILED / STT_TIMEOUT / STT_EMPTY.
     """
     settings = settings or {}
     if not settings.get("stt_enabled", False):
         raise SttError("STT_DISABLED", "speech-to-text is disabled in the settings")
     key = model_key or resolve_model(settings)
+    if key == "omni_slot":
+        key = AUDIO_SLOT_KEY
+    if key in (AUDIO_SLOT_KEY, CUSTOM_HTTP_KEY):
+        wav = Path(wav_path)
+        if not wav.is_file():
+            raise SttError("STT_DECODE_FAILED", f"audio file not found: {wav.name}")
+        if not is_wav_file(wav):
+            raise SttError(
+                "STT_DECODE_FAILED",
+                f"{wav.name} is not a WAV file - decode it with core.stt_audio first",
+            )
+        if key == AUDIO_SLOT_KEY:
+            return _transcribe_audio_slot(wav, settings)
+        return _transcribe_custom_http(wav, settings)
     m = MODELS.get(key)
     if not m:
         raise SttError("STT_NO_MODEL", f"unknown model {key!r}")
@@ -462,8 +627,9 @@ def preload(settings: dict | None = None, *, model_key: str | None = None) -> bo
     if not exe or not mp:
         return False
     port = _free_port()
-    log = open(os.path.join(tempfile.gettempdir(), "hivemind_stt_warm.log"),
-               "w", encoding="utf-8")
+    _log_path = Path(__file__).resolve().parent.parent / "logs" / "hivemind_stt_warm.log"
+    _log_path.parent.mkdir(parents=True, exist_ok=True)
+    log = open(_log_path, "w", encoding="utf-8")
     try:
         _popen_kwargs: dict = {
             "stdout": log,
@@ -485,12 +651,38 @@ def preload(settings: dict | None = None, *, model_key: str | None = None) -> bo
             pass
         logger.warning("[STT] preload failed to start: %s", exc)
         return False
+    _redundant_proc = None
+    _redundant_log = None
     with _WARM_LOCK:
-        _WARM.update({"proc": proc, "port": port, "model": key, "log": log})
-        if not _WARM_ATEXIT_REGISTERED:
-            import atexit as _stt_atexit
-            _stt_atexit.register(stop_warm)
-            _WARM_ATEXIT_REGISTERED = True
+        _cur_proc = _WARM.get("proc")
+        if (
+            _WARM.get("model") == key
+            and _cur_proc is not None
+            and _cur_proc.poll() is None
+        ):
+            _redundant_proc = proc
+            _redundant_log = log
+        else:
+            _WARM.update({"proc": proc, "port": port, "model": key, "log": log})
+            if not _WARM_ATEXIT_REGISTERED:
+                import atexit as _stt_atexit
+                _stt_atexit.register(stop_warm)
+                _WARM_ATEXIT_REGISTERED = True
+    if _redundant_proc is not None:
+        try:
+            _redundant_proc.terminate()
+            _redundant_proc.wait(timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                _redundant_proc.kill()
+            except OSError:
+                pass
+        if _redundant_log is not None:
+            try:
+                _redundant_log.close()
+            except OSError:
+                pass
+        return True
     logger.info("[STT] preloaded %s (whisper-server on 127.0.0.1:%d)", key, port)
     return True
 
@@ -508,24 +700,67 @@ def status(settings: dict | None = None) -> dict:
     settings = settings or {}
     key = resolve_model(settings)
     m = MODELS.get(key)
+    audio_slot = _find_audio_slot()
+    custom_url = str(settings.get("stt_custom_url") or "").strip()
+    custom_model = str(settings.get("stt_custom_model") or "").strip()
+    avail = [
+        {"key": k, "label": v.label, "size_mb": v.size_mb, "wer": v.wer,
+         "installed": bool(model_path(k))}
+        for k, v in MODELS.items()
+    ]
+    avail.append({
+        "key": AUDIO_SLOT_KEY,
+        "label": AUDIO_SLOT_LABEL,
+        "size_mb": 0,
+        "wer": 0.0,
+        "installed": bool(audio_slot),
+        "downloadable": False,
+    })
+    avail.append({
+        "key": CUSTOM_HTTP_KEY,
+        "label": CUSTOM_HTTP_LABEL,
+        "size_mb": 0,
+        "wer": 0.0,
+        "installed": bool(custom_url),
+        "downloadable": False,
+    })
+    if key == AUDIO_SLOT_KEY:
+        model_label = f"{AUDIO_SLOT_LABEL} ({audio_slot[1]})" if audio_slot else AUDIO_SLOT_LABEL
+        model_installed = bool(audio_slot)
+        engine_name = AUDIO_SLOT_KEY
+        engine_installed = True
+        warm = bool(audio_slot)
+    elif key == CUSTOM_HTTP_KEY:
+        model_label = f"{CUSTOM_HTTP_LABEL} ({custom_model or 'default'})" if custom_url else CUSTOM_HTTP_LABEL
+        model_installed = bool(custom_url)
+        engine_name = CUSTOM_HTTP_KEY
+        engine_installed = True
+        warm = bool(custom_url)
+    else:
+        model_label = m.label if m else key
+        model_installed = bool(model_path(key))
+        engine_name = m.engine if m else ""
+        engine_installed = bool(binary_path(m.engine)) if m else False
+        warm = warm_is_active(key)
     return {
         "enabled": bool(settings.get("stt_enabled", False)),
         "model": key,
-        "model_label": m.label if m else key,
-        "model_installed": bool(model_path(key)),
-        "engine": m.engine if m else "",
-        "engine_installed": bool(binary_path(m.engine)) if m else False,
+        "model_label": model_label,
+        "model_installed": model_installed,
+        "engine": engine_name,
+        "engine_installed": engine_installed,
         "language": resolve_language(settings),
         "threads": resolve_threads(settings),
         "preload": bool(settings.get("stt_preload")),
-        "warm": warm_is_active(key),
+        "warm": warm,
         "ram_gb": total_ram_gb(),
         "installed_models": installed_models(),
-        "available_models": [
-            {"key": k, "label": v.label, "size_mb": v.size_mb, "wer": v.wer,
-             "installed": bool(model_path(k))}
-            for k, v in MODELS.items()
-        ],
+        "available_models": avail,
+        "audio_slot_ready": bool(audio_slot),
+        "audio_slot_model": audio_slot[1] if audio_slot else "",
+        "custom_url": custom_url,
+        "custom_model": custom_model,
+        "custom_configured": bool(custom_url),
         "root": str(stt_root()),
         "fetch": fetch_state(),
     }

@@ -92,11 +92,11 @@ async def _inline_tool_find_references(args: dict, workspace: Path, workspace_lo
             tool="find_references" )
     try:
         p = _inline_resolve_path(workspace, args.get("path", "."))
-    except Exception:
+    except (OSError, RuntimeError, TypeError, ValueError):
         p = workspace
     try:
         p = p.resolve()
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         p = workspace
     if err := _inline_check_workspace(p, workspace_lock, "find_references"):
         return err

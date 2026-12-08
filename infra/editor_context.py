@@ -1,13 +1,13 @@
-"""Editor-Kontext: was die IDE gerade sieht (Datei, Selektion, Diagnostics).
+"""Editor context: what the IDE sees right now (file, selection, diagnostics).
 
-Warum: ein IDE-Agent wirkt nicht wegen des Modells besser, sondern weil er den
-Kontext hat - offene Datei, markierter Code, Fehlermarkierungen. HiveMind laeuft
-neben der IDE und hat diesen Kontext bisher nicht. Dieses Modul nimmt ihn entgegen
-(HTTP, lokal), haelt ihn kurz (TTL) und kann ihn als kompakten Block in einen Run
-geben.
+Why: an IDE agent does not look better because of its model but because it has
+the context - the open file, marked code, error markers. HiveMind runs next
+to the IDE and so far lacked that context. This module receives it
+(HTTP, local), keeps it briefly (TTL) and can hand it to a run as a compact
+block.
 
-Bewusst schlank und ohne Prompt-Magie: der Aufrufer entscheidet, ob/wie er den
-Block in den Run haengt.
+Deliberately lean and without prompt magic: the caller decides whether/how it
+attaches the block to the run.
 """
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-DEFAULT_TTL_S = 300.0          # Kontext ist frisch oder weg - nie "irgendwann alt"
-MAX_SELECTION_CHARS = 4000     # mehr Selektion hilft nicht, kostet ctx
+DEFAULT_TTL_S = 300.0          # the context is fresh or gone - never "stale at some point"
+MAX_SELECTION_CHARS = 4000     # more selection does not help, it costs ctx
 MAX_DIAGNOSTICS = 20
 MAX_OPEN_FILES = 20
 MAX_WORKSPACES = 32
@@ -41,7 +41,7 @@ def _neutralize_text(value: object, *, single_line: bool = False) -> str:
 
 @dataclass
 class EditorContext:
-    """Momentaufnahme aus der IDE."""
+    """Snapshot from the IDE."""
     workspace: str = ""
     file: str = ""
     cursor_line: int = 0
@@ -67,7 +67,7 @@ class EditorContext:
         }
 
     def summary(self) -> dict:
-        """Kurzfassung fuer Logs/Statistiken - ohne den Code selbst."""
+        """Short form for logs/statistics - without the code itself."""
         return {
             "file": self.file,
             "selection_chars": len(self.selection or ""),
@@ -133,7 +133,7 @@ def _norm_workspace(workspace) -> str:
 
 
 def _to_int(value) -> int:
-    """Tolerant: die IDE schickt mal eine Zahl, mal einen String, mal Unsinn."""
+    """Tolerant: the IDE sometimes sends a number, sometimes a string, sometimes nonsense."""
     try:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
@@ -141,7 +141,7 @@ def _to_int(value) -> int:
 
 
 def parse_context(payload: dict) -> EditorContext:
-    """JSON der IDE -> EditorContext (defensiv, ohne Ausnahmen nach aussen)."""
+    """IDE JSON -> EditorContext (defensive, no exceptions escape)."""
     data = payload if isinstance(payload, dict) else {}
     return EditorContext(
         workspace=str(data.get("workspace") or "")[:500],
@@ -155,7 +155,7 @@ def parse_context(payload: dict) -> EditorContext:
 
 
 class EditorContextStore:
-    """Ein Slot pro Workspace, mit TTL + LRU-Cap. Thread-safe, absichtlich simpel."""
+    """One slot per workspace, with TTL + LRU cap. Thread-safe, deliberately simple."""
 
     def __init__(self, ttl_s: float = DEFAULT_TTL_S,
                  max_workspaces: int = MAX_WORKSPACES) -> None:
@@ -215,7 +215,7 @@ def store() -> EditorContextStore:
 
 
 def format_block(ctx: EditorContext) -> str:
-    """Kompakter Prompt-Block. Leer, wenn nichts Brauchbares da ist."""
+    """Compact prompt block. Empty when nothing usable is there."""
     if ctx is None:
         return ""
     lines: list[str] = []
@@ -245,13 +245,13 @@ def format_block(ctx: EditorContext) -> str:
 
 
 def compact_workspace(workspace: str) -> str:
-    """Nur fuer Logs: letzter Pfadteil, damit Logs keine langen Pfade tragen."""
+    """For logs only: the last path part, so logs do not carry long paths."""
     m = re.search(r"[\\\\/]([^\\\\/]+)$", str(workspace or ""))
     return m.group(1) if m else str(workspace or "")
 
 
 def _workspace_from_settings() -> str:
-    """Aktiver Workspace, ohne harte Abhaengigkeit auf core.state."""
+    """Active workspace, without a hard dependency on core.state."""
     try:
         from core.state import settings as _st_settings
         return str(_st_settings.get("workspace") or "")
@@ -260,7 +260,7 @@ def _workspace_from_settings() -> str:
 
 
 def context_block_for(workspace: str | None = None) -> str:
-    """Fertiger Prompt-Block (leer, wenn im Workspace nichts anliegt)."""
+    """Finished prompt block (empty when nothing is pending in the workspace)."""
     try:
         key = workspace if workspace is not None else _workspace_from_settings()
         ctx = store().get(key)
@@ -270,7 +270,7 @@ def context_block_for(workspace: str | None = None) -> str:
 
 
 def context_meta_for(workspace: str | None = None) -> dict | None:
-    """Kurzfassung fuer Run-Records (ohne den Code selbst zu speichern)."""
+    """Short form for run records (without storing the code itself)."""
     try:
         key = workspace if workspace is not None else _workspace_from_settings()
         ctx = store().get(key)

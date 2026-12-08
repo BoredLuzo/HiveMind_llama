@@ -61,7 +61,7 @@ async def _inline_tool_get_datetime(args: dict, _workspace: Path, _workspace_loc
     _tz = _now.astimezone().strftime("%z")
     try:
         _tzname = _now.astimezone().tzname() or ""
-    except Exception:
+    except (ValueError, TypeError, OSError, OverflowError):
         _tzname = ""
     return (
         f"[get_datetime]\n"
@@ -90,7 +90,7 @@ async def _inline_tool_task_complete(args: dict, _workspace: Path, _workspace_lo
             _parsed = _ast.literal_eval(_s)
             if isinstance(_parsed, dict):
                 return _parsed
-        except Exception:
+        except (ValueError, TypeError, SyntaxError):
             pass
         if _s in ("completed", "blocked", "partial"):
             return {"build_status": _s}

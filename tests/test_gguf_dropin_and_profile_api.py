@@ -375,9 +375,9 @@ _cp_tc = _build_critic_payload(
     critic_profile={"temperature": 0.15, "min_p": 0.0, "cache_prompt": True, "seed": 7},
     critic_thinking=True, critic_thinking_budget=512, settings={},
 )
-check("duo critic unified payload forwards min_p, cache_prompt, seed, and thinking",
+check("duo critic unified payload forwards min_p, seed, thinking and disables cache_prompt",
       _cp_tc.get("min_p") == 0.0
-      and _cp_tc.get("cache_prompt") is True
+      and _cp_tc.get("cache_prompt") is False
       and _cp_tc.get("seed") == 7
       and _cp_tc.get("thinking") is True
       and _cp_tc.get("thinking_budget") == 512
