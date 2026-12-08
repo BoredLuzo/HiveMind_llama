@@ -971,6 +971,8 @@ async def _llm_stream(
         _p_first_tok_t: float | None = None
         _p_tim_last: dict = {}
         _p_usage_final = None
+        from core.llm_transport import LiveDecodeTracker as _PlannerLiveDecodeTracker
+        _p_live_tracker = _PlannerLiveDecodeTracker()
         async with client.stream(
             "POST",
             f"http://127.0.0.1:{port}/v1/chat/completions",
@@ -1089,6 +1091,19 @@ async def _llm_stream(
                     # PERF-LIVE-FIX: accumulate chunk chars + throttled ctx_meter
                     _gen_chars += len(think_tok) + len(cont_tok)
                     await _emit_ctx_meter_if_due()
+                    if emit_fn:
+                        _p_srv_ct = int(_p_usage.get("completion_tokens") or 0) if isinstance(_p_usage, dict) else 0
+                        _p_dl = _p_live_tracker.observe(
+                            now=time.monotonic(),
+                            delta_text=(think_tok or cont_tok),
+                            activity=("thinking" if (think_tok or in_think) and not cont_tok else "planning"),
+                            server_total_tokens=(_p_srv_ct if _p_srv_ct > 0 else None),
+                        )
+                        if _p_dl is not None:
+                            try:
+                                await emit_fn(_p_dl)
+                            except (RuntimeError, ValueError, TypeError, OSError) as _e:
+                                logger.debug("[PLANNER] decode_live emit skipped: %s", _e)
 
                     if think_tok:
                         thinking_chunks.append(think_tok)

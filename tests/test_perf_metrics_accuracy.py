@@ -234,22 +234,49 @@ check(
     repr(_pe_snap),
 )
 
-# ── 6. Frontend Node VM check: tps_kind ('decode' vs 'wall') & requests ──────
+# ── 6. LiveDecodeTracker MTP/batched chunks & exact server_total_tokens ───────
+from core.llm_transport import LiveDecodeTracker  # noqa: E402
+
+_lt_mtp = LiveDecodeTracker()
+# Multi-word 18-char MTP chunk must count >1 token (was undercounted as 1 when threshold was <=24)
+_lt_mtp.observe(now=1.0, delta_text=" def compute_sum(a", activity="writing")
+_mtp_toks = _lt_mtp.total_tokens
+# Short single BPE piece still counts as 1
+_lt_mtp.observe(now=1.05, delta_text="hello", activity="writing")
+_after_short = _lt_mtp.total_tokens
+# Exact server_total_tokens overrides heuristic and flags exact=True
+_ev_exact = _lt_mtp.observe(now=1.5, delta_text="x", activity="writing", server_total_tokens=25)
+check(
+    "LiveDecodeTracker counts multi-word MTP chunks >1 tok, short BPE pieces as 1, and honors server_total_tokens",
+    _mtp_toks >= 4
+    and _after_short == _mtp_toks + 1
+    and _lt_mtp.total_tokens == 25
+    and isinstance(_ev_exact, dict)
+    and _ev_exact.get("exact") is True,
+    f"mtp={_mtp_toks} short={_after_short} total={_lt_mtp.total_tokens} ev={_ev_exact}",
+)
+
+# ── 7. Frontend Node VM check: tps_kind, requests, live summary & calibrated cpt ─
 _node_script = r"""
 const fs = require('fs');
 const path = require('path');
 const stSrc = fs.readFileSync(path.join('static', 'js', 'stream_transport.js'), 'utf8');
 const shSrc = fs.readFileSync(path.join('static', 'js', 'stream_handlers.js'), 'utf8');
 const chSrc = fs.readFileSync(path.join('static', 'js', 'chats_history.js'), 'utf8');
+const plSrc = fs.readFileSync(path.join('static', 'js', 'planner_ui.js'), 'utf8');
 
 const ok1 = stSrc.includes("S.perfTokRateKind = 'decode';")
   && stSrc.includes("S.perfTokRateKind = 'wall';")
-  && stSrc.includes("S.perfTokRateKind = '';");
+  && stSrc.includes("S.perfTokRateKind = '';")
+  && stSrc.includes("function _perfLiveDisplayRate(finalized)")
+  && stSrc.includes("var _sumRate = _perfLiveDisplayRate(finalized);")
+  && stSrc.includes("Math.round(S.perfInFlightChars / _cpt)");
 const ok2 = shSrc.includes("tps_kind: (S.perfTokRateKind || 'wall')")
   && shSrc.includes("Math.max(1, parseInt(d.requests || 1, 10) || 1)");
 const ok3 = chSrc.includes("stats.tps_kind === 'wall'");
-if (!ok1 || !ok2 || !ok3) {
-  console.error(JSON.stringify({ ok1, ok2, ok3 }));
+const ok4 = plSrc.includes("S.perfTurnLiveDecode > 0");
+if (!ok1 || !ok2 || !ok3 || !ok4) {
+  console.error(JSON.stringify({ ok1, ok2, ok3, ok4 }));
   process.exit(1);
 }
 console.log('OK');
@@ -262,7 +289,7 @@ _proc = subprocess.run(
     check=False,
 )
 check(
-    "Frontend sets honest tps_kind ('decode' vs 'wall') and accumulates usage_meta.requests",
+    "Frontend sets honest tps_kind, accumulates requests, and uses live decode rate in summary/planner",
     _proc.returncode == 0 and "OK" in _proc.stdout,
     (_proc.stdout + _proc.stderr).strip(),
 )

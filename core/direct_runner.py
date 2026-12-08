@@ -1288,6 +1288,8 @@ async def _run_direct_inner(ctx):
                         break
                     _d_round_t0 = time.monotonic()
                     _d_first_tok_t = None
+                    from core.llm_transport import LiveDecodeTracker as _DirLiveDecodeTracker
+                    _d_live_tracker = _DirLiveDecodeTracker()
                     if _direct_think:
                         # Thinking mode: stream content and reasoning separately.
                         _think_stream = ctx.pipeline.ollama.chat_stream(
@@ -1322,6 +1324,14 @@ async def _run_direct_inner(ctx):
                                 if _cont:
                                     parts.append(_cont)
                                     yield await ctx.emit({"type": "token", "content": _cont})
+                                if _thk or _cont:
+                                    _d_dl = _d_live_tracker.observe(
+                                        now=time.monotonic(),
+                                        delta_text=(_thk or _cont),
+                                        activity=("thinking" if _thk and not _cont else "writing"),
+                                    )
+                                    if _d_dl is not None:
+                                        yield await ctx.emit(_d_dl)
                     else:
                         # LEAK-FIX (2026-11-02): models whose chat template reasons
                         # BY DEFAULT (LFM3, and any "thinking" model loaded without
@@ -1358,6 +1368,13 @@ async def _run_direct_inner(ctx):
                                     _d_first_tok_t = time.monotonic()
                                 parts.append(_tok)
                                 yield await ctx.emit({"type": "token", "content": _tok})
+                                _d_dl = _d_live_tracker.observe(
+                                    now=time.monotonic(),
+                                    delta_text=_tok,
+                                    activity="writing",
+                                )
+                                if _d_dl is not None:
+                                    yield await ctx.emit(_d_dl)
                     if _pause_aborted or _aborted():
                         break
                     # RUN-STATS: accumulate the round's real usage — the emit

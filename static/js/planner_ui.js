@@ -242,7 +242,9 @@ function _updatePlannerTokRate() {
   var _pb = document.getElementById('planner-bubble');
   if (!_pb) return;
   var _realRate = 0;
-  if (S.perfDecodeEma > 0) {
+  if ((S.perfTurnLiveServer || S.perfInFlightChars > 0) && S.perfTurnLiveDecode > 0) {
+    _realRate = Number(S.perfTurnLiveDecode);
+  } else if (S.perfDecodeEma > 0) {
     _realRate = Number(S.perfDecodeEma);
   } else if (S.perfRealTokens > 0 && S.perfFirstTokenAt) {
     _realRate = _perfRealRate();

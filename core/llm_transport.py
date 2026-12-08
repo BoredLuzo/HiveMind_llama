@@ -248,15 +248,24 @@ def parse_timings(timings_raw: dict | None) -> dict | None:
 class LiveDecodeTracker:
     """Burst-safe sliding-window live decode tracker for SSE token streams.
 
-    Counts actual BPE SSE chunks (1 token per standard delta <= 24 chars, or
-    round(len / 4) for batched chunks) across a true sliding window so
-    speculative-decoding bursts (DSpark / MTP / DFlash) and short code/JSON
-    tokens are reported accurately without boundary-reset drops.
+    Counts actual BPE SSE chunks (1 token per short single-piece delta,
+    calibrated round(len / chars_per_token) for multi-word/MTP batched chunks,
+    or exact server token deltas when an engine streams cumulative
+    ``usage.completion_tokens``) across a true sliding window so speculative
+    decoding bursts and short code/JSON tokens are reported accurately without
+    boundary-reset drops.
     """
 
-    def __init__(self, *, window_s: float = 2.5, emit_interval_s: float = 0.4) -> None:
+    def __init__(
+        self,
+        *,
+        window_s: float = 2.5,
+        emit_interval_s: float = 0.4,
+        chars_per_token: float = 4.0,
+    ) -> None:
         self.window_s = max(0.5, float(window_s))
         self.emit_interval_s = max(0.1, float(emit_interval_s))
+        self.chars_per_token = max(2.0, min(6.0, float(chars_per_token or 4.0)))
         self.win: deque[tuple[float, int]] = deque()
         self.win_tokens: int = 0
         self.total_tokens: int = 0
@@ -264,6 +273,16 @@ class LiveDecodeTracker:
         self.last_emit_ts: float = 0.0
         self.ema_tps: float = 0.0
         self.activity: str = ""
+        self.exact: bool = False
+
+    def _estimate_chunk_tokens(self, delta_text: str) -> int:
+        n = len(delta_text)
+        if n <= 8:
+            return 1
+        stripped = delta_text.strip()
+        if n <= 14 and stripped and not any(ch.isspace() for ch in stripped):
+            return 1
+        return max(1, round(n / self.chars_per_token))
 
     def observe(
         self,
@@ -271,10 +290,15 @@ class LiveDecodeTracker:
         now: float,
         delta_text: str,
         activity: str = "",
+        server_total_tokens: int | None = None,
     ) -> dict[str, Any] | None:
-        if not delta_text:
+        if not delta_text and not (server_total_tokens and server_total_tokens > self.total_tokens):
             return None
-        tok = 1 if len(delta_text) <= 24 else max(1, round(len(delta_text) / 4.0))
+        if server_total_tokens is not None and server_total_tokens > self.total_tokens:
+            tok = int(server_total_tokens) - self.total_tokens
+            self.exact = True
+        else:
+            tok = self._estimate_chunk_tokens(delta_text)
         if self.start_ts <= 0.0:
             self.start_ts = now
         self.win.append((now, tok))
@@ -296,13 +320,16 @@ class LiveDecodeTracker:
         avg_tps = self.total_tokens / elapsed
         self.ema_tps = raw_tps if self.ema_tps <= 0.0 else (self.ema_tps * 0.45 + raw_tps * 0.55)
         self.last_emit_ts = now
-        return {
+        ev: dict[str, Any] = {
             "type": "decode_live",
             "tps": round(self.ema_tps, 1),
             "avg_tps": round(avg_tps, 1),
             "tokens": self.total_tokens,
             "activity": self.activity,
         }
+        if self.exact:
+            ev["exact"] = True
+        return ev
 
 
 def parse_nonstream_chat_response(
@@ -929,9 +956,26 @@ async def iter_tool_loop_post(
                     delta = first_choice.get("delta", {})
                     if not isinstance(delta, dict):
                         continue
-                    ct, tc_delta = parse_sse_delta_fn(delta, tool_calls_acc=tool_calls_acc)
+                    ct, _ = parse_sse_delta_fn(delta, tool_calls_acc=tool_calls_acc)
                     th = str(delta.get("reasoning_content") or delta.get("thinking") or delta.get("reasoning") or "")
-                    if _st_first is None and (ct or tc_delta or th):
+                    _tc_live_parts: list[str] = []
+                    _tc_act_name = ""
+                    for _tcd in (delta.get("tool_calls") or ()):
+                        if not isinstance(_tcd, dict):
+                            continue
+                        _tc_idx = _tcd.get("index", 0)
+                        _acc_fn = str(((tool_calls_acc.get(_tc_idx) or {}).get("function") or {}).get("name") or "")
+                        if _acc_fn:
+                            _tc_act_name = _acc_fn
+                        _tcf = _tcd.get("function") or {}
+                        _tc_args = str(_tcf.get("arguments") or "")
+                        _tc_fn_d = str(_tcf.get("name") or "")
+                        if _tc_args:
+                            _tc_live_parts.append(_tc_args)
+                        elif _tc_fn_d:
+                            _tc_live_parts.append(_tc_fn_d)
+                    _tc_live_txt = "".join(_tc_live_parts)
+                    if _st_first is None and (ct or _tc_live_txt or th):
                         _st_first = time.monotonic()
                     if th:
                         thinking_parts.append(th)
@@ -943,20 +987,22 @@ async def iter_tool_loop_post(
                         partial_stream = True
                     _dl_txt = ""
                     _dl_act = ""
-                    if tc_delta:
-                        _dl_txt = str(tc_delta)
-                        _dl_act = "tool"
+                    if _tc_live_txt:
+                        _dl_txt = _tc_live_txt
+                        _dl_act = _tc_act_name or "tool"
                     elif th:
                         _dl_txt = th
                         _dl_act = "thinking"
                     elif ct:
                         _dl_txt = ct
                         _dl_act = "writing"
-                    if _dl_txt:
+                    _srv_ct = int(_cu.get("completion_tokens") or 0) if isinstance(_cu, dict) else 0
+                    if _dl_txt or _srv_ct > 0:
                         _dl_ev = _decode_tracker.observe(
                             now=time.monotonic(),
                             delta_text=_dl_txt,
                             activity=_dl_act,
+                            server_total_tokens=(_srv_ct if _srv_ct > 0 else None),
                         )
                         if _dl_ev is not None:
                             yield _dl_ev

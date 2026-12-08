@@ -1108,7 +1108,7 @@ function _perfRender(finalized) {
       } else if (_ctx > 0) {
         _parts.push('ctx --/' + _fmtTokens(_ctx));
       }
-      var _sumRate = (finalized && S.perfDecodeEma > 0) ? Number(S.perfDecodeEma) : _rateVal;
+      var _sumRate = _perfLiveDisplayRate(finalized);
       if (_sumRate > 0) _parts.push(_sumRate.toFixed(1) + ' t/s');
       if (S.runPromptTokens > 0)
         _parts.push(Math.round((S.runCachedTokens / S.runPromptTokens) * 100) + '% cached');
@@ -1126,10 +1126,11 @@ function _perfOnToken(content) {
   // active-time accumulation now lives in handleEvent (model output event types)
   var _chars = String(content).length;
   if (_chars <= 0) return;
+  var _cpt = (S.perfCharsPerTok > 0 ? S.perfCharsPerTok : 3.5);
   S.perfChars = (S.perfChars || 0) + _chars;
   S.perfInFlightChars = (S.perfInFlightChars || 0) + _chars;
-  S.perfInFlightTokens = Math.max(1, Math.round(S.perfInFlightChars / 3.5));
-  S.perfEstTokens = Math.max(1, Math.round(S.perfChars / 3.5));
+  S.perfInFlightTokens = Math.max(1, Math.round(S.perfInFlightChars / _cpt));
+  S.perfEstTokens = Math.max(1, Math.round(S.perfChars / _cpt));
   if (!S.perfTurnWinSamples || !S.perfTurnWinSamples.push) S.perfTurnWinSamples = [];
   S.perfTurnWinSamples.push({ t: _now, c: _chars });
   var _winCutoff = _now - 2500;
@@ -1172,7 +1173,7 @@ function _perfOnToken(content) {
       var at = document.getElementById(S.curAgent.tid);
       if (at) {
         var _t = _liveOut || 0;
-        var _rVal = _perfWallRate() || S.perfTokRate || 0;
+        var _rVal = _perfLiveDisplayRate(false);
         var _r = _rVal > 0 ? _rVal.toFixed(1) + ' t/s' : '';
         at.textContent = _t + ' tok' + (_r ? ' \u00b7 ' + _r : '');
       }
@@ -1182,6 +1183,18 @@ function _perfOnToken(content) {
 }
 
 var _perfPaintLastAt = 0;
+
+function _perfLiveDisplayRate(finalized) {
+  if (finalized) {
+    if (S.perfDecodeEma > 0) return Number(S.perfDecodeEma);
+    return Number(S.perfTokRate || 0);
+  }
+  if ((S.perfTurnLiveServer || S.perfInFlightChars > 0) && S.perfTurnLiveDecode > 0) {
+    return Number(S.perfTurnLiveDecode);
+  }
+  if (S.perfDecodeEma > 0) return Number(S.perfDecodeEma);
+  return _perfRealRate() || _perfWallRate() || Number(S.perfTokRate || 0);
+}
 
 function _perfWallRate() {
   // the "normal" figure: tokens over wall clock since the first token -
