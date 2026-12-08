@@ -1,3 +1,17 @@
+## [1.7.5] - 2026-12-09
+
+Exact live-decode tracking in Direct, planner, and tool streams (server token
+deltas, MTP/batched-chunk calibration, live rate in the UI) and a Duo fix that
+keeps read-only search/audit runs alive: repeated `search_code` calls no
+longer end a run as `loop_detected`.
+
+### Fixed
+- **Exact Live Decode Tracking (`core/llm_transport.py`, `core/direct_runner.py`, `hive_functions/planner.py`, `static/js/stream_transport.js`, `static/js/planner_ui.js`, `tests/test_perf_metrics_accuracy.py`):**
+  - `LiveDecodeTracker` counts short single BPE pieces as one token, calibrates multi-word/MTP batches with `chars_per_token`, prefers exact cumulative `usage.completion_tokens` deltas when the engine streams them (`exact: true`), and reports live tool-argument activity under the tool name.
+  - Direct runs (thinking and normal streams) and the planner emit `decode_live` events; the run summary and the planner rate pill use the live decode rate instead of wall-clock estimates, and the frontend uses the calibrated chars/token for in-flight estimates.
+- **Read-Only Search Loops No Longer Abort a Run (`core/tool_executor.py`, `tests/test_search_code_loop_exempt.py`):**
+  - `search_code` is exempt from the identical/periodic tool-call loop detection: a repeated identical search is read-only, cannot damage the workspace, and legitimately happens after a context rewrite or while narrowing a hunt. The call no longer enters `call_sigs` and cannot end the run as `loop_detected` (live: an audit run was killed after 16 rounds with 0 writes). `run_bash`, edits, `read_file`, `list_dir`, and `find_files` keep the hard loop stop.
+
 ## [1.7.4] - 2026-12-08
 
 Generic custom voice engine support (OpenAI-compatible HTTP TTS/STT, Active
