@@ -1,9 +1,10 @@
 ## [1.7.5] - 2026-12-09
 
 Exact live-decode tracking in Direct, planner, and tool streams (server token
-deltas, MTP/batched-chunk calibration, live rate in the UI) and a Duo fix that
-keeps read-only search/audit runs alive: repeated `search_code` calls no
-longer end a run as `loop_detected`.
+deltas, MTP/batched-chunk calibration, live rate in the UI), a Duo fix that
+keeps read-only search/audit runs alive (repeated `search_code` calls no
+longer end a run as `loop_detected`), and the Qwen4 installer switching to the
+ISTA-DASLab GSQ-RCO build with built-in MTP.
 
 ### Fixed
 - **Exact Live Decode Tracking (`core/llm_transport.py`, `core/direct_runner.py`, `hive_functions/planner.py`, `static/js/stream_transport.js`, `static/js/planner_ui.js`, `tests/test_perf_metrics_accuracy.py`):**
@@ -11,6 +12,9 @@ longer end a run as `loop_detected`.
   - Direct runs (thinking and normal streams) and the planner emit `decode_live` events; the run summary and the planner rate pill use the live decode rate instead of wall-clock estimates, and the frontend uses the calibrated chars/token for in-flight estimates.
 - **Read-Only Search Loops No Longer Abort a Run (`core/tool_executor.py`, `tests/test_search_code_loop_exempt.py`):**
   - `search_code` is exempt from the identical/periodic tool-call loop detection: a repeated identical search is read-only, cannot damage the workspace, and legitimately happens after a context rewrite or while narrowing a hunt. The call no longer enters `call_sigs` and cannot end the run as `loop_detected` (live: an audit run was killed after 16 rounds with 0 writes). `run_bash`, edits, `read_file`, `list_dir`, and `find_files` keep the hard loop stop.
+- **Qwen4 Installer → ISTA-DASLab GSQ-RCO + Custom-Engine MTP (`deploy/fetch_models.py`, `model_configs/models/qwen4_35b-a3b.json`, `backend/custom_engine.py`, `backend/llama_models.py`, `tests/test_model_catalog.py`, `tests/test_qwen4_hip_integration.py`, `docs/guide.md`):**
+  - `qwen4:35b-a3b` now downloads `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS` from `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` (15.5 GB model + 21.8 GB Q8_0 n-gram table stored as the renamed second split file + 0.9 GB BF16 projector) instead of the unsloth `UD-IQ4_XS` 2-shard build. The n-gram sidecar is marked `required` (never skipped by `--no-drafters`), keeps its resume/disk-space checks, and lands as `...-00002-of-00002.gguf` so llama.cpp finds it next to the model.
+  - The shipped profile points at ISTA's BF16 projector; existing installs still resolve their F16 projector through `models.json`/the sibling scan. Custom engines now pass `--enable-mtp` (plus `--mtp-draft N` when `mtp_draft_n_max` is set) when the profile/GGUF has an MTP layer and the probed binary lists the flag; an explicit `--dflash` in `server_extra_args` suppresses it. The ISTA model carries `nextn_predict_layers=1`, so MTP auto-activates from the GGUF header.
 
 ## [1.7.4] - 2026-12-08
 

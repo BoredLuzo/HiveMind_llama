@@ -192,6 +192,7 @@ _BUILTIN_FILENAME_TAGS: dict[str, str] = {
     "inkling-2-mini-gsq-rco-iq3_xs.gguf": "inkling-2-mini",
     "inkling-2-mini-ud-iq3_xxs.gguf": "inkling-2-mini",
     "qwen4-35b-a3b-ud-iq4_xs-00001-of-00002.gguf": "qwen4:35b-a3b",
+    "qwen4-35b-a3b-gsq-rco-iq3_xxs-00001-of-00002.gguf": "qwen4:35b-a3b",
     "qwen4-35b-a3b-ud-q4_k_xl-00001-of-00002.gguf": "qwen4:35b-a3b",
     "qwen4-35b-a3b-q4_k_m-00001-of-00002.gguf": "qwen4:35b-a3b",
     "qwen4-35b-a3b-q4_k_m.gguf": "qwen4:35b-a3b",

@@ -394,23 +394,36 @@ SPECS: list[dict] = [
         "key": "qwen4:35b-a3b",
         "tag": "qwen4:35b-a3b",
         "tier": "Flagship MoE / 32+ GB VRAM or 8 GB+48-64 GB RAM (35B Qwen4 Coder + Vision)",
-        "disk_gb": "~33.0 GB",
+        "disk_gb": "~38.2 GB",
         "hw_req": "32+ GB VRAM  OR  8-16 GB VRAM + 48-64 GB RAM (CPU-MoE RAM-Offload)",
-        "role_hint": "Upgrade: Qwen4 35B-A3B Flagship Agentic Coder + Vision (1M ctx)",
-        "desc": "Qwen4 35B A3B UD-IQ4_XS (Flagship MoE coder/reasoning + vision, ~32.0GB 2-shard + mmproj)",
-        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "role_hint": "Upgrade: Qwen4 35B-A3B Flagship Agentic Coder + Vision (1M ctx, MTP)",
+        "desc": "Qwen4 35B A3B GSQ-RCO IQ3_XXS (Flagship MoE coder/reasoning + vision, ~15.5GB + 21.8GB n-gram + mmproj, MTP)",
+        # ISTA-DASLab GSQ-RCO (2026-12-09): ISTA's non-uniform quant keeps 100.2%
+        # of the base model's task average at 3.25 bpw and ships the updated
+        # (2026-12-07) MTP layer inside the model file. The repo has ONE model
+        # file plus the n-gram table in ngram/ - llama.cpp wants that table next
+        # to the model as its second split file (...-00002-of-00002.gguf), so it
+        # is downloaded as a renamed sidecar. The old unsloth UD-IQ4_XS layout
+        # (32 GB, 2 real shards) is replaced; MTP auto-enables from the GGUF
+        # header (nextn_predict_layers=1).
+        "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
         "file_regex": [
-            r"(?i)^qwen4-35b-a3b-ud-iq4_xs(?:-00001-of-\d{5})?\.gguf$",
+            r"(?i)^qwen4-35b-a3b-gsq-rco-iq3_xxs-00001-of-00002\.gguf$",
         ],
-        # F16 FIRST (2026-12-05): the repo ships F16 + BF16 + F32. `mmproj_dest`
-        # says F16, so the F16 file must win - the old order downloaded the BF16
-        # and stored it under an F16 name (same vision, but a lying filename and
-        # 4 MB more than needed).
         "mmproj_regex": [
-            r"(?i)^mmproj[-_.]f16\.gguf$",
-            r"(?i)^mmproj[-_.]bf16\.gguf$",
+            r"(?i)^mmproj-qwen4-35b-a3b-bf16\.gguf$",
         ],
-        "mmproj_dest": "mmproj-Qwen4-35B-A3B-F16.gguf",
+        "mmproj_dest": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+        "sidecar": [
+            {
+                "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+                "dest_name": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf",
+                "size": 21760487616,
+                "required": True,
+                "note": "n-gram table Q8_0 (the model's second split file; ~21.8GB, BF16 would be 41GB)",
+            },
+        ],
     },
 ]
 
@@ -1321,20 +1334,31 @@ def main() -> int:
         # installs. Same self-healing rule as extra_files: idempotent, keyed on
         # the sidecar filename.
         for _sc in (spec.get("sidecar") or []):
-            _sc_name = Path(_sc["path"]).name.lower()
-            if SKIP_DRAFTERS:
-                print(f"    Drafter skipped (--no-drafters): {Path(_sc['path']).name}"
+            _sc_src_name = Path(_sc["path"]).name
+            # SIDECAR-DEST (2026-12-09): the Qwen4 n-gram table must land under
+            # the model's second-split name, not under its repo basename.
+            _sc_dest_name = str(_sc.get("dest_name") or _sc_src_name)
+            _sc_name = _sc_dest_name.lower()
+            if SKIP_DRAFTERS and not _sc.get("required"):
+                print(f"    Drafter skipped (--no-drafters): {_sc_src_name}"
                       f" [{_sc.get('note', '')}]")
                 continue
             if args.only_missing and _sc_name in local_files:
-                print(f"    Sidecar present: {Path(_sc['path']).name} — skipping (--only-missing)")
+                print(f"    Sidecar present: {_sc_dest_name} — skipping (--only-missing)")
                 continue
             if args.list_only:
-                print(f"    Would download (sidecar): {_sc['path']} [{_sc.get('note', '')}]")
+                _sc_to = ("" if _sc_dest_name == _sc_src_name
+                          else f" -> {_sc_dest_name}")
+                print(f"    Would download (sidecar): {_sc['path']}{_sc_to} "
+                      f"[{_sc.get('note', '')}]")
                 continue
             try:
-                if download_file(_sc["repo"], {"path": _sc["path"], "size": 0}, mdir, args.yes):
-                    local_files[_sc_name] = mdir / Path(_sc["path"]).name
+                if download_file(
+                    _sc["repo"],
+                    {"path": _sc["path"], "size": int(_sc.get("size") or 0)},
+                    mdir, args.yes, dest_name=_sc_dest_name,
+                ):
+                    local_files[_sc_name] = mdir / _sc_dest_name
             except Exception as e:
                 print(f"    [WARNING] Sidecar download failed ({e})")
 

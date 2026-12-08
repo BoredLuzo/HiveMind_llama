@@ -452,6 +452,57 @@ async def _test_custom_engine_optional_flags() -> None:
               "--parallel" not in cap_prof and "--no-mmproj" not in cap_prof and "--serve" in cap_prof,
               f"cmd={cap_prof}")
 
+        # 6c. MTP layer auto-enables --enable-mtp (and the drafted-token count)
+        # when the profile asks for it and the probed binary lists the flags.
+        cap_mtp: list[str] = []
+        with mock.patch.object(CE, "_probe_custom_bin_flags", return_value=frozenset({
+                "--model", "--host", "--port", "--ctx-size", "--serve",
+                "--enable-mtp", "--mtp-draft"})), \
+             mock.patch.object(CE.subprocess, "Popen", side_effect=lambda cmd, **_kw: cap_mtp.extend(cmd) or _FakeProc()), \
+             mock.patch("backend.manager_load._archive_old_slot_logs"), \
+             mock.patch("backend.manager_load._get_reasoning_override", return_value=None), \
+             mock.patch("backend.manager_load._omit_mmproj_for", return_value=True):
+            await CE.start_custom_engine_process(
+                _FakeManager(), _FakeSlot(), "qwen4-35b-a3b-iq3:custom", gguf, 32768, 1,
+                {
+                    "engine_label": "Qwen4HIP",
+                    "server_bin": str(exe),
+                    "mtp": True,
+                    "mtp_draft_n_max": 2,
+                    "capabilities": {"vision": False},
+                },
+                vision=False,
+            )
+        check("6c MTP profile enables --enable-mtp + --mtp-draft 2",
+              "--enable-mtp" in cap_mtp
+              and any(cap_mtp[i] == "--mtp-draft" and cap_mtp[i + 1] == "2"
+                      for i in range(len(cap_mtp) - 1)),
+              f"cmd={cap_mtp}")
+
+        # 6d. An explicit --dflash in server_extra_args must suppress built-in MTP
+        # (Qwen4HIP: --dflash skips blk.40), and a false probe must not pass it.
+        cap_dflash: list[str] = []
+        with mock.patch.object(CE, "_probe_custom_bin_flags", return_value=frozenset({
+                "--model", "--host", "--port", "--ctx-size", "--serve", "--enable-mtp"})), \
+             mock.patch.object(CE.subprocess, "Popen", side_effect=lambda cmd, **_kw: cap_dflash.extend(cmd) or _FakeProc()), \
+             mock.patch("backend.manager_load._archive_old_slot_logs"), \
+             mock.patch("backend.manager_load._get_reasoning_override", return_value=None), \
+             mock.patch("backend.manager_load._omit_mmproj_for", return_value=True):
+            await CE.start_custom_engine_process(
+                _FakeManager(), _FakeSlot(), "qwen4-35b-a3b-iq3:custom", gguf, 32768, 1,
+                {
+                    "engine_label": "Qwen4HIP",
+                    "server_bin": str(exe),
+                    "mtp": True,
+                    "capabilities": {"vision": False},
+                    "server_extra_args": ["--dflash", "dflash2.gguf"],
+                },
+                vision=False,
+            )
+        check("6d explicit --dflash suppresses --enable-mtp",
+              "--enable-mtp" not in cap_dflash and "--dflash" in cap_dflash,
+              f"cmd={cap_dflash}")
+
 
 asyncio.run(_test_custom_engine_optional_flags())
 

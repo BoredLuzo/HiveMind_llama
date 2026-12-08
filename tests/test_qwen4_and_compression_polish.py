@@ -95,7 +95,7 @@ check(
     MR.get_profile_source("qwen4:35b-a3b-ud") == "shipped"
     and _q4_prof.get("chat_template") is None
     and (_q4_prof.get("capabilities") or {}).get("vision") is True
-    and _q4_prof.get("mmproj_filename") == "mmproj-Qwen4-35B-A3B-F16.gguf"
+    and _q4_prof.get("mmproj_filename") == "mmproj-Qwen4-35B-A3B-BF16.gguf"
     and _q4_prof.get("moe") is True
     and _q4_prof.get("moe_cpu_experts") == 40
     and _q4_prof.get("kv_bytes_per_token") == 5760

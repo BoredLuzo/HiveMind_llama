@@ -393,41 +393,44 @@ if ink:
              _lm_i._index_ts, _lm_i._index_stamp, _lm_i._names_cache,
              _lm_i._names_cache_ts, _lm_i._filename_tag_map) = _orig_lm_dirs_u
 
-# ── Qwen4-35B-A3B UD-IQ4_XS (2-shard split GGUF + Vision mmproj) ──────────
+# ── Qwen4-35B-A3B GSQ-RCO (ISTA-DASLab, n-gram split + Vision mmproj) ──────
 q4 = specs.get("qwen4:35b-a3b")
 check("qwen4:35b-a3b is in the catalog as optional upgrade",
       q4 is not None and "qwen4:35b-a3b" not in fm.ESSENTIAL_KEYS)
 if q4:
-    check("qwen4:35b-a3b repo pinned to unsloth/Qwen4-35B-A3B-GGUF",
-          q4["repo"] == "unsloth/Qwen4-35B-A3B-GGUF", f"({q4['repo']})")
-    check("qwen4:35b-a3b file_regex matches UD-IQ4_XS shard 1 and rejects shard 2 / other quants",
-          any(re.match(p, "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf") for p in q4["file_regex"])
-          and any(re.match(p, "Qwen4-35B-A3B-UD-IQ4_XS.gguf") for p in q4["file_regex"])
-          and not any(re.match(p, "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf") for p in q4["file_regex"])
-          and not any(re.match(p, "Qwen4-35B-A3B-Q4_K_M-00001-of-00002.gguf") for p in q4["file_regex"]))
-    check("qwen4:35b-a3b mmproj matches BF16/F16 with unique dest mmproj-Qwen4-35B-A3B-F16.gguf",
-          any(re.match(p, "mmproj-BF16.gguf") for p in q4["mmproj_regex"])
-          and any(re.match(p, "mmproj-F16.gguf") for p in q4["mmproj_regex"])
-          and q4.get("mmproj_dest") == "mmproj-Qwen4-35B-A3B-F16.gguf")
+    check("qwen4:35b-a3b repo pinned to ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+          q4["repo"] == "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", f"({q4['repo']})")
+    check("qwen4:35b-a3b file_regex matches GSQ-RCO IQ3_XXS shard 1 and rejects shard 2 / other quants",
+          any(re.match(p, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf") for p in q4["file_regex"])
+          and not any(re.match(p, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf") for p in q4["file_regex"])
+          and not any(re.match(p, "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf") for p in q4["file_regex"]))
+    check("qwen4:35b-a3b mmproj matches ISTA BF16 with unique dest mmproj-Qwen4-35B-A3B-BF16.gguf",
+          any(re.match(p, "mmproj-Qwen4-35B-A3B-BF16.gguf") for p in q4["mmproj_regex"])
+          and q4.get("mmproj_dest") == "mmproj-Qwen4-35B-A3B-BF16.gguf")
+    _sc_q4 = (q4.get("sidecar") or [{}])[0]
+    check("qwen4:35b-a3b ships the n-gram table as required renamed shard 2",
+          str(_sc_q4.get("path", "")).endswith("ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf")
+          and _sc_q4.get("dest_name") == "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+          and _sc_q4.get("required") is True,
+          repr(_sc_q4))
     _fake_q4_tree = [
-        {"type": "file", "path": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf", "size": 11520258240},
-        {"type": "file", "path": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "size": 20516282464},
-        {"type": "file", "path": "mmproj-BF16.gguf", "size": 900000000},
+        {"type": "file", "path": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", "size": 15537914144},
+        {"type": "file", "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", "size": 21760487616},
+        {"type": "file", "path": "mmproj-Qwen4-35B-A3B-BF16.gguf", "size": 902822048},
     ]
     _picked_q4 = fm.pick_file(_fake_q4_tree, q4["file_regex"], exclude_mmproj=True)
     _shards_q4 = fm.collect_split_shards(_fake_q4_tree, _picked_q4) if _picked_q4 else []
-    check("collect_split_shards collects both Qwen4 shards in order [00001, 00002]",
-          len(_shards_q4) == 2
-          and _shards_q4[0]["path"].endswith("00001-of-00002.gguf")
-          and _shards_q4[1]["path"].endswith("00002-of-00002.gguf"),
+    check("collect_split_shards keeps the single ISTA model file (n-gram is a sidecar)",
+          len(_shards_q4) == 1
+          and _shards_q4[0]["path"].endswith("IQ3_XXS-00001-of-00002.gguf"),
           repr(_shards_q4))
     import json as _json_q4
     import tempfile as _tempfile_q4
     with _tempfile_q4.TemporaryDirectory() as _tmp_q4:
         _mdir_q4 = Path(_tmp_q4)
-        _s1 = _mdir_q4 / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-        _s2 = _mdir_q4 / "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
-        _mm_q4 = _mdir_q4 / "mmproj-Qwen4-35B-A3B-F16.gguf"
+        _s1 = _mdir_q4 / "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+        _s2 = _mdir_q4 / "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+        _mm_q4 = _mdir_q4 / "mmproj-Qwen4-35B-A3B-BF16.gguf"
         _s1.write_bytes(b"q4s1")
         _s2.write_bytes(b"q4s2")
         _mm_q4.write_bytes(b"mmq4")
@@ -440,7 +443,7 @@ if q4:
         finally:
             fm.ROOT = _orig_fm_root_q4
         _mj_q4 = _json_q4.loads(_out_q4.read_text(encoding="utf-8"))
-        check("write_models_json registers only shard 1 as qwen4:35b-a3b + qwen4_mmproj",
+        check("write_models_json registers only the model file as qwen4:35b-a3b + qwen4_mmproj",
               Path(_mj_q4.get("qwen4:35b-a3b", "")).name == _s1.name
               and Path(_mj_q4.get("qwen4_mmproj", "")).name == _mm_q4.name
               and not any(Path(v).name == _s2.name for v in _mj_q4.values()),

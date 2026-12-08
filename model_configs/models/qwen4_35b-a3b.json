@@ -23,7 +23,7 @@
   "kv_bytes_per_token": 5760,
   "mtp": null,
   "gpu_layers": null,
-  "mmproj_filename": "mmproj-Qwen4-35B-A3B-F16.gguf",
+  "mmproj_filename": "mmproj-Qwen4-35B-A3B-BF16.gguf",
   "vram_gb_override": null,
   "sampling": {
     "sampling_thinking_text": {

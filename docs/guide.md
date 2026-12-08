@@ -586,7 +586,7 @@ matching your GPU VRAM and system RAM. The list lives in `deploy/fetch_models.py
 | `qwen3.5:9b-mtp` | unsloth/Qwen3.5-9B-MTP-GGUF | 8–12 GB power tier: heavy dense vision coder (MTP) | 5.9 GB + 0.9 GB mmproj |
 | `qwen3.6:35b-a3b-mtp` | unsloth/Qwen3.6-35B-A3B-MTP-GGUF | Flagship MoE / 24+ GB or 8 GB+32 GB RAM tier: 35B/3B coder (`UD-IQ4_XS` + MTP) | 17.0 GB + 0.9 GB mmproj |
 | `inkling-2-mini` | ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF | Hybrid MoE / 16+ GB or 8 GB+32 GB RAM tier: looped-MoE coder / reasoning + vision (`GSQ-RCO-Q2_K_XL`, needs b12600+) | 9.8 GB + 0.6 GB mmproj |
-| `qwen4:35b-a3b` | unsloth/Qwen4-35B-A3B-GGUF | Flagship MoE / 32+ GB or 8 GB+48–64 GB RAM tier: Qwen4 35B-A3B coder / reasoning + vision (`UD-IQ4_XS`, 2-shard, 1M ctx) | 32.0 GB (2-shard) + 0.9 GB mmproj |
+| `qwen4:35b-a3b` | ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF | Flagship MoE / 32+ GB or 8 GB+48–64 GB RAM tier: Qwen4 35B-A3B coder / reasoning + vision (`GSQ-RCO-IQ3_XXS`, n-gram split file, MTP, 1M ctx) | 15.5 GB + 21.8 GB n-gram + 0.9 GB mmproj |
 
 **Hardware tier recommendations (`deploy/recommend_models.py --plan`):**
 

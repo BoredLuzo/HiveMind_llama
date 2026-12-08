@@ -211,6 +211,36 @@ async def start_custom_engine_process(
         return flag_name in probed_flags
 
     ea_low = {a.lower() for a in extra_args}
+    # CUSTOM-MTP (2026-12-09): Qwen4 GSQ-RCO GGUFs carry a built-in MTP layer
+    # (blk.40, --enable-mtp in Qwen4HIP). Enable it only when the profile asks
+    # for it (or the GGUF header says has_mtp) AND the probed binary lists the
+    # flag; explicit --enable-mtp/--mtp-draft/--dflash in server_extra_args
+    # always wins. Passing an unknown flag would kill the engine at startup,
+    # so a failed probe does NOT count as support here.
+    mtp_args: list[str] = []
+    _mtp_want = ce_prof.get("mtp")
+    if _mtp_want is None:
+        try:
+            from backend.gguf_meta import read_gguf_metadata as _read_mtp_meta
+            _mtp_want = bool((_read_mtp_meta(str(gguf_path)) or {}).get("has_mtp"))
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError):
+            _mtp_want = False
+    _mtp_probe_ok = ("--enable-mtp" in probed_flags) if probed_flags is not None else False
+    _mtp_pass = ce_prof.get("server_pass_enable_mtp")
+    if _mtp_pass is not None:
+        _mtp_probe_ok = bool(_mtp_pass)
+    if (_mtp_want
+            and not ({"--enable-mtp", "--mtp-draft", "--dflash"} & ea_low)
+            and _mtp_probe_ok):
+        mtp_args.append("--enable-mtp")
+        _mtp_n = ce_prof.get("mtp_draft_n_max")
+        if _mtp_n is not None:
+            try:
+                _mtp_n = max(1, min(7, int(_mtp_n)))
+            except (TypeError, ValueError):
+                _mtp_n = None
+            if _mtp_n is not None and probed_flags is not None and ("--mtp-draft" in probed_flags):
+                mtp_args.extend(["--mtp-draft", str(_mtp_n)])
     vis_args: list[str] = []
     _ce_caps_raw = ce_prof.get("capabilities")
     caps: dict = _ce_caps_raw if isinstance(_ce_caps_raw, dict) else {}
@@ -253,6 +283,7 @@ async def start_custom_engine_process(
         *parallel_args,
         "--serve",
         *vis_args,
+        *mtp_args,
         *extra_args,
     ]
 
