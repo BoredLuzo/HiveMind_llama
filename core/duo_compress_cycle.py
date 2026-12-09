@@ -68,6 +68,38 @@ def _append_or_merge_user_msg(msgs: list, text: str) -> None:
     msgs.append({"role": "user", "content": text})
 
 
+def build_context_freed_notice(before_est: int, after_est: int, ctx_limit: int) -> str:
+    """Model-facing notice after a successful context compression.
+
+    CONTEXT-FREED-NOTICE (2026-12-09): the compression summary header says
+    "previous tool calls compressed", but the model never learned HOW MUCH
+    room came back — so it re-ran searches/reads whose results were already
+    summarized. Tell it the freed/available estimate and forbid the repeat.
+    Empty when the rewrite did not shrink the context.
+    """
+    try:
+        before = max(0, int(before_est or 0))
+        after = max(0, int(after_est or 0))
+        ctx = max(0, int(ctx_limit or 0))
+    except (TypeError, ValueError):
+        return ""
+    if before <= 0 or after >= before:
+        return ""
+    freed = before - after
+    pct = int(round(100.0 * freed / before))
+    _free_txt = ""
+    if ctx > 0:
+        _free_txt = (f"; ~{max(0, ctx - after)} tokens of the ~{ctx}-token "
+                     f"window are free again")
+    return (
+        f"[CONTEXT FREED] Compression replaced the older tool outputs with the "
+        f"summary above: ~{freed} tokens compressed ({pct}% smaller: ~{before} "
+        f"-> ~{after} est. tokens){_free_txt}. Do NOT repeat searches/reads "
+        f"whose results are summarized above; re-read a file only when you "
+        f"need its exact content to edit it."
+    )
+
+
 def _resolve_duo_compress_mode(ctx) -> str:
     """Resolve effective duo_compress_mode from ctx.settings or runtime DUO_COMPRESS_MODE."""
     s = getattr(ctx, "settings", None)
@@ -992,6 +1024,17 @@ async def _duo_compress_cycle(ctx, ps):
                 _wp = _normalize_tool_path(_cp, _ws_str)
                 if _wp:
                     _ctx_set.add(_wp)
+
+    # CONTEXT-FREED-NOTICE (2026-12-09): tell the MODEL how much was freed and
+    # that the window has room again; the UI-only "Context compressed" status
+    # never entered its context, so it kept re-searching summarized results.
+    try:
+        _freed_notice = build_context_freed_notice(
+            _est_tokens_before_compress, _est_tokens_after_compress, _dtool_ctx)
+        if _freed_notice:
+            _append_or_merge_user_msg(_dtool_msgs, _freed_notice)
+    except (TypeError, ValueError, AttributeError) as _cf_err:
+        logger.debug("[COMPRESS-FREED] notice skipped: %s", _cf_err)
 
     # ── sync back: everything the runner consumes after this block ──
     _sync_state()

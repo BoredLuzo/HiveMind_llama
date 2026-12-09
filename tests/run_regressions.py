@@ -432,6 +432,7 @@ SUITES = [
     # the newest timestamped slot log via to_thread; walk helpers likewise
     ("prefill_log_tail",        "tests/test_prefill_log_tail.py",            30),
     ("duo_compress_cycle_behavior", "tests/test_duo_compress_cycle_behavior.py", 30),
+    ("compression_freed_notice", "tests/test_compression_freed_notice.py",  30),
     # B3/B8 behavior coverage (2026-11-09)
     ("pipeline_runner_behavior", "tests/test_pipeline_runner_behavior.py", 60),
     ("chat_run_behavior",       "tests/test_chat_run_behavior.py",          60),
