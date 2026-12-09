@@ -435,7 +435,7 @@ def _resolve_index_collisions(index: dict[str, Path],
                 _why = ("registered/known file"
                         if os.path.normcase(str(winner.resolve())) in _claimed_paths
                         else "largest file")
-                _logger.warning(
+                _logger.info(
                     "[GGUF-INDEX] '%s': %d quants (%s) — '%s' wins (%s)",
                     name, len(files), ", ".join(f.name for f in files),
                     winner.name, _why)

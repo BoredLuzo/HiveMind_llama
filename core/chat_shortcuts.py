@@ -55,7 +55,7 @@ async def _chat_memory_shortcuts(ps):
 
     # Memory special cases
     if _state.pipeline._is_list_memory_request(user_input):
-        logger.warning("[RUN-ENTRY] early return: list_memory_request")
+        logger.info("[RUN-ENTRY] early return: list_memory_request")
         mems = list(_state.memory.list_memories())
         body = (
             "Nothing stored." if not mems
@@ -70,7 +70,7 @@ async def _chat_memory_shortcuts(ps):
         return
 
     if _state.pipeline._is_forget_request(user_input):
-        logger.warning("[RUN-ENTRY] early return: forget (user_input=%s)", user_input[:80].replace("\n", " "))
+        logger.info("[RUN-ENTRY] early return: forget (user_input=%s)", user_input[:80].replace("\n", " "))
         words   = user_input.lower().split()
         deleted = [k for k in list(_state.memory.get_all()) if k in words]
         for k in deleted:
@@ -85,7 +85,7 @@ async def _chat_memory_shortcuts(ps):
         return
 
     if _state.pipeline._is_memory_request(user_input):
-        logger.warning("[RUN-ENTRY] early return: memory_request")
+        logger.info("[RUN-ENTRY] early return: memory_request")
         _mem_key, _mem_val = _extract_memory(user_input)
         if _mem_key and _mem_val:
             _state.memory.remember(_mem_key, _mem_val)
@@ -110,7 +110,7 @@ async def _chat_memory_shortcuts(ps):
     if _state.pipeline._is_self_question(user_input):
         from server import S_models_cache, THIS_FILE
         from core.llm_stream import _pipeline_chat_stream
-        logger.warning("[RUN-ENTRY] early return: self_question")
+        logger.info("[RUN-ENTRY] early return: self_question")
         reg         = registry_all()
         model_lines = []
         for a_key, a in _state.pipeline.agents.items():

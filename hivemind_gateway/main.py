@@ -1287,7 +1287,7 @@ class Gateway:
             p.from_id,
             _dt.datetime.now().astimezone().isoformat(timespec="seconds"))
         self.state.save()
-        log.warning("[PAIR] owner bound (telegram id %s)", _mask_tid(p.from_id))
+        log.info("[PAIR] owner bound (telegram id %s)", _mask_tid(p.from_id))
         await self.reply(p.chat_id,
                          "Paired. This Telegram account is now the owner.",
                          reply_to_message_id=p.message_id)
@@ -1508,7 +1508,7 @@ def ensure_enabled(cfg: GatewayConfig) -> None:
         return
     env = os.environ.get("HIVEMIND_GATEWAY_ENABLED", "").strip().lower()
     if env in ("1", "true", "yes", "on"):
-        log.warning("gateway enabled via HIVEMIND_GATEWAY_ENABLED env "
+        log.info("gateway enabled via HIVEMIND_GATEWAY_ENABLED env "
                     "(config telegram_enabled is false)")
         return
     raise StartupError(
@@ -1678,7 +1678,7 @@ async def run() -> int:
                   file=sys.stderr)
             print("=" * 60, file=sys.stderr)
         else:
-            log.warning("owner already bound (%s) — pairing disabled",
+            log.info("owner already bound (%s) — pairing disabled",
                         _mask_tid(gw.owner_id))
             # CHAT-CONTINUITY (2026-11-04): keep the existing phone chat across
             # gateway restarts by default. The old "fresh chat on every restart"

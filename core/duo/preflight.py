@@ -342,12 +342,12 @@ def _build_dtool_base(system_content, explore_history, plan_content, bridge_msg)
     Guarantees exactly 1 system message at index 0.
     """
     if plan_content:
-        logger.warning(
+        logger.info(
             "[PLAN-INJECT] bridge branch: plan injected into coder context (%d chars)",
             len(plan_content),
         )
     else:
-        logger.warning("[PLAN-INJECT] bridge branch: NO plan present (empty/None)")
+        logger.info("[PLAN-INJECT] bridge branch: NO plan present (empty/None)")
     return [
         {"role": "system", "content": system_content},
         *explore_history,
@@ -462,9 +462,9 @@ def _inject_plan_into_coder_msgs(dtool_msgs, plan_result, *, chunking: bool, is_
         getattr(plan_result, "plan_content", "") or "",
     )
     if not _body:
-        logger.warning("[PLAN-INJECT] skipped: no concrete plan steps")
+        logger.info("[PLAN-INJECT] skipped: no concrete plan steps")
         return False
-    logger.warning(
+    logger.info(
         "[PLAN-INJECT] distilled execution plan injected (%d chars)",
         len(_body))
     dtool_msgs.append({

@@ -1070,7 +1070,7 @@ async def _compress_tool_context(
                     _recent_tail_msgs[_i]["content"] = _new_parts
                     _capped += 1
         if _capped:
-            logger.warning(
+            logger.info(
                 "[CTX-COMPRESS] tail-tool-cap: %d kept tool output(s) truncated to %d chars",
                 _capped, _cap,
             )

@@ -805,7 +805,7 @@ class AgenticToolLoop(ToolLoop):
                 and _before != dtool_msgs[0]["content"])
         )
         if _retracted:
-            logging.getLogger("hivemind.tool_loop").warning(
+            logging.getLogger("hivemind.tool_loop").info(
                 "[TOOL-LOOP][VISION-GATE] [VISION] note replaced - round carries "
                 "no image parts anymore (images_in_request=0)")
             if not getattr(self.round_state, "_vision_note_retract_emitted", False):

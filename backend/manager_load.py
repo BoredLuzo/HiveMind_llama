@@ -1857,7 +1857,7 @@ class LlamaLoadMixin:
                           and _mlock_skip_large_moe_enabled())
             if _large_moe and _mlock_now and not getattr(type(self), "_large_moe_mlock_warned", False):
                 type(self)._large_moe_mlock_warned = True
-                logger.warning(
+                logger.info(
                     "[LARGE-MOE-MLOCK] llama_mlock=true is NOT forced into "
                     "--load-mode mmap+mlock for '%s' (MoE GGUF > %.0f GB): the "
                     "locked expert pages page in from NVMe and measure up to "
@@ -1974,7 +1974,7 @@ class LlamaLoadMixin:
                     )
                 elif not getattr(type(self), "_memlock_warned", False):
                     type(self)._memlock_warned = True
-                    logger.warning(
+                    logger.info(
                         "mlock enabled on Linux — needs RLIMIT_MEMLOCK (docker run: "
                         "--ulimit memlock=-1). If the model load dies on mmap/mlock, "
                         "set llama_mlock=false in settings."

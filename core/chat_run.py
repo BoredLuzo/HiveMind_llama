@@ -304,7 +304,7 @@ async def _run_stream_locked(
                     int(_editor_meta.get("selection_chars") or 0),
                     int(_editor_meta.get("diagnostics") or 0),
                     float(_editor_meta.get("age_s") or 0))
-    logger.warning(
+    logger.info(
         "[RUN-ENTRY] mode=%s agentic=%s pre_explore=%s planner=%s chunking=%s "
         "chat_id=%s force=%s until_finished=%s coding_mode=%s",
         mode, duo_config.agentic_mode, duo_config.pre_explore, duo_config.planner,
@@ -327,7 +327,7 @@ async def _run_stream_locked(
             _d.details["judge_verdict"] = {}
         if _d.route == "agentic":
             duo_config.planner = bool(_d.planner)
-        logger.warning(
+        logger.info(
             "[DECIDER] route=%s planner=%s source=%s conf=%.2f escalated=%s latency=%.0fms",
             _d.route, _d.planner, _d.source, _d.confidence, _d.escalated, _d.latency_ms)
         return _d
@@ -340,7 +340,7 @@ async def _run_stream_locked(
         and str(((_run_settings.get("agents") or {}).get("direct") or {}).get("model") or "").strip()
     ):
         _run_settings.pop("direct_model", None)
-    logger.warning("[RUN-TRACE] settings copy ok (overrides=%s)", sorted(model_overrides or {}))
+    logger.info("[RUN-TRACE] settings copy ok (overrides=%s)", sorted(model_overrides or {}))
     # F10 (2026-11-08): lift the merged run settings into the tool-layer
     # snapshot ContextVar. Handlers that must not re-read the live dict
     # mid-run (LSP lsp_auto_* knobs) take their values from this snapshot:
@@ -777,7 +777,7 @@ async def _run_stream_locked(
         _ws_commit_allowed = False
     else:
         _save_last_ws(_ws_str)
-    logger.warning("[RUN-TRACE] workspace=%s (source=%s)", _ws_str, _ws_src)
+    logger.info("[RUN-TRACE] workspace=%s (source=%s)", _ws_str, _ws_src)
 
     _exec_ctrl                = None  # duo_runner / pipeline_runner
     _resolve_resume_block     = None  # runner on resume
@@ -808,7 +808,7 @@ async def _run_stream_locked(
         _reset_rf_stats()
     except (ImportError, AttributeError) as _rf_err:
         logger.debug("[READ-STATS] reset failed: %s", _rf_err)
-    logger.warning("[RUN-TRACE] abort/stepskip registered run_id=%s", run_id)
+    logger.info("[RUN-TRACE] abort/stepskip registered run_id=%s", run_id)
     _agent_elapsed: dict = {}   # agent_key - elapsed seconds, for the log + prefetch calibration
     _pf = PrefetchCoordinator(
         vram_cache=await _get_loaded_models_set() if smart_preload else set())
@@ -952,14 +952,14 @@ async def _run_stream_locked(
 
         spawn(_do_prefetch())
 
-    logger.warning("[RUN-TRACE] before run_id-yield")
+    logger.info("[RUN-TRACE] before run_id-yield")
     yield await emit({"type": "run_id", "run_id": run_id})
 
     if use_learned:
         apply_learned_configs_for_run()
     else:
         apply_settings_to_pipeline(settings)
-    logger.warning("[RUN-TRACE] run_id-yield + pipeline-apply ok (use_learned=%s)", use_learned)
+    logger.info("[RUN-TRACE] run_id-yield + pipeline-apply ok (use_learned=%s)", use_learned)
 
     _judge_prefetch_task: asyncio.Task | None = None
     _can_need_judge = (
@@ -1314,7 +1314,7 @@ async def _run_stream_locked(
 
     # --- Route to extracted runner ---
     _ctx = _build_run_context()
-    logger.warning("[RUN-TRACE] before runner dispatch complexity=%s", _ctx.complexity)
+    logger.info("[RUN-TRACE] before runner dispatch complexity=%s", _ctx.complexity)
     async with contextlib.aclosing(run_stream_orchestrated(_ctx)) as _orch_stream:
         async for event in _orch_stream:
             if isinstance(event, dict) and event.get("type") == "ctx_meter":

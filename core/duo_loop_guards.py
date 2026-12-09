@@ -117,7 +117,7 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
             try:
                 from core.repomap_pin import pin_static_map as _pin_map_once
                 if _pin_map_once(_dtool_msgs):
-                    logger.warning(
+                    logger.info(
                         "[REPO-MAP-PIN] static repo-map moved into pinned system message"
                     )
             except Exception as _pin_err:

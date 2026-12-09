@@ -380,7 +380,7 @@ async def _duo_task_complete_gate(ctx, ps: _DuoTaskCompleteGateState):
                         _UNTIL_FINISHED_DEFER_PROMPT.format(
                             n=len(_open_steps), plan_doc=_plan_doc or "")
                     )})
-                    logger.warning(
+                    logger.info(
                         "[UNTIL-FINISHED] completion deferred (%d/%d) - "
                         "%d open step(s): %s",
                         _uf_nudges + 1, _UF_MAX_NUDGES,
@@ -523,7 +523,7 @@ async def _duo_task_complete_gate(ctx, ps: _DuoTaskCompleteGateState):
                             _gref[0] = int(_gref[0]) + 1
                             _duo_deadline_at = _av_grace
                         else:
-                            logger.warning(
+                            logger.info(
                                 "[DEADLINE-GRACE] auto-verify "
                                 "succeeded, but the one allowed "
                                 "extension is spent - deadline stays")

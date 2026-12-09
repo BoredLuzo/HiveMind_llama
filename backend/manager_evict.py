@@ -50,7 +50,7 @@ class LlamaEvictMixin:
                 slot.model = None
             else:
                 _loaded_names = [s.model for s in self._slots if s.model]
-                logger.warning(f"Evict: model '{model}' not found. Loaded slots: {_loaded_names}")
+                logger.info(f"Evict: model '{model}' not found. Loaded slots: {_loaded_names}")
         if slot is not None:
             try:
                 await _kill_slot_async(slot)

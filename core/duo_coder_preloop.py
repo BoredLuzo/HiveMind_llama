@@ -466,7 +466,7 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                             from backend.llama_manager_utils import _nm as _canon_model
                             if _canon_model(_planner_model) != _canon_model(exec_mdl):
                                 await _lsm2.evict(_planner_model)
-                                logger.warning(
+                                logger.info(
                                     "[SERIAL-SLOTS] planner %s evicted for coder %s",
                                     _planner_model, exec_mdl,
                                 )
@@ -715,7 +715,7 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                                 # prompt (note present=True beforehand).
                                 _had_note = CODER_VISION_NOTE in _duo_coder_sys
                                 _duo_coder_sys = _duo_coder_sys.replace(CODER_VISION_NOTE, "")
-                                logger.warning("[DUO][VISION-GATE] [VISION] note retracted "
+                                logger.info("[DUO][VISION-GATE] [VISION] note retracted "
                                                "from coder system prompt (was present=%s)", _had_note)
                                 for _w in _vg_warns2:
                                     logger.warning("[DUO][VISION-GATE] %s", _w)

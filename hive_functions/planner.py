@@ -1712,7 +1712,7 @@ async def run_planner(
             r"|\d{8,10}:AA[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{16,}"
             r"|hf_[A-Za-z0-9]{20,}|xox[bap]-[A-Za-z0-9-]{10,})",
             "***", str(_t or ""))
-        logger.warning(
+        logger.info(
             "[PLANNER-PARSE] mode=%s subtasks=%d content_chars=%d thinking_chars=%d "
             "content_head=%r thinking_head=%r",
             parse_mode, len(subtasks), len(_raw_output),

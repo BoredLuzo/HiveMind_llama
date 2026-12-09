@@ -163,7 +163,7 @@ async def _duo_dtool_setup(ctx, ps):
     except (ImportError, TypeError, ValueError):
         _rate_log = 100.0
     if _cold_ctx >= 16384:
-        logger.warning(
+        logger.info(
             "[PREFILL-COST] coder ctx=%d @%.0f t/s prefill: a cold "
             "prefill costs about %.0fs. Every prefix-cache miss "
             "(compression, an edited early message) pays that again.",
@@ -306,11 +306,11 @@ async def _duo_dtool_setup(ctx, ps):
             _pass_mode,
         )
         if not _pass_escalated and _pass_mode == "touched" and not _touched_paths and len(_pre_explore_msgs) > 2:
-            logger.warning("[PASS-FILES] touched_paths=0 despite explore - escalating to 'all'")
+            logger.info("[PASS-FILES] touched_paths=0 despite explore - escalating to 'all'")
             _pass_escalated = True
         if _pass_escalated:
             _pass_mode = "all"
-        logger.warning(
+        logger.info(
             "[PASS-FILES] mode=%s touched_paths=%d n_files=%d history_chars=%d escalate=%s",
             _pass_mode, len(_touched_paths), _n_explore_files,
             _explore_total_chars, _pass_escalated,

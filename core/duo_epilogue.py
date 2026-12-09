@@ -129,7 +129,7 @@ async def _duo_session_epilogue(ctx, ps):
                 _parts_joined, re.S,
             ):
                 _rf_bytes += len(_rfm.group(1))
-        logger.warning(
+        logger.info(
             "[READ-STATS] read_file_calls=%d unique_paths=%d re_read_ratio=%.1f approx_bytes=%d est_ctx=%d",
             _rf_calls, len(_rf_paths),
             ((_rf_calls / len(_rf_paths)) if _rf_paths else 0.0),

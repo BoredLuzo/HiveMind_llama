@@ -106,7 +106,7 @@ async def _chat_route_pre(ps):
         intent_agent = None
 
     if intent_agent:
-        logger.warning("[RUN-ENTRY] early return: intent_agent=%s", intent_agent)
+        logger.info("[RUN-ENTRY] early return: intent_agent=%s", intent_agent)
         question   = get_question_from_intent(user_input, intent_agent)
         agent      = _state.pipeline.agents[intent_agent]
         role       = AGENT_ROLES.get(intent_agent, "")
@@ -204,8 +204,8 @@ async def _chat_route_pre(ps):
     _judge_verdict: dict = {}     # Complete judge verdict (route, task_type, tool_model)
     _effective_task_type = _task_type
 
-    logger.warning("[RUN-TRACE] before mode-decision")
-    logger.warning("[AGENTIC-RULE] mode=%s agentic=%s use_pipeline=%s force=%s",
+    logger.info("[RUN-TRACE] before mode-decision")
+    logger.info("[AGENTIC-RULE] mode=%s agentic=%s use_pipeline=%s force=%s",
                    mode, duo_config.agentic_mode, duo_config.use_pipeline, force_complexity)
 
     # ── sync back: everything the runner consumes after this block ──

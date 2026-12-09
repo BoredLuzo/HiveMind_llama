@@ -1068,7 +1068,7 @@ def _apply_pre_decision(
     _lg = _appr_log.getLogger("hivemind.tools")
     ans, note = pre_entry.get("answer", ""), pre_entry.get("note", "")
     decision = _parse_approval_answer(ans)
-    _lg.warning("[APPROVAL] %s=%s run=%s tool=%s note=%r",
+    _lg.info("[APPROVAL] %s=%s run=%s tool=%s note=%r",
                 label, decision, run_id, name, str(note)[:80])
     _is_write = name in _WRITE_APPROVAL_TOOLS
     if decision == "repo":
@@ -1087,7 +1087,7 @@ def _apply_pre_decision(
     if decision == "input":
         return ("INPUT_ONLY", note or "(empty)")
     if label == "pre-decision":
-        _lg.warning("[APPROVAL] pre-decision=deny run=%s tool=%s", run_id, name)
+        _lg.info("[APPROVAL] pre-decision=deny run=%s tool=%s", run_id, name)
     return ("DENY", _tool_error_response(
         "ACTION_APPROVAL_DENIED",
         "The user did not approve this call while it was being generated."
@@ -1166,7 +1166,7 @@ async def _check_action_approval(name: str, args: dict, workspace,
 
     _preview = _approval_preview(args or {}, tool=name)
     question = f"APPROVAL NEEDED: the agent wants to run {name}."
-    _lg.warning("[APPROVAL] pausing run=%s tool=%s (waiting for user decision)", run_id, name)
+    _lg.info("[APPROVAL] pausing run=%s tool=%s (waiting for user decision)", run_id, name)
     from infra import run_control as _rc
     # PENDING-FIRST (recovery contract, 2026-10-03): the pending entry must
     # be visible the moment the pause starts - a page reload during the
@@ -1278,7 +1278,7 @@ async def _check_action_approval(name: str, args: dict, workspace,
                     # the card's checkbox cancelled the countdown for this card:
                     # keep waiting (abort-aware), no auto-approve
                     _appr_manual = True
-                    _lg.warning("[APPROVAL] card disabled the auto-approve countdown run=%s tool=%s",
+                    _lg.info("[APPROVAL] card disabled the auto-approve countdown run=%s tool=%s",
                                 run_id, name)
                     continue
                 if _timer_t is not None and _timer_t in _done:
@@ -1346,7 +1346,7 @@ async def _check_action_approval(name: str, args: dict, workspace,
         answer, _note = str(answer).split("|", 1)
         _note = _note.strip()
     decision = _parse_approval_answer(answer)
-    _lg.warning("[APPROVAL] decision=%s run=%s tool=%s note=%r (raw answer: %r)",
+    _lg.info("[APPROVAL] decision=%s run=%s tool=%s note=%r (raw answer: %r)",
                 decision, run_id, name, _note[:80], str(answer)[:60])
     if decision == "repo":
         _remember_repo_approval(workspace, name, args or {})
@@ -1503,7 +1503,7 @@ async def _handle_ask_user(args: dict, workspace, workspace_lock) -> str:
     timeout = _pause_timeout_s.get()
     import logging as _ask_diag2, time as _ask_diag_t
     import asyncio as _ask_diag_ai
-    _ask_diag2.getLogger("hivemind.tools").warning(
+    _ask_diag2.getLogger("hivemind.tools").info(
         "[ASK-DIAG] pausing run_id=%s gate=%s qlen=%d pause_event_present=%s",
         run_id, _gate, len(question or ""),
         bool(run_control.get_question(run_id)),
@@ -1527,7 +1527,7 @@ async def _handle_ask_user(args: dict, workspace, workspace_lock) -> str:
         # in a later pause of the same run.
         _gov_cancel_timeout(run_id)
         _pending_approvals.pop(str(run_id), None)
-    _ask_diag2.getLogger("hivemind.tools").warning(
+    _ask_diag2.getLogger("hivemind.tools").info(
         "[ASK-DIAG] resumed run_id=%s after %.1fs answer_len=%d",
         run_id, _ask_diag_t.monotonic() - _ask_t0, len(answer or ""))
     _note_tool_use(

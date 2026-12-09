@@ -486,7 +486,7 @@ async def _handle_task_complete_call(
         result.task_complete_called = True
 
     if trs.tc_consecutive[0] >= 2:
-        _logger.warning("[TC-DE-NAG] consecutive task_complete accepted (call #%d)", trs.tc_consecutive[0])
+        _logger.info("[TC-DE-NAG] consecutive task_complete accepted (call #%d)", trs.tc_consecutive[0])
         _accept_task_complete()
         return "break"
     _mutations_made = result.verify_mutation_serial > 0
@@ -912,7 +912,7 @@ def _handle_post_write_housekeeping(
         _grace_at = time.monotonic() + 300.0
         if _grace_at > trs.duo_deadline_at:
             if _gcount >= 1:
-                _logger.warning(
+                _logger.info(
                     "[DEADLINE-GRACE] %s succeeded, but the one allowed "
                     "extension is spent - deadline stays", _dname)
             else:

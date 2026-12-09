@@ -292,7 +292,7 @@ def _evict_condensed_from_read_guard(condensed_files: Iterable | None, ws_str: s
                 _cands.append(_norm)
     _dropped = release_evicted_reads(_cands)
     if _dropped:
-        logger.warning(
+        logger.info(
             "[READ-GUARD] Compression: removed %d compacted read_file paths from the read guard (keep for tail remains)",
             _dropped,
         )
@@ -381,7 +381,7 @@ async def _duo_compress_cycle(ctx, ps):
         "force" if _force_compress_next else
         getattr(_guard_decision, "reason", "threshold")
     )
-    logger.warning(
+    logger.info(
         "[CTX-COMPRESS] trigger=%s est=%d threshold=%d ctx=%d rounds=%d real=%d",
         _compress_reason, int(_est_tokens), int(_compress_threshold),
         int(_dtool_ctx), _total_tool_rounds, int(_guard_tokens),
@@ -506,7 +506,7 @@ async def _duo_compress_cycle(ctx, ps):
                 )
                 _comp_mdl = _comp_llm_cfg
                 _comp_port = int(_comp_port_new)
-                logger.warning(
+                logger.info(
                     "[COMPRESS-MODEL] compression via %s (port %d, ctx=%d) instead of %s",
                     _comp_mdl, _comp_port, _comp_ctx_try, exec_mdl,
                 )
@@ -828,7 +828,7 @@ async def _duo_compress_cycle(ctx, ps):
                             *_condensed_full,
                         ]))
                         _evict_condensed_from_read_guard(_condensed_full, _ws_str)
-                    logger.warning(
+                    logger.info(
                         "[CTX-COMPRESS] immediate full escalation: -> %d",
                         int(_est_full),
                     )
@@ -873,7 +873,7 @@ async def _duo_compress_cycle(ctx, ps):
         and _est_tokens_before_compress > 0
         and _est_tokens_after_compress >= _est_tokens_before_compress * 0.95
     ):
-        logger.warning(
+        logger.info(
             "[CTX-COMPRESS-SKIP-NOBLOAT] before=%d after=%d reason=%s — keeping original context & KV cache",
             int(_est_tokens_before_compress), int(_est_tokens_after_compress), _compress_reason,
         )
@@ -919,7 +919,7 @@ async def _duo_compress_cycle(ctx, ps):
     if _coder_real_at_msgs_len:
         _coder_real_at_msgs_len[0] = 0
     # D1-DIAG: log the result (shrinkage).
-    logger.warning(
+    logger.info(
         "[CTX-COMPRESS] done before=%d after=%d condensed_files=%d mode=%s llm_fails=%d rule_fails=%d rule_used=%s",
         int(_est_tokens_before_compress), int(_est_tokens_after_compress),
         len(_condensed_files or []), _comp_mode,
@@ -960,7 +960,7 @@ async def _duo_compress_cycle(ctx, ps):
         _no_write_rounds = 0
         _no_write_nudged = False
         _dtool_msgs = _strip_stale_ctx_notices(_dtool_msgs)
-        logger.warning("[COMPRESS-CLEANUP] call_sigs cleared + stale CTX notices removed (msgs=%d)", len(_dtool_msgs))
+        logger.info("[COMPRESS-CLEANUP] call_sigs cleared + stale CTX notices removed (msgs=%d)", len(_dtool_msgs))
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError) as _cc_err:
         # Never break a completed compression over cleanup cosmetics.
         logger.debug("[COMPRESS-CLEANUP] Cleanup failed: %s", _cc_err)
@@ -1005,7 +1005,7 @@ async def _duo_compress_cycle(ctx, ps):
         _pin = _build_plan_pin_msg(_subtasks, _di, _n_items)
         if _pin:
             _append_or_merge_user_msg(_dtool_msgs, _pin)
-            logger.warning("[COMPRESS-PLAN-PIN] %d subtasks re-injected (current=%d)", _n_items, _di + 1)
+            logger.info("[COMPRESS-PLAN-PIN] %d subtasks re-injected (current=%d)", _n_items, _di + 1)
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError) as _pp_err:
         # Plan-pin is best-effort.
         logger.debug("[COMPRESS-PLAN-PIN] Pin failed: %s", _pp_err)

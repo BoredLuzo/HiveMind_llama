@@ -289,7 +289,7 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
         _resume_data.get("workspace", "") if _resume_data else "",
         fallback_fn=lambda: _ws_resolve_fn(ctx.settings or {}, _chat_ctx_loaded, ctx.user_input),
     )
-    logger.warning("[WS-RESOLVE] pre-explore workspace=%s (source=%s)", _ws_str, _ws_src)
+    logger.info("[WS-RESOLVE] pre-explore workspace=%s (source=%s)", _ws_str, _ws_src)
 
     if _chat_ctx_valid and not _explore_ctx and not ctx.duo_config.pre_explore:
         _explore_ctx      = _chat_ctx_loaded.get("explore_ctx", "")
@@ -333,7 +333,7 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
             and _last_run.get("at")
             and _cur_sig != _prev_sig
         )
-        logger.warning("[FOLLOW-UP-HINT] chat=%s last_run=%s sig_cur=%s sig_prev=%s is_follow_up=%s",
+        logger.info("[FOLLOW-UP-HINT] chat=%s last_run=%s sig_cur=%s sig_prev=%s is_follow_up=%s",
                        ctx.chat_id, bool(_last_run.get("task")), _cur_sig, _prev_sig, _is_follow_up)
         if _is_follow_up:
             from hive_functions.ctx_utils import compute_char_caps
@@ -379,7 +379,7 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
     if ctx.duo_config.pre_explore and (ctx.duo_config.chunking or ctx.duo_config.planner) and not _explore_ctx and not _resume_data:
         yield await ctx.emit({"type": "status",
             "content": "🔍 Pre-Explore active — planner uses workspace context"})
-    logger.warning(
+    logger.info(
         "[PRE-EXPLORE-DIAG] ctx.duo_config.pre_explore=%s ctx.duo_config.chunking=%s ctx.duo_config.planner=%s "
         "ctx.duo_config.parallel_preexplore=%s _worker_count=%d "
         "_explore_ctx_len=%d _resume_data=%s _ws_str=%r",
@@ -577,7 +577,7 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
     _duo_ws = bool(state.get("_duo_ws"))
     _MAX_TREE_DEPTH = int(state.get("_MAX_TREE_DEPTH") or 4)
     _MAX_TREE_FILES = int(state.get("_MAX_TREE_FILES") or 200)
-    logger.warning(
+    logger.info(
         "[PRE-EXPLORE-CACHE-MISS] No valid cache - starting fresh explore: mdl=%s ws=%r",
         _xexplore_mdl_early, (_ws_str or "")[:50]
     )
@@ -1664,7 +1664,7 @@ async def _phase_pre_explore(ctx, state: dict):
 
             async def _xemit_bridge(data: dict) -> str:
                 _etype = data.get("type", "?")
-                logger.warning("[BRIDGE] ctx.emit: type=%s label=%s", _etype, data.get("label", data.get("content", "")[:40]))
+                logger.info("[BRIDGE] ctx.emit: type=%s label=%s", _etype, data.get("label", data.get("content", "")[:40]))
                 s = f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
                 if not _xq_open:
                     logger.warning("[BRIDGE] DROPPED — _xq_open=False")
@@ -2003,7 +2003,7 @@ async def _phase_pre_explore(ctx, state: dict):
                     _xmsgs = []            # pre-init — prevents NameError on timeout
                     try:
                         _explore_ctx, _, _xparallel_results, _xmsgs = await _xtask
-                        logger.warning("[PRE-EXPLORE-PARALLEL-RESULT] _explore_ctx=%r, _xmsgs=%d items",
+                        logger.info("[PRE-EXPLORE-PARALLEL-RESULT] _explore_ctx=%r, _xmsgs=%d items",
                                        (_explore_ctx or "")[:120], len(_xmsgs) if isinstance(_xmsgs, list) else 0)
                     except BaseException as _pxe:
                         if isinstance(_pxe, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):

@@ -56,7 +56,7 @@ async def _explore_round_gate(
         if until_finished:
             _threshold *= 2
         if res.explore_only_rounds:
-            logger.warning(
+            logger.info(
                 "[EXPLORE-METER] explore_only_rounds=%d/%d (exports=%d partial=%s fallback=%s)",
                 res.explore_only_rounds, _threshold,
                 _total_exports, _explore_was_partial, _any_fallback)

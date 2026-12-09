@@ -2675,7 +2675,7 @@ async def _duo_chunk_control_checks(
     if ctx.step_skipped() and not is_ctx_aborted(ctx):
         ctx.clear_step_skip()
         if not ctx.duo_config.chunking and not _subtask and _n_items <= 1:
-            logger.warning("[SKIP-GUARD] single-round skip ignored - starting coder (subtask=%s)", _subtask)
+            logger.info("[SKIP-GUARD] single-round skip ignored - starting coder (subtask=%s)", _subtask)
             yield await ctx.emit({"type": "status", "content": "⏭ Skip ignored — starting the coder now."})
         else:
             if _subtask:
@@ -3711,7 +3711,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
     try:
         if not ctx.duo_config.planner and ctx.duo_config.chunking:
             ctx.duo_config.chunking = False
-            logger.warning(
+            logger.info(
                 "[PLANNER-OFF] chunking disabled because the planner is off")
     except AttributeError:
         pass
@@ -3825,7 +3825,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
     else:
         _ws_str, _ws_src = _ws_resolve(ctx.settings, None, ctx.user_input)
     _ws_sync_env(_ws_str)
-    logger.warning("[WS-RESOLVE] duo pre-phase workspace=%s (source=%s)", _ws_str, _ws_src)
+    logger.info("[WS-RESOLVE] duo pre-phase workspace=%s (source=%s)", _ws_str, _ws_src)
     state["_ws_str"] = _ws_str
 
     try:
@@ -4607,7 +4607,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _cached_coder_port = _ip_ps.carry["_cached_coder_port"]
                     _cached_coder_port_ctx = _dtool_ctx
                 # PLAN-TO-EXEC DEBUG: Log state after planning step to diagnose early-exit.
-                logger.warning(
+                logger.info(
                     "[PLAN-TO-EXEC] _is_tool_round=%s ctx.aborted=%s _dtool_msgs_len=%d "
                     "_run_thinking_now=%s exec_mdl=%s",
                     _is_tool_round, is_ctx_aborted(ctx), len(_dtool_msgs),

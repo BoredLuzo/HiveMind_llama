@@ -299,7 +299,7 @@ async def _apply_preset_internal(name: str, *, persist: bool = True,
     # TEST-CHUNK-INVARIANT (2026-12-09): per-chunk tests/thinking are chunk-only;
     # a preset with chunking (or the planner) off must not resurrect them.
     if normalize_chunk_dependents(settings):
-        logger.warning("[PRESET] normalized chunk-dependent flags for '%s'", name)
+        logger.info("[PRESET] normalized chunk-dependent flags for '%s'", name)
     apply_settings_to_pipeline(settings)
     # PRESET-LOAD-SYNC (2026-10-28, preset audit): these five settings are
     # llama-server STARTUP flags held in module globals (server.py:370-405).
@@ -987,7 +987,7 @@ async def post_settings(req: Request):
     # planner) off must clear the dependent chunk flags, not only hide the UI
     # row - the saved true kept forcing the chunk auto-test.
     if normalize_chunk_dependents(settings):
-        logger.warning("[settings] normalized chunk-dependent flags (POST)")
+        logger.info("[settings] normalized chunk-dependent flags (POST)")
     # UI-SAVE-FLAG-SYNC: sync all runtime flags (ubatch, cache, checkpoints,
     # vram_preflight_gate, KV cache, spec decode, sampling, compression) live.
     if _RUNTIME_FLAG_KEYS & set(data):

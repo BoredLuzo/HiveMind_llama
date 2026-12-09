@@ -203,7 +203,7 @@ async def _duo_coder_round_input(ctx, ps):
         elif _plan_thinking:
             _brief_txt, _brief_mode, _brief_tok = coder_briefing_text(
                 _plan_thinking, _plan_content_txt, None, ctx.settings, exec_mdl)
-            logger.warning("[CODER-BRIEFING] mode=%s tokens=%d",
+            logger.info("[CODER-BRIEFING] mode=%s tokens=%d",
                            _brief_mode, _brief_tok)
             if _brief_txt:
                 _coder_input = (
@@ -228,7 +228,7 @@ async def _duo_coder_round_input(ctx, ps):
         )
         _brief_txt, _brief_mode, _brief_tok = coder_briefing_text(
             _plan_thinking, _plan_content_txt, _subtasks, ctx.settings, exec_mdl)
-        logger.warning("[CODER-BRIEFING] mode=%s tokens=%d",
+        logger.info("[CODER-BRIEFING] mode=%s tokens=%d",
                        _brief_mode, _brief_tok)
         if _brief_txt:
             _coder_input = (

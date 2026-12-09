@@ -206,7 +206,7 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                 # TEST-CHUNK-INVARIANT: repair old chunk-dependent pairs on load
                 # (the persisted true is what kept forcing chunk auto-tests).
                 if normalize_chunk_dependents(data):
-                    _logger.warning(
+                    _logger.info(
                         "[settings] normalized chunk-dependent flags: chunking=%s "
                         "chunk_test=%s thinking_per_chunk=%s",
                         bool(data.get("duo_chunking")),

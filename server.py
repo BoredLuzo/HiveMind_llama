@@ -724,7 +724,7 @@ async def _startup():
                         "skipping automatic overwrite")
                 else:
                     save_settings(_s)
-                    logger.warning("[AGENT-MODEL-SANITIZE] settings.json updated")
+                    logger.info("[AGENT-MODEL-SANITIZE] settings.json updated")
                 if isinstance(_s.get("agents"), dict):
                     settings["agents"] = _s["agents"]
             _auto_resolve_empty_model_defaults(settings)
