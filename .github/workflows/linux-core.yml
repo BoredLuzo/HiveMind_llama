@@ -60,6 +60,10 @@ jobs:
           python tests/test_model_registry_audit.py
           python tests/test_linux_parity.py
           python tests/test_linux_paths.py
+          # Installer target guard / GPU runtime / custom-engine deny-list (2026-12-09).
+          python tests/test_installer_hardening.py
+          python tests/test_custom_engine_denylist.py
+          python tests/test_linux_install_tools.py
 
   types:
     # pyright baseline: existing typing debt is frozen; NEW errors fail.

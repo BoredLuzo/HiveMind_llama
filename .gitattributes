@@ -15,6 +15,9 @@
 *.yml text eol=lf
 *.ps1 text eol=lf
 *.ipynb text eol=lf
+# Chat templates are byte-compared by the jinja_templates suite; a CRLF
+# checkout (Windows CI, core.autocrlf=true) changed their bytes.
+*.jinja text eol=lf
 
 # Developer-only content stays out of the release zip (git archive).
 # Verified: no runtime code, installer or updater reads these paths.

@@ -387,10 +387,16 @@ check("linux-core.yml runs test_linux_parity.py", "tests/test_linux_parity.py" i
 check("linux-core.yml runs test_linux_paths.py", "tests/test_linux_paths.py" in _ci_yml)
 
 # ── 10. Polishing regression pins ────────────────────────────────────────────
-check("install.sh desktop icon points to existing static/favicon.ico",
-      (ROOT / "static" / "favicon.ico").is_file() and "static/favicon.ico" in inst_sh)
-check("install.sh desktop Exec= is quote-safe",
-      'exec_dir_esc' in inst_sh and 'Exec="${exec_dir_esc}/start_hivemind.sh"' in inst_sh)
+# Step 5 delegates to deploy/linux_install_tools.py (shared with update/move).
+from deploy import linux_install_tools as _LIT  # noqa: E402
+check("install.sh step 5 uses the shared desktop-entry generator",
+      "linux_install_tools.py\" desktop --base" in inst_sh)
+_de_txt = _LIT.desktop_entry_text(ROOT)
+check("desktop entry icon points to an existing PNG (rendered by every desktop)",
+      "static/favicon-32x32.png" in _de_txt.replace("\\", "/")
+      and (ROOT / "static" / "favicon-32x32.png").is_file())
+check("desktop entry Exec= is quote-safe",
+      _LIT._desktop_exec_escape('/a "b" $c `d` 50%') == '/a \\"b\\" \\$c \\`d\\` 50%%')
 
 _lsp_sh = (ROOT / "deploy" / "install_lsp_packs.sh").read_text(encoding="utf-8")
 check("install_lsp_packs.sh uses npm_install_global helper with permission/prefix check",
@@ -502,6 +508,8 @@ with mock.patch.dict(sys.modules, {"core.tts_audio": _fake_tts_audio, "core.tts_
         (_uv_home / ".local" / "bin").mkdir(parents=True)
         _fake_uvx = _uv_home / ".local" / "bin" / "uvx"
         _fake_uvx.write_text("#!/bin/sh\n", encoding="utf-8")
+        # _find_uvx() requires os.access(X_OK) on POSIX; write_text leaves 0644.
+        _fake_uvx.chmod(0o755)
         with mock.patch.object(TE.os, "name", "posix"), \
              mock.patch.object(TE.shutil, "which", return_value=None), \
              mock.patch("pathlib.Path.home", return_value=_uv_home):

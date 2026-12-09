@@ -132,6 +132,63 @@ LOG_DIR="$(_expand_and_resolve_path "$LOG_DIR")"
 if [ -n "$MODELS_DIR_ARG" ]; then
   MODELS_DIR_ARG="$(_expand_and_resolve_path "$MODELS_DIR_ARG")"
 fi
+
+# TARGET-GUARD (audit 2026-12-09): `--dir /` or `--dir /usr` used to feed
+# `rsync --delete` and `chown -R` with a system root (and slipped past the
+# nesting check in step [3/8]). Refuse system roots and $HOME itself, and
+# only accept an existing non-empty target that already is a HiveMind
+# install (install dir) or a HiveMind log dir. Runs before any sync/chown.
+_guard_target_dir() {
+  local kind="$1" dir="$2" root home_dir
+  local -a system_roots=(/bin /boot /dev /etc /home /lib /lib64 /opt /proc /root
+                         /run /sbin /srv /sys /tmp /usr /var /var/log /var/lib)
+  if [ -z "$dir" ] || [ "$dir" = "/" ]; then
+    echo "Error: refusing to use '/' as the $kind directory." >&2
+    exit 1
+  fi
+  for root in "${system_roots[@]}"; do
+    if [ "$dir" = "$root" ]; then
+      echo "Error: refusing to use the system directory '$dir' as the $kind directory." >&2
+      echo "       Pick a dedicated subdirectory instead (e.g. $root/hivemind)." >&2
+      exit 1
+    fi
+  done
+  for home_dir in "${HOME:-}" "${SUDO_USER:+$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)}"; do
+    [ -n "$home_dir" ] || continue
+    if [ "$dir" = "$(_expand_and_resolve_path "$home_dir")" ]; then
+      echo "Error: refusing to use the home directory '$dir' itself as the $kind directory." >&2
+      echo "       Pick a dedicated subdirectory instead (e.g. $dir/hivemind)." >&2
+      exit 1
+    fi
+  done
+  if [ -e "$dir" ] && [ ! -d "$dir" ]; then
+    echo "Error: $kind directory '$dir' exists but is not a directory." >&2
+    exit 1
+  fi
+  if [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
+    case "$kind" in
+      install)
+        if [ -f "$dir/server.py" ] && [ -f "$dir/core/version.py" ]; then
+          return 0
+        fi
+        echo "Error: install directory '$dir' is not empty and is not a HiveMind install" >&2
+        echo "       (no server.py + core/version.py). rsync --delete would wipe its contents." >&2
+        ;;
+      *)
+        if [ -f "$dir/hivemind.log" ]; then
+          return 0
+        fi
+        echo "Error: log directory '$dir' is not empty and holds no hivemind.log." >&2
+        echo "       chown -R would hand its contents to the service user." >&2
+        ;;
+    esac
+    exit 1
+  fi
+  return 0
+}
+_guard_target_dir install "$INSTALL_DIR"
+_guard_target_dir log "$LOG_DIR"
+
 if [ -z "$PROFILE" ]; then
   PROFILE="autofit"
 fi
@@ -139,17 +196,51 @@ if [ "$PROFILE" = "reference" ] || [ "$PROFILE" = "reference-8gb" ]; then
   PROFILE="8gb"
 fi
 
+# GPU-RUNTIME (audit 2026-12-09): /dev/kfd only proves the amdgpu kernel
+# driver - without the ROCm user-space the rocm llama.cpp build cannot load
+# libamdhip64. Likewise a render node without libvulkan.so.1 cannot run the
+# vulkan build. Probe the user-space libraries, not just the device nodes.
+# `ldconfig -p` output is captured first: piping it into `grep -q` can trip
+# pipefail via SIGPIPE.
+_ldconfig_has() {
+  local lib="$1" ldc out
+  for ldc in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+    if command -v "$ldc" >/dev/null 2>&1; then
+      out="$("$ldc" -p 2>/dev/null)" || out=""
+      [[ "$out" == *"$lib"* ]] && return 0
+      return 1
+    fi
+  done
+  return 1
+}
+_has_rocm_userspace() {
+  command -v rocminfo >/dev/null 2>&1 || return 1
+  [ -d /opt/rocm ] && return 0
+  _ldconfig_has libamdhip64
+}
+_has_render_node() {
+  compgen -G "/dev/dri/renderD*" >/dev/null 2>&1
+}
+
+GPU_BACKEND_EXPLICIT=0
 if [ -n "${HIVEMIND_GPU_BACKEND:-}" ]; then
   LLAMA_BACKEND="$HIVEMIND_GPU_BACKEND"
+  GPU_BACKEND_EXPLICIT=1
 elif command -v nvidia-smi >/dev/null 2>&1 \
      && _nv_gpus="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null)" \
      && [[ "$_nv_gpus" =~ [[:alnum:]] ]]; then
   LLAMA_BACKEND="cuda"
-elif [ -e /dev/kfd ] || command -v rocminfo >/dev/null 2>&1; then
+elif _has_rocm_userspace; then
   LLAMA_BACKEND="rocm"
-elif compgen -G "/dev/dri/renderD*" >/dev/null 2>&1; then
+elif _has_render_node; then
+  if [ -e /dev/kfd ]; then
+    echo "  [WARN] /dev/kfd exists but the ROCm user-space (rocminfo + /opt/rocm or libamdhip64) is missing - using vulkan." >&2
+  fi
   LLAMA_BACKEND="vulkan"
 else
+  if [ -e /dev/kfd ]; then
+    echo "  [WARN] /dev/kfd exists but the ROCm user-space is missing and there is no /dev/dri/renderD* node - using cpu." >&2
+  fi
   LLAMA_BACKEND="cpu"
 fi
 
@@ -196,17 +287,51 @@ echo "[2/8] Installing system dependencies..."
 # OFFLINE (audit r4): a package-manager failure must not abort the whole
 # install - with curl already present (or the python3+pip fallback in
 # step [4/8]) an air-gapped re-run still completes. Warn loudly instead.
+# VULKAN-RUNTIME (audit 2026-12-09): the vulkan llama.cpp build needs the
+# Vulkan loader + a Mesa ICD; a minimal server image ships neither.
+_apt_vk=()
+_dnf_vk=()
+_pac_vk=()
+if [ "$LLAMA_BACKEND" = "vulkan" ]; then
+  _apt_vk=(libvulkan1 mesa-vulkan-drivers)
+  _dnf_vk=(vulkan-loader mesa-vulkan-drivers)
+  _pac_vk=(vulkan-icd-loader)
+fi
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq || echo "  [WARN] apt-get update failed (offline?) - continuing" >&2
-  apt-get install -y -qq curl ca-certificates python3 python3-venv python3-pip \
+  apt-get install -y -qq curl ca-certificates python3 python3-venv python3-pip ${_apt_vk[@]+"${_apt_vk[@]}"} \
     || echo "  [WARN] apt-get install failed (offline?) - continuing" >&2
 elif command -v dnf >/dev/null 2>&1; then
-  dnf install -y curl python3 python3-pip || echo "  [WARN] dnf install failed (offline?) - continuing" >&2
+  dnf install -y curl python3 python3-pip ${_dnf_vk[@]+"${_dnf_vk[@]}"} \
+    || echo "  [WARN] dnf install failed (offline?) - continuing" >&2
 elif command -v pacman >/dev/null 2>&1; then
-  pacman -Sy --noconfirm curl python python-pip || echo "  [WARN] pacman install failed (offline?) - continuing" >&2
+  # No -Sy database refresh here: a refresh without a full upgrade is a partial
+  # upgrade, which Arch does not support. Install against the synced db.
+  pacman -S --needed --noconfirm curl python python-pip ${_pac_vk[@]+"${_pac_vk[@]}"} \
+    || echo "  [WARN] pacman install failed (offline?) - continuing" >&2
 else
   echo "  (unknown package manager — install curl manually)"
 fi
+if [ "$LLAMA_BACKEND" = "vulkan" ]; then
+  _vk_problem=""
+  if ! _has_render_node; then
+    _vk_problem="no /dev/dri/renderD* GPU render node"
+  elif ! _ldconfig_has libvulkan.so.1; then
+    _vk_problem="the Vulkan runtime (libvulkan.so.1) is not installed"
+  fi
+  if [ -n "$_vk_problem" ]; then
+    if [ "$GPU_BACKEND_EXPLICIT" = "1" ]; then
+      echo "  [WARN] HIVEMIND_GPU_BACKEND=vulkan but $_vk_problem - llama.cpp may fail to start." >&2
+    else
+      echo "  [WARN] vulkan backend unusable: $_vk_problem - falling back to cpu." >&2
+      echo "         Install the Vulkan runtime (apt: libvulkan1 mesa-vulkan-drivers |" >&2
+      echo "         dnf: vulkan-loader mesa-vulkan-drivers | pacman: vulkan-icd-loader)" >&2
+      echo "         and re-run with HIVEMIND_GPU_BACKEND=vulkan to use the GPU." >&2
+      LLAMA_BACKEND="cpu"
+    fi
+  fi
+fi
+echo "  GPU backend: $LLAMA_BACKEND"
 
 _UV_BIN="$(command -v uv 2>/dev/null)" || _UV_BIN=""
 if [ -x "/usr/local/bin/uv" ]; then
@@ -260,7 +385,8 @@ if [ "$SCRIPT_DIR" != "$INSTALL_DIR" ]; then
       --exclude 'node_modules' --exclude 'settings.json' --exclude 'presets.json' \
       --exclude 'gateway.toml' --exclude '/model_configs/gguf_filename_tags.json' \
       --exclude '/model_configs/learned' \
-      --exclude '/model_configs/user' \
+      --exclude '/model_configs/user' --exclude '/model_configs/learning_logs' \
+      --exclude '/infra/sessions' \
       --exclude '/models.json' --exclude '/memory.json' --exclude '/vision_model.json' \
       --exclude '/routing_weights.json' --exclude '/soul.json' --exclude '/automations.json' \
       --exclude '/memories_db.json' --exclude '/gateway_state.json' \
@@ -290,7 +416,8 @@ if [ "$SCRIPT_DIR" != "$INSTALL_DIR" ]; then
       --exclude='./presets.json' --exclude='./gateway.toml' \
       --exclude='./model_configs/gguf_filename_tags.json' \
       --exclude='./model_configs/learned' \
-      --exclude='./model_configs/user' \
+      --exclude='./model_configs/user' --exclude='./model_configs/learning_logs' \
+      --exclude='./infra/sessions' \
       --exclude='./models.json' --exclude='./memory.json' --exclude='./vision_model.json' \
       --exclude='./routing_weights.json' --exclude='./soul.json' --exclude='./automations.json' \
       --exclude='./memories_db.json' --exclude='./gateway_state.json' \
@@ -496,7 +623,9 @@ chown -R "$SVC_USER:$SVC_USER" "$INSTALL_DIR" "$LOG_DIR"
 if [ -n "$MODELS_DIR_ARG" ] && [ -d "$MODELS_DIR_ARG" ]; then
   chown "$SVC_USER:$SVC_USER" "$MODELS_DIR_ARG" 2>/dev/null || echo "  [WARN] could not chown $MODELS_DIR_ARG to $SVC_USER" >&2
 fi
-if ! su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' -- "$INSTALL_DIR" 2>/dev/null; then
+# `sh` fills $0 so the path lands in $1 (with `--` su consumed the marker
+# and the path became $0 - the check always failed).
+if ! su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' sh "$INSTALL_DIR" 2>/dev/null; then
   echo "  [WARN] Service user '$SVC_USER' cannot traverse parent directories of '$INSTALL_DIR'!" >&2
   echo "         systemd will fail with status=200/CHDIR unless parent dirs grant execute (+x)," >&2
   echo "         e.g. 'chmod o+x \"$(dirname "$INSTALL_DIR")\"' or 'setfacl -m u:$SVC_USER:x \"$(dirname "$INSTALL_DIR")\"'." >&2
@@ -592,6 +721,8 @@ echo "  sudo systemctl restart hivemind  # Restart"
 echo "  sudo systemctl status hivemind   # Status"
 echo "  journalctl -u hivemind -f        # Live logs"
 echo "  tail -f \"$LOG_DIR/hivemind.log\"    # Log file"
+echo "  cd \"$INSTALL_DIR\" && sudo ./update.sh            # Update (stops/updates/restarts the service)"
+echo "  cd \"$INSTALL_DIR\" && sudo ./install.sh --move-to DIR  # Move the install incl. data"
 echo ""
 echo "Configuration ($SERVICE_FILE):"
 echo "  - InstallDir=$INSTALL_DIR"

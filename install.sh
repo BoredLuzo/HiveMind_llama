@@ -10,6 +10,7 @@
 #    ./install.sh --lsp                   # run LSP pack setup only
 #    ./install.sh --step N                # run single step 1..9
 #    ./install.sh --systemd [flags...]    # delegate to sudo deploy/install_linux.sh
+#    ./install.sh --move-to DIR           # move THIS install (incl. user data)
 # ==============================================================================
 set -uo pipefail
 
@@ -43,6 +44,7 @@ _expand_and_resolve_dir() {
 
 HM_PROFILE="${HIVEMIND_PROFILE:-}"
 TARGET_DIR="${HIVEMIND_INSTALL_DIR:-}"
+MOVE_TO=""
 MODE=""
 SINGLE_STEP=""
 USE_SYSTEMD=0
@@ -65,6 +67,17 @@ while [ $# -gt 0 ]; do
     --dir=*|--install-dir=*)
       TARGET_DIR="${1#*=}"
       PASSTHROUGH_ARGS+=(--install-dir "$TARGET_DIR")
+      ;;
+    --move-to)
+      shift
+      if [ $# -eq 0 ] || [ -z "$1" ]; then
+        echo "  [ERROR] --move-to requires a target directory path." >&2
+        exit 2
+      fi
+      MOVE_TO="$1"
+      ;;
+    --move-to=*)
+      MOVE_TO="${1#*=}"
       ;;
     --autofit)
       HM_PROFILE="autofit"
@@ -95,7 +108,10 @@ Usage: ./install.sh [OPTIONS]
 
 Options:
   --install-dir, --dir DIR  Install into a custom directory (local or --systemd)
-  --autofit                 Pre-select auto-fit hardware profile
+  --move-to DIR             Move THIS existing install to DIR, including settings,
+                            models, sessions and .venv; rewrites venv paths, the
+                            desktop entry and (via sudo) the systemd unit
+  --autofit                Pre-select auto-fit hardware profile
   --8gb                     Pre-select 8 GB reference profile
   --optionals               Run optional components only (Decider, LSP, SearXNG, Voice, Telegram)
   --lsp                     Run language-server (LSP) setup only
@@ -111,6 +127,82 @@ EOF
   esac
   shift
 done
+
+# MOVE (2026-12-09): relocate THIS install including its user data. The
+# Python helper does the move + path rewrites; this wrapper only handles the
+# systemd side (sudo, stop/start, ownership) when the unit runs this folder.
+if [ -n "$MOVE_TO" ]; then
+  if [ "$USE_SYSTEMD" -eq 1 ] || [ -n "$TARGET_DIR" ] || [ -n "$MODE" ] || [ ${#PASSTHROUGH_ARGS[@]} -gt 0 ]; then
+    echo "  [ERROR] --move-to cannot be combined with other options." >&2
+    exit 2
+  fi
+  MOVE_TO="$(_expand_and_resolve_dir "$MOVE_TO")"
+  _mv_py=""
+  if [ -x "$SCRIPT_DIR/.venv/bin/python" ]; then
+    _mv_py="$SCRIPT_DIR/.venv/bin/python"
+  elif command -v python3 >/dev/null 2>&1; then
+    _mv_py="$(command -v python3)"
+  fi
+  if [ -z "$_mv_py" ]; then
+    echo "  [ERROR] No Python found (needed for the move helper)." >&2
+    exit 1
+  fi
+  _mv_tool="$SCRIPT_DIR/deploy/linux_install_tools.py"
+  _mv_unit=0
+  _mv_was_active=0
+  if "$_mv_py" "$_mv_tool" unit-info --base "$SCRIPT_DIR" >/dev/null 2>&1; then
+    _mv_unit=1
+    if [ "$(id -u)" -ne 0 ]; then
+      if ! command -v sudo >/dev/null 2>&1; then
+        echo "  [ERROR] This install runs as the systemd service - re-run as root." >&2
+        exit 1
+      fi
+      echo "  [..] This install runs as the systemd service - re-running with sudo."
+      exec sudo bash "$SCRIPT_DIR/install.sh" --move-to "$MOVE_TO"
+    fi
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet hivemind.service 2>/dev/null; then
+      _mv_was_active=1
+      echo "  [..] Stopping hivemind.service for the move..."
+      if ! systemctl stop hivemind.service; then
+        echo "  [ERROR] Could not stop hivemind.service - nothing was moved." >&2
+        exit 1
+      fi
+    fi
+  fi
+  echo "  [..] Moving $SCRIPT_DIR -> $MOVE_TO"
+  "$_mv_py" "$_mv_tool" move --src "$SCRIPT_DIR" --dst "$MOVE_TO"
+  _mv_rc=$?
+  if [ "$_mv_rc" -ne 0 ]; then
+    if [ "$_mv_was_active" -eq 1 ]; then
+      systemctl start hivemind.service || echo "  [WARN] could not restart hivemind.service" >&2
+    fi
+    exit "$_mv_rc"
+  fi
+  if [ "$_mv_unit" -eq 1 ]; then
+    _mv_py_new="$MOVE_TO/.venv/bin/python"
+    [ -x "$_mv_py_new" ] || _mv_py_new="$_mv_py"
+    mapfile -t _mv_info < <("$_mv_py_new" "$MOVE_TO/deploy/linux_install_tools.py" unit-info --base "$MOVE_TO" 2>/dev/null)
+    if [ ${#_mv_info[@]} -ge 2 ]; then
+      chown -R "${_mv_info[0]}:${_mv_info[1]}" "$MOVE_TO" \
+        || echo "  [WARN] could not chown $MOVE_TO to ${_mv_info[0]}" >&2
+    fi
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+      systemctl daemon-reload || echo "  [WARN] systemctl daemon-reload failed" >&2
+      if [ "$_mv_was_active" -eq 1 ]; then
+        echo "  [..] Starting hivemind.service from the new folder..."
+        systemctl start hivemind.service || echo "  [WARN] could not start hivemind.service - check: sudo systemctl status hivemind" >&2
+      fi
+    fi
+  fi
+  echo ""
+  echo "  Done. Start HiveMind from the new folder:"
+  if [ "$_mv_unit" -eq 1 ]; then
+    echo "    sudo systemctl start hivemind   (if it is not running)"
+  else
+    echo "    cd \"$MOVE_TO\" && ./start_hivemind.sh"
+  fi
+  exit 0
+fi
 
 if [ "$USE_SYSTEMD" -eq 1 ]; then
   _sudo_env=()
@@ -222,6 +314,65 @@ resolve_uv_on_path() {
   return 1
 }
 
+# GPU-RUNTIME (audit 2026-12-09): /dev/kfd only proves the amdgpu kernel
+# driver and a render node only proves a GPU - the rocm / vulkan llama.cpp
+# builds also need their user-space libraries. Same detection as
+# deploy/install_linux.sh, but this user-level installer installs no distro
+# packages: it only prints hints. The ldconfig output is captured first so
+# an early-exiting `grep -q` (SIGPIPE) cannot trip pipefail.
+hm_ldconfig_has() {
+  local lib="$1" ldc out
+  for ldc in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+    if command -v "$ldc" >/dev/null 2>&1; then
+      out="$("$ldc" -p 2>/dev/null)" || out=""
+      [[ "$out" == *"$lib"* ]] && return 0
+      return 1
+    fi
+  done
+  return 1
+}
+
+hm_has_rocm_userspace() {
+  command -v rocminfo >/dev/null 2>&1 || return 1
+  [ -d /opt/rocm ] && return 0
+  hm_ldconfig_has libamdhip64
+}
+
+hm_has_render_node() {
+  compgen -G "/dev/dri/renderD*" >/dev/null 2>&1
+}
+
+hm_has_vulkan_runtime() {
+  hm_ldconfig_has libvulkan.so.1
+}
+
+hm_has_nvidia_gpu() {
+  local _nv=""
+  command -v nvidia-smi >/dev/null 2>&1 || return 1
+  _nv="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null)" || return 1
+  [[ "$_nv" =~ [[:alnum:]] ]] && [[ "$_nv" != ERROR:* ]]
+}
+
+# Prints the backend a fresh install should default to: cuda | rocm | vulkan | cpu.
+hm_detect_backend() {
+  if hm_has_nvidia_gpu; then
+    echo "cuda"
+  elif hm_has_rocm_userspace; then
+    echo "rocm"
+  elif hm_has_render_node && hm_has_vulkan_runtime; then
+    echo "vulkan"
+  else
+    echo "cpu"
+  fi
+}
+
+hm_print_vulkan_runtime_hint() {
+  echo "   Install the Vulkan runtime, then re-run this step:"
+  echo "     Debian/Ubuntu: sudo apt-get install libvulkan1 mesa-vulkan-drivers"
+  echo "     Fedora:        sudo dnf install vulkan-loader mesa-vulkan-drivers"
+  echo "     Arch:          sudo pacman -S --needed vulkan-icd-loader"
+}
+
 init_resume_env() {
   if [ -z "$PY" ]; then
     if [ -x "$SCRIPT_DIR/.venv/bin/python" ]; then
@@ -234,7 +385,7 @@ init_resume_env() {
   fi
   resolve_uv_on_path >/dev/null 2>&1 || true
   if [ -z "$BACKEND" ]; then
-    BACKEND="vulkan"
+    BACKEND="$(hm_detect_backend)"
     if [ -f "$SCRIPT_DIR/settings.json" ] && [ -n "$PY" ]; then
       _b="$("$PY" -c "import json; d=json.load(open('settings.json', encoding='utf-8')); print(d.get('gpu_backend') or '')" 2>/dev/null || true)"
       if [ -n "$_b" ]; then
@@ -407,8 +558,16 @@ step_2() {
   fi
 
   local hm_rocm=0
-  if [ -e /dev/kfd ] || command -v rocminfo >/dev/null 2>&1; then
+  if hm_has_rocm_userspace; then
     hm_rocm=1
+  fi
+  local hm_render=0
+  if hm_has_render_node; then
+    hm_render=1
+  fi
+  local hm_vk_rt=0
+  if hm_has_vulkan_runtime; then
+    hm_vk_rt=1
   fi
 
   local default_choice="V"
@@ -423,14 +582,30 @@ step_2() {
     echo ""
     default_choice="C"
   elif [ "$hm_rocm" -eq 1 ]; then
-    echo "   AMD GPU / ROCm device detected (/dev/kfd)."
-    echo "   Vulkan (universal) or ROCm recommended for AMD GPUs."
+    echo "   AMD GPU with ROCm user-space detected (rocminfo + /opt/rocm or libamdhip64)."
+    echo "   ROCm recommended ([V] Vulkan also works on AMD GPUs)."
     echo ""
-    default_choice="V"
-  else
+    default_choice="R"
+  elif [ "$hm_render" -eq 1 ] && [ "$hm_vk_rt" -eq 1 ]; then
+    if [ -e /dev/kfd ]; then
+      echo "   [HINT] /dev/kfd exists but the ROCm user-space is missing (rocminfo +"
+      echo "          /opt/rocm or libamdhip64) - ROCm would not run; Vulkan works."
+    fi
     echo "   No NVIDIA GPU detected - Vulkan recommended for AMD/Intel (or [P] for CPU)."
     echo ""
     default_choice="V"
+  elif [ "$hm_render" -eq 1 ]; then
+    echo "   [HINT] A GPU render node exists (/dev/dri/renderD*), but the Vulkan"
+    echo "          runtime (libvulkan.so.1) is missing - the Vulkan build cannot start."
+    hm_print_vulkan_runtime_hint
+    echo "   Defaulting to [P] CPU until the runtime is installed."
+    echo ""
+    default_choice="P"
+  else
+    echo "   [HINT] No GPU render node (/dev/dri/renderD*) found - defaulting to [P] CPU."
+    echo "          (In a VM/container, pass the GPU through to use Vulkan/ROCm.)"
+    echo ""
+    default_choice="P"
   fi
 
   local be_pick=""
@@ -440,8 +615,24 @@ step_2() {
     C|CUDA)   BACKEND="cuda" ;;
     R|ROCM)   BACKEND="rocm" ;;
     P|CPU)    BACKEND="cpu" ;;
-    *)        BACKEND="vulkan" ;;
+    V|VULKAN) BACKEND="vulkan" ;;
+    *)
+      echo "   Unknown choice '$be_pick' - using the default [$default_choice]."
+      case "$default_choice" in
+        C) BACKEND="cuda" ;;
+        R) BACKEND="rocm" ;;
+        P) BACKEND="cpu" ;;
+        *) BACKEND="vulkan" ;;
+      esac
+      ;;
   esac
+  if [ "$BACKEND" = "rocm" ] && [ "$hm_rocm" -ne 1 ]; then
+    echo "   [HINT] ROCm selected but the ROCm user-space was not found (rocminfo +"
+    echo "          /opt/rocm or libamdhip64) - install ROCm or llama-server will not start."
+  elif [ "$BACKEND" = "vulkan" ] && { [ "$hm_render" -ne 1 ] || [ "$hm_vk_rt" -ne 1 ]; }; then
+    echo "   [HINT] Vulkan selected but no render node or no libvulkan.so.1 was found."
+    hm_print_vulkan_runtime_hint
+  fi
   echo "   Selected: $BACKEND"
   echo ""
 
@@ -620,48 +811,17 @@ step_5() {
   echo "   launches ./start_hivemind.sh in a terminal."
   echo ""
   if ask_yn "Create a Desktop application entry (hivemind.desktop)? [Y/N] " "N"; then
-    local app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-    local icon_line=""
-    if [ -f "$SCRIPT_DIR/static/favicon.ico" ]; then
-      icon_line="Icon=$SCRIPT_DIR/static/favicon.ico"
-    elif [ -f "$SCRIPT_DIR/static/favicon-32x32.png" ]; then
-      icon_line="Icon=$SCRIPT_DIR/static/favicon-32x32.png"
-    elif [ -f "$SCRIPT_DIR/static/favicon.svg" ]; then
-      icon_line="Icon=$SCRIPT_DIR/static/favicon.svg"
-    elif [ -f "$SCRIPT_DIR/static/icon.png" ]; then
-      icon_line="Icon=$SCRIPT_DIR/static/icon.png"
+    # One generator for install, update refresh and --move-to:
+    # deploy/linux_install_tools.py (stdlib only, so system python3 works).
+    local _de_py="${PY:-}"
+    if [ -z "$_de_py" ] || [ ! -x "$_de_py" ]; then
+      _de_py="$(command -v python3 2>/dev/null || true)"
     fi
-    local exec_dir_esc
-    exec_dir_esc="${SCRIPT_DIR//\\/\\\\}"
-    exec_dir_esc="${exec_dir_esc//\"/\\\"}"
-    exec_dir_esc="${exec_dir_esc//\$/\\\$}"
-    exec_dir_esc="${exec_dir_esc//\`/\\\`}"
-    exec_dir_esc="${exec_dir_esc//%/%%}"
-    mkdir -p "$app_dir"
-    cat > "$app_dir/hivemind.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=HiveMind
-Comment=Local-first AI Coding Assistant
-Exec="${exec_dir_esc}/start_hivemind.sh"
-Path=$SCRIPT_DIR
-Terminal=true
-Categories=Development;Utility;
-${icon_line}
-EOF
-    chmod +x "$app_dir/hivemind.desktop"
-    echo "   [OK] Created: $app_dir/hivemind.desktop"
-    local desktop_dir=""
-    if command -v xdg-user-dir >/dev/null 2>&1; then
-      desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
-    fi
-    if [ -z "$desktop_dir" ] || [ "$desktop_dir" = "$HOME" ]; then
-      desktop_dir="$HOME/Desktop"
-    fi
-    if [ -d "$desktop_dir" ]; then
-      cp -f "$app_dir/hivemind.desktop" "$desktop_dir/HiveMind.desktop"
-      chmod +x "$desktop_dir/HiveMind.desktop"
-      echo "   [OK] Copied:  $desktop_dir/HiveMind.desktop"
+    if [ -n "$_de_py" ]; then
+      "$_de_py" "$SCRIPT_DIR/deploy/linux_install_tools.py" desktop --base "$SCRIPT_DIR" \
+        || echo "   [WARN] Could not write the desktop entry." >&2
+    else
+      echo "   [WARN] No Python found - desktop entry skipped (run step 1 first)." >&2
     fi
   else
     echo "   Skipped."

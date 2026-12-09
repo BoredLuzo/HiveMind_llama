@@ -2,7 +2,8 @@
 # ==============================================================================
 #  HiveMind - Update shim (1:1 parity with update.bat)
 #  Resolves Python and hands over to deploy/updater.py, then atomically swaps
-#  any staged .update_new.sh on success.
+#  any staged .update_new.sh on success. A systemd install (hivemind.service
+#  runs this folder) is updated as the service user with the service stopped.
 # ==============================================================================
 set -uo pipefail
 
@@ -27,11 +28,93 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-"$PY" "$SCRIPT_DIR/deploy/updater.py" "$@"
-UPD_RC=$?
-if [ "$UPD_RC" -ne 0 ]; then
-  exit "$UPD_RC"
+# SYSTEMD (2026-12-09): when hivemind.service runs THIS folder, a plain user
+# cannot write the service-owned tree, and `sudo ./update.sh` used to leave
+# root-owned files, a root-built .venv and caches under /root. So: elevate,
+# stop the service, run the updater AS the service user with the unit's
+# environment (HOME, UV/HF/Playwright caches, PATH), repair root-owned
+# leftovers, and restart the service only after a successful update.
+_SVC_INFO=()
+if [ "$(uname -s 2>/dev/null)" = "Linux" ] && [ -f /etc/systemd/system/hivemind.service ] \
+   && [ "${HIVEMIND_UPDATE_AS_SERVICE:-}" != "1" ]; then
+  mapfile -t _SVC_INFO < <("$PY" "$SCRIPT_DIR/deploy/linux_install_tools.py" unit-info --base "$SCRIPT_DIR" 2>/dev/null)
+fi
+if [ ${#_SVC_INFO[@]} -ge 2 ]; then
+  if [ "$(id -u)" -ne 0 ]; then
+    if ! command -v sudo >/dev/null 2>&1; then
+      echo "  [ERROR] This install runs as hivemind.service - re-run this update as root." >&2
+      exit 1
+    fi
+    echo "  [..] This install runs as hivemind.service - re-running the update with sudo."
+    exec sudo env HIVEMIND_CALL_CWD="$HIVEMIND_CALL_CWD" bash "$SCRIPT_DIR/update.sh" "$@"
+  fi
+  SVC_USER="${_SVC_INFO[0]}"
+  SVC_GROUP="${_SVC_INFO[1]}"
+  _SVC_ENV=("${_SVC_INFO[@]:2}")
+  _UPD_ARGS=("$@")
+  _ZIP_TMP=""
+  # A local zip in the admin's home is usually unreadable for the service
+  # user: hand it over through a private temp copy.
+  if [ ${#_UPD_ARGS[@]} -ge 2 ] && [ "${_UPD_ARGS[0],,}" = "--zip" ]; then
+    _zip_src="${_UPD_ARGS[1]}"
+    case "$_zip_src" in
+      /*) ;;
+      *) _zip_src="$HIVEMIND_CALL_CWD/$_zip_src" ;;
+    esac
+    if [ -f "$_zip_src" ]; then
+      _ZIP_TMP="$(mktemp -d)" || { echo "  [ERROR] mktemp failed." >&2; exit 1; }
+      cp -f "$_zip_src" "$_ZIP_TMP/release.zip" || { echo "  [ERROR] could not stage $_zip_src" >&2; rm -rf "$_ZIP_TMP"; exit 1; }
+      chown -R "$SVC_USER:$SVC_GROUP" "$_ZIP_TMP"
+      _UPD_ARGS[1]="$_ZIP_TMP/release.zip"
+    fi
+  fi
+  _SVC_WAS_ACTIVE=0
+  if systemctl is-active --quiet hivemind.service 2>/dev/null; then
+    _SVC_WAS_ACTIVE=1
+    echo "  [..] Stopping hivemind.service for the update..."
+    if ! systemctl stop hivemind.service; then
+      echo "  [ERROR] Could not stop hivemind.service - nothing was updated." >&2
+      [ -n "$_ZIP_TMP" ] && rm -rf "$_ZIP_TMP"
+      exit 1
+    fi
+  fi
+  # Earlier `sudo ./update.sh` runs left root-owned files the service user
+  # can neither update nor prune.
+  find "$SCRIPT_DIR" -xdev -user 0 -exec chown -h "$SVC_USER:$SVC_GROUP" {} + 2>/dev/null || true
+  echo "  [..] Running the update as service user '$SVC_USER'."
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$SVC_USER" -- env ${_SVC_ENV[@]+"${_SVC_ENV[@]}"} \
+      HIVEMIND_CALL_CWD="$HIVEMIND_CALL_CWD" HIVEMIND_UPDATE_AS_SERVICE=1 \
+      "$PY" "$SCRIPT_DIR/deploy/updater.py" ${_UPD_ARGS[@]+"${_UPD_ARGS[@]}"}
+  else
+    su -s /bin/sh "$SVC_USER" -c 'exec "$@"' sh env ${_SVC_ENV[@]+"${_SVC_ENV[@]}"} \
+      HIVEMIND_CALL_CWD="$HIVEMIND_CALL_CWD" HIVEMIND_UPDATE_AS_SERVICE=1 \
+      "$PY" "$SCRIPT_DIR/deploy/updater.py" ${_UPD_ARGS[@]+"${_UPD_ARGS[@]}"}
+  fi
+  UPD_RC=$?
+  [ -n "$_ZIP_TMP" ] && rm -rf "$_ZIP_TMP"
+  if [ "$UPD_RC" -ne 0 ]; then
+    if [ "$_SVC_WAS_ACTIVE" -eq 1 ]; then
+      echo "  [NOTE] hivemind.service was left STOPPED: the update did not finish." >&2
+      echo "         Restore from the update_backup_* folder if needed, then:" >&2
+      echo "         sudo systemctl start hivemind" >&2
+    fi
+    exit "$UPD_RC"
+  fi
+  if [ "$_SVC_WAS_ACTIVE" -eq 1 ]; then
+    echo "  [..] Starting hivemind.service..."
+    systemctl start hivemind.service \
+      || echo "  [WARN] could not start hivemind.service - check: sudo systemctl status hivemind" >&2
+  else
+    echo "  [NOTE] hivemind.service was not running - start it with: sudo systemctl start hivemind"
+  fi
+else
+  "$PY" "$SCRIPT_DIR/deploy/updater.py" "$@"
+  UPD_RC=$?
+  if [ "$UPD_RC" -ne 0 ]; then
+    exit "$UPD_RC"
+  fi
 fi
 
 # FINAL SELF-SWAP: single physical line so replacing update.sh never corrupts the running script.
-if [ -f "$SCRIPT_DIR/.update_new.sh" ]; then mv -f "$SCRIPT_DIR/.update_new.sh" "$SCRIPT_DIR/update.sh" && chmod +x "$SCRIPT_DIR/update.sh"; fi; exit "$UPD_RC"
+if [ -f "$SCRIPT_DIR/.update_new.sh" ]; then if ! { mv -f "$SCRIPT_DIR/.update_new.sh" "$SCRIPT_DIR/update.sh" && chmod +x "$SCRIPT_DIR/update.sh"; }; then echo "  [WARN] update.sh self-swap failed - the new shim is still at $SCRIPT_DIR/.update_new.sh; move it over update.sh manually (and chmod +x it)." >&2; exit 1; fi; fi; exit "$UPD_RC"

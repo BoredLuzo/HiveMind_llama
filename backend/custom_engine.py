@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
 import httpx
@@ -29,11 +29,29 @@ logger = logging.getLogger("hivemind.custom_engine")
 
 _WIN_CNF = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-_DENY_BIN_STEMS = frozenset({
-    "cmd", "powershell", "pwsh", "python", "python3", "pythonw",
-    "node", "bash", "sh", "zsh", "explorer", "svchost", "conhost",
-    "system", "init", "systemd", "services", "wininit", "lsass",
-})
+# Interpreters, shells and system processes must never become "engine"
+# stems: stale-port cleanup terminates processes by stem. Regex-based so
+# versioned names (python3.12, pythonw, node18, ...) are covered too.
+_DENY_BIN_RE = re.compile(
+    r"(?:python\d*(?:\.\d+)*[tw]?|pypy\d*(?:\.\d+)*|node\d*|nodejs|deno|bun"
+    r"|perl\d*(?:\.\d+)*|ruby\d*(?:\.\d+)*|php\d*(?:\.\d+)*"
+    r"|cmd|powershell|pwsh|bash\d*|sh|dash|ash|zsh|fish|ksh\d*|mksh|csh|tcsh|busybox"
+    r"|env|sudo|su|explorer|svchost|conhost|system|init|systemd|services|wininit|lsass)",
+    re.IGNORECASE,
+)
+
+
+def _is_denied_bin_stem(server_bin: str) -> bool:
+    """True when *server_bin* names an interpreter, shell or system process."""
+    # PureWindowsPath splits on both / and \ - a Windows-style server_bin
+    # is still recognised when checked on POSIX.
+    p = PureWindowsPath(server_bin.strip())
+    name = p.name.strip().lower()
+    if name.endswith(".exe"):
+        name = name[:-4]
+    return any(_DENY_BIN_RE.fullmatch(c) for c in (name, p.stem.strip().lower()) if c)
+
+
 _CLI_FLAG_RE = re.compile(r"--[a-z0-9][a-z0-9_-]*", re.IGNORECASE)
 _PROBED_FLAGS_CACHE: dict[tuple[str, int, int], frozenset[str] | None] = {}
 
@@ -104,7 +122,7 @@ def allowed_engine_bin_stems(root_dir: Path | None = None) -> set[str]:
                 server_bin = str((data or {}).get("server_bin") or "").strip()
                 if server_bin:
                     stem = Path(server_bin).stem.strip().lower()
-                    if len(stem) >= 3 and stem not in _DENY_BIN_STEMS:
+                    if len(stem) >= 3 and not _is_denied_bin_stem(server_bin):
                         allowed.add(stem)
             except (OSError, ValueError, TypeError):
                 continue

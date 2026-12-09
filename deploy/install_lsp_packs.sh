@@ -177,9 +177,9 @@ for p in "${EXPANDED[@]}"; do
         fi
       elif command -v pacman >/dev/null 2>&1; then
         if [ "$(id -u)" -eq 0 ]; then
-          pacman -Sy --noconfirm clang || echo "   [WARN] clangd install failed."
+          pacman -S --needed --noconfirm clang || echo "   [WARN] clangd install failed."
         elif command -v sudo >/dev/null 2>&1; then
-          sudo pacman -Sy --noconfirm clang || echo "   [WARN] clangd install failed."
+          sudo pacman -S --needed --noconfirm clang || echo "   [WARN] clangd install failed."
         else
           echo "   [SKIP] Run: sudo pacman -S clang"
         fi

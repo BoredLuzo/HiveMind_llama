@@ -69,6 +69,11 @@ REPO = "BoredLuzo/HiveMind_llama"
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 TMPDIR_NAME = "_update_tmp"
 _IS_WIN = (os.name == "nt")
+# User-facing names per platform (Linux users were told to run .bat files
+# and got backslash paths).
+_SEP = "\\" if _IS_WIN else "/"
+_UPD_CMD = "update.bat" if _IS_WIN else "./update.sh"
+_START_CMD = "start_hivemind.bat" if _IS_WIN else "./start_hivemind.sh"
 _POSIX_SELF_EXCLUDES = frozenset({"update.sh"})
 _POSIX_PROTECTED_SUBDIRS = (
     "models",
@@ -617,6 +622,42 @@ def fetch_latest_release(tmpdir: Path) -> tuple[str, str, str] | None:
         str(asset.get("digest", ""))
 
 
+def _systemd_unit_runs(base: Path) -> bool:
+    if _IS_WIN:
+        return False
+    try:
+        from deploy import linux_install_tools as _lit
+    except ImportError:
+        return False
+    return _lit.unit_for_base(base) is not None
+
+
+def _stop_instance_hint(base: Path) -> list[str]:
+    """How to stop the running instance, per platform/install kind."""
+    if _IS_WIN:
+        return ["Stop it first: close the HiveMind console window, then",
+                "run this update again."]
+    if _systemd_unit_runs(base):
+        return ["This install runs as hivemind.service. Run the update as",
+                f"'sudo {_UPD_CMD}' - it stops the service, updates as the",
+                "service user and starts the service again."]
+    return ["Stop it first: press Ctrl+C in the terminal running",
+            f"{_START_CMD} (or close that terminal), then run this update again."]
+
+
+def refresh_desktop_entry(base: Path) -> None:
+    """Linux counterpart of `create_shortcut.bat --quiet`: rewrite an EXISTING
+    hivemind.desktop of this install (icon/Exec changes); never create one."""
+    if _IS_WIN:
+        return
+    try:
+        from deploy import linux_install_tools as _lit
+        for p in _lit.write_desktop_entries(base, refresh_only=True):
+            info(f"desktop entry refreshed: {p}")
+    except (ImportError, OSError) as exc:
+        logger.debug("desktop entry refresh skipped: %s", exc)
+
+
 def stop_watchdog(base: Path) -> bool:
     """Stop the watchdog for the apply; True when it was actively running (<90s marker)."""
     if not _IS_WIN:
@@ -943,22 +984,26 @@ def main(argv: list[str] | None = None) -> int:
     print()
     print("  What this does:")
     print("    - Checks GitHub for the latest HiveMind release")
-    print("    - Backs up the current code to update_backup_(version)\\")
+    print(f"    - Backs up the current code to update_backup_(version){_SEP}")
     print("    - Shows warnings from the release notes before applying")
     print("    - Applies the new build over this folder")
     print("    - Refreshes Python dependencies into the existing .venv (uv)")
     print("  Usage:")
-    print("    update.bat             update from the latest GitHub release")
-    print("    update.bat --zip PATH  apply a LOCAL release zip (e.g. the")
-    print("                           HiveMind_v*_release.zip built by")
-    print("                           deploy\\package_release.bat) - no GitHub")
-    print("                           round trip, same backup/excludes")
-    print("  Rollback (both modes): copy the CONTENTS of update_backup_(version)\\")
-    print("  back over this folder, then start_hivemind.bat. The backup includes")
+    _pad = " " * len(_UPD_CMD)
+    print(f"    {_UPD_CMD}             update from the latest GitHub release")
+    print(f"    {_UPD_CMD} --zip PATH  apply a LOCAL release zip (e.g. the")
+    print(f"    {_pad}             HiveMind_v*_release.zip from the release")
+    print(f"    {_pad}             page) - no GitHub round trip, same")
+    print(f"    {_pad}             backup/excludes")
+    if not _IS_WIN:
+        print("    A systemd install (hivemind.service) is updated as the service")
+        print("    user with the service stopped and restarted (sudo is requested).")
+    print(f"  Rollback (both modes): copy the CONTENTS of update_backup_(version){_SEP}")
+    print(f"  back over this folder, then {_START_CMD}. The backup includes")
     print("  settings.json; user data (models, sessions, logs, .venv) is never")
     print("  touched by the update in the first place.")
-    print("  Your settings.json, models.json, .venv, llama\\, logs\\ and")
-    print("  sessions\\ are NOT touched. New settings keys pick up their")
+    print(f"  Your settings.json, models.json, .venv, llama{_SEP}, logs{_SEP} and")
+    print(f"  sessions{_SEP} are NOT touched. New settings keys pick up their")
     print("  defaults automatically on the next start.")
     print()
 
@@ -966,7 +1011,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0].lower() == "--zip":
         if len(argv) < 2 or not argv[1]:
             print("  [ERROR] --zip needs the path to a release zip, e.g.")
-            print("          update.bat --zip ..\\HiveMind_v1.3.9_release.zip")
+            print(f"          {_UPD_CMD} --zip ..{_SEP}HiveMind_v1.3.9_release.zip")
             return 1
         local_zip = Path(argv[1])
         if not local_zip.is_absolute():
@@ -989,8 +1034,8 @@ def main(argv: list[str] | None = None) -> int:
     hm_port = resolve_port(base)
     if port_listener(hm_port):
         print(f"  [ERROR] A HiveMind instance is listening on port {hm_port}.")
-        print("         Stop it first: close the HiveMind console window, then")
-        print("         run this update again.")
+        for _line in _stop_instance_hint(base):
+            print(f"         {_line}")
         return 1
     companions = running_install_processes(base)
     if companions:
@@ -1129,7 +1174,7 @@ def main(argv: list[str] | None = None) -> int:
     bk = f"update_backup_{tagnum}"
     if (base / bk).exists():
         bk = f"update_backup_{tagnum}_{int(time.time())}"
-    print(f"  Backing up code   : {bk}\\")
+    print(f"  Backing up code   : {bk}{_SEP}")
     if run_backup(base, bk) >= 8:
         print("  [ERROR] Backup failed - nothing was changed.")
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -1220,16 +1265,18 @@ def main(argv: list[str] | None = None) -> int:
     if wd_was:
         time.sleep(25)
     if port_listener(hm_port):
-        print(f"  [ERROR] An engine is listening on port {hm_port} - the watchdog")
-        print("         restarted it while the update was preparing. Nothing was")
-        print("         applied. Close the HiveMind console window, then run this")
-        print(f"         update again. The backup folder {bk} can be deleted.")
+        print(f"  [ERROR] An engine started on port {hm_port} while the update was")
+        print("         preparing. Nothing was applied.")
+        for _line in _stop_instance_hint(base):
+            print(f"         {_line}")
+        print(f"         The backup folder {bk} can be deleted.")
         return 1
     if run_apply(exroot, base) >= 8:
         print("  [ERROR] Applying the update failed. Restore by copying the")
-        print(f"         contents of {bk}\\ back over this folder.")
-        print("         The engine watchdog is STOPPED - after restoring, run")
-        print("         watchdog_engine.bat once to re-arm it.")
+        print(f"         contents of {bk}{_SEP} back over this folder.")
+        if _IS_WIN:
+            print("         The engine watchdog is STOPPED - after restoring, run")
+            print("         watchdog_engine.bat once to re-arm it.")
         return 1
     info("8 done: files applied over this installation.")
 
@@ -1238,7 +1285,7 @@ def main(argv: list[str] | None = None) -> int:
     if newver.lower() != tagnum.lower():
         print(f'  [ERROR] Verification failed: version.py reports "{newver}", expected "{tagnum}".')
         print("         The update did not apply cleanly. Restore by copying the")
-        print(f"         contents of {bk}\\ back over this folder.")
+        print(f"         contents of {bk}{_SEP} back over this folder.")
         # A FAILED verify leaves the watchdog off on purpose: do not
         # auto-restart a possibly mixed tree.
         return 1
@@ -1252,9 +1299,9 @@ def main(argv: list[str] | None = None) -> int:
     # -- 9a. Prune files the PREVIOUS release dropped -------------------------
     pruned, had_manifest = run_prune(base, exroot, tagnum, tmpdir)
     if had_manifest and pruned:
-        print(f"  Pruned          : {pruned} removed release file(s) moved to update_removed_{tagnum}\\")
+        print(f"  Pruned          : {pruned} removed release file(s) moved to update_removed_{tagnum}{_SEP}")
     elif not had_manifest and pruned:
-        print(f"  Pruned          : {pruned} legacy removed file(s) moved to update_removed_{tagnum}\\")
+        print(f"  Pruned          : {pruned} legacy removed file(s) moved to update_removed_{tagnum}{_SEP}")
     elif not had_manifest:
         print("  Manifest        : initial manifest created (future updates prune removed files).")
     shutil.rmtree(tmpdir, ignore_errors=True)
@@ -1265,6 +1312,8 @@ def main(argv: list[str] | None = None) -> int:
         if cs.exists():
             subprocess.run(["cmd", "/c", str(cs), "--quiet"],
                            capture_output=True, timeout=300)
+    else:
+        refresh_desktop_entry(base)
 
     # -- 9b. Refresh Python dependencies (.venv) ------------------------------
     refresh_deps(base)
@@ -1296,14 +1345,19 @@ def main(argv: list[str] | None = None) -> int:
     print("  |    UPDATE DONE                                              |")
     print("  +=============================================================+")
     print(f"  Updated  : {current}  ->  {newver}")
-    print("  Kept     : settings.json, models.json, .venv, llama\\, logs\\,")
-    print("             sessions\\ (untouched)")
-    _start_cmd = "start_hivemind.bat" if _IS_WIN else "./start_hivemind.sh"
-    print(f"  Rollback : copy the CONTENTS of {bk}\\ back over this")
+    print(f"  Kept     : settings.json, models.json, .venv, llama{_SEP}, logs{_SEP},")
+    print(f"             sessions{_SEP} (untouched)")
+    _as_service = os.environ.get("HIVEMIND_UPDATE_AS_SERVICE") == "1"
+    _start_cmd = "sudo systemctl start hivemind" if _as_service else _START_CMD
+    print(f"  Rollback : copy the CONTENTS of {bk}{_SEP} back over this")
     print(f"             folder, then {_start_cmd}")
     print()
-    print(f"  Start HiveMind with {_start_cmd}. New settings keys")
-    print("  pick up their defaults automatically.")
+    if _as_service:
+        print("  update.sh restarts hivemind.service if it was running. New")
+        print("  settings keys pick up their defaults automatically.")
+    else:
+        print(f"  Start HiveMind with {_start_cmd}. New settings keys")
+        print("  pick up their defaults automatically.")
     print()
     print("  What changed / further questions:")
     print(f"    Release notes : https://github.com/{REPO}/releases/tag/v{newver}")

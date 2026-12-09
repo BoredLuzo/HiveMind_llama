@@ -247,6 +247,8 @@ SUITES = [
     ("prefill_metrics",      "tests/test_prefill_metrics.py",            20),
     ("write_hang",            "tests/test_write_hang_bounded.py",       20),
     ("verify_gate",           "tests/test_verify_gate.py",               15),
+    ("custom_engine_denylist", "tests/test_custom_engine_denylist.py",   15),
+    ("linux_install_tools",  "tests/test_linux_install_tools.py",      30),
     ("stuck_handler",         "tests/test_stuck_handler_callable.py",        20),
     ("audit_fixes",           "tests/test_audit_fixes_lock_debug.py",      30),
     ("deep_audit_fixes",      "tests/test_deep_audit_fixes.py",            30),

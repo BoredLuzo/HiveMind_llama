@@ -124,7 +124,12 @@ fi
 
 LLAMA_LEFT=0
 if pgrep -x llama-server >/dev/null 2>&1; then
-  LLAMA_LEFT="$(pgrep -cx llama-server 2>/dev/null || echo 1)"
+  # pgrep -c prints "0" AND exits 1 when the last process vanished in the
+  # meantime - the old echo-1 fallback then produced "0\n1" and broke -gt.
+  # Keep digits only and default to 0.
+  LLAMA_LEFT="$(pgrep -cx llama-server 2>/dev/null)" || true
+  LLAMA_LEFT="${LLAMA_LEFT//[!0-9]/}"
+  LLAMA_LEFT="${LLAMA_LEFT:-0}"
 fi
 
 if [ "$LLAMA_LEFT" -gt 0 ]; then

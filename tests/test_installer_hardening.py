@@ -104,6 +104,10 @@ check("model_configs is installed (was wrongly excluded as user state)",
 # anchored: an unanchored `models` would also match model_configs/models/
 check("models exclude is path-anchored", "/models" in _rsync_ex
       and "'models'" not in _rsync_block.replace("--exclude '/models'", ""))
+# audit 2026-12-09: runtime session/learning data inside source packages
+for d in ("/infra/sessions", "/model_configs/learning_logs"):
+    check(f"rsync protects {d}/ from --delete", d in _rsync_ex)
+    check(f"tar fallback excludes .{d}", ("." + d) in _tar_ex)
 check("every rsync exclude has a tar fallback twin",
       {"./" + x.lstrip("/") for x in _rsync_ex} ==
       {x for x in _tar_ex})
@@ -116,7 +120,9 @@ check("voice pip failure warns instead of dying silently",
       and "requirements-voice.txt could not be installed" in SH)
 check("package-manager failures are non-fatal warnings",
       "apt-get update -qq || echo" in SH
-      and "dnf install -y curl python3 python3-pip || echo" in SH)
+      and "dnf install -y curl python3 python3-pip" in SH
+      and "dnf install failed (offline?) - continuing" in SH
+      and "pacman install failed (offline?) - continuing" in SH)
 check("uv install failure falls through to the pip fallback",
       "if ! curl -LsSf https://astral.sh/uv/install.sh" in SH
       and "uv could not be installed (offline?)" in SH)
@@ -155,6 +161,144 @@ check("uv python provisioned under the install dir (not root's 0700 home)",
 # quoting spot checks (paths with spaces must stay quoted)
 check("rsync src/dst quoted", '"$SCRIPT_DIR"/ "$INSTALL_DIR"/' in SH)
 check("service copy quoted", '"$INSTALL_DIR/deploy/hivemind.service" "$SERVICE_FILE"' in SH)
+
+# ── 5b. Linux audit 2026-12-09: target guard, GPU runtime, small fixes ─────
+INST_SH = (ROOT / "install.sh").read_text(encoding="utf-8", errors="replace")
+LSP_SH = (ROOT / "deploy" / "install_lsp_packs.sh").read_text(encoding="utf-8", errors="replace")
+UPD_SH = (ROOT / "update.sh").read_text(encoding="utf-8", errors="replace")
+STOP_SH = (ROOT / "stop_llama.sh").read_text(encoding="utf-8", errors="replace")
+_TOUCHED_SH = ("deploy/install_linux.sh", "install.sh", "update.sh", "stop_llama.sh",
+               "deploy/install_lsp_packs.sh")
+for _rel in _TOUCHED_SH:
+    check(f"{_rel} is LF-only", b"\r" not in (ROOT / _rel).read_bytes())
+    if _bash and _rel != "deploy/install_linux.sh":
+        r = subprocess.run([_bash, "-n", _rel], cwd=str(ROOT), capture_output=True, text=True)
+        check(f"bash -n {_rel}", r.returncode == 0, (r.stderr or "").strip()[:120])
+
+
+def _sh_func(src: str, name: str) -> str:
+    m = re.search(rf"^{re.escape(name)}\(\) \{{\n.*?^\}}\n", src, re.S | re.M)
+    return m.group(0) if m else ""
+
+
+_GUARD_FN = _sh_func(SH, "_guard_target_dir")
+check("install_linux.sh defines _guard_target_dir", bool(_GUARD_FN))
+_g_inst = SH.find('_guard_target_dir install "$INSTALL_DIR"')
+_g_log = SH.find('_guard_target_dir log "$LOG_DIR"')
+check("guard is called for --dir and --log-dir", _g_inst > 0 and _g_log > 0)
+check("guard runs after the realpath resolution",
+      SH.index('INSTALL_DIR="$(_expand_and_resolve_path "$INSTALL_DIR")"') < _g_inst
+      and SH.index('LOG_DIR="$(_expand_and_resolve_path "$LOG_DIR")"') < _g_log)
+_first_use = min(SH.index(x) for x in ("useradd --system", 'mkdir -p "$INSTALL_DIR"',
+                                       "rsync -a --delete", 'tar -C "$SCRIPT_DIR"',
+                                       'chown -R "$SVC_USER', 'mkdir -p "$LOG_DIR"'))
+check("guard runs before useradd/mkdir/rsync/tar/chown",
+      0 < _g_inst < _first_use and 0 < _g_log < _first_use)
+_roots_m = re.search(r"system_roots=\(([^)]*)\)", _GUARD_FN)
+_roots = set((_roots_m.group(1) if _roots_m else "").split())
+for _r in ("/opt", "/usr", "/etc", "/var", "/var/log", "/var/lib", "/home", "/root",
+           "/tmp", "/bin", "/boot", "/dev", "/lib", "/lib64", "/proc", "/run", "/sbin",
+           "/srv", "/sys"):
+    check(f"guard refuses system root {_r}", _r in _roots)
+check("guard refuses / and $HOME itself",
+      '"$dir" = "/"' in _GUARD_FN and '"${HOME:-}"' in _GUARD_FN)
+check("guard accepts a non-empty install dir only with the HiveMind marker",
+      '"$dir/server.py"' in _GUARD_FN and '"$dir/core/version.py"' in _GUARD_FN)
+check("guard accepts a non-empty log dir only with hivemind.log",
+      '"$dir/hivemind.log"' in _GUARD_FN)
+
+_ROCM_FN = _sh_func(SH, "_has_rocm_userspace")
+check("rocm needs ROCm user-space (rocminfo + /opt/rocm or libamdhip64)",
+      "rocminfo" in _ROCM_FN and "/opt/rocm" in _ROCM_FN and "libamdhip64" in _ROCM_FN
+      and 'elif _has_rocm_userspace; then\n  LLAMA_BACKEND="rocm"' in SH)
+check("/dev/kfd alone no longer selects rocm",
+      not re.search(r"\[ -e /dev/kfd \] \|\|", SH) and not re.search(r"\[ -e /dev/kfd \] \|\|", INST_SH))
+check("ldconfig -p is never piped into grep -q (pipefail SIGPIPE)",
+      "ldconfig -p | grep" not in SH and "ldconfig -p | grep" not in INST_SH)
+check("vulkan runtime installed by the package step",
+      "_apt_vk=(libvulkan1 mesa-vulkan-drivers)" in SH
+      and "_dnf_vk=(vulkan-loader mesa-vulkan-drivers)" in SH
+      and "_pac_vk=(vulkan-icd-loader)" in SH)
+_pkg_i = SH.index("[2/8] Installing system dependencies")
+_vk_fb = SH.find('LLAMA_BACKEND="cpu"', _pkg_i)
+check("vulkan verified via libvulkan.so.1 after packages, cpu fallback before llama fetch",
+      "_ldconfig_has libvulkan.so.1" in SH and 0 < _vk_fb < SH.index("[4b/8]")
+      and "falling back to cpu" in SH)
+check("install.sh uses the same rocm/vulkan detection",
+      "libamdhip64" in _sh_func(INST_SH, "hm_has_rocm_userspace")
+      and "libvulkan.so.1" in _sh_func(INST_SH, "hm_has_vulkan_runtime")
+      and 'BACKEND="$(hm_detect_backend)"' in INST_SH)
+check("install.sh installs no distro packages (hints only)",
+      not re.search(r"^\s*(sudo\s+)?(apt-get|apt|dnf|pacman|zypper)\s+(install|-S)", INST_SH, re.M))
+check("no partial-upgrade pacman -Sy",
+      "pacman -Sy" not in SH and "pacman -Sy" not in LSP_SH
+      and "pacman -S --needed" in SH and "pacman -S --needed" in LSP_SH)
+check("su traverse check passes the path as $1 (sh as $0)",
+      """su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' sh "$INSTALL_DIR\"""" in SH
+      and """'test -x "$1"' -- "$INSTALL_DIR\"""" not in SH)
+_upd_last = UPD_SH.rstrip().splitlines()[-1]
+check("update.sh self-swap failure warns and exits non-zero",
+      "FINAL SELF-SWAP" in UPD_SH and "self-swap failed" in _upd_last
+      and "exit 1" in _upd_last and _upd_last.endswith('exit "$UPD_RC"'))
+check("stop_llama.sh pgrep count defaults to 0 (no `|| echo 1`)",
+      "|| echo 1" not in STOP_SH and 'LLAMA_LEFT="${LLAMA_LEFT:-0}"' in STOP_SH)
+
+
+def _usable_bash() -> str | None:
+    """A bash that shares this filesystem (Git Bash on Windows, not WSL's)."""
+    cands = [shutil.which("bash")]
+    if sys.platform == "win32":
+        cands = [c for c in cands if c and "system32" not in c.lower()]
+        cands += [r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"]
+    for c in cands:
+        if c and Path(c).is_file():
+            try:
+                r = subprocess.run([c, "-c", "d=$(mktemp -d) && rm -rf \"$d\" && echo ok"],
+                                   capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if r.returncode == 0 and r.stdout.strip() == "ok":
+                return c
+    return None
+
+
+def test_guard_target_dir_behavior():
+    """Run the real _guard_target_dir in bash against temp dirs."""
+    bash = _usable_bash()
+    if not bash:
+        check("guard behaviour (bash unavailable - skipped)", True, "(no usable bash)")
+        return
+    resolve_fn = _sh_func(SH, "_expand_and_resolve_path")
+    script = "\n".join([
+        "set -u", 'CALL_CWD="$PWD"', "unset SUDO_USER", resolve_fn, _GUARD_FN,
+        'T="$(mktemp -d)"', 'export HOME="$T/home"', 'mkdir -p "$HOME"',
+        '_run() { local n="$1"; shift; ( _guard_target_dir "$@" ) >/dev/null 2>&1; echo "$n=$?"; }',
+        "_run root install /",
+        "_run opt install /opt",
+        "_run usr install /usr",
+        "_run varlog log /var/log",
+        '_run home install "$(_expand_and_resolve_path "$HOME")"',
+        '_run fresh install "$T/new/hivemind"',
+        'mkdir -p "$T/empty"; _run empty install "$T/empty"',
+        'mkdir -p "$T/foreign"; echo x > "$T/foreign/data.txt"; _run foreign install "$T/foreign"',
+        'mkdir -p "$T/hm/core"; : > "$T/hm/server.py"; : > "$T/hm/core/version.py"; _run marker install "$T/hm"',
+        'mkdir -p "$T/logs"; : > "$T/logs/hivemind.log"; _run logmarker log "$T/logs"',
+        '_run logforeign log "$T/foreign"',
+        ': > "$T/afile"; _run notdir install "$T/afile"',
+        'rm -rf "$T"',
+    ]) + "\n"
+    # bytes, not text=True: Windows text pipes would turn \n into \r\n.
+    r = subprocess.run([bash, "-s"], input=script.encode("utf-8"), capture_output=True, timeout=60)
+    out = r.stdout.decode("utf-8", "replace")
+    err = r.stderr.decode("utf-8", "replace")
+    res = dict(ln.strip().split("=", 1) for ln in out.splitlines() if "=" in ln)
+    expect = {"root": "1", "opt": "1", "usr": "1", "varlog": "1", "home": "1",
+              "fresh": "0", "empty": "0", "foreign": "1", "marker": "0",
+              "logmarker": "0", "logforeign": "1", "notdir": "1"}
+    for name, want in expect.items():
+        check(f"guard {name}: exit {want}", res.get(name) == want,
+              f"(got {res.get(name)!r}; stderr={err.strip()[:120]!r})")
+
 
 # ── 6. fetch_llamacpp: verify-before-delete + staging ──────────────────────
 check("extraction+swap factored (_extract_and_swap)", "def _extract_and_swap(" in FL_SRC)
@@ -308,6 +452,7 @@ if __name__ == "__main__":
     test_safe_tar_extract_rejects_traversal()
     test_sha256_file_chunked_matches()
     test_decider_outside_root_no_crash()
+    test_guard_target_dir_behavior()
     print()
     print(f"SUMMARY installer_hardening: {passed} passed, {failed} failed")
     sys.exit(0 if failed == 0 else 1)
