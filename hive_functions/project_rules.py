@@ -12,6 +12,10 @@ Discovery order inside the workspace root (never walks above workspace root):
 
 All resolved paths must remain strictly inside the workspace root (no symlink
 escape) and total injected text is capped cleanly for small local models.
+
+FULL HIVEMIND.md (2026-12-09): callers pass `full_chars`, derived from the
+context window. A HIVEMIND.md that fits is injected complete; one that does
+not, and every other rule file, is truncated to the `max_chars` pool.
 """
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ FALLBACK_RULE_FILES: tuple[str, ...] = (
     "CLAUDE.md",
 )
 DEFAULT_MAX_CHARS = 6000
+TRUNCATED_MARK = "...[truncated — read "
 
 
 def _resolve_inside_workspace(ws_root: Path, rel_path: str) -> Path | None:
@@ -61,7 +66,7 @@ def _resolve_inside_workspace(ws_root: Path, rel_path: str) -> Path | None:
 def _trim_at_line_boundary(text: str, budget: int, label: str) -> str:
     if len(text) <= budget:
         return text
-    suffix = f"\n...[truncated — read {label} for full rules]"
+    suffix = f"\n{TRUNCATED_MARK}{label} for full rules]"
     keep = max(0, budget - len(suffix))
     if keep <= 0:
         return ""
@@ -76,8 +81,13 @@ def load_project_rules(
     workspace_root: str | Path | None,
     *,
     max_chars: int = DEFAULT_MAX_CHARS,
+    full_chars: int = 0,
 ) -> tuple[str, list[str]]:
-    """Return ``(combined_text, loaded_labels)`` from workspace rule files."""
+    """Return ``(combined_text, loaded_labels)`` from workspace rule files.
+
+    ``max_chars`` is the pool all files share. A HIVEMIND.md of up to
+    ``full_chars`` is included complete even when it exceeds that pool; a
+    third of the pool then stays reserved for the remaining files."""
     if not workspace_root or max_chars <= 0:
         return "", []
     try:
@@ -112,10 +122,12 @@ def load_project_rules(
     sections: list[str] = []
     loaded: list[str] = []
     remaining = int(max_chars)
+    full_left = int(full_chars)
 
     for rel, path in found:
-        if remaining < 80:
-            break
+        is_hivemind = path.name.lower() == "hivemind.md"
+        if remaining < 80 and not (is_hivemind and full_left > 0):
+            continue
         try:
             raw = path.read_text(encoding="utf-8-sig", errors="replace").strip()
         except OSError as exc:
@@ -124,6 +136,13 @@ def load_project_rules(
         if not raw:
             continue
         header = f"--- {rel} ---\n" if len(found) > 1 else ""
+        if is_hivemind and len(header) + len(raw) <= full_left:
+            section = header + raw
+            sections.append(section)
+            loaded.append(rel)
+            full_left -= len(section)
+            remaining = max(remaining - len(section), int(max_chars) // 3)
+            continue
         body_budget = remaining - len(header)
         chunk = _trim_at_line_boundary(raw, body_budget, rel)
         if not chunk:
@@ -136,16 +155,26 @@ def load_project_rules(
     return "\n\n".join(sections), loaded
 
 
+def describe_loaded(block: str, loaded: list[str]) -> str:
+    """Status text: which files went in complete and which were cut."""
+    return ", ".join(
+        f"{n} ({'truncated' if f'{TRUNCATED_MARK}{n} for' in block else 'complete'})"
+        for n in loaded)
+
+
 def format_project_rules(
     workspace_root: str | Path | None,
     *,
     max_chars: int = DEFAULT_MAX_CHARS,
+    full_chars: int = 0,
 ) -> tuple[str, list[str]]:
     """Return a prompt-ready project rules block plus the list of loaded files."""
-    text, loaded = load_project_rules(workspace_root, max_chars=max_chars)
+    text, loaded = load_project_rules(
+        workspace_root, max_chars=max_chars, full_chars=full_chars)
     if not text or not loaded:
         return "", []
-    names = ", ".join(loaded)
+    # Naming complete/truncated saves the model a needless re-read.
+    names = describe_loaded(text, loaded)
     block = (
         f"[Project Rules — loaded from {names}]\n"
         "Follow these workspace-specific rules and conventions strictly:\n"

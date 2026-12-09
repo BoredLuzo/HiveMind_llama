@@ -2380,6 +2380,9 @@ async def _duo_build_preloop_hints(
     _ws_str: str,
     _is_first_chat_turn: bool,
     out: dict,
+    *,
+    coder_ctx: int = 0,
+    coder_model: str = "",
 ) -> AsyncIterator[dict]:
     """Build repo-memory, symbol-ref, project-rules, and skill hints before the coder loop."""
     _coder_dyn_hints = ""
@@ -2451,14 +2454,19 @@ async def _duo_build_preloop_hints(
     _project_rules_planner = ""
     if _ws_str and _is_first_chat_turn:
         try:
-            from hive_functions.project_rules import format_project_rules
-            _project_rules_block, _rules_names = format_project_rules(_ws_str, max_chars=6000)
+            from core.budgets import rules_full_budget_for
+            from hive_functions.project_rules import describe_loaded, format_project_rules
+            # HIVEMIND.md goes in complete when the window has room for it;
+            # AGENTS.md & co. and the planner copy keep their fixed caps.
+            _project_rules_block, _rules_names = format_project_rules(
+                _ws_str, max_chars=6000,
+                full_chars=rules_full_budget_for(coder_ctx, coder_model))
             if _project_rules_block:
                 _coder_dyn_hints = "\n\n" + _project_rules_block + "\n" + _coder_dyn_hints
                 _project_rules_planner, _ = format_project_rules(_ws_str, max_chars=3000)
                 yield await ctx.emit({
                     "type": "status",
-                    "content": f"📋 Loaded project rules: {', '.join(_rules_names)}",
+                    "content": f"📋 Loaded project rules: {describe_loaded(_project_rules_block, _rules_names)}",
                 })
         except (ImportError, OSError, ValueError, RuntimeError) as _pr_err:
             logger.debug("[PROJECT-RULES] Load failed: %s", _pr_err)
@@ -3945,7 +3953,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         and not bool(_resume_data)
     )
     _hints_out: dict = {}
-    async for _h_ev in _duo_build_preloop_hints(ctx, _ws_str, _is_first_chat_turn, _hints_out):
+    async for _h_ev in _duo_build_preloop_hints(
+            ctx, _ws_str, _is_first_chat_turn, _hints_out,
+            coder_ctx=int(state["_exec_ctx"] or 0), coder_model=str(exec_mdl or "")):
         yield _h_ev
     _coder_dyn_hints = _hints_out.get("coder_dyn_hints", "")
     _project_rules_block = _hints_out.get("project_rules_block", "")

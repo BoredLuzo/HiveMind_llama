@@ -66,11 +66,12 @@ def diagnose() -> None:
         from infra import shell_env as _shell_env
         _sh = _shell_env.summary()
         if _sh.get("platform") == "win32":
-            state = "yes" if _sh.get("coreutils") else "NO"
+            _posix_ok = _sh.get("coreutils") or _sh.get("git_bash")
+            state = "yes" if _sh.get("coreutils") else "yes (Git Bash)" if _posix_ok else "NO"
             print(f"[ENV-CHECK]   POSIX coreutils: {state}"
-                  + ("" if _sh.get("coreutils")
+                  + ("" if _posix_ok
                      else f"  (install: {_sh.get('install')})"))
-            if not _sh.get("coreutils"):
+            if not _posix_ok:
                 print("[ENV-CHECK]   missing: "
                       + ", ".join(_sh.get("missing") or [])[:120])
     except (ImportError, AttributeError, TypeError):
@@ -256,6 +257,9 @@ def _print_shell_tools() -> None:
         return
     if _sh.get("coreutils"):
         print("[ENV-CHECK] POSIX coreutils: yes (grep/sed/awk/find available)")
+        return
+    if _sh.get("git_bash"):
+        print("[ENV-CHECK] POSIX coreutils: yes (via Git Bash, which run_bash uses)")
         return
     print(f"[ENV-CHECK] POSIX coreutils: NO  (install: {_sh.get('install')})")
     print("[ENV-CHECK]   missing: " + ", ".join(_sh.get("missing") or [])[:120])

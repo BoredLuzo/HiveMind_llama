@@ -17,9 +17,11 @@ quick start, hardware minimums and the extras list see the
 - Docker Desktop (optional, SearXNG web search)
 - Windows Core Utils (optional but recommended): `winget install Microsoft.CoreUtils`.
   Models are trained on GNU coreutils and write `grep`, `sed`, `awk`, `head`,
-  `find`; without them those commands fail on Windows. HiveMind detects the
-  situation and tells the coder either way (in the prompt) or points it at the
-  built-in tools (`search_code`, `read_file`, `find_files`). Check with
+  `find`; without them those commands fail in PowerShell. With Git for Windows
+  installed they are not needed: `run_bash` then runs Git Bash, which brings
+  these tools along. HiveMind detects which tools the active shell has and tells
+  the model in the prompt, or points it at the built-in tools (`search_code`,
+  `read_file`, `find_files`). Check with
   `python tools/env_check.py`.
 
 ## Installation (Windows)

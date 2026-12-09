@@ -211,7 +211,7 @@ def test_project_rules_loader() -> None:
     duo_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
     direct_src = (ROOT / "core" / "direct_runner.py").read_text(encoding="utf-8")
     check("3f1 duo_runner wires format_project_rules for coder and planner",
-          "from hive_functions.project_rules import format_project_rules" in duo_src
+          "from hive_functions.project_rules import describe_loaded, format_project_rules" in duo_src
           and "_project_rules_block=_project_rules_planner" in duo_src)
     check("3f2 duo_runner gates project rules to first prompt in chat only",
           "if _ws_str and _is_first_chat_turn:" in duo_src
@@ -222,10 +222,82 @@ def test_project_rules_loader() -> None:
           and 'direct_input = _direct_rules + "\\n\\n" + direct_input' in direct_src)
 
 
+def test_hivemind_md_full_by_context() -> None:
+    """HIVEMIND.md complete when the window has room, everything else capped."""
+    import asyncio
+    import contextlib
+    from types import SimpleNamespace
+
+    from core.budgets import rules_full_budget_for
+    from core.duo_runner import _duo_build_preloop_hints
+    from hive_functions.project_rules import describe_loaded, format_project_rules
+
+    hive = "\n".join(f"Hive rule {i}: keep the code clean" for i in range(400)) + "\nHIVE_LAST"
+    agents = "\n".join(f"Agents rule {i}: keep the code clean" for i in range(400)) + "\nAGENTS_LAST"
+    check("4a budget grows with the window and is capped",
+          rules_full_budget_for(8192) < rules_full_budget_for(32768)
+          < rules_full_budget_for(131072) == rules_full_budget_for(1_000_000))
+
+    with tempfile.TemporaryDirectory(prefix="hm_rules_full_") as td:
+        ws = Path(td)
+        (ws / "HIVEMIND.md").write_text(hive, encoding="utf-8")
+        (ws / "AGENTS.md").write_text(agents, encoding="utf-8")
+
+        blk, names = format_project_rules(ws, max_chars=6000, full_chars=rules_full_budget_for(32768))
+        check("4b large window: HIVEMIND.md complete, AGENTS.md truncated",
+              hive in blk and "AGENTS_LAST" not in blk and "Agents rule 0" in blk
+              and describe_loaded(blk, names) == "HIVEMIND.md (complete), AGENTS.md (truncated)",
+              f"{describe_loaded(blk, names)} len={len(blk)}")
+        check("4c other files stay inside the small pool",
+              len(blk) < len(hive) + 2400, f"len={len(blk)} hive={len(hive)}")
+
+        blk_s, names_s = format_project_rules(ws, max_chars=6000, full_chars=rules_full_budget_for(8192))
+        check("4d small window: HIVEMIND.md truncated with a pointer",
+              "HIVE_LAST" not in blk_s and "read HIVEMIND.md for full rules" in blk_s
+              and len(blk_s) < 6400, f"len={len(blk_s)}")
+
+        (ws / "HIVEMIND.md").unlink()
+        blk_a, _ = format_project_rules(ws, max_chars=6000, full_chars=64000)
+        check("4e AGENTS.md alone never uses the full budget",
+              "AGENTS_LAST" not in blk_a and len(blk_a) < 6400, f"len={len(blk_a)}")
+
+        # The duo hint phase must hand the coder window through.
+        (ws / "HIVEMIND.md").write_text(hive, encoding="utf-8")
+
+        async def _emit(ev):
+            return ev
+
+        async def _hints(coder_ctx: int) -> tuple[dict, list]:
+            out: dict = {}
+            ctx = SimpleNamespace(
+                settings={"duo_repo_memory_enabled": False, "duo_symbol_ref_enabled": False},
+                user_input="fix the bug", emit=_emit)
+            gen = _duo_build_preloop_hints(ctx, str(ws), True, out, coder_ctx=coder_ctx)
+            async with contextlib.aclosing(gen):
+                evs = [ev async for ev in gen]
+            return out, evs
+
+        out_l, evs_l = asyncio.run(_hints(32768))
+        out_s, _ = asyncio.run(_hints(8192))
+        check("4f duo: coder prompt gets HIVEMIND.md complete at 32k, cut at 8k",
+              hive in out_l["coder_dyn_hints"] and "HIVE_LAST" not in out_s["coder_dyn_hints"])
+        check("4g duo: planner copy stays short",
+              len(out_l["project_rules_planner"]) < 3400)
+        check("4h duo: status names what was cut",
+              any("HIVEMIND.md (complete), AGENTS.md (truncated)" in str(e.get("content")) for e in evs_l))
+
+    direct_src = (ROOT / "core" / "direct_runner.py").read_text(encoding="utf-8")
+    duo_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
+    check("4i direct and duo derive the budget from the real window",
+          'ctx.get_num_ctx(_direct_model, "direct"), _direct_model)' in direct_src
+          and 'coder_ctx=int(state["_exec_ctx"] or 0)' in duo_src)
+
+
 def main() -> int:
     test_python_resolution_and_tool_env()
     test_run_bash_pip_venv_guard()
     test_project_rules_loader()
+    test_hivemind_md_full_by_context()
     return h.finish("project_rules_and_venv_guard")
 
 

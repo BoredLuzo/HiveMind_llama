@@ -256,6 +256,12 @@ def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
                 f"\nActive workspace: {_ws_clean} "
                 "(relative paths resolve inside this folder)."
             )
+    if tool_mode == "direct_full":
+        # SHELL-TRUTH (2026-12-09): only this tier has run_bash.
+        from infra.shell_env import current_hint as _shell_hint
+        _sh = _shell_hint()
+        if _sh:
+            note += "\n" + _sh
     if concise_write_thinking and tool_mode == "direct_full":
         from core.duo_helpers import CONCISE_WRITE_THINKING_HINT
         note += "\n\n" + CONCISE_WRITE_THINKING_HINT
@@ -1053,8 +1059,12 @@ async def _run_direct_inner(ctx):
             _direct_first_turn = not bool(getattr(ctx, "pipeline_sess_msgs", None))
             if _direct_ws_mode == "workspace" and _direct_ws and _direct_first_turn:
                 try:
+                    from core.budgets import rules_full_budget_for
                     from hive_functions.project_rules import format_project_rules
-                    _direct_rules, _ = format_project_rules(_direct_ws, max_chars=4000)
+                    _direct_rules, _ = format_project_rules(
+                        _direct_ws, max_chars=4000,
+                        full_chars=rules_full_budget_for(
+                            ctx.get_num_ctx(_direct_model, "direct"), _direct_model))
                     if _direct_rules:
                         direct_input = _direct_rules + "\n\n" + direct_input
                 except (ImportError, OSError, ValueError, RuntimeError) as _dpr_err:

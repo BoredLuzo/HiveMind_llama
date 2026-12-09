@@ -923,10 +923,11 @@ def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ct
                          + (f"Workspace root: {_ws_root} — " if _ws_root else "")
                          + "do not assume Windows paths.")
         # SHELL-TOOLS (2026-10-21): models are trained on GNU coreutils and
-        # write grep/sed/awk/find. Say plainly whether this box has them.
+        # write grep/sed/awk/find. Say plainly whether the shell run_bash
+        # starts has them (Git Bash brings its own, PATH does not show that).
         try:
             from infra import shell_env as _shell_env
-            _sh = _shell_env.runtime_hint()
+            _sh = _shell_env.current_hint()
             if _sh:
                 _env_line += " " + _sh
         except (ImportError, AttributeError, TypeError):

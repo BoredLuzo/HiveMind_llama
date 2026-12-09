@@ -26,6 +26,7 @@ from tools.limits import (
     READ_BUDGET_FRAC, READ_CHAR_MIN, READ_CHAR_MAX,
     SCHEMA_FRAC, SCHEMA_MIN, SCHEMA_MAX,
     INJECTION_FRAC, INJECTION_MIN, INJECTION_MAX,
+    RULES_FULL_FRAC, RULES_FULL_MAX,
     ANCHOR_MIN, ANCHOR_MAX, OUTLINE_PER_ANCHOR, AVG_LINE_CHARS,
     COMPRESS_RESERVE_CTX_FRAC, COMPRESS_TRIGGER_RESERVE_MULT,
     COMPRESS_REST_RESERVE_MULT, COMPRESS_TRIGGER_LOCAL_RESERVE_MULT,
@@ -215,6 +216,12 @@ def schema_budget_for(n_ctx: int, model: str = "", max_out: int = 1200,
                            int(max_out or 1200), settings or {}).schema_budget)
     except (TypeError, ValueError, AttributeError, KeyError):
         return 0
+
+
+def rules_full_budget_for(n_ctx: int | None, model: str = "") -> int:
+    """Largest HIVEMIND.md (chars) that is injected complete at this window."""
+    return _frac(int(n_ctx or 8192), cpt_for(model), RULES_FULL_FRAC,
+                 0, RULES_FULL_MAX)
 
 
 def tokens_for_text(text: str, model: str = "", cpt: float | None = None) -> int:

@@ -52,12 +52,16 @@ INJECTION_FRAC = 0.10
 
 # ── named floors / ceilings (the only hard numbers) ─────────────────────────
 TOOL_RESULT_MIN, TOOL_RESULT_MAX = 2_000, 24_000
+# Project rules:        HIVEMIND.md is injected COMPLETE up to this share of
+#                       the window; other rule files keep their fixed cap.
+RULES_FULL_FRAC = 0.15
 READ_CHAR_MIN, READ_CHAR_MAX = 8_000, 64_000
 SCHEMA_MIN, SCHEMA_MAX = 3_000, 40_000
 INJECTION_MIN, INJECTION_MAX = 800, 12_000
 # anchor window (± lines around the closest fuzzy match): derived from the
 # injection budget divided by AVG_LINE_CHARS × 8, clamped.
 ANCHOR_MIN, ANCHOR_MAX = 3, 15
+RULES_FULL_MAX = 64_000
 # too-large-read signature outline: anchor lines × this multiple
 OUTLINE_PER_ANCHOR = 6
 # average content line length used to convert char budgets to line counts
