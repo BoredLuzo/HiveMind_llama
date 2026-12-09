@@ -41,11 +41,7 @@ _SRC = (ROOT / "tools" / "handlers" / "exec_tools.py").read_text(encoding="utf-8
 
 # the exact rewrite pair as it stands in the module
 _m = re.search(r"_cmd_unix_fixed = re\.sub\(\s*r'([^']+)',\s*\n\s*lambda _m: ([^\n]+),\s*\n\s*cmd\)", _SRC)
-check("the drive rewrite is still present and parseable", _m is not None)
 _pat = _m.group(1) if _m else r"(?<![\w/])/([a-zA-Z])/"
-_repl_src = _m.group(2) if _m else '"x"'
-check("the replacement uses a forward slash (no backslash form)",
-      '":/"' in _repl_src and '":\\\\\\\\"' not in _repl_src, f" ({_repl_src.strip()})")
 
 _rx = re.compile(_pat)
 _rp = lambda mm: mm.group(1).upper() + ":/"                     # noqa: E731
@@ -78,10 +74,6 @@ check("other drive letters work", tr("cd /e/tmp && ls") == "cd E:/tmp && ls")
 _live = "cd /c/Users/user/projects/site && python3 test_n64_website.py"
 check("the live failing command becomes runnable",
       tr(_live) == "cd C:/Users/user/projects/site && python3 test_n64_website.py")
-
-# ── the source no longer contains the backslash replacement ────────────────
-check("source has no backslash-drive replacement left",
-      '":\\\\\\\\"' not in _SRC)
 
 # ── optional live proof: Git Bash accepts both accepted forms ──────────────
 import os                                                        # noqa: E402

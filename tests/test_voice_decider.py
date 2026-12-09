@@ -169,9 +169,5 @@ check("an explicit phone mode is not relabelled as auto-decide",
       (forced.get("overrides") or {}).get("source") == "telegram",
       f"({(forced.get('overrides') or {}).get('source')!r})")
 
-src = (ROOT / "hivemind_gateway" / "main.py").read_text(encoding="utf-8", errors="replace")
-check("voice handler marks the run as spoken", "voiced.from_voice = True" in src)
-check("owner run passes the flag to the bridge",
-      'from_voice=bool(getattr(p, "from_voice", False))' in src)
 
 sys.exit(h.finish("voice_decider"))

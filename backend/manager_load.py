@@ -1405,7 +1405,7 @@ class LlamaLoadMixin:
                         )
                         self._metric_inc("evictions_total")
                         self._metric_inc("evictions_vision_race")
-                        # Keep direct _kill_slot_async(slot) call so AST guard in test_vision_load_race stays intact.
+                        # Direct call: the slot is ours, no port lookup needed.
                         await _kill_slot_async(slot)
                         async with self._lock:
                             if slot.model is not None or getattr(slot, "_loading", False):

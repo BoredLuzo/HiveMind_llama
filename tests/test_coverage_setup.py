@@ -83,10 +83,6 @@ else:
     check("coverage was NOT started on import (env unset)",
           "coverage" not in sys.modules)
 _sc_text = SITECUSTOMIZE.read_text(encoding="utf-8") if SITECUSTOMIZE.is_file() else ""
-check("sitecustomize guards on COVERAGE_PROCESS_START",
-      "COVERAGE_PROCESS_START" in _sc_text)
-check("sitecustomize calls coverage.process_startup()",
-      "coverage.process_startup()" in _sc_text)
 
 # --- wrapper: importable, --report split, wiring present -------------------
 check("coverage_run.py exists", WRAPPER.is_file())

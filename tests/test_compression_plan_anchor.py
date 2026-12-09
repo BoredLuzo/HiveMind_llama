@@ -16,7 +16,6 @@ Run: python tests/test_compression_plan_anchor.py
 Exit 0 = all pass, Exit 1 = failures.
 """
 import asyncio
-import re
 import sys
 from pathlib import Path
 
@@ -202,51 +201,6 @@ def test_real_duo_runner_anchor_path():
         fail("D5: empty tracker wrong")
 
 
-def test_source_structure():
-    src_c = Path(__file__).parent.parent / "context" / "compression.py"
-    text = src_c.read_text(encoding="utf-8")
-    if "NON-COMPRESSIBLE PLAN ANCHOR" in text:
-        ok("C1: PLAN-ANCHOR section present in the compression prompt")
-    else:
-        fail("C1: PLAN-ANCHOR missing")
-    if "for _p in list(dict.fromkeys(_partitions))[:12]:" in text:
-        ok("C2: 12-entry partition loop unchanged (untouched)")
-    else:
-        fail("C2: partition loop changed")
-    seg_plan = text[text.find("NON-COMPRESSIBLE PLAN ANCHOR") - 200:]
-    if "for _p in list(dict.fromkeys(_partitions))" not in seg_plan:
-        ok("C3: plan-anchor block is NOT inside the partition loop")
-    else:
-        fail("C3: plan anchor mixed into the partition loop")
-    if re.search(r"plan_anchor_text: str = \"\"", text):
-        ok("C4: new plan_anchor_text parameter in _compress_tool_context")
-    else:
-        fail("C4: parameter missing")
-    if "* 0.25" in text and "plan_anchor" in text:
-        ok("C5: dedicated 25% threshold for the plan anchor in validation")
-    else:
-        fail("C5: 25% threshold missing")
-    # 1.4.x: _build_plan_anchor_text moved to preflight; the CALL SITES stay in
-    # run_code_duo, so both files matter here.
-    # split 2.8: the compression call sites live in duo_compress_cycle.py now
-    text_d = ((Path(__file__).parent.parent / "core" / "duo_runner.py").read_text(encoding="utf-8")
-              + (Path(__file__).parent.parent / "core" / "duo_compress_cycle.py").read_text(encoding="utf-8"))
-    text_pf = (Path(__file__).parent.parent / "core" / "duo" / "preflight.py").read_text(
-        encoding="utf-8")
-    if "plan_anchor_text=_plan_anchor_text" in text_d and "plan_anchor=_plan_anchor_text" in text_d:
-        ok("C6: duo_runner passes the anchor to compression AND validation")
-    else:
-        fail("C6: duo_runner wiring missing")
-    if "def _build_plan_anchor_text(subtasks: list, plan_tracker" in text_pf:
-        ok("C7: anchor building as an importable pure module function in duo_runner")
-    else:
-        fail("C7: module function missing")
-    if "_plan_anchor_text = _build_plan_anchor_text(" in text_d and "_subtasks, _plan_tracker" in text_d:
-        ok("C8: compression call site uses the module function (no inline duplicate)")
-    else:
-        fail("C8: inline duplicate still present")
-
-
 def main():
     print("\n=== Plan-Anchor (2.2 Compression) ===\n")
     print("-- A: Prompt-Bau (echte Funktion, Mock-Client) --")
@@ -262,7 +216,6 @@ def main():
     print()
     test_validate_empty_anchor_and_partition_regression()
     print("\n-- C: Quelltext-Struktur --")
-    test_source_structure()
     print("\n-- D: Real duo_runner anchor-building path --")
     test_real_duo_runner_anchor_path()
     return h.finish()

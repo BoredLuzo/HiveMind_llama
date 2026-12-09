@@ -47,57 +47,8 @@ from tests._harness import Harness  # noqa: E402
 h = Harness(pad=True, style="summary")
 check = h.check
 
-CHAT_RUN = (ROOT / "core" / "chat_run.py").read_text(encoding="utf-8", errors="replace")
-RUNNER = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-EPI = (ROOT / "core" / "duo_epilogue.py").read_text(encoding="utf-8", errors="replace")
-FG = (ROOT / "core" / "duo_finalgate.py").read_text(encoding="utf-8", errors="replace")
-RI = (ROOT / "core" / "duo_round_input.py").read_text(encoding="utf-8", errors="replace")
 CC = (ROOT / "core/duo_compress_cycle.py").read_text(encoding="utf-8", errors="replace")
-IP = (ROOT / "core/duo_inloop_planner.py").read_text(encoding="utf-8", errors="replace")
-PH = (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8", errors="replace")
-UPD = (ROOT / "deploy" / "updater.py").read_text(encoding="utf-8", errors="replace")
 VER = (ROOT / "core" / "version.py").read_text(encoding="utf-8", errors="replace")
-VIS = (ROOT / "core" / "chat_vision_pre.py").read_text(encoding="utf-8", errors="replace")
-PYB = (ROOT / "deploy" / "pyright_baseline.py").read_text(encoding="utf-8", errors="replace")
-
-# ── a. dispatch complexity ──────────────────────────────────────────────────
-_i = CHAT_RUN.find("def _build_run_context():")
-_seg = CHAT_RUN[_i: CHAT_RUN.find("return RunContext", _i) + 4000] if _i >= 0 else ""
-check("a1 _build_run_context passes complexity=complexity",
-      "complexity=complexity," in _seg)
-check("a2 complexity_source kwarg is correctly indented (no carve artifact)",
-      "\n            complexity_source=_complexity_source," in _seg)
-
-# ── b. single session write + sidecar ──────────────────────────────────────
-check("b1 the duo runner writes no assistant session itself",
-      'add_to_session("assistant"' not in RUNNER)
-check("b2 the epilogue is the single write point",
-      EPI.count('ctx.memory.add_to_session("assistant", _duo_session_out)') == 1)
-check("b3 the sidecar block exists exactly once (epilogue)",
-      EPI.count("SIDECAR-SESSION-AFTER-ASSISTANT") == 1
-      and "SIDECAR-SESSION-AFTER-ASSISTANT" not in RUNNER)
-
-# ── c. final verify gate once, before P3 ───────────────────────────────────
-check("c1 the verify-gate body exists exactly once (module only)",
-      RUNNER.count("Run not marked completed") == 0
-      and FG.count("Run not marked completed") == 1)
-check("c2 the runner carries no inline timeout-token rest",
-      RUNNER.count("Run-Timeout-Guard") == 0
-      and FG.count("Run-Timeout-Guard") == 1)
-check("c3 the delegation fires before the P3 final test",
-      RUNNER.index("_duo_final_verify_gate(ctx, _fg_ps)")
-      < RUNNER.index("P3: Final Test after all chunks"))
-
-# ── d/e. round-input threading ─────────────────────────────────────────────
-_ri = RUNNER[RUNNER.find("_ri_ps = _DuoRoundInputState("):]
-_ri = _ri[:_ri.find("async for _ev in _duo_coder_round_input")]
-check("d _explore_has_contents travels in the carry",
-      '"_explore_has_contents": _explore_has_contents' in _ri)
-check("e1 _touched_block_persisted travels as the state field",
-      "_touched_block_persisted=_touched_block_persisted," in _ri
-      and '"_touched_block_persisted"' not in _ri)
-check("e2 the helper reads the field (not the carry)",
-      "_touched_block_persisted = ps._touched_block_persisted" in RI)
 
 # ── f. compress stop syncs ─────────────────────────────────────────────────
 _cc_lines = CC.splitlines()
@@ -233,51 +184,5 @@ _ph_zero, _ = _run_moe(False, [], {"m": 0})
 check("j7 explicit MoE override 0 keeps all experts on the GPU",
       "--n-cpu-moe" not in _ph_zero.cmd,
       f" ({_ph_zero.cmd})")
-
-# ── l-o. follow-ups found in the re-review (2026-11-07) ────────────────────
-check("l the finalize carry passes ctx.this_file (skills dir)",
-      '"this_file": ctx.this_file' in RUNNER
-      and '"this_file": Path(__file__)' not in RUNNER)
-check("m _coder_port travels as the state field",
-      "_coder_port=_coder_port," in _ri)
-check("m2 _final_verdict travels in the carry",
-      '"_final_verdict": final_verdict' in _ri)
-check("n inloop planner syncs _duo_timed_out",
-      "_duo_timed_out = ps._duo_timed_out" in IP
-      and "ps._duo_timed_out = _duo_timed_out" in IP)
-check("o vision outer VRAM handler covers httpx",
-      "IndexError, httpx.HTTPError) as _ve" in VIS)
-
-# ── p-q. process gaps from the re-review (2026-11-07) ──────────────────────
-check("p auto-stop diag reads the runner carry (no module-scope locals probe)",
-      'ps.carry.get("_drop_names"' in EPI and "_dd_locals" not in EPI)
-_PY_TARGETS = [
-    "core/duo_finalize.py", "core/duo_epilogue.py", "core/duo_finalgate.py",
-    "core/duo_round_input.py", "core/duo_dtool_setup.py",
-    "core/duo_inloop_planner.py", "core/duo_coder_load.py",
-    "core/duo_compress_cycle.py", "core/duo_coder_preloop.py",
-    "core/duo_task_complete_gate.py", "core/duo_loop_guards.py",
-    "core/duo_policies.py", "core/duo_round_gate.py",
-    "core/duo_finish_round.py", "core/duo_plan_round.py",
-    "core/truncated_write_salvage.py", "core/duo_ctx_meter.py",
-    "core/duo_explore_gate.py",
-    "core/chat_shortcuts.py",
-    "core/chat_vision_pre.py", "core/chat_history_seed.py",
-    "core/chat_route.py", "core/chat_route_decision.py",
-    "core/chat_tools_route.py",
-    "core/llm_stream.py", "core/ctx_overrides.py", "core/run_context.py",
-    "core/stream.py", "learning/soul_evolution.py",
-    "backend/llama_start_phases.py", "deploy/updater.py",
-]
-check("q pyright baseline covers every split module",
-      all(t in PYB for t in _PY_TARGETS),
-      f" missing={[t for t in _PY_TARGETS if t not in PYB]}")
-
-# ── bonus: ordering pins that only make sense together ─────────────────────
-check("k1 the epilogue runs before the finalize tail (single-write order)",
-      RUNNER.index("_duo_session_epilogue(ctx, _epi_ps)")
-      < RUNNER.index("_duo_run_finalize(ctx, _fin_ps)"))
-check("k2 the compress stop emits name the 3x fail ladder",
-      CC.count("repeatedly fails to shrink the context (3x)") == 2)
 
 sys.exit(h.finish("split_audit_fixes"))

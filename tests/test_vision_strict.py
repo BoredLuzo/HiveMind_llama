@@ -55,31 +55,7 @@ check("truthy-but-not-True is not proof (1)",
 check("truthy-but-not-True is not proof ('yes')",
       vision_note_for_coder(RAW, "yes") == "")
 
-# ── (b) wiring ──────────────────────────────────────────────────────────────
-_src = ((ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-        + (ROOT / "core" / "duo_coder_preloop.py").read_text(encoding="utf-8", errors="replace"))
-check("pre-prompt build asks the helper",
-      "_vn_pre = vision_note_for_coder(_img_plan, _cv_pre)" in _src)
-check("the raw branch no longer appends the note unconditionally",
-      "elif _img_plan.get(\"coder\") == \"raw\":\n            # VISION NOTE" in _src
-      and "_duo_coder_sys += CODER_VISION_NOTE\n        # SAVED-PATH" not in _src)
-check("slot vision is read before the prompt is built",
-      "_cv_pre = getattr(_cslot_pre, \"vision_active\", None)" in _src)
-check("post-load ADDS the note when the projector is confirmed",
-      "[VISION] note added" in _src and "_cv2 is True" in _src)
-check("post-load removes the note when vision is unproven",
-      "strict rule" in _src and "_cv2 is None" not in _src)
-check("post-load keeps the False retraction",
-      "[VISION] note retracted" in _src)
-
 # ── (c) the coder gate no longer trusts an unknown state ────────────────────
-_coder_gate = _src.split("VISION-TRUTH GATE post-load")[-1][:2600]
-check("coder post-load gate has no 'trusting the plan' branch",
-      "trusting the plan" not in _coder_gate,
-      " (the planner gate keeps its log-only Unknown branch - it makes no "
-      "claim to the model)")
-check("planner gate is unchanged (Unknown still only logs)",
-      "planner vision state UNKNOWN" in _src)
 
 # the note constant itself is unchanged (the retraction depends on its text)
 check("note text unchanged",

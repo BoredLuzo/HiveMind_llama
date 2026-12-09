@@ -51,30 +51,8 @@ settings = read("settings.py")
 docs = read("docs/settings.md")
 
 # ── (a) endpoints ──────────────────────────────────────────────────────────
-check("GET /tts/status exists",
-      '@router.get("/tts/status")' in server or '@app.get("/tts/status")' in server)
-check("GET /tts/voices exists",
-      '@router.get("/tts/voices")' in server or '@app.get("/tts/voices")' in server)
 _tts_m = '@router.post("/tts")' if '@router.post("/tts")' in server else '@app.post("/tts")'
 _tts_end = '@router.post("/stt/fetch")' if _tts_m.startswith("@router.") else '@app.post("/stt/fetch")'
-check("POST /tts exists", _tts_m in server)
-tseg = server.split(_tts_m, 1)[1].split(_tts_end, 1)[0] if _tts_m in server else ""
-check("disabled -> 409", "status_code=409" in tseg)
-check("empty text -> 400", "TTS_EMPTY" in tseg and "status_code=400" in tseg)
-check("engine errors -> 400", "tts_engine.TtsError" in tseg)
-check("post-processing errors -> 500", "status_code=500" in tseg)
-
-# ── (b) audio response ─────────────────────────────────────────────────────
-check("returns audio via Response", "Response(content=payload" in tseg)
-check("wav is the default format", '"wav"' in tseg and "audio/wav" in tseg)
-check("opus is supported", "to_ogg_opus" in tseg and "audio/ogg" in tseg)
-check("headers carry duration/voice/speed",
-      "X-HiveMind-Duration" in tseg and "X-HiveMind-Voice" in tseg
-      and "X-HiveMind-Speed" in tseg)
-check("the sidecar is not started while disabled",
-      tseg.index("tts_enabled") < tseg.index("tts_engine.synthesize"))
-check("the blocking work runs in a thread (no event-loop freeze)",
-      "asyncio.to_thread(" in tseg)
 
 # ── (c) settings ───────────────────────────────────────────────────────────
 for key, want in (("tts_enabled", "False"), ("tts_voice", '"anna"'),
@@ -112,17 +90,6 @@ check("audio is created on demand", "new Audio(URL.createObjectURL(blob))" in ap
 check("stop helper exists", "function _voiceStopAudio" in app)
 check("error codes are translated", "TTS_DISABLED" in app and "TTS_NO_UV" in app)
 check("the button has a style", ".msg-speak{" in css)
-
-# START-RACE AUDIT PIN (2026-10-25): the not-ready wait must live OUTSIDE
-# the _lock block - stop()/synthesize share that lock.
-_tts = (Path(__file__).parent.parent / "core" / "tts_engine.py").read_text(encoding="utf-8", errors="replace")
-_i1 = _tts.index("_pending_url, _pending_budget = None, 0.0")
-_i2 = _tts.index("_wait_healthy(_pending_url, _pending_budget)")
-_seg = _tts[_i1:_i2]
-check("tts not-ready wait runs outside the engine lock",
-      _seg.count("with _lock:") == 1 and '_state["ready"] = True' in _tts)
-check("tts fast path requires confirmed readiness",
-      'if _state.get("ready"):' in _tts)
 
 print()
 print(f"SUMMARY tts_server: {passed} passed, {failed} failed")

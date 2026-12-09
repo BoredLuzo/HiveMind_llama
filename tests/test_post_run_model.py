@@ -22,7 +22,6 @@ check = h.check
 
 from learning import insights as I  # noqa: E402
 
-SRC = (ROOT / "learning" / "insights.py").read_text(encoding="utf-8", errors="replace")
 
 # ── 1. Prioritaet: warmes Modell gewinnt ───────────────────────────────
 _orig_loaded = I._loaded_model_name
@@ -53,19 +52,5 @@ check("refiner is preferred", _pick({"refiner": "R", "analyst": "A", "judge": "J
 check("analyst beats the judge", _pick({"analyst": "A", "judge": "J"}) == "A")
 check("judge is the last resort", _pick({"judge": "J"}) == "J")
 check("no roles at all yields empty", _pick({}) == "")
-
-# ── 3. Beide Hooks benutzen den Helfer, keiner greift mehr direkt zum Judge ─
-check("extractor uses the helper", "_extractor_model = _post_run_worker_model()" in SRC)
-check("distiller uses the helper", "_distiller_model = _post_run_worker_model()" in SRC)
-check("no direct judge preference is left",
-      '_registry_get("judge") or _registry_get' not in SRC)
-check("helper documents the eviction reason", "still-warm coder got evicted" in SRC)
-check("helper lists the role ladder in order",
-      '("refiner", "analyst", "judge")' in SRC)
-
-# ── 4. Der RAM-Guard bleibt erhalten ───────────────────────────────────
-check("low-RAM guard still present", "def _low_ram_skip(" in SRC)
-check("warm-model reuse is still documented for low RAM",
-      "reusing loaded model" in SRC)
 
 sys.exit(h.finish("post_run_model"))

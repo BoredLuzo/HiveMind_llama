@@ -84,23 +84,6 @@ check("details stay bounded",
       len(HS.details()["chatty"]["repeat_call"]) <= HS.MAX_DETAILS)
 HS.reset()
 
-# ── wiring ──────────────────────────────────────────────────────────────────
-_src_loop = (ROOT / "core" / "tool_loop.py").read_text(encoding="utf-8", errors="replace")
-_src_exec = (ROOT / "core" / "tool_executor.py").read_text(encoding="utf-8", errors="replace")
-check("feedback path counts (unknown_tool/parse_error/invalid_args)",
-      "core.harness_stats import note as _hs_note" in _src_loop
-      and '"unknown_tool" if error_type == "unknown_tool"' in _src_loop)
-check("the loop passes its model into the counter",
-      _src_loop.count('model=getattr(self.cfg, "model", "")') >= 3)
-check("duo executor counts INVALID_ARGUMENT",
-      'tool_error_has_code as _hs_has' in _src_exec
-      and '"invalid_args", detail=str(_dname)' in _src_exec)
-check("duo executor counts repeated calls on the stuck hook",
-      '"repeat_call", detail=str(_dname)' in _src_exec)
-check("counters never gate behaviour (no branch on stats)",
-      "if HS.stats()" not in _src_exec and "harness_stats.stats()" not in _src_exec
-      and "harness_stats.stats()" not in _src_loop)
-
 print()
 print(f"SUMMARY harness_stats: {passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

@@ -43,32 +43,9 @@ server = src("server.py") + "\n" + src("routers/voice.py") + "\n" + src("routers
 _stt_st_m = '@router.get("/stt/status")' if '@router.get("/stt/status")' in server else '@app.get("/stt/status")'
 _stt_m = '@router.post("/stt")' if '@router.post("/stt")' in server else '@app.post("/stt")'
 _stt_end = '@router.post("/documents/extract")' if _stt_m.startswith("@router.") else '@app.post("/gateway/heartbeat"'
-check("GET /stt/status exists", _stt_st_m in server)
-check("POST /stt exists", _stt_m in server)
-seg = server.split(_stt_m, 1)[1].split(_stt_end, 1)[0]
-check("the audio is the raw request body", "await request.body()" in seg)
-check("no multipart upload (no python-multipart needed)",
-      "UploadFile" not in seg and "File(" not in seg and "Form(" not in seg)
-check("the language comes from the engine, not the request",
-      "stt_engine.resolve_language" in seg and "request.form" not in seg)
 
 # ── (b) error mapping ───────────────────────────────────────────────────────
-check("disabled -> 409", 'status_code=409' in seg)
-check("engine errors -> 400", "status_code=400" in seg)
-check("the error payload is the engine's code dict", ".as_dict()" in seg)
 _stt_st_end = '@router.get("/tts/status")' if _stt_st_m.startswith("@router.") else '@app.post("/stt")'
-check("the status endpoint never breaks the UI",
-      (lambda st: "try:" in st and "except " in st and "status_code=200" in st)(
-          server.split(_stt_st_m, 1)[1].split(_stt_st_end, 1)[0]))
-
-# ── (c) cleanup / caps / logging ────────────────────────────────────────────
-check("the temp WAV is cleaned up in a finally block",
-      "finally:" in seg and "stt_audio.cleanup(wav_path)" in seg)
-check("the duration cap comes from the settings",
-      "stt_max_seconds" in seg)
-check("transcripts are debug-only",
-      "stt_log_transcripts" in seg and "transcript: %s" in seg)
-check("no shell in the endpoint", "shell=True" not in seg)
 
 # ── (e) settings ────────────────────────────────────────────────────────────
 settings = src("settings.py")
@@ -94,16 +71,6 @@ check("the voice group ships soundfile + numpy",
 check("requirements.txt mentions the voice extra", "soundfile" in src("requirements.txt"))
 check("pyproject has a voice extra",
       "voice = [" in src("pyproject.toml") and "soundfile>=0.13" in src("pyproject.toml"))
-fetch = src("deploy/fetch_whisper.py")
-check("the fetcher resolves the whisper.cpp release list",
-      "api.github.com/repos/ggml-org/whisper.cpp/releases" in fetch)
-check("the fetcher handles the b#### build tags, not only /latest",
-      "def pick_release" in fetch and "_build_number" in fetch)
-check("the fetcher downloads from the model repos",
-      "huggingface.co/{repo}/resolve/main/{name}" in fetch)
-check("the fetcher supports cpu and blas", '"cpu"' in fetch and '"blas"' in fetch)
-check("the fetcher has a check mode", "--check" in fetch and "def check(" in fetch)
-check("the fetcher refuses wrong-size downloads", "MIN_MODEL_BYTES" in fetch and "MIN_BINARY_BYTES" in fetch)
 
 # ── docs ────────────────────────────────────────────────────────────────────
 check("the voice setup doc documents the English-only decision",

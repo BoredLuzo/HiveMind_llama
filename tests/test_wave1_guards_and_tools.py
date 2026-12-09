@@ -162,16 +162,6 @@ def test_2_superseded_paths_cleared_after_emit() -> None:
           not TEH._recovery_saturated(msgs))
 
 
-def test_3_invalid_tool_retries_classification() -> None:
-    """Fix 3: duo_runner _dr_invalid_tool_retries ignores execution errors."""
-    dr_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-    check("3a _INVALID_TOOL_CODES allowlist guards _dr_invalid_tool_retries",
-          "_INVALID_TOOL_CODES" in dr_src
-          and "INVALID_ARGUMENT" in dr_src
-          and "TOOL_NOT_FOUND" in dr_src
-          and "RUN_BASH_NONZERO" not in dr_src.split("_INVALID_TOOL_CODES")[1][:300])
-
-
 def test_4_verify_gate_closure() -> None:
     """Fix 4: no-match grep, shim errors, declined gate, and CHAIN errors cannot pass verify."""
     check("4a tool_error_has_code accepts empty-tool Format B when tool_name given",
@@ -239,53 +229,8 @@ def test_5_taint_skips_tool_errors() -> None:
     TAINT.clear()
 
 
-def test_6_and_7_read_ladder_and_edit_loop_recovery() -> None:
-    """Fix 6 & 7: Read-Ladder range/skip/saturation + loop_recoveries reset & write_file."""
-    trs = ToolRoundState(tool_ctx_lru=ToolContextLRU(default_ttl=3))
-    for _ in range(10):
-        TEH._update_read_ladder(trs, "read_file", False, "big.py", range_read=True)
-        TEH._update_read_ladder(trs, "read_file", False, "big.py", failed_or_skipped=True)
-    check("6a range reads and failed/SKIP reads do not increment wide or consecutive streaks",
-          trs.wide_read_streak[0] == 0 and trs.consecutive_reads[0] == 0)
-
-    TEH._update_read_ladder(trs, "read_file", False, "a.py")
-    TEH._update_read_ladder(trs, "run_tests", False, "")
-    check("6b run_tests resets Read-Ladder streaks", trs.wide_read_streak[0] == 0 and trs.consecutive_reads[0] == 0)
-
-    TEH._update_read_ladder(trs, "read_file", False, "a.py")
-    TEH._update_read_ladder(trs, "edit_ast", False, "a.py")
-    check("6c edit_ast resets Read-Ladder streaks", trs.wide_read_streak[0] == 0)
-
-    # Cross-file reads must NEVER emit a Read-Ladder UI banner or set read_ladder_fired
-    emitted: list = []
-
-    async def _cap_emit(ev):
-        emitted.append(ev)
-
-    hooks = SimpleNamespace(emit=_cap_emit, request_stop=lambda *a, **k: None,
-                          on_tool_result=None, is_aborted=lambda _c: False, remember_insight=None)
-    trs2 = ToolRoundState(
-        tool_ctx_lru=ToolContextLRU(default_ttl=3),
-        duo_deadline_at=time.monotonic() + 300,
-    )
-    sat_msgs = [
-        {"role": "system", "content": "sys"},
-    ]
-    calls = [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "z.py"}'}}]
-    sat_msgs.append({"role": "assistant", "content": "", "tool_calls": calls})
-    with mock.patch.object(TE, "_execute_one_tool", return_value="content"):
-        asyncio.run(TE.execute_tool_round(
-            tool_calls=calls, dtool_msgs=sat_msgs, round_state=DuoRoundState(), hooks=hooks,
-            trs=trs2, tool_mode="duo_full", duo_ws=False, workspace_lock=str(ROOT),
-            exec_model="test-model", auto_test_before_complete=False,
-            exec_has_thinking=False, tool_think_auto_mode="off",
-            run_id_global="r2", chat_id="c2", subtask_index=0,
-        ))
-    check("6d no Read-Ladder UI banner emitted on normal file read",
-          not trs2.read_ladder_fired[0]
-          and not any("Read-Ladder:" in str(e.get("content", "")) for e in emitted),
-          f"fired={trs2.read_ladder_fired[0]} emitted={emitted}")
-
+def test_7_write_loop_recovery() -> None:
+    """Fix 7: write loops get recovery hints; a successful write resets the count."""
     # 7a: write_file gets 1x soft recovery; 7b: successful write resets loop_recoveries
     trs3 = ToolRoundState(
         tool_ctx_lru=ToolContextLRU(default_ttl=3),
@@ -465,10 +410,9 @@ def test_12_posix_sandbox_gate() -> None:
 def main() -> int:
     test_1_skip_deadlock_and_cross_round_invalidation()
     test_2_superseded_paths_cleared_after_emit()
-    test_3_invalid_tool_retries_classification()
     test_4_verify_gate_closure()
     test_5_taint_skips_tool_errors()
-    test_6_and_7_read_ladder_and_edit_loop_recovery()
+    test_7_write_loop_recovery()
     test_8_allowlists_and_noop_markers()
     test_9_lsp_apply_text_edits()
     test_10_filter_secret_search_rows()

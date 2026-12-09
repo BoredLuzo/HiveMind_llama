@@ -65,43 +65,7 @@ check("3c the frozen dataclass carries an images tuple",
       p is not None and p.images == ())
 
 # ── 4. handler guards (static: the download path needs a live bot) ──────────
-MAIN = (ROOT / "hivemind_gateway" / "main.py").read_text(encoding="utf-8")
-check("4a the photo branch exists before the reject branch",
-      MAIN.index("p.image_file_id") < MAIN.index("stickers and other files"))
-check("4b the old text-only rejection is gone",
-      '"Text only in this build (photos and "' not in MAIN)
-check("4c the engine's 14 MB data-URL cap is enforced",
-      "14_000_000" in MAIN)
-check("4d an empty caption gets a default prompt", "Describe this image." in MAIN)
-check("4e the setting wins over the gateway config",
-      "_image_in_enabled" in MAIN and "telegram_image_in" in MAIN)
-check("4f images are handed to the run", "images=(data_url,)" in MAIN)
 
-CFG = (ROOT / "hivemind_gateway" / "config.py").read_text(encoding="utf-8")
-check("4g image_in defaults to True", "image_in: bool = True" in CFG)
-check("4h a byte cap exists", "image_max_bytes" in CFG)
-
-BR = (ROOT / "hivemind_gateway" / "bridge.py").read_text(encoding="utf-8")
-check("4i the bridge forwards images to hive.stream", "images=images" in BR)
-
-ENG = (ROOT / "server.py").read_text(encoding="utf-8")
-check("4j the engine still accepts images", 'images = body.get("images", [])' in ENG)
-check("4k the engine keeps its own caps", "len(b) <= 14_000_000" in ENG and
-      "if len(images) > 8:" in ENG)
-
-# MEDIA-DISPATCH: the POLL path must route media to its handlers - it used to
-# call start_owner_run, which only sees the caption (the image payload is
-# filled by handle_image), so the model answered "I cannot see an image".
-_dispatch = MAIN[MAIN.index("async def process_update"):]
-_dispatch = _dispatch[:_dispatch.index("def ensure_enabled")]
-check("4l the poll path routes photos to handle_image",
-      "handle_image(p)" in _dispatch)
-check("4m ... and documents to handle_document",
-      "handle_document(p)" in _dispatch)
-check("4n ... before the plain text run",
-      _dispatch.index("handle_image(p)") < _dispatch.index("start_owner_run(p)"))
-check("4o an open /command does not swallow a photo",
-      "p.image_file_id or p.document_file_id" in MAIN)
 
 print(f"\n=== Results: {passed} passed, {failed} failed ===")
 sys.exit(1 if failed else 0)

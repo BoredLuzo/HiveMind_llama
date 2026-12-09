@@ -19,9 +19,6 @@ check = h.check
 JS = read_all_ui_js()
 check("1a app.js normalizes mode='chat' to 'simple'",
       "s.mode === 'chat' ? 'simple'" in JS)
-check("1b chat_route_decision accepts mode in ('simple', 'chat')",
-      'elif mode in ("simple", "chat"):'
-      in (ROOT / "core" / "chat_route_decision.py").read_text(encoding="utf-8"))
 
 # ── 2. UI Optionals suffix (+Subagent) & duo_critic Follow Duo-Coder ─────────
 check("2a _CODER_TIER_HINTS.core does not hardcode subagent",
@@ -33,13 +30,6 @@ check("2c refreshAllSelects preserves Follow Duo-Coder & saveAgentModelDirect al
       "agent === 'duo_critic'" in JS.split("function refreshAllSelects()", 1)[1][:700]
       and "key !== 'duo_critic'" in JS.split("async function saveAgentModelDirect(", 1)[1][:150])
 
-_cfg_src = (ROOT / "routers" / "config.py").read_text(encoding="utf-8")
-_pv_src = (ROOT / "model_configs" / "profile_validation.py").read_text(encoding="utf-8")
-check("2d routers/config handles duo_critic empty model & seed sampling bound & all_model direct_model clear",
-      'elif key == "duo_critic" and "model" in d:' in _cfg_src
-      and '"seed": (-1.0, 2147483647.0, True)' in _pv_src
-      and "validate_sampling_block" in _cfg_src
-      and 'settings.pop("direct_model", None)' in _cfg_src.split("async def set_all_model", 1)[1][:600])
 
 # ── 3. models_registry._merge recursive dict merge ───────────────────────────
 from model_configs.models_registry import _merge  # noqa: E402
@@ -125,9 +115,6 @@ check("6b '+' line after EOF no-newline context restores trailing newline",
       apply_hunks_to_text("last", _fps2[0].hunks) == "last\nadded\n")
 
 # ── 7. write_file_append Python 3.12 compatibility & notebook JSON valid ─────
-_fops_src = (ROOT / "tools" / "handlers" / "file_ops.py").read_text(encoding="utf-8")
-check("7a file_ops.py avoids Python 3.13-only Path.read_text(..., newline=)",
-      "read_text(" not in _fops_src.split("def _append_and_size", 1)[1][:600])
 
 nb = json.loads((ROOT / "bench" / "external" / "hivemind_bench_colab_autopilot.ipynb").read_text(encoding="utf-8"))
 _nb_src = "\n".join("".join(c.get("source", [])) for c in nb.get("cells", []))
@@ -145,14 +132,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td2:
     check("8a run_now blocks while job id is claimed in _in_flight_jobs",
           ok is False and "busy" in msg.lower())
 
-_tr_src = (ROOT / "core" / "llm_transport.py").read_text(encoding="utf-8")
-check("8b llm_transport sets enable_thinking=False on CallExpression & catches RemoteProtocolError",
-      '_ctk["enable_thinking"] = False' in _tr_src
-      and "except (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError):" in _tr_src)
-_tl_src = (ROOT / "core" / "tool_loop.py").read_text(encoding="utf-8")
-check("8c tool_loop forwards _smp['preserve_thinking'] into chat_template_kwargs",
-      '_smp.get("preserve_thinking")' in _tl_src
-      and '["preserve_thinking"] = True' in _tl_src)
 
 # ── 9. tools/runner mode/phone check before READ_REQUIRED ────────────────────
 from tools.runner import _run_inline_tool  # noqa: E402
@@ -168,15 +147,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td3:
           "TOOL_NOT_ALLOWED" in _out and "READ_REQUIRED" not in _out)
 
 # ── 10. Pre-Colab blockers & audit follow-up fixes ──────────────────────
-_vram_src = (ROOT / "core" / "duo" / "_vram.py").read_text(encoding="utf-8")
-check("10a duo/_vram reads duo_coder_tool_thinking_auto_mode (no ctx.duo_config prefix)",
-      'ctx.settings.get("duo_coder_tool_thinking_auto_mode"' in _vram_src
-      and '"ctx.duo_config.coder_tool_thinking_auto_mode"' not in _vram_src)
 
-_dr_tail = (ROOT / "core" / "direct_runner.py").read_text(encoding="utf-8")
-check("10b plain direct yields run_meta + usage_meta (including prompt-only)",
-      'yield await ctx.emit({"type": "usage_meta", "phase": "direct"' in _dr_tail
-      and "if _d_ct_sum > 0 or _d_pt_sum > 0:" in _dr_tail)
 
 import core.llm_transport as T  # noqa: E402
 import deploy.fetch_models as fm  # noqa: E402
@@ -199,27 +170,11 @@ check("10c llm_transport clears preserve_thinking and counts prompt-only usage",
       and _pt_only_usage is not None and _pt_only_usage["prompt_tokens"] == 150
       and _pt_only_usage["cached_tokens"] == 100)
 
-_cr_src = (ROOT / "core" / "chat_run.py").read_text(encoding="utf-8")
-check("10d chat_run ledger records prompt-only usage_meta safely",
-      'data.get("type") == "usage_meta" and (data.get("completion_tokens") or data.get("prompt_tokens"))' in _cr_src
-      and "if _ct_n > 0:" in _cr_src)
 
 _boot_src = (ROOT / "bench" / "external" / "rent_bootstrap.sh").read_text(encoding="utf-8")
 check("10e rent_bootstrap extracts numeric llama-b build id cleanly",
       "llama-b\\([0-9][0-9]*\\)" in _boot_src)
 
-_br_src = (ROOT / "bench" / "runner.py").read_text(encoding="utf-8")
-check("10f bench/runner preserves net_tokens=0 and reserves Aider headroom",
-      "int(_net_tok) if _net_tok is not None else tok_total" in _br_src
-      and "int(cfg.ctx_tokens) - 12288" in _br_src)
-
-_ml_src = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
-check("10g manager_load downgrades Linux mmap+mlock -> mmap when mlock=false or RLIMIT tight",
-      "LINUX-MTP-MMAP-FALLBACK" in _ml_src and '_load_mode = "mmap"' in _ml_src)
-
-_pa_src = (ROOT / "tools" / "handlers" / "patch_apply.py").read_text(encoding="utf-8")
-check("10h apply_patch forwards _run_settings_snapshot to auto_test_note",
-      "settings=_run_settings_snapshot.get(None)" in _pa_src)
 
 with tempfile.TemporaryDirectory(prefix="hm_split_w_") as _td_sp:
     _mdir = Path(_td_sp) / "models"

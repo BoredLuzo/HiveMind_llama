@@ -700,24 +700,6 @@ def _read_range_key(args) -> str:
     return f"{_sl}-{_el}"
 
 
-def read_loop_key(path: str, start_line, end_line, result: str) -> str | None:
-
-
-    txt = str(result or "")
-    if txt.startswith("[SKIP:"):
-        return None
-    try:
-        from tools.errors import parse_tool_error
-        _err = parse_tool_error(txt)
-    except Exception:
-        _err = None
-    if _err:
-        return f"{path}#err:{_err.get('code') or 'UNKNOWN'}"
-    if start_line is not None or end_line is not None:
-        return f"{path}#rng:{start_line}-{end_line}"
-    return f"{path}#rng:full"
-
-
 def _should_escalate_pass_files(
     important_task: bool,
     until_finished: bool,

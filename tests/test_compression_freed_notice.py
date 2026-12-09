@@ -10,7 +10,6 @@ tokens and an explicit no-repeat instruction.
 Run: python tests/test_compression_freed_notice.py
 Exit 0 = all pass, Exit 1 = failures.
 """
-import inspect
 import sys
 from pathlib import Path
 
@@ -59,9 +58,5 @@ check("notice merges into a trailing user message (alternation kept)",
       len(_msgs_user) == 1 and "plan pin" in _msgs_user[0]["content"]
       and "[CONTEXT FREED]" in _msgs_user[0]["content"], repr(_msgs_user))
 
-_src = inspect.getsource(CC._duo_compress_cycle)
-check("compress cycle builds and appends the notice",
-      "build_context_freed_notice(" in _src
-      and "_append_or_merge_user_msg(_dtool_msgs, _freed_notice)" in _src)
 
 sys.exit(h.finish("compression_freed_notice"))

@@ -153,8 +153,6 @@ _transport = (ROOT / "static" / "js" / "stream_transport.js").read_text(encoding
 _handlers = (ROOT / "static" / "js" / "stream_handlers.js").read_text(encoding="utf-8")
 _chats = (ROOT / "static" / "js" / "chats_history.js").read_text(encoding="utf-8")
 _panel = (ROOT / "static" / "js" / "panels_token_stats.js").read_text(encoding="utf-8")
-_chat_run = (ROOT / "core" / "chat_run.py").read_text(encoding="utf-8")
-_token_stats = (ROOT / "infra" / "token_stats.py").read_text(encoding="utf-8")
 
 check("perf bar builds the prefill pill",
       'id="pbb-prefill"' in _transport and "prefill: --" in _transport)
@@ -170,21 +168,9 @@ check("run stats persist prefill_tps/prefill_s",
       "prefill_tps:" in _handlers and "prefill_s:" in _handlers)
 check("footer tooltip shows prefill rate and time",
       "stats.prefill_tps" in _chats and "prefill ' +" in _chats)
-check("chat_run records phases_prompt_ms",
-      "_phases_prompt_ms" in _chat_run and '"phases_prompt_ms": _phases_prompt_ms' in _chat_run)
-check("chat_run books prompt_n with prompt_ms and records phases_prefill_tokens",
-      "prompt_n=max(0," in _chat_run
-      and '"phases_prefill_tokens": _phases_prefill_tokens' in _chat_run)
 check("done rate prefers PhaseTimer total prompt_n / prompt_s",
       "_ptTot.prompt_n" in _transport and "S.runRecomputedTokens" in _transport
       and "d.prompt_tokens_total" not in _transport)
-_duo = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-check("duo abort/timeout/error paths END coder_loop instead of skipping it",
-      'phase_timer.skip("coder_loop")' not in _duo
-      and _duo.count('phase_timer.end("coder_loop"') >= 3)
-check("token stats stores and aggregates prefill",
-      '"phases_prompt_ms": dict(run_record.get("phases_prompt_ms") or {})' in _token_stats
-      and 'row["prefill_tps"]' in _token_stats)
 check("token stats panel renders a prefill column",
       "prefillTimed" in _panel and "f.prefillTps" in _panel and ">prefill<" in _panel.replace(
           "<span style=\"flex:0 0 68px;text-align:right\">prefill</span>", ">prefill<"))

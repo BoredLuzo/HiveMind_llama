@@ -37,7 +37,7 @@ async def _explore_round_gate(
     ctx, *, round_tool_names, dr_tcs, seen_explore_paths,
     explore_only_rounds, contracts_raw, explore_ctx, exec_mdl,
     until_finished, snap_before, ws_str, pre_explore_msgs, written_files,
-    ld_setter, snapshot_fn,
+    snapshot_fn,
 ) -> _ExploreRoundResult:
     """Update the explore-only streak or reset it on write tools."""
     res = _ExploreRoundResult(explore_only_rounds=explore_only_rounds)
@@ -76,7 +76,7 @@ async def _explore_round_gate(
                 "content": (f"\n⚠ [Until-Finished] {res.explore_only_rounds} consecutive "
                             "explore-only rounds — no progress. Stopping."),
             }))
-            ld_setter(3408)
+            logger.warning("[RUN-STOP] explore-only rounds without progress")
             res.loop_detected = True
             res.action = "break"
         return res

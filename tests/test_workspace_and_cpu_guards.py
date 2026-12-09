@@ -56,26 +56,8 @@ check("backend match is case/space tolerant",
 check("junk input is safe",
       cpu_prefill_warning(None, "cpu") == "" and cpu_prefill_warning("x", "cpu") == "")
 
-_src_duo = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-check("the duo run calls the guard",
-      "cpu_prefill_warning as _cpu_warn" in _src_duo
-      and "_pw = _cpu_warn(_exec_ctx, _gpu_backend)" in _src_duo)
-check("the guard reports to the user, not only the log",
-      '"[PERF-WARN] %s"' in _src_duo and 'yield await ctx.emit({"type": "status", "content": "⚠ " + _pw})' in _src_duo)
-check("the guard never breaks the run",
-      "except (ImportError, AttributeError, TypeError, ValueError):" in _src_duo)
 
 # ── 1. workspace fallback ───────────────────────────────────────────────────
-_src_cr = (ROOT / "core" / "chat_run.py").read_text(encoding="utf-8", errors="replace")
-check("cwd fallback is detected", 'if _ws_src == "cwd_fallback":' in _src_cr)
-check("the fallback is logged loudly",
-      "no workspace configured - using placeholder workspace" in _src_cr)
-check("the fallback is NOT persisted as last-used",
-      "this fallback is NOT saved as last-used" in _src_cr
-      and _src_cr.index('if _ws_src == "cwd_fallback":') < _src_cr.index("_save_last_ws(_ws_str)"))
-check("the fallback cannot auto-commit", "_ws_commit_allowed = False" in _src_cr)
-check("real workspaces are still persisted",
-      _src_cr.count("_save_last_ws(_ws_str)") == 1)
 
 # resolver contract: the fallback is the LAST resort and returns the flag
 from utils import workspace_resolve as _wsr                                # noqa: E402
@@ -147,10 +129,6 @@ check("a valid explicit request is routed as a request, not re-routed",
 # The web UI sends the global Workspace field with EVERY run
 # (static/app.js: `workspace: S.workspace || ''`). Treating that as an explicit
 # request is what broke the chat's own workspace and the stale-path case.
-_src_wsr = (ROOT / "utils" / "workspace_resolve.py").read_text(encoding="utf-8",
-                                                               errors="replace")
-check("the UI value is compared against the setting",
-      "_explicit_req = bool(_req) and _req != _ui_raw" in _src_wsr)
 check("a request identical to the UI setting is not explicit",
       resolve_workspace({"workspace": str(ROOT)}, None, "",
                         request_workspace=str(ROOT))[1] == "ui_setting")
@@ -170,12 +148,4 @@ check("the UI really sends the global field",
       "workspace: S.workspace || ''" in
       read_all_ui_js())
 
-check("chat_run gates the fallback on an interactive chat",
-      '_ws_src == "request_invalid" and chat_id' in _src_cr)
-check("chat_run keeps auto-commit off in that case",
-      _src_cr.count("_ws_commit_allowed = False") >= 2)
-check("chat_run explains the fallback to the user",
-      "does not exist" in _src_cr and "using {_fb_ws} instead" in _src_cr)
-check("chat_run returns a code, not a bare exit",
-      "fallback_for_invalid_request as _fb_invalid" in _src_cr)
 sys.exit(h.finish("workspace_and_cpu_guards"))

@@ -85,7 +85,7 @@ def _plan_dropped_tool_retry(
     *, result, drop_names, drop_len, dr, max_tool_rounds,
     max_tokens_round, messages, think_only_retries, dropped_tool_retries,
     force_compress_next, loop_detected, should_compress, build_retry,
-    ld_setter, has_thinking: bool = False,
+    has_thinking: bool = False,
 ) -> _DroppedToolRetryResult:
     """Decide the next step after tool calls were dropped/truncated.
 
@@ -101,7 +101,7 @@ def _plan_dropped_tool_retry(
         loop_detected=loop_detected,
     )
     if res.dropped_tool_retries >= 3:
-        ld_setter(3089)
+        logger.warning("[RUN-STOP] tool calls dropped 3x in a row")
         res.loop_detected = True
         res.events.append({
             "type": "status",
@@ -217,7 +217,7 @@ def _plan_text_only_round(
     *, final, result, dr_msg, thinking_parts, file_changes, ws_str,
     seen_explore_paths, dr, max_tool_rounds, messages, parts,
     think_only_retries, soft_check_done, zero_activity_nudged,
-    coder_no_think, loop_detected, coder_mdl, build_soft_check, ld_setter,
+    coder_no_think, loop_detected, coder_mdl, build_soft_check,
 ) -> _TextOnlyRoundResult:
     """Decide the next step after a text-only or empty coder round.
 
@@ -270,7 +270,7 @@ def _plan_text_only_round(
                     "is genuinely answer-only).")})
                 res.action = "continue"
                 return res
-            ld_setter(3089)
+            logger.warning("[RUN-STOP] text-only rounds without progress")
             res.loop_detected = True
             res.events.append({
                 "type": "status",
@@ -302,7 +302,7 @@ def _plan_text_only_round(
         "".join(thinking_parts or [])[:300],
     )
     if res.think_only_retries > 2:
-        ld_setter(3113)
+        logger.warning("[RUN-STOP] only thinking, no answer or tool call")
         res.loop_detected = True
         res.events.append({
             "type": "status",

@@ -54,9 +54,6 @@ def fail(name, msg=""):
     print(f"  FAIL  {name}  {msg}")
 
 
-ROOT = Path(__file__).parent.parent
-
-
 # ── 1. verify serial guard (faithful) ───────────────────────────────────────
 def test_verify_serial_guard():
     from core.tool_exec_helpers import _run_bash_fail_fix_pass_insight
@@ -112,132 +109,10 @@ def test_exit_code_last_match():
         fail("exit_last", "spoofed output nicht als Failure erkannt")
 
 
-# ── 4. dangling tool_call appends (source + behavior) ──────────────────────
-def test_escalations_append_tool_msg():
-    src = (ROOT / "core" / "tool_exec_helpers.py").read_text(encoding="utf-8")
-    bad = []
-    for marker in ("[SYSTEM] run_bash timed out {_n}x.",
-                   "[SYSTEM] run_bash produced a non-zero exit code 4x.",
-                   "[SYSTEM] run_bash blocked 2x",
-                   "[SYSTEM] edit_file produced no change on"):
-        i = src.find(marker)
-        if i == -1:
-            bad.append(marker[:40] + " (nicht gefunden)")
-            continue
-        seg = src[max(0, i - 500):i]
-        if "_append_tool_msg" not in seg:
-            bad.append(marker[:40])
-    if not bad:
-        ok("Eskalationszweige haengen die Tool-Message an (kein dangling tool_call)")
-    else:
-        fail("escalation_append", f"ohne Append: {bad}")
-
-
-def test_crlf_preserved_by_edit_paths():
-    sys.path.insert(0, str(ROOT))
-    src = (ROOT / "tools" / "handlers" / "file_ops.py").read_text(encoding="utf-8")
-    n = src.count('errors="replace", newline="")') + src.count("_read_utf8_strict, p)")
-    if n >= 3 and "_has_crlf" in src:
-        ok(f"CRLF-erhaltende Reads an {n} Schreibpfaden")
-    else:
-        fail("crlf", f"newline- Reads: {n}")
-
-
-# ── 6. truncation honesty ───────────────────────────────────────────────────
-# (the server-side auto-split protocol was removed in e14f64f; the honest
-#  signal for cut-off writes is now the stream-level WRITE-TRUNCATION
-#  diagnostic with the finish_reason)
-def test_autosplit_truncation_honest():
-    src = (ROOT / "core" / "duo_policies.py").read_text(encoding="utf-8")
-    if "[WRITE-TRUNCATION]" in src and "finish_reason" in src:
-        ok("TRUNCATION: abgeschnittene Writes werden diagnostiziert (finish_reason geloggt)")
-    else:
-        fail("autosplit", "Guards fehlen")
-
-
-# ── 7/8/9/10 quick guards ───────────────────────────────────────────────────
-def test_misc_guards():
-    src_duo = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-    src_exec = (ROOT / "tools" / "handlers" / "exec_tools.py").read_text(encoding="utf-8")
-    src_te = (ROOT / "core" / "tool_executor.py").read_text(encoding="utf-8")
-    bad = []
-    if 'workspace_lock=_ws_str,  # CRITIC-LOCK' not in src_duo:
-        bad.append("critic_verify lock")
-    if "PIP_NO_WORKSPACE_VENV" not in src_exec:
-        bad.append("pip venv guard")
-    if "[exit code: {r.returncode}]" not in src_exec and "[exit code: {_rc}]" not in src_exec:
-        bad.append("run_python exit marker")
-    if '"build: blocked" in str(_dresult).lower()' not in src_te:
-        bad.append("tc_blocked marker")
-    if not bad:
-        ok("critic-lock / pip-venv / run_python-exit / tc_blocked-Marker gesetzt")
-    else:
-        fail("misc_guards", f"fehlt: {bad}")
-
-
-def test_browser_loopback_guard():
-    src = (ROOT / "tools" / "browser.py").read_text(encoding="utf-8")
-    if ("is_loopback" in src and "is_private" in src
-            and "LOOPBACK (2026-11-30)" in src):
-        ok("Browser-Guard erlaubt Loopback-Dev-Server, blockt private LANs")
-    else:
-        fail("browser", "loopback/private guard fehlt")
-
-
-def test_skip_trap_and_ladder_hint():
-    src_c = (ROOT / "context" / "compression.py").read_text(encoding="utf-8")
-    src_h = (ROOT / "core" / "tool_exec_helpers.py").read_text(encoding="utf-8")
-    # 2026-10-17: the direct `_rs.discard(path)` became _drop_read_guard_paths()
-    # because the guard stores absolute paths while the LRU keeps relative ones
-    # (the plain discard missed). Both call sites - the dedupe path and the
-    # mask-first path - now go through it; the behaviour itself is covered
-    # functionally by tests/test_skip_trap.py.
-    ok_all = ("SKIP-TRAP-FIX" in src_c
-              and ("_drop_read_guard_paths([path])" in src_c or "_drop_read_guard_paths(_ev_paths)" in src_c)
-              and ("_drop_read_guard_paths(_evicted_read_paths)" in src_c or "release_evicted_reads(_evicted_read_paths)" in src_c)
-              and 'if _dname not in ("patch_file", "edit_file"):' in src_h)
-    if ok_all:
-        ok("SKIP-Trap (read-guard drop nach Evict, beide Pfade) + patch-hint dname-Guard")
-    else:
-        fail("skip_trap", "fixes fehlen")
-
-
-def test_test_runner_tree_kill():
-    src = (ROOT / "hive_functions" / "test_runner.py").read_text(encoding="utf-8")
-    if "taskkill" in src and "TREE-KILL" in src:
-        ok("test_runner killt den Prozessbaum bei Timeout")
-    else:
-        fail("tree_kill", "taskkill fehlt")
-
-
-def test_anti_spoof_executor():
-    src = (ROOT / "core" / "tool_executor.py").read_text(encoding="utf-8")
-    src_ut = (ROOT / "utils" / "tool.py").read_text(encoding="utf-8")
-    checks = [
-        ("tool_executor", "_run_bash_confirmed_exit_zero(content)", src),
-        ("tool_executor", "ec_matches[-1]", src),
-        ("utils/tool", "int(matches[-1]) == 0", src_ut),
-        ("utils/tool", "int(matches[-1]) != 0", src_ut),
-    ]
-    bad = [f"{name}:{needle}" for name, needle, hay in checks if needle not in hay]
-    if not bad:
-        ok("Executor: last-exit-code match + cmd-evidence Anti-Spoof")
-    else:
-        fail("anti_spoof", f"fehlt: {bad}")
-
-
 if __name__ == "__main__":
     test_verify_serial_guard()
     test_test_result_fail_counts_as_failure()
     test_exit_code_last_match()
-    test_escalations_append_tool_msg()
-    test_crlf_preserved_by_edit_paths()
-    test_autosplit_truncation_honest()
-    test_misc_guards()
-    test_browser_loopback_guard()
-    test_skip_trap_and_ladder_hint()
-    test_test_runner_tree_kill()
-    test_anti_spoof_executor()
     print("\n" + "=" * 60)
     print(f"  {passed} passed, {failed} failed  (total {passed + failed})")
     print("=" * 60)

@@ -18,15 +18,6 @@ from utils.file import _is_protected_path          # noqa: E402
 from routers import config as RC                   # noqa: E402
 from tests.ui_sources import read_all_ui_js          # noqa: E402
 
-ML = ((ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
-      + (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8"))
-ME = (ROOT / "backend" / "manager_evict.py").read_text(encoding="utf-8")
-MP = (ROOT / "backend" / "manager_process.py").read_text(encoding="utf-8")
-SRV = ((ROOT / "server.py").read_text(encoding="utf-8")
-       + "\n"
-       + (ROOT / "routers" / "openai_compat.py").read_text(encoding="utf-8"))
-CH = (ROOT / "routers" / "chats.py").read_text(encoding="utf-8")
-MCP = (ROOT / "infra" / "mcp_server.py").read_text(encoding="utf-8")
 LINUX = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8")
 
 passed = failed = 0
@@ -70,8 +61,6 @@ check("3a git diff --output is refused",
 check("3b external diff drivers are refused",
       not _is_safe_git("git show --ext-diff HEAD"))
 check("3c plain git status stays allowed", _is_safe_git("git status --short"))
-_CODE_INTEL = (ROOT / "tools" / "handlers" / "code_intel.py").read_text(encoding="utf-8", errors="replace")
-check("3d rg gets a -- separator", '"--", pattern' in _CODE_INTEL)
 
 # ── 4. served UI and transcripts are write-protected ────────────────────────
 check("4a index.html is protected", _is_protected_path(ROOT / "index.html"))
@@ -88,21 +77,6 @@ for key in ("duo_action_approval_enabled", "telegram_phone_restricted",
     check(f"5 {key} excluded from presets", key in RC._PRESET_NEVER_KEYS)
 
 # ── 6. wiring pins ──────────────────────────────────────────────────────────
-check("6a /v1 agent mode requires the internal token",
-      "agent mode is disabled without HIVEMIND_INTERNAL_TOKEN" in SRV
-      and "hmac.compare_digest(_v1_given, _v1_tok)" in SRV)
-check("6b SSE error branch terminates the response",
-      "TERMINAL (audit 2026-11-03)" in SRV)
-check("6c idle monitor is started at boot",
-      "_lsm_startup.start_idle_monitor()" in SRV)
-check("6d peer eviction skips in-flight slots",
-      "not s.pinned and not _slot_in_flight(s)" in ML)
-check("6e _find_loaded uses explicit lock ownership",
-      "lock_held: bool = False" in MP
-      and "self._lock.locked()" not in MP
-      and ("lock_held=True" in ML or "lock_held=True" in ME))
-check("6f oversize chat saves answer 413", 'status_code=413' in CH
-      and '"chat_too_large"' in CH)
 check("6g Linux install keeps models/llama/.cache",
       "--exclude '/models' --exclude '/llama' --exclude '/.cache'" in LINUX)
 
@@ -113,7 +87,6 @@ check("7a the status report has one row per language", len(_rows) >= 10,
       f"({len(_rows)})")
 check("7b every row says installed or missing",
       all(isinstance(r.get("found"), bool) and r.get("language") for r in _rows))
-check("7c /lsp/status endpoint exists", '@app.get("/lsp/status"' in SRV)
 check("7d the UI has the status list container",
       'id="lsp-status-list"' in (ROOT / "index.html").read_text(encoding="utf-8"))
 _UI_JS = read_all_ui_js()

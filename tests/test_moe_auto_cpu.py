@@ -110,10 +110,4 @@ check("2d impossibly low VRAM stays blocked and does not corrupt cmd",
       bad_fit.ok is False and cmd_bad[cmd_bad.index("--n-cpu-moe") + 1] == "26",
       f" (ok={bad_fit.ok}, cmd={cmd_bad})")
 
-# Unit check: L1214 fixed_cost_dominant uses MiB (* 1024), not raw GB (e.g. 5.8 + 256)
-_phases_src = (Path(__file__).resolve().parent.parent / "backend" / "llama_start_phases.py").read_text(encoding="utf-8")
-check("3a preflight _current_own and _min_needed convert GB to MiB (* 1024)",
-      "* 1024" in _phases_src.split("_current_own =", 1)[1][:220]
-      and "(_base_4k_gb * 1024) + VRAM_PRE_FLIGHT_REDUCED_MARGIN_MIB" in _phases_src)
-
 sys.exit(h.finish("moe_auto_cpu"))

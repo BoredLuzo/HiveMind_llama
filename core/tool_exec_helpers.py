@@ -15,6 +15,7 @@ import re
 import os
 import logging
 from pathlib import Path
+from typing import NamedTuple
 
 logger = logging.getLogger("hivemind.tool_exec_helpers")
 
@@ -25,13 +26,15 @@ from utils.tool import (
     run_bash_failed as _run_bash_failed,
 )
 from tools.errors import (
+    parse_tool_error as _parse_tool_error,
     tool_call_failed as _tool_call_failed,
     tool_error_has_code as _tool_error_has_code,
     tool_error_response as _tool_error_response,
 )
 
 _SYS_PREFIX = "[AUTOMATED TOOL SYSTEM] "
-_READ_LADDER_RESET_TOOLS = frozenset({
+# Any of these between two reads of a file ends the same-file read streak.
+_READ_STREAK_RESET_TOOLS = frozenset({
     "write_file", "write_file_append", "edit_file", "patch_file",
     "replace_lines", "apply_patch", "edit_ast", "lsp_format",
     "run_bash", "run_python", "run_tests", "install_package", "git_commit",
@@ -217,12 +220,9 @@ _EDIT_NO_CHANGE_MARKERS = (
     "EDIT_FILE_NOOP",
     "EDIT_FILE_OLD_TEXT_NOT_FOUND",
     "EDIT_FILE_NOT_UNIQUE",
-    "EDIT_FILE_NO_BLOCKS_APPLIED",
     "EDIT_FILE_MALFORMED_BLOCK",
     "WRITE_FILE_NOOP",
     "APPLY_PATCH_FAILED",
-    "PATCH_FILE_OLD_STR_NOT_FOUND",
-    "PATCH_FILE_NON_UNIQUE_MATCH",
 )
 
 
@@ -249,7 +249,8 @@ def _track_edit_noop(dname, dresult, path, round_state) -> str | None:
 
     - A successful write/edit of the same path resets the streak.
     - At _NOOP_HINT_THRESHOLD consecutive no-ops for the same path, a hint is
-      returned and the streak resets (no spam).
+      returned and the streak resets (no spam). It replaces the per-error hint
+      of that call, so the model never gets two pieces of advice at once.
     """
     if not _noop_hint_enabled():
         return None
@@ -276,7 +277,8 @@ def _track_edit_noop(dname, dresult, path, round_state) -> str | None:
         f"[NO-OP] {dname} on '{_key}' repeatedly changed nothing "
         f"(old_text no longer matches current content, or new_text equals old_text). "
         f"Re-read the file with read_file (its content may have changed due to "
-        f"compression or earlier edits), then pass the actual edit via old_text/new_text."
+        f"compression or earlier edits), then pass the actual edit via old_text/new_text, "
+        f"or rewrite the file with write_file."
     )
 
 
@@ -366,43 +368,9 @@ def _track_same_file_read(
         cnt = int(trs.same_file_reads.get(key, 0)) + 1
         trs.same_file_reads[key] = cnt
         return key, cnt
-    if dname in _READ_LADDER_RESET_TOOLS:
+    if dname in _READ_STREAK_RESET_TOOLS:
         trs.same_file_reads.clear()
     return "", 0
-
-
-def _update_read_ladder(trs, dname, args_parse_failed, read_path: str = "",
-                        range_read: bool = False, count_wide: bool = True,
-                        failed_or_skipped: bool = False) -> None:
-    """Read-file ladder tracker (S17) — mutates trs.ladder counters.
-
-    PATH-RESET (2026-09-09): only repeated reads of the SAME path escalate.
-    Reading different files is normal multi-file exploration and must reset
-    the counter (live: 3 legit reads of different files fired the ladder).
-    LADDER-PERSIST: counters live in ToolRoundState across rounds — a local
-    reset every round made the guard dead for 1-call rounds.
-    RANGE-READ-NEUTRAL (2026-09-15): start_line/end_line reads are TARGETED
-    lookups (e.g. the write-salvage "read the end of the file" guidance),
-    not blind exploration — they neither escalate nor reset.
-    PARALLEL-ROUND-CAP (2026-11-26): a parallel batch of N different read_file
-    calls in a single LLM turn counts at most +1 toward `wide_read_streak`
-    (`count_wide=False` after the first read in the round), so reading e.g.
-    8 repo files at once does not immediately fire Read-Ladder.
-    """
-    if dname == "read_file" and not args_parse_failed:
-        if failed_or_skipped or range_read:
-            return
-        if count_wide:
-            trs.wide_read_streak[0] = trs.wide_read_streak[0] + 1
-        if read_path and trs.last_read_path[0] and read_path != trs.last_read_path[0]:
-            trs.consecutive_reads[0] = 1
-        else:
-            trs.consecutive_reads[0] += 1
-        trs.last_read_path[0] = read_path
-    elif dname in _READ_LADDER_RESET_TOOLS:
-        trs.consecutive_reads[0] = 0
-        trs.wide_read_streak[0] = 0
-        trs.read_ladder_fired[0] = False
 
 
 # ── Recovery-Saturation (extracted from tool_executor) ──
@@ -410,8 +378,8 @@ def _update_read_ladder(trs, dname, args_parse_failed, read_path: str = "",
 _RECOVERY_PHRASES = (
     "Do NOT retry", "Do NOT call", "Use write_file",
     "Call write_file NOW", "[SYSTEM]", "[REPEATED",
-    "[READ LADDER]", "has occurred", "not working",
-    "You MUST split", "Switch strategy", "Do NOT retry",
+    "has occurred", "not working",
+    "You MUST split", "Switch strategy",
     "CALL A TOOL", "Your approach", "Switch to",
     "Do NOT repeat", "Try a different", "same result.",
     "[CTX:", "CTX CRITICAL", "[AUTOMATED TOOL SYSTEM]",
@@ -462,30 +430,6 @@ def _recovery_saturated(msgs: list) -> bool:
     if _budget > 0 and _inj > _budget:
         return True
     return False
-
-
-# ── Write-capability of a tool mode (READ-LADDER fix, 2026-10-17) ───────────
-# The read-ladder hint ("you are exploring but not implementing") only makes
-# sense when the current mode can write at all. It used to require a write or
-# bash call SOMEWHERE in the history, so a model that read 10 files before its
-# first edit never got the hint.
-_WRITE_TOOL_NAMES = ("edit_file", "write_file", "write_file_append",
-                     "patch_file", "replace_lines", "edit_ast", "apply_patch")
-
-
-def _mode_can_write(tool_mode: str, duo_ws: bool = False) -> bool:
-    """True if the mode exposes at least one write/edit tool.
-
-    Mode-specific by construction, so a read-only mode stays silent. A mode
-    without a write tool (or an unknown/empty mode) returns False; an import
-    failure returns True - a dead guard would be worse than a hint too many."""
-    try:
-        from tools.definitions import _tool_names_for_mode
-        names = _tool_names_for_mode(tool_mode or "", include_websearch=duo_ws)
-        return bool(set(names) & set(_WRITE_TOOL_NAMES))
-    except (ImportError, AttributeError, KeyError, TypeError):
-        return True
-
 
 
 def _mode_has_tool(tool_mode: str, tool_name: str) -> bool:
@@ -556,331 +500,110 @@ def _bump(counter: dict, key: str) -> int:
     return counter[key]
 
 
-def _inject_tool_error_hints(_dname, _dargs, _dresult, _dtc_call, dtool_msgs,
-                              attempts_per_file, tool_error_retries,
-                              workspace_lock: str | None = None) -> tuple[str, bool]:
-    """U2: tool-specific error hints.
-    HINT-DISPATCH (2026-09-09): was a 340-line if/elif chain; the recurring
-    skeleton (tool msg + saturated user hint + counter escalation) lives in
-    the helpers above. Branch order and semantics unchanged.
-    Returns (new _dresult, matched).
+class _ErrorHint(NamedTuple):
+    """Advice for one kind of tool error.
+
+    `first` is shown on every failure ("" = stay silent), `repeated` replaces it
+    from the `repeat_at`-th failure in a row on. {tool}, {path} and {n} are filled in.
     """
-    _matched = False
+    codes: tuple[str, ...]
+    first: str
+    repeat_at: int = 0
+    repeated: str = ""
+
+
+# One row per error, one hint per failed call. Repeated failed EDITS are not
+# escalated here but by _track_edit_noop, which counts them across all codes.
+_ERROR_HINTS: tuple[_ErrorHint, ...] = (
+    _ErrorHint(("EDIT_FILE_MALFORMED_BLOCK",),
+        "Invalid edit_file arguments. Pass exact strings as edit_file(path, old_text, new_text) "
+        "or edits=[{old_text, new_text}]. old_text must match the existing code verbatim."),
+    _ErrorHint(("EDIT_FILE_OLD_TEXT_NOT_FOUND",),
+        "old_text did not match the current content of '{path}'. Call read_file on it first, then "
+        "retry with the exact characters from the file, including whitespace and indentation."),
+    _ErrorHint(("EDIT_FILE_NOT_UNIQUE",),
+        "old_text matched several places in '{path}'. Include more surrounding lines to make it "
+        "unique, then retry."),
+    _ErrorHint(("EDIT_FILE_NOOP",),
+        "old_text and new_text were identical, so '{path}' was not changed. Read the file again, "
+        "then put the actual new code into new_text."),
+    _ErrorHint(("RUN_BASH_TIMEOUT",),
+        "[TIMEOUT] The command is too slow or hung. Do NOT retry the identical command. Use a "
+        "faster built-in tool or split it into smaller steps.",
+        2, "run_bash timed out {n}x. The command is too expensive: split it into smaller steps or "
+        "use a built-in tool (find_files, search_code, read_file, edit_file)."),
+    _ErrorHint(("RUN_BASH_NONZERO",), "",
+        4, "run_bash failed {n}x in a row. Change strategy: read the error output, look at the files "
+        "directly (read_file/edit_file), quote paths containing spaces, or run a smaller check first."),
+    _ErrorHint(("RUN_BASH_BLOCKED",),
+        "[BLOCKED] The command is blocked for safety, and so are similar ones. Use read_file / "
+        "edit_file or run inline code inside the workspace via python -c."),
+    _ErrorHint(("RUN_BASH_EXEC_ERROR",),
+        "The shell itself failed to start, not the command. Check the command syntax or simplify it "
+        "to a single command. Do NOT retry the identical call."),
+    _ErrorHint(("FILE_READ_FAILED",),
+        "Verify that '{path}' exists or locate it with find_files. If the file is missing, create it "
+        "with write_file."),
+    _ErrorHint(("EDIT_AST_UNAVAILABLE",),
+        "The AST editor is not available. Read the file, then use edit_file(path, old_text, new_text)."),
+    _ErrorHint(("GIT_COMMIT_FAILED",),
+        "Run git_status to check for conflicts, untracked files or a detached HEAD, then retry."),
+    _ErrorHint(("WEBSEARCH_UNAVAILABLE", "WEBSEARCH_FAILED"),
+        "Web search is unavailable. Use search_code or existing knowledge. Do NOT retry web_search."),
+    _ErrorHint(("WEBFETCH_UNAVAILABLE", "WEBFETCH_FAILED"),
+        "Do NOT retry web_fetch with the same URL. Find the content with web_search or look for "
+        "local documentation with find_files."),
+    _ErrorHint(("GIT_UNAVAILABLE", "GIT_STATUS_FAILED"),
+        "Git is not available here or the repo is damaged. Skip git operations and inspect the "
+        "project with find_files and search_code."),
+    _ErrorHint(("TOOL_EXEC_CRASH", "TOOL_NOT_FOUND", "TOOL_NOT_ALLOWED"),
+        "Use only the tools listed in your system prompt. Do NOT retry the same call, pick a "
+        "different tool."),
+    _ErrorHint(("FIND_FILES_FAILED",),
+        "Try a simpler glob like *.py, or use search_code."),
+    _ErrorHint(("LIST_DIR_FAILED",),
+        "Use find_files with a **/* pattern instead."),
+    _ErrorHint(("GET_SIGNATURES_FAILED",),
+        "Use read_file with start_line/end_line to inspect the section."),
+    _ErrorHint(("WRITE_FILE_APPEND_FAILED",),
+        "Append failed (disk full or permission). Use write_file to write the whole file instead."),
+    _ErrorHint(("MISSING_ARG",),
+        "A required argument of {tool} is missing. Retry with all required fields."),
+    _ErrorHint(("INVALID_ARGUMENT",),
+        "Check the required arguments of {tool} and retry with all fields correctly formatted.",
+        2, "{tool} got invalid arguments {n}x. Verify the exact argument schema before calling it "
+        "again, or use a simpler tool."),
+)
+_HINT_BY_CODE = {code: row for row in _ERROR_HINTS for code in row.codes}
+
+
+def _inject_tool_error_hints(_dname, _dargs, _dresult, _dtc_call, dtool_msgs,
+                             tool_error_retries, edit_hint: str | None = None) -> bool:
+    """Append a failed call's result plus at most ONE hint; False = not handled here.
+
+    `edit_hint` (from _track_edit_noop) wins over the per-error advice.
+    """
+    # A successful result may quote an error text (a log, our own sources).
+    _err = _parse_tool_error(_dresult) if _tool_call_failed(_dresult, _dname) else None
+    _row = _HINT_BY_CODE.get(str((_err or {}).get("code") or ""))
     _tc_id = _dtc_call.get("id", _dname)
-
-    if _dname == "edit_file" and _tool_error_has_code(_dresult, "EDIT_FILE_MALFORMED_BLOCK", _dname):
-        _matched = True
-        _ef_path = _dargs.get("path", "")
-        if _bump(attempts_per_file, f"ef_malformed:{_ef_path}") >= 2:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _esc = (
-                f"edit_file arguments malformed on '{_ef_path}' repeatedly. "
-                "Pass old_text and new_text (exact match) or edits=[{old_text, new_text}]. "
-                "Alternatively use write_file with the complete updated file content."
-            )
-            _append_tool_footer(dtool_msgs, _SYS_PREFIX + _esc)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _append_user_hint(dtool_msgs,
-                "EDIT_FILE_MALFORMED_BLOCK: invalid edit_file arguments.\n"
-                "Pass exact strings as edit_file(path, old_text, new_text) or edits=[{old_text, new_text}].\n"
-                "old_text must match the existing code verbatim.")
-
-    elif _dname in ("patch_file", "edit_file") and (
-        _tool_error_has_code(_dresult, "EDIT_FILE_OLD_TEXT_NOT_FOUND", _dname)
-        or _tool_error_has_code(_dresult, "PATCH_FILE_OLD_STR_NOT_FOUND", _dname)
-    ):
-        _matched = True
-        _pf_path = _dargs.get("path", "")
-        if _bump(attempts_per_file, f"pf_not_found:{_pf_path}") >= 3:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _esc = (
-                f"{_dname} repeatedly failed to match '{_pf_path}'. "
-                "Switch strategy: call read_file first, then use write_file with the complete updated file content instead."
-            )
-            _append_tool_footer(dtool_msgs, _SYS_PREFIX + _esc)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _append_user_hint(dtool_msgs,
-                f"EDIT_FILE_OLD_TEXT_NOT_FOUND on '{_pf_path}': old_text did not match the current file.\n"
-                "Call read_file on this path first, then retry edit_file(path, old_text, new_text) with exact "
-                "characters from the file — including whitespace and indentation.")
-
-    elif _dname in ("patch_file", "edit_file") and (
-        _tool_error_has_code(_dresult, "EDIT_FILE_NOT_UNIQUE", _dname)
-        or _tool_error_has_code(_dresult, "PATCH_FILE_NON_UNIQUE_MATCH", _dname)
-    ):
-        _matched = True
-        _pf_path = _dargs.get("path", "")
-        if _bump(attempts_per_file, f"pf_non_unique:{_pf_path}") >= 2:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _esc = (
-                f"{_dname} still non-unique on '{_pf_path}'. "
-                "Include more surrounding lines in old_text or use write_file with the complete file content instead."
-            )
-            _append_tool_footer(dtool_msgs, _SYS_PREFIX + _esc)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _append_user_hint(dtool_msgs,
-                f"EDIT_FILE_NOT_UNIQUE on '{_pf_path}': old_text matched multiple locations.\n"
-                "Include more surrounding lines in old_text (or pass edits=[...]) to make the match unique, then retry.")
-
-    elif _dname == "edit_file" and _tool_error_has_code(_dresult, "EDIT_FILE_NO_BLOCKS_APPLIED", "edit_file"):
-        _matched = True
-        _pf_path = _dargs.get("path", "")
-        _ws = Path(workspace_lock) if workspace_lock else Path(os.environ.get("HIVEMIND_WORKSPACE", "."))
-        _fp = _ws / _pf_path if not Path(_pf_path).is_absolute() else Path(_pf_path)
-        _is_empty = not _fp.exists() or _fp.stat().st_size == 0
-        if _bump(attempts_per_file, f"nb_{_pf_path}") >= 2:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _esc = (
-                f"Repeated EDIT_FILE_NO_BLOCKS_APPLIED on '{_pf_path}'. "
-                "Stop using edit_file here. Use write_file with the complete file content."
-            )
-            _append_tool_footer(dtool_msgs, _SYS_PREFIX + _esc)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            if _is_empty:
-                _append_user_hint(dtool_msgs,
-                    f"EDIT_FILE_NO_BLOCKS_APPLIED on '{_pf_path}': file is new or empty — "
-                    "edit_file requires existing content to match. "
-                    "Use write_file with the full content instead.")
-            else:
-                _append_user_hint(dtool_msgs,
-                    f"edit_file cannot apply to this content on '{_pf_path}'.\n"
-                    "Call write_file NOW with the complete correct file content.\n"
-                    "Do NOT call edit_file again on this path.\n"
-                    "Do NOT generate explanatory text — call write_file immediately.")
-
-    elif _dname == "edit_file" and _tool_error_has_code(_dresult, "EDIT_FILE_NOOP", "edit_file"):
-        _matched = True
-        _no_path = _dargs.get("path", "")
-        if _bump(attempts_per_file, f"noop:{_no_path}") >= 3:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _dresult = (
-                f"[SYSTEM] edit_file produced no change on '{_no_path}' 3x. "
-                "Your old_text and new_text are identical — the file is NOT modified. "
-                f"Call read_file('{_no_path}') to see the current content, then "
-                "pass a different new_text containing the actual change."
-            )
-            _append_tool_footer(dtool_msgs, _dresult)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _append_user_hint(dtool_msgs,
-                f"EDIT_FILE_NOOP on '{_no_path}': old_text and new_text were identical — "
-                "no change was made. Read the file again, then provide the actual "
-                "new code in new_text (different from old_text).")
-
-    elif _tool_error_has_code(_dresult, "RUN_BASH_TIMEOUT", "run_bash"):
-        _matched = True
-        _n = _bump(tool_error_retries, "RUN_BASH_TIMEOUT")
-        if _n >= 2:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _dresult = (
-                f"[SYSTEM] run_bash timed out {_n}x. "
-                "The command is too expensive. Split it into smaller steps, "
-                "use edit_file or write_file for file changes instead of shell redirects, "
-                "or check if a faster built-in tool (find_files, search_code, read_file) "
-                "can achieve the same result.\n\n"
-                f"Last result: {_dresult[:600]}"
-            )
-            _append_tool_footer(dtool_msgs, _dresult)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _append_user_hint(dtool_msgs,
-                "[TIMEOUT] run_bash timed out. The command is too slow or hung. "
-                "Do NOT retry the identical command — it will time out again. "
-                "Check if you can: (a) use a faster built-in tool, "
-                "(b) split into smaller steps, or (c) use python -c in run_bash or edit_file instead.")
-
-    elif _tool_error_has_code(_dresult, "RUN_BASH_NONZERO", "run_bash"):
-        _matched = True
-        _n = _bump(tool_error_retries, "RUN_BASH_NONZERO")
-        if _n >= 4:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _dresult = (
-                "[SYSTEM] run_bash produced a non-zero exit code 4x. "
-                "The command or its approach does not work. "
-                "Change strategy — access or update files directly "
-                "(read_file/edit_file), quote paths containing spaces, "
-                "or run a small python -c check before continuing.\n\n"
-                + f"Last output: {_dresult[:300]}" + ('...' if len(_dresult) > 300 else '')
-                + "\n[Error: RUN_BASH_NONZERO]"
-            )
-            _append_tool_footer(dtool_msgs, _dresult)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _append_user_hint(dtool_msgs,
-                (f"[SYSTEM] run_bash returned non-zero exit code "
-                 f"(attempt {_n}/4). "
-                 "Do NOT retry the exact same command. Read documentation, "
-                 "check file contents, or use a different approach.") if _n >= 2 else None)
-
-    elif _tool_error_has_code(_dresult, "RUN_BASH_BLOCKED", "run_bash"):
-        _matched = True
-        if _bump(tool_error_retries, "RUN_BASH_BLOCKED") >= 2:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _dresult = (
-                "[SYSTEM] run_bash blocked 2x — this or similar commands "
-                "are blocked for security reasons. Use read_file / edit_file "
-                "or run inline code inside the workspace via python -c as an alternative."
-            )
-            _append_tool_footer(dtool_msgs, _dresult)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _append_user_hint(dtool_msgs,
-                "[BLOCKED] run_bash command blocked for safety. "
-                "Do NOT retry the same command. Use read_file / edit_file or run inline code via python -c.")
-
-    elif _tool_error_has_code(_dresult, "RUN_BASH_EXEC_ERROR", "run_bash"):
-        _matched = True
+    if edit_hint:
         _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_user_hint(dtool_msgs,
-            "run_bash: the shell itself failed to execute (not the command). "
-            "Check the command syntax or use read_file / edit_file instead of complex shell pipelines, "
-            "or simplify to a single build/test command. "
-            "Do NOT retry the identical run_bash call.")
-
-    elif _tool_error_has_code(_dresult, "FILE_READ_FAILED", "read_file"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        # always surfaced: path guidance is cheap and precise
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            f"FILE_READ_FAILED on '{_dargs.get('path', '')}': verify the file exists "
-            "or locate it with find_files, then retry. If the file is missing, "
-            "create it with write_file."
-        ))
-
-    elif _tool_error_has_code(_dresult, "EDIT_AST_UNAVAILABLE", "edit_ast"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "EDIT_AST_UNAVAILABLE: AST editor not available. "
-            "Use edit_file(path, old_text, new_text) as fallback. "
-            "Read the file first, then pass the exact target function/class as old_text."
-        ))
-
-    elif _tool_error_has_code(_dresult, "GIT_COMMIT_FAILED", "git_commit"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "GIT_COMMIT_FAILED: run git_status first to check for "
-            "conflicts, untracked files, or detached HEAD state, "
-            "then resolve and retry the commit."
-        ))
-
-    elif _tool_error_has_code(_dresult, "WEBSEARCH_UNAVAILABLE", "web_search") or \
-         _tool_error_has_code(_dresult, "WEBSEARCH_FAILED", "web_search"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "Web search unavailable or failed. "
-            "Use search_code to find patterns in the codebase, "
-            "or rely on existing code knowledge. Do NOT retry web_search."
-        ))
-
-    elif _tool_error_has_code(_dresult, "WEBFETCH_UNAVAILABLE", "web_fetch") or \
-         _tool_error_has_code(_dresult, "WEBFETCH_FAILED", "web_fetch"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "Web fetch unavailable or failed. "
-            "Use web_search to find the content elsewhere, "
-            "or check if local documentation exists with find_files. "
-            "Do NOT retry web_fetch with the same URL."
-        ))
-
-    elif _tool_error_has_code(_dresult, "GIT_UNAVAILABLE") or \
-         _tool_error_has_code(_dresult, "GIT_STATUS_FAILED"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "Git tools not available or git status failed — "
-            "repo may be damaged or not initialized. "
-            "Skip all git operations and use find_files + search_code "
-            "to inspect project state. Do NOT retry git commands."
-        ))
-
-    elif _tool_error_has_code(_dresult, "TOOL_EXEC_CRASH") or \
-         _tool_error_has_code(_dresult, "TOOL_NOT_FOUND") or \
-         _tool_error_has_code(_dresult, "TOOL_NOT_ALLOWED"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "Tool call failed (crash, unknown tool, or not allowed). "
-            "Use only the tools listed in your system prompt function list. "
-            "Try a different tool to achieve the same result. "
-            "Do NOT retry the same call."
-        ))
-
-    elif _tool_error_has_code(_dresult, "FIND_FILES_FAILED", "find_files"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "FIND_FILES_FAILED: try a simpler glob like *.py or *.ts, "
-            "or use search_code / run_bash to explore the directory."
-        ))
-
-    elif _tool_error_has_code(_dresult, "LIST_DIR_FAILED", "list_dir"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "LIST_DIR_FAILED: use find_files with **/* pattern "
-            "to explore the directory instead."
-        ))
-
-    elif _tool_error_has_code(_dresult, "GET_SIGNATURES_FAILED", "get_signatures"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "GET_SIGNATURES_FAILED: use read_file with start_line/end_line "
-            "to inspect the file section manually."
-        ))
-
-    elif _tool_error_has_code(_dresult, "WRITE_FILE_APPEND_FAILED", "write_file_append"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "WRITE_FILE_APPEND_FAILED: append failed (disk full or permission). "
-            "Use write_file to fully overwrite the target path instead."
-        ))
-
-    elif _tool_error_has_code(_dresult, "REPLACE_LINES_INVALID_START", "replace_lines") or \
-         _tool_error_has_code(_dresult, "REPLACE_LINES_INVALID_END", "replace_lines") or \
-         _tool_error_has_code(_dresult, "REPLACE_LINES_FAILED", "replace_lines"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "REPLACE_LINES error: line numbers may be stale. "
-            "Call read_file to get current line numbers, then retry. "
-            "If that fails, use edit_file(path, old_text, new_text) instead."
-        ))
-
-    elif _tool_error_has_code(_dresult, "MISSING_ARG", "git_commit"):
-        _matched = True
-        _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-            "MISSING_ARG: git_commit requires a non-empty message. "
-            "Provide a short one-line description of the changes."
-        ))
-
-    elif _tool_error_has_code(_dresult, "INVALID_ARGUMENT"):
-        _matched = True
-        if _bump(attempts_per_file, f"ia_{_dname}") >= 2:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _esc = (
-                f"Repeated INVALID_ARGUMENT on {_dname}. "
-                f"Do not call {_dname} again until you have verified "
-                f"the exact argument schema. Use a simpler tool if unsure."
-            )
-            _append_tool_footer(dtool_msgs, _SYS_PREFIX + _esc)
-        else:
-            _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
-            _append_user_hint(dtool_msgs,
-                f"INVALID_ARGUMENT on {_dname}. "
-                f"Check the required arguments for {_dname} and retry "
-                f"with all required fields correctly formatted.")
-    return _dresult, _matched
+        _append_tool_footer(dtool_msgs, _SYS_PREFIX + edit_hint)
+        return True
+    if _row is None:
+        return False
+    _append_tool_msg(dtool_msgs, _tc_id, _dname, _dresult)
+    _n = _bump(tool_error_retries, f"{_row.codes[0]}:{_dname}")
+    _repeated = bool(_row.repeat_at) and _n >= _row.repeat_at
+    _text = _row.repeated if _repeated else _row.first
+    for _k, _v in (("{tool}", _dname), ("{path}", (_dargs or {}).get("path", "")), ("{n}", _n)):
+        _text = _text.replace(_k, str(_v))
+    if _repeated:
+        _append_tool_footer(dtool_msgs, _SYS_PREFIX + _text)
+    else:
+        _append_user_hint(dtool_msgs, _text)
+    return True
 
 # ── Batch 3: emit-heavy sections (from execute_tool_round) ─────────────────
 
@@ -1150,33 +873,6 @@ async def _run_bash_fail_fix_pass_insight(_dname, _dargs, _dresult, result, hook
             result.last_run_bash_failure = None
             result.changed_since_failure = set()
 
-
-def _patch_file_fallback_hint(_dname, _dargs, _dresult, attempts_per_file) -> str:
-    """S11: auto-retry patch_file fallback hint (from execute_tool_round)."""
-    # DNAME-GUARD (2026-09-13): this hook ran for EVERY failing tool — any
-    # 2nd failure without a path arg incremented attempts_per_file[""] and
-    # appended a patch_file-branded hint to unrelated errors (blocked
-    # run_bash, failing read_file...). Only patch_file/edit_file failures
-    # belong in this counter.
-    if _dname not in ("patch_file", "edit_file"):
-        return _dresult
-    _pf_path = _dargs.get("path", "")
-    if _tool_call_failed(_dresult, _dname):
-        attempts_per_file[_pf_path] = attempts_per_file.get(_pf_path, 0) + 1
-        if attempts_per_file[_pf_path] >= 2:
-            _dresult += (
-                f"\n\n[STATE: {_dname} failed {attempts_per_file[_pf_path]}x on this file. "
-                f"Switch strategy: call read_file first to verify exact current contents, then use write_file "
-                f"with the complete updated file content (or exact edit_file(old_text, new_text)).]"
-            )
-    if _tool_error_has_code(_dresult, "PATCH_FILE_EMPTY_OLD_STR", "patch_file"):
-        _dresult += (
-            "\n\nYou called patch_file with empty arguments. "
-            "Call read_file first, then use edit_file(path, old_text, new_text) "
-            "or write_file with complete new content."
-        )
-
-    return _dresult
 
 def _read_required_and_python_hints(_dname, _dargs, _dresult, tool_error_retries) -> str:
     """S12: READ_REQUIRED cap + run_python hints (from execute_tool_round)."""
@@ -1718,9 +1414,8 @@ class ToolRoundState:
     changed_since_failure: set = field(default_factory=set)
     last_learned_insight_sig: str = ""
     last_too_large_path: list = field(default_factory=lambda: [None])
-    attempts_per_file: dict = field(default_factory=dict)
     # WEDGE-HANDOFF (2026-09-17): per-chunk detection state from duo_runner
-    # (same object every round, like attempts_per_file). None = feature off.
+    # (same object every round). None = feature off.
     wedge_state: dict | None = None
     tool_error_retries: dict = field(default_factory=dict)
     call_sigs: list = field(default_factory=list)
@@ -1757,18 +1452,6 @@ class ToolRoundState:
     # and may be changed freely in-place.
     cache_horizon: int = 0
     superseded_paths: list = field(default_factory=list)
-    # LADDER-PERSIST (2026-09-09, ref-converted 2026-09-11): counter lives
-    # across rounds — previously a function-local (then a fresh-per-round
-    # field), which made the ladder dead for 1-tool-call-per-round runs.
-    consecutive_reads: list = field(default_factory=lambda: [0])
-    last_read_path: list = field(default_factory=lambda: [""])
-    read_ladder_fired: list = field(default_factory=lambda: [False])
-    # WIDE-READ-STREAK (2026-10-17): consecutive read_file calls across ALL
-    # paths, reset by any write/bash. `consecutive_reads` resets on a path
-    # change (PATH-RESET 2026-09-09: reading different files is normal
-    # exploration), so it can never see "read 8 files, wrote nothing" — which
-    # is the case the ladder hint talks about. This counter is the wide view.
-    wide_read_streak: list = field(default_factory=lambda: [0])
     # SAME-FILE-READ-LOOP (2026-11-27): per-(path, start_line, end_line) repeat
     # read counts without an intervening write/edit/test/bash. Replaces the
     # cross-file Read-Ladder hint with an exact same-file loop check.

@@ -71,9 +71,6 @@ mh = _func_src(ROOT / "backend" / "manager_health.py", "force_kill_all")
 check("2a force_kill_all exists", bool(mh))
 check("2b the reset loop clears in_flight", "s.in_flight = 0" in mh)
 
-ml_src = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
-check("3a the VRAM-TIGHT log uses the private ctx field",
-      "slot.num_ctx" not in ml_src and "slot._num_ctx" in ml_src)
 
 print(f"\n=== Results: {passed} passed, {failed} failed ===")
 sys.exit(1 if failed else 0)

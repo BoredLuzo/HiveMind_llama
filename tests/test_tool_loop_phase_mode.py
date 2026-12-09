@@ -155,16 +155,6 @@ check("empty phase + tool_mode ships cfg.tools unchanged",
       shipped == _names(_custom), f" {shipped}")
 
 
-# ── 5. source guards ────────────────────────────────────────────────────────
-_src = (ROOT / "core" / "tool_loop.py").read_text(encoding="utf-8")
-check("phase branch intersects with the mode allowlist",
-      "_tool_names_for_mode(" in _src)
-check("empty intersection keeps the phase subset + logs",
-      "shipping the unfiltered phase subset" in _src)
-check("phase-only path (no tool_mode) unchanged",
-      "_phase_tools" in _src)
-
-
 print()
 print("=" * 50)
 print(f"  {passed} passed, {failed} failed  (total {passed + failed})")

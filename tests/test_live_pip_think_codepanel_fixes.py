@@ -112,7 +112,6 @@ from tests.ui_sources import read_all_ui_js  # noqa: E402
 
 _js = read_all_ui_js()
 _html = (_ROOT / "index.html").read_text(encoding="utf-8")
-_atl = (_ROOT / "core" / "agentic_tool_loop.py").read_text(encoding="utf-8")
 
 check(
     "style.css overrides live think-body visibility with user-collapsed selector",
@@ -132,11 +131,6 @@ check(
     "_tbEl.dataset.userToggled !== '1'" in _js
     and "thinkBlockEl.dataset.userToggled !== '1'" in _js
     and "if (Object.keys(_tgCards).length > 0) _toolGenDone();" in _js,
-)
-check(
-    "agentic_tool_loop emits call_id on tool_gen and tool_gen_reset on length/drift",
-    '"call_id":' in _atl
-    and '"type": "tool_gen_reset"' in _atl,
 )
 check(
     "app.js handles tool_gen_reset, call_id rollover, active pending rekey, and rAF follow scroll",

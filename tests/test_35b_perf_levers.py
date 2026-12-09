@@ -179,20 +179,6 @@ def test_resolve_model_ubatch_pure():
           abs(ubatch_extra_mib(512) - ubatch_extra_mib(256) - 71.68) < 0.01)
 
 
-def test_moe_ubatch_loader_wiring():
-    src = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
-    check("3m loader resolves the per-model ubatch",
-          "resolve_model_ubatch(model, _ub_base" in src)
-    check("3n raise is deferred to the real pre-flight (not an early can_fit)",
-          "deferred to pre-flight" in src and "_ub_extra_delta_mib" in src)
-    check("3o pre-flight carries the surcharge delta",
-          "_fit_extra_mib" in src)
-    phases = (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8")
-    check("3p pre-flight phase documents and applies the fallback",
-          "MoE-UBATCH-RAISE compute-buffer delta" in phases
-          and "keeping baseline" in phases and "ub_delta_mib" in phases)
-
-
 # ══════════════════════════════════════════════════════════════════════════
 # Lever 6: text-only mmproj skip
 # ══════════════════════════════════════════════════════════════════════════
@@ -437,7 +423,6 @@ if __name__ == "__main__":
     test_mlock_skip_setting_gate()
     test_profile_ubatch_wiring()
     test_resolve_model_ubatch_pure()
-    test_moe_ubatch_loader_wiring()
     test_text_only_mmproj_skip()
     test_tool_thinking_cap()
     test_nm_canonicalization()

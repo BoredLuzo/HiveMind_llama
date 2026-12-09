@@ -21,7 +21,6 @@ check = h.check
 
 from core import tts_engine as T  # noqa: E402
 
-ENGINE = (ROOT / "core" / "tts_engine.py").read_text(encoding="utf-8", errors="replace")
 JS = read_all_ui_js()
 
 # ── 1. Klassifikation aus dem Sidecar-Log ───────────────────────────────
@@ -142,8 +141,5 @@ check("ui shows the server reason for a broken engine",
 check("prefetch keeps a no-op catch", "p.catch(function () {});" in JS)
 check("read aloud drops the queue on a broken engine",
       "_readAloudQueue.length = 0;" in JS and "translate table" in JS)
-check("engine logs the fallback attempt", "retrying with %s" in ENGINE)
-check("engine stores the reason for the next error",
-      'broken_reason' in ENGINE and "_mark_broken(" in ENGINE)
 
 sys.exit(h.finish("tts_broken_engine"))

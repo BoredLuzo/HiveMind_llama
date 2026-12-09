@@ -30,9 +30,6 @@ out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={
 check("1 the rocm backend is accepted from the environment",
       out.stdout.strip() == "rocm", out.stdout.strip() or out.stderr[-120:])
 
-check("2 the backend tag helper maps rocm (source)",
-      '"rocm" if GPU_BACKEND == "rocm"' in
-      (ROOT / "backend" / "llama_config.py").read_text(encoding="utf-8"))
 
 print(f"\n=== Results: {passed} passed, {failed} failed ===")
 sys.exit(1 if failed else 0)

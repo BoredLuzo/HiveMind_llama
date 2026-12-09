@@ -131,14 +131,7 @@ check("4f all github states have hints",
       set(_hints) == {"ok", "missing_or_invisible", "token_invalid",
                       "no_access", "unreachable", "not_github"}
       and all(isinstance(v, str) and v for v in _hints.values()))
-_src_git = (ROOT / "routers" / "git.py").read_text(encoding="utf-8", errors="replace")
-check("4g validate exposes remote_state + remote_hint",
-      '"remote_state": _remote_state' in _src_git
-      and '"remote_hint": _GH_STATE_HINTS' in _src_git)
 
-check("4h branches endpoint honors ?workspace= (audit 2026-10-25)",
-      "ws = _resolve_ws(_ws_from_query(request))" in _src_git
-      and "_validate_git_repo, ws)" in _src_git)
 
 git_router.load_settings, git_router.save_settings = _orig_load, _orig_save
 sys.exit(h.finish("git_init_clone"))

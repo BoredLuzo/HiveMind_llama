@@ -636,11 +636,10 @@ check("_track_file_changes tracks batch 'applied N edits' format",
 
 from tools.errors import tool_error_response as _ter  # noqa: E402
 _eh_msgs = []
-_eh_attempts = {}
-_, _handled = _inject_tool_error_hints(
+_handled = _inject_tool_error_hints(
     "edit_file", {"path": "x.py"},
     _ter("EDIT_FILE_OLD_TEXT_NOT_FOUND", "no match", tool="edit_file"),
-    {"id": "tc1"}, _eh_msgs, _eh_attempts, {},
+    {"id": "tc1"}, _eh_msgs, {},
 )
 check("edit_file OLD_TEXT_NOT_FOUND emits active old_text hint (no SEARCH/REPLACE)",
       _handled and any("old_text" in str(m.get("content", "")) and "SEARCH/REPLACE" not in str(m.get("content", ""))

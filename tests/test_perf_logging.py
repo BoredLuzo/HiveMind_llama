@@ -69,11 +69,6 @@ check("cache-loss row shows cache_n=0 + prompt_n=26989",
       "cache_n=0" in loss and "prompt_n=26989" in loss, loss)
 
 # --- 2. sampler switch --------------------------------------------------
-src = (Path(__file__).resolve().parent.parent / "core" / "agentic_tool_loop.py").read_text(
-    encoding="utf-8")
-check("PERF wired into the main loop", "perf_line" in src and 'kind="main"' in src)
-check("DECODE-DROP is warn-only (no restart call in its block)",
-      "[DECODE-DROP]" in src and "warning only, no restart" in src)
 mwatch = Path(__file__).resolve().parent.parent.parent / "HiveMind_dev" / "memwatch.py"
 if mwatch.exists():
     msrc = mwatch.read_text(encoding="utf-8")

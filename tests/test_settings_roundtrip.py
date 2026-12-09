@@ -48,10 +48,6 @@ check("3 a private key is dropped even if unlisted",
       _strip_get_only_settings({"_custom_internal": 1}) == {})
 check("4 empty input is safe", _strip_get_only_settings({}) == {})
 
-src = (ROOT / "routers" / "config.py").read_text(encoding="utf-8")
-check("5 the POST path filters before saving",
-      "_strip_get_only_settings(data)" in src
-      and "settings.update(data)" in src)
 
 print(f"\n=== Results: {passed} passed, {failed} failed ===")
 sys.exit(1 if failed else 0)

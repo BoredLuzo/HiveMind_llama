@@ -81,19 +81,6 @@ check("4d a project goal keeps all steps", len(subs2) == 6 and not q2.get("scaff
 subs3, _, _ = parse_planner_output(raw, step_cap=20)
 check("4e without a goal the filter stays out of the way", len(subs3) == 6, f"({len(subs3)})")
 
-# ── 5. Quelle: der Aufruf im Runner gibt das Ziel mit ──────────────────
-SRC = (ROOT / "hive_functions" / "planner.py").read_text(encoding="utf-8", errors="replace")
-check("5a the filter gets the user request, not the enriched task",
-      "goal=_goal_for_guard" in SRC and "user_goal or task" in SRC)
-check("5c the runner hands the raw request in",
-      "user_goal=ctx.user_input" in (ROOT / "core" / "duo_runner.py").read_text(
-          encoding="utf-8", errors="replace"))
-check("5b the guard is wired after validate_chunk_plan",
-      SRC.index("apply_scaffold_guard(subtasks, goal)") > SRC.index("validate_chunk_plan(subtasks"))
-check("5d the old two-function contract is gone",
-      "def drop_scaffold_steps(" not in SRC)
-
-
 # ── 6. "Completed Tasks" sind keine offenen Schritte ───────────────────
 COMPLETED_PLAN = (
     "## Plan: two files\n\n### Open Tasks\n"

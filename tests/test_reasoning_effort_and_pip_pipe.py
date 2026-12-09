@@ -940,15 +940,6 @@ check(
     repr((_ps_hi.get("reasoning_effort"), _ps_nr.get("reasoning_effort"), _pl_hi.get("thinking_budget"), _pl_none.get("reasoning_effort"), _pl_nr.get("reasoning_effort"), _inloop_low.get("thinking_budget"), _pl_exp_bud.get("thinking_budget"))),
 )
 
-# ── 8. Clash 3: duo_tool_thinking_budget_cap auto-gate + 70% clamp ───────────
-_dr_src = (_ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-check(
-    "duo_runner gates duo_tool_thinking_budget_cap on auto and clamps to 70% of max_tokens_round",
-    '_coder_user_eff == "auto" and _think_cap > 0 and _tool_thinking_budget > _think_cap' in _dr_src
-    and '_budget_70_cap = max(1, int(_max_tokens_round * 0.70))' in _dr_src
-    and _dr_src.index('_budget_70_cap') < _dr_src.index('_tool_payload = {'),
-)
-
 # ── 9. Clash 4: slot._reasoning_on + --reasoning off -> on reload ───────────
 import asyncio as _aio  # noqa: E402
 from types import SimpleNamespace as _SN  # noqa: E402

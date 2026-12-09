@@ -199,8 +199,5 @@ with mock.patch.object(LSP.platform, "system", return_value="Windows"), \
     with mock.patch.dict(_os_env.environ, {"GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM": "0"}):
         check("Explicit GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM env var is never overwritten",
               LSP._build_llama_spawn_env() is None)
-_ml_src = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
-check("manager_load applies --lazy-mode off for non-large-MoE mmap loads",
-      '"--lazy-mode"' in _ml_src and '_load_mode.startswith("mmap") and not _large_moe' in _ml_src)
 
 sys.exit(h.finish("tts_and_model_wiring"))

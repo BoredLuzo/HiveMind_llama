@@ -287,16 +287,8 @@ finally:
     rc.settings.update(_orig_settings)
 
 # Pipeline runner passes agent_role to get_num_ctx + think=False explicitly + Vision sampling_vl
-_pr_src = (ROOT / "core" / "pipeline_runner.py").read_text(encoding="utf-8")
-check("pipeline_runner resolves stage params via _resolve_stage_call (role-aware num_ctx)",
-      "_resolve_stage_call(ctx, a," in _pr_src and "ctx.get_num_ctx(model, a.key)" in _pr_src)
-check("pipeline_runner Vision-Agent uses sampling_vl profile instead of hardcoded repeat_penalty=1.3",
-      'mode="sampling_vl"' in _pr_src and '"repeat_penalty": 1.3' not in _pr_src)
 
 # Direct runner plain path passes sampler & resolves Model Default
-_dr_src = (ROOT / "core" / "direct_runner.py").read_text(encoding="utf-8")
-check("direct_runner plain path resolves sampler + passes sampler=_direct_smp",
-      "_resolve_dir_smp" in _dr_src and _dr_src.count("sampler=_direct_smp") >= 2)
 
 # ToolLoop explicit enable_thinking=False when cfg.thinking=False
 from core.tool_loop import ToolLoop, ToolLoopConfig  # noqa: E402

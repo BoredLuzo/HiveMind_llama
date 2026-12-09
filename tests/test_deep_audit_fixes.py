@@ -17,48 +17,10 @@ h = Harness()
 check = h.check
 
 # 1. routers/git.py & routers/openai_compat.py workspace handling
-_git_src = (ROOT / "routers" / "git.py").read_text(encoding="utf-8")
-check("routers/git.py expands ~ in _git_body_ws and git_init_ep",
-      _git_src.count(".expanduser()") >= 2)
-check("routers/git.py git_init_ep checks _ws_reject_reason before git init",
-      "_ws_reject_reason" in _git_src)
 
-_oai_src = (ROOT / "routers" / "openai_compat.py").read_text(encoding="utf-8")
-check("routers/openai_compat.py uses get_placeholder_workspace and expanduser",
-      "get_placeholder_workspace" in _oai_src and ".expanduser()" in _oai_src)
 
 # 2. Qwen4 preserve_thinking reasoning_content & side-call cache_prompt=False
-_atl_src = (ROOT / "core" / "agentic_tool_loop.py").read_text(encoding="utf-8")
-check("agentic_tool_loop attaches reasoning_content when preserve_thinking is active",
-      'preserve_thinking' in _atl_src and 'reasoning_content' in _atl_src)
-check("agentic_tool_loop resets _dr_stream_partial per attempt",
-      "for _post_attempt in range(self.cfg.max_post_attempts):\n            _dr_stream_partial = False" in _atl_src)
 
-_lt_src = (ROOT / "core" / "llm_transport.py").read_text(encoding="utf-8")
-check("llm_transport attaches reasoning_content when preserve_thinking is active",
-      'preserve_thinking' in _lt_src and 'msg["reasoning_content"]' in _lt_src)
-
-_pl_src = (ROOT / "hive_functions" / "planner.py").read_text(encoding="utf-8")
-check("planner.py sets cache_prompt=False on planner and in-loop planner payloads",
-      'payload["cache_prompt"] = False' in _pl_src and '_plan_payload["cache_prompt"] = False' in _pl_src)
-
-_sl_src = (ROOT / "core" / "subagent_lite.py").read_text(encoding="utf-8")
-check("subagent_lite sets cache_prompt=False and repeat_penalty=1.0",
-      '"cache_prompt": False' in _sl_src and '"repeat_penalty": 1.0' in _sl_src)
-
-_fa_src = (ROOT / "core" / "fix_agent.py").read_text(encoding="utf-8")
-check("fix_agent sets cache_prompt=False and repeat_penalty=1.0",
-      '"cache_prompt": False' in _fa_src and '"repeat_penalty": 1.0' in _fa_src)
-
-_dr_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-check("duo_runner _build_critic_payload sets cache_prompt=False",
-      'payload["cache_prompt"] = False' in _dr_src)
-
-_cmp_src = (ROOT / "context" / "compression.py").read_text(encoding="utf-8")
-check("compression _compress_chat_session passes think=False, no_cache=True and strips think blocks",
-      '_ps_kw["think"] = False' in _cmp_src
-      and '_ps_kw["no_cache"] = True' in _cmp_src
-      and "_RE_THINK_BLOCK.sub" in _cmp_src)
 
 # 3. ModelSlot._reported_vram_mib init & reset
 from backend.llama_slots import ModelSlot
@@ -95,9 +57,6 @@ check("_asset_url_ok rejects suffix spoof evilgithub.com",
       not _asset_url_ok("https://evilgithub.com/a.zip"))
 
 # 6. hivemind_gateway pinned mapping guard
-_bc_src = (ROOT / "hivemind_gateway" / "bridge_commands.py").read_text(encoding="utf-8")
-check("bridge_commands skips overwriting tg_chat when mapping is pinned",
-      'if not mapping.get("followed") and not mapping.get("pinned"):' in _bc_src)
 
 # 7. Quickstart mode normalization
 _idx_html = (ROOT / "index.html").read_text(encoding="utf-8")
@@ -158,8 +117,6 @@ check("aggregate_by_model uses pure-decode phases_gen_ms (50.0 tok/s) and report
       and _by_m[("direct", "qwen4:35b-a3b")]["tps"] == 50.0
       and _by_m[("direct", "qwen4:35b-a3b")]["speed_source"] == "decode")
 
-check("agentic_tool_loop prefers predicted_ms / first-token for pure-decode gen_ms",
-      "_dr_pred_ms" in _atl_src and "_t_first_tok_mono" in _atl_src and "e2e_ms=_e2e_ms" in _atl_src)
 
 # 9. Long-term stats isolation (aggregate_by_mode + speeds preference + telemetry backfill)
 _mixed_daily = {

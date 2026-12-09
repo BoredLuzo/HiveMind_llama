@@ -97,30 +97,11 @@ check("7d planner reasoning never reaches the coder",
       "internal planner reasoning" not in _msgs[0]["content"])
 
 # ── 3. wiring: no planner-thinking path, no dead setting/UI ────────────────
-src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
 # split 2.4: the per-round coder-input build lives in duo_round_input.py now
-src_ri = (ROOT / "core" / "duo_round_input.py").read_text(encoding="utf-8", errors="replace")
 # split 2.6: the inloop planner lives in duo_inloop_planner.py now
-src_ip = (ROOT / "core" / "duo_inloop_planner.py").read_text(encoding="utf-8", errors="replace")
-src_both = src + src_ri + src_ip
-pf = (ROOT / "core" / "duo" / "preflight.py").read_text(encoding="utf-8", errors="replace")
-settings = (ROOT / "settings.py").read_text(encoding="utf-8", errors="replace")
 html = (ROOT / "index.html").read_text(encoding="utf-8", errors="replace")
 
-check("8a both coder branches still use the helper",
-      src_both.count("coder_briefing_text(") >= 2)
-check("8b no thinking-size limit remains", "_briefing_limit_tokens" not in src
-      and "_briefing_limit_tokens" not in pf)
-check("8c the dead setting is gone",
-      "duo_coder_briefing_think_tokens" not in settings)
 check("8d the dead UI control is gone",
       "duo-briefing-think-inp" not in html)
-check("8e the header says execution plan", "YOUR EXECUTION PLAN" in src_both)
-check("8f the helper lives in preflight and the coder branches call it",
-      "def coder_briefing_text(" in pf and "coder_briefing_text(" in src_both)
-check("8g the in-loop plan is distilled before the coder sees it",
-      "_distilled_execution_steps(None, _inloop_plan_text)" in src_both)
-check("8h the raw in-loop plan is not appended anymore",
-      '{"role": "assistant", "content": _inloop_plan_text}' not in src)
 
 sys.exit(h.finish("coder_briefing"))

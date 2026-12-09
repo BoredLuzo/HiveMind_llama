@@ -3,7 +3,7 @@
 
 The module's phases talk to LLMs and the workspace; its pure seams do not.
 tests/test_prefill_log_tail.py already covers _walk_code_partitions, and
-tests/test_pre_explore_gather.py / _globals.py cover the hive_functions
+tests/test_pre_explore_globals.py covers the hive_functions
 runner. This suite drives the remaining pure helpers:
 
   * _validate_explore_plan: error tokens, action-token floor, partitions

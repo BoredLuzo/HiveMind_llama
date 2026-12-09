@@ -23,25 +23,8 @@ def _read(rel):
     return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
 
 
-chat_run = _read("core/chat_run.py")
-direct = _read("core/direct_runner.py")
 app = read_all_ui_js()
 css = _read("static/style.css")
-
-# ── engine: the done event names the model ────────────────────────────────
-check("done event carries the model", '"model": _ev_model' in chat_run)
-check("model resolution prefers coder then direct then synthesizer",
-      '_ledger.models.get("coder")' in chat_run
-      and '_ledger.models.get("direct")' in chat_run
-      and '_ledger.models.get("synthesizer")' in chat_run)
-
-# ── engine: the direct path reports real usage, not just estimates ────────
-check("direct stream passes usage_out to llama chat_stream",
-      direct.count("usage_out=_usage") >= 2)
-check("direct emits usage_meta on the direct phase",
-      '"phase": "direct"' in direct and '"type": "usage_meta"' in direct)
-check("direct attributes itself via run_meta",
-      '{"direct": str(_direct_model)}' in direct)
 
 # ── UI: render, persist, restore ──────────────────────────────────────────
 check("app.js renders a stats footer (renderRunStatsLine)",

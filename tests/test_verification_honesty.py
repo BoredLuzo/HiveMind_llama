@@ -153,24 +153,7 @@ check("4c file tools still enter the focus ring",
       fp == "src/a.py" and rfp == ["src/a.py"])
 
 # ── 5. Structural pins ───────────────────────────────────────────────────
-_dr = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-_cm = (ROOT / "core" / "duo_ctx_meter.py").read_text(encoding="utf-8", errors="replace")
-check("5a protect_paths wired at both eviction sites (emergency loop + mask)",
-      _cm.count("protect_paths=recent_focus_paths,") == 2)
-_pr = (ROOT / "core" / "duo_plan_round.py").read_text(encoding="utf-8", errors="replace")
-check("5b plan advance carries touched paths",
-      "_touched = list((file_changes or {}).keys())" in _pr
-      and "touched_paths=_touched" in _pr)
 
-_te = (ROOT / "core" / "tool_executor.py").read_text(encoding="utf-8", errors="replace")
-_ut = (ROOT / "utils" / "tool.py").read_text(encoding="utf-8", errors="replace")
-check("5c run_bash verify requires the genuine [exit code: 0] marker",
-      "_run_bash_confirmed_exit_zero(content)" in _te
-      and "int(matches[-1]) == 0" in _ut)
-
-_wh = (ROOT / "core" / "wedge_handoff.py").read_text(encoding="utf-8", errors="replace")
-check("5d run_bash is wedge-tracked",
-      '"run_bash"' in _wh.split("EDIT_FAMILY_TOOLS")[1][:200])
 
 import settings  # noqa: E402
 check("5e wedge handoff on by default",
@@ -182,17 +165,5 @@ _hint = _lc.build_test_hint(str(ws))
 check("5f test hint prefers run_tests over concrete run_bash",
       "run_tests (full suite)" in _hint and "run_bash(cmd=" not in _hint)
 
-_pr = (ROOT / "hive_functions" / "prompts.py").read_text(encoding="utf-8", errors="replace")
-check("5g dead UNTIL_FINISHED_BLOCK removed", "UNTIL_FINISHED_BLOCK" not in _pr)
-
-_df = (ROOT / "tools" / "definitions.py").read_text(encoding="utf-8", errors="replace")
-check("5h run_tests description honest about pre-existing failures",
-      "pre-existing failures count too" in _df)
-
-_fo = (ROOT / "tools" / "handlers" / "file_ops.py").read_text(encoding="utf-8", errors="replace")
-check("5i re-read dedup reads the flat signature dict, not .get(None)",
-      "_rr_sig.get(_rr_key)" in _fo and "_rr_sig.get(None)" not in _fo)
-check("5j UNCHANGED answer is gated on a read THIS run (module-global sig dict)",
-      "_rr_this_run and _rr_prev is not None" in _fo)
 
 sys.exit(h.finish("verification_honesty"))

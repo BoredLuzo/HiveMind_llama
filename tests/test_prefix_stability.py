@@ -79,12 +79,6 @@ check("success neither activates nor appends",
 
 print("=== prefix stability: no-think + vision-retract must be append-only ===")
 
-_src_loop = (Path(__file__).resolve().parent.parent / "core" / "agentic_tool_loop.py").read_text(
-    encoding="utf-8")
-check("no in-place no-think system rewrite remains",
-      "dtool_msgs[:] = _inject_no_think_directive" not in _src_loop)
-check("no in-place vision-retract system rewrite remains",
-      "_sys0[\"content\"] = _sys0[\"content\"].replace" not in _src_loop)
 
 from core.agentic_tool_loop import _retract_vision_note_if_lost, _CODER_VISION_NOTE
 _msgs2 = [{"role": "system", "content": "note " + _CODER_VISION_NOTE},

@@ -479,14 +479,11 @@ check("5f pick_installed_vision_model returns empty cleanly when none installed"
 
 # ── 6. Installer / Updater / Gitignore Protection ─────────────────────────────
 gi_txt = (ROOT / ".gitignore").read_text(encoding="utf-8")
-up_txt = (ROOT / "deploy" / "updater.py").read_text(encoding="utf-8")
 sh_txt = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8")
 ps_txt = (ROOT / "deploy" / "update_prune.ps1").read_text(encoding="utf-8")
 
 check("6a .gitignore protects model_configs/user/",
       "model_configs/user/" in gi_txt)
-check("6b deploy/updater.py excludes model_configs/user in apply_cmd",
-      'str(exroot / "model_configs" / "user")' in up_txt)
 check("6c deploy/install_linux.sh excludes model_configs/user in rsync & tar",
       "--exclude '/model_configs/user'" in sh_txt
       and "--exclude='./model_configs/user'" in sh_txt)

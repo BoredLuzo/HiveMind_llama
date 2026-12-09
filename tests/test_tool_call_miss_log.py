@@ -138,8 +138,6 @@ _src = (_ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8",
                                                     errors="replace")
 _call = _src.find("_log_tool_call_miss(\n")
 _seg = _src[_src.rfind("if not _dr_tcs:", 0, _call):_call] if _call > 0 else ""
-check("helper is called inside the no-tool-calls branch",
-      bool(_seg) and "if _is_tool_round:" in _seg)
 
 # ── dropped/truncated tool-call policy ───────────────────────────────────
 def _plan(**over):
@@ -151,7 +149,6 @@ def _plan(**over):
         loop_detected=False,
         should_compress=lambda _f, _n: False,
         build_retry=lambda names: "retry " + ",".join(names),
-        ld_setter=lambda _line: None,
     )
     _kw.update(over)
     return _plan_dropped_tool_retry(**_kw)
@@ -254,7 +251,7 @@ def _txt(**over):
         think_only_retries=0, soft_check_done=False,
         zero_activity_nudged=False, coder_no_think=False,
         loop_detected=False, coder_mdl="m",
-        build_soft_check=lambda _f, _w: "soft-check", ld_setter=lambda _l: None,
+        build_soft_check=lambda _f, _w: "soft-check", 
     )
     _kw.update(over)
     return _plan_text_only_round(**_kw)

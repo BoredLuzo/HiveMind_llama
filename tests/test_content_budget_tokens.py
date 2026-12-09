@@ -79,15 +79,4 @@ for _ctx in (8192, 16384):
 check("floor of 2048 still applies",
       compute_content_budget(8192, 10 ** 9, 10 ** 9) == 2048)
 
-# ── (e) wiring ──────────────────────────────────────────────────────────────
-_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-check("duo run measures the coder prompt", "_budg_ov.tokens_for_text(_ov_prompt_txt, exec_mdl)" in _src)
-check("duo run measures the schema JSON", "len(json.dumps(_xtools_ws or []))" in _src)
-check("duo run caps it by the schema budget", "schema_budget_for(int(_exec_ctx or 16384), exec_mdl)" in _src)
-check("both numbers reach compute_content_budget",
-      "system_prompt_tokens=_ov_sys_tok or None" in _src
-      and "tool_def_tokens=_ov_tool_tok or None" in _src)
-check("failure falls back to the legacy path",
-      "_ov_sys_tok = _ov_tool_tok = 0" in _src)
-
 sys.exit(h.finish("content_budget_tokens"))

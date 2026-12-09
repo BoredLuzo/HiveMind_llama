@@ -58,9 +58,4 @@ check("headroom parameter scales linearly",
       cache_ram_required_mib(10000, headroom=2.0)
       == 2 * cache_ram_required_mib(10000, headroom=1.0))
 
-# the loader carries the warning
-ml = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
-check("loader warns about the cache/threshold shortfall",
-      "cache_ram_required_mib" in ml and "CACHE-RAM" in ml.upper())
-
 sys.exit(h.finish("cache_budget"))

@@ -14,7 +14,6 @@ import httpx
 
 from core.duo.preflight import (
     calib_est_tokens as _calib_tokens,
-    _ld_setter,
 )
 from utils.token import (
     IMAGE_TOKENS_ESTIMATE as _IMAGE_TOKENS_ESTIMATE,
@@ -103,7 +102,8 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
                         "content": "🩺 Health check: server restarted."})
                 except Exception as _hc_exc:
                     logger.error("[HEALTH-CHECK] Server reload failed: %s", _hc_exc)
-                    _ld_setter(2716); _loop_detected = True
+                    logger.warning("[RUN-STOP] model server could not be restarted")
+                    _loop_detected = True
                     yield await ctx.emit({"type": "status",
                         "content": f"⛔ Server dead after health check (port {_dport}) — run aborted."})
                     ps.action = "break"
@@ -156,7 +156,7 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
         # then stopped unspecifically. Guard C fires BEFORE the
         # first tool round with a clear message and never lets paths 1/2
         # be reached in exactly this case (no double firing:
-        # same exit funnel as all _ld_setter stops).
+        # same exit funnel as all other run stops).
         if _slot_degraded and _total_tool_rounds <= 0:
             try:
                 from backend.llama_manager_utils import CTX_DOWN_MIN as _CTX_FLOOR_MIN
@@ -183,7 +183,8 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
                         f"Close other GPU users, lower the coder ctx or pick a smaller model."
                     ),
                 })
-                _ld_setter(3246); _loop_detected = True
+                logger.warning("[RUN-STOP] slot context too small for the first round")
+                _loop_detected = True
                 ps.action = "break"
                 return
     finally:

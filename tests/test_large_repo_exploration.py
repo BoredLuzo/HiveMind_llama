@@ -247,7 +247,6 @@ async def _run_all() -> None:
                 ws_str=str(ws),
                 pre_explore_msgs=[],
                 written_files=[],
-                ld_setter=lambda *_: None,
                 snapshot_fn=lambda *_: {},
             )
             explore_rounds = eg.explore_only_rounds

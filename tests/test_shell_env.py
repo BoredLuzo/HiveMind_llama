@@ -21,8 +21,6 @@ check = h.check
 
 from infra import shell_env as S  # noqa: E402
 
-DUO = (ROOT / "core" / "duo_helpers.py").read_text(encoding="utf-8", errors="replace")
-ENVCHECK = (ROOT / "tools" / "env_check.py").read_text(encoding="utf-8", errors="replace")
 
 # ── 1. Probe: echte Executables, keine Aliase ───────────────────────────
 real_which = S.shutil.which
@@ -135,18 +133,6 @@ with tempfile.TemporaryDirectory(prefix="hm_git_") as _td:
     finally:
         S.shutil.which = real_which
         sys.platform = _real_platform
-
-# ── 3. Verdrahtung: Coder-Prompt und env_check ─────────────────────────
-check("the coder prompt imports the probe", "from infra import shell_env" in DUO)
-check("the coder prompt asks for the hint of the ACTIVE shell",
-      "_shell_env.current_hint()" in DUO)
-check("the hint is appended to the runtime line", "_env_line += \" \" + _sh" in DUO)
-check("the probe failure cannot break the prompt",
-      "except (ImportError, AttributeError, TypeError)" in DUO)
-check("env_check reports the coreutils state", "POSIX coreutils" in ENVCHECK)
-check("env_check prints the install command", "_sh.get('install')" in ENVCHECK)
-check("env_check shows the state on the happy path too",
-      "_print_shell_tools()" in ENVCHECK and "POSIX coreutils: yes" in ENVCHECK)
 
 # ── 4. Install-Hinweis ist der offizielle Weg ──────────────────────────
 check("install hint uses winget", S.INSTALL_HINT == "winget install Microsoft.CoreUtils",

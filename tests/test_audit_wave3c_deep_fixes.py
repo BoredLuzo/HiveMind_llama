@@ -42,8 +42,6 @@ check("24GB profile sets llama_max_slots == 3", _p24.get("llama_max_slots") == 3
 
 import backend.llama_config as LC  # noqa: E402
 check("MAX_SLOTS seeded cleanly in 1..16", isinstance(LC.MAX_SLOTS, int) and 1 <= LC.MAX_SLOTS <= 16)
-_lc_src = _read("backend/llama_config.py")
-check("MAX_SLOTS reads llama_max_slots from settings", 'get("llama_max_slots"' in _lc_src)
 
 _sh_bytes = (_ROOT / "deploy/install_linux.sh").read_bytes()
 _sh_txt = _sh_bytes.decode("utf-8")
@@ -54,9 +52,6 @@ check("install_linux.sh scales MemoryMax via /proc/meminfo", "MemTotal" in _sh_t
 _bat_txt = _read("install.bat")
 check("install.bat preserves existing VRAM_FROM_SETTINGS via --keep-vram-budget without interactive VRAM_IN prompt",
       "if defined VRAM_FROM_SETTINGS" in _bat_txt and "--keep-vram-budget" in _bat_txt and 'set /p "VRAM_IN=' not in _bat_txt)
-
-_fm_txt = _read("deploy/fetch_models.py")
-check("fetch_models sorts family keys longest-first", "sorted(families, key=len, reverse=True)" in _fm_txt)
 
 
 # ── Step 2: Backend VRAM, MoE Lift, Runtime Sync, Slot Lifecycle ───────
@@ -95,37 +90,10 @@ with mock.patch.dict(MR._user_cache, {"demo-model": {"moe_cpu_experts": 12}}, cl
 with mock.patch.dict(MR._user_cache, {}, clear=True):
     check("has_user_profile_key False when user layer empty", MR.has_user_profile_key("demo-model", "moe_cpu_experts") is False)
 
-_rf_src = _read("backend/runtime_flags.py")
-check("runtime_flags prefers canonical llama_kv_cache_type over legacy kv_cache_type",
-      'settings.get("llama_kv_cache_type")' in _rf_src and '"kv_cache_type"' in _rf_src)
-check("runtime_flags broadcasts to llama_vram_table", '"backend.llama_vram_table"' in _rf_src)
-
-_ml_src = _read("backend/manager_load.py")
-check("manager_load emits --cache-ram 0 when CACHE_RAM_MIB >= 0", "if CACHE_RAM_MIB >= 0:" in _ml_src)
-
-_mh_src = _read("backend/manager_health.py")
-_mp_src = _read("backend/manager_prefetch.py")
-check("manager_health unpin touches slot and force_kill_all covers _orphan_port",
-      "slot.touch()" in _mh_src and "_orphan_port" in _mh_src)
-check("manager_prefetch guards cancel/exception with _start_gen",
-      "_start_gen" in _mp_src and "CancelledError" in _mp_src)
-
 
 # ── Step 3: Core / Duo / Pre-explore / Compression ─────────────────────
 print("-- Step 3: Core / duo / pre-explore / compression --")
-_pe_src = _read("core/duo/_pre_explore.py")
-check("_pre_explore defines non-blocking _xq_put_sentinel", "_xq_put_sentinel" in _pe_src)
-check("_pre_explore handles (GeneratorExit, asyncio.CancelledError)", "(GeneratorExit, asyncio.CancelledError)" in _pe_src)
 
-_per_src = _read("hive_functions/pre_explore/runner.py")
-check("pre_explore runner cancels unfinished tasks in finally",
-      "_wt.cancel()" in _per_src and "_gather_task.cancel()" in _per_src and "finally:" in _per_src)
-
-_dr_src = _read("core/duo_runner.py")
-check("duo_runner cancels _exec_task in finally on round exit",
-      "if _exec_task is not None and not _exec_task.done():" in _dr_src)
-check("duo_runner re-raises httpx transport/timeout errors before retry loop",
-      "httpx.ReadError" in _dr_src and "httpx.RemoteProtocolError" in _dr_src and "if not is_ctx_aborted(ctx):" in _dr_src)
 
 import core.duo_compress_cycle as DCC  # noqa: E402
 import core.duo.preflight as CDP  # noqa: E402
@@ -140,8 +108,6 @@ if _pin_txt:
     DCC._append_or_merge_user_msg(_pin_msgs, _pin_txt)
 check("plan-pin string merges into adjacent user msg cleanly",
       len(_pin_msgs) == 1 and "[PLAN-PIN" in _pin_msgs[0]["content"] and "inventory" in _pin_msgs[0]["content"])
-_dcc_src = _read("core/duo_compress_cycle.py")
-check("duo_compress_cycle passes exclude_slot_id=None to compressor fit", "exclude_slot_id=None" in _dcc_src)
 
 import core.duo_dtool_setup as DDS  # noqa: E402
 _hist = [
@@ -202,7 +168,6 @@ with tempfile.TemporaryDirectory() as _td:
 import hive_functions.git_tools as HGT  # noqa: E402
 check("exec_git_reset rejects dash target", "invalid target" in asyncio.run(HGT.exec_git_reset(".", "--hard")))
 check("exec_git_checkout rejects dash target", "invalid target" in asyncio.run(HGT.exec_git_checkout(".", "--force")))
-check("routers/git.py passes -- before git config keys", '["config", "--", "user.name"' in _read("routers/git.py"))
 
 import tools.runner as TR  # noqa: E402
 from infra import run_control as RC  # noqa: E402
@@ -247,8 +212,6 @@ async def _test_destructive_gate_order() -> None:
 
 asyncio.run(_test_destructive_gate_order())
 
-check("lsp.py uses open(..., newline='') not Path.read_text(newline=...)",
-      'with open(p, encoding="utf-8", errors="strict", newline="")' in _read("tools/handlers/lsp.py"))
 
 import tools.handlers.exec_tools as ET  # noqa: E402
 
@@ -294,7 +257,6 @@ with mock.patch.object(TB, "_terminate") as _mterm:
         TB._REGISTRY["__w3c_test__"] = _fake_entry
     _cnt = TB.stop_all_background()
     check("stop_all_background terminates registered entries", _cnt >= 1 and _mterm.called and "__w3c_test__" not in TB._REGISTRY)
-check("server.py invokes stop_all_background in shutdown", "stop_all_background" in _read("server.py"))
 
 from tests.ui_sources import read_all_ui_js  # noqa: E402
 

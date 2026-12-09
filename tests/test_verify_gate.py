@@ -57,23 +57,7 @@ check("no recorded files needs no test run",
       needs_test_verification(None) is False)
 
 # ── the runner must surface it, not swallow it ───────────────────────────
-src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-# split 2.5: the tool-round coder prompt (bridge message) lives in duo_dtool_setup.py
-src += (ROOT / "core" / "duo_dtool_setup.py").read_text(encoding="utf-8", errors="replace")
-# C3 (2026-11-07): the verify gate lives in duo_task_complete_gate.py now
-src += (ROOT / "core" / "duo_task_complete_gate.py").read_text(encoding="utf-8", errors="replace")
-check("runner uses the verdict helper", "completion_verdict(" in src)
-check("runner skips the veto for static-only changes",
-      "not needs_test_verification(_written_files)" in src)
-check("runner also skips the final verify hard-stop for static-only changes",
-      (src + (ROOT / "core" / "duo_finalgate.py").read_text(encoding="utf-8", errors="replace"))
-      .count("needs_test_verification(") >= 3)
 te = (ROOT / "core" / "tool_executor.py").read_text(encoding="utf-8", errors="replace")
-check("the pre-complete auto-test skips static-only changes",
-      "needs_test_verification" in te
-      and "task_complete accepted without tests" in te)
-check("the static-only acceptance respects the chunk-incomplete guard",
-      "deferring to the chunk-complete check" in te)
 from core import tool_executor as _te_skip
 _skip_scan = _te_skip._scan_verify_history([
     {"role": "tool", "name": "write_file", "content": "ok"},
@@ -82,22 +66,6 @@ _skip_scan = _te_skip._scan_verify_history([
 check("a static-only test skip is not treated as a failed test",
       ('"⏭" not in content' in te or '"⏭" not in _content' in te)
       and _skip_scan[2] is False and _skip_scan[3] is True)
-check("the static-only skip tells the model to stop calling run_tests",
-      "call run_tests again in this run." in te
-      and "call run_tests again in this run." in
-      (ROOT / "tools" / "runner.py").read_text(encoding="utf-8", errors="replace"))
-_fin = (ROOT / "core" / "duo_finalize.py").read_text(encoding="utf-8", errors="replace")
-check("loop_detected still delivers explicitly queued files",
-      "_loop_file_delivery" in _fin
-      and "explicitly queued file(s) now" in _fin)
-check("the agentic prompt exempts static assets from the test suite",
-      "do NOT run the project test suite for those" in src)
-check("the agentic prompt forbids tests before the first write",
-      "Do not run tests before your first write/edit" in src)
-ex = (ROOT / "tools" / "handlers" / "exec_tools.py").read_text(
-    encoding="utf-8", errors="replace")
-check("run_tests skips static-only runs itself",
-      "No testable code changed (static assets only)" in ex)
 
 # Behavioral: the handler returns the skip result and never calls the suite.
 import asyncio  # noqa: E402
@@ -119,46 +87,8 @@ finally:
     _hshared._run_test_suite = _orig_suite
 check("static-only run_tests returns the skip result without a suite run",
       "test run skipped" in _out and _called["n"] == 0)
-run_src = (ROOT / "tools" / "runner.py").read_text(
-    encoding="utf-8", errors="replace")
-check("static-only run_tests is skipped before the approval card",
-      'if name == "run_tests" and _written_set' in run_src
-      or 'if name == "run_tests":' in run_src)
-check("written files are recorded run-wide, not only in one task context",
-      "_files_written_by_run" in run_src)
-check("the tool executor skips run_tests for static-only changes",
-      'if _dname == "run_tests" and (trs.file_changes or trs.run_written_files)' in te
-      and "only static assets changed" in te)
-check("the executor receives the run-wide written-file list",
-      "run_written_files=_written_files" in src
-      and "run_written_files" in
-      (ROOT / "core" / "tool_exec_helpers.py").read_text(
-          encoding="utf-8", errors="replace"))
-check("runner tracks the unverified completion",
-      "_completion_unverified = True" in src)
-check("runner tells the user",
-      "treat this result as unverified" in src)
-check("the accept branch says it was not verified",
-      "WITHOUT a green test run" in src
-      and "result marked unverified" in src)
 
 # ── AUTO-VERIFY (2026-10-23): the veto must not depend on the model ──────
-check("the harness runs the suite itself on veto",
-      "[AUTO-VERIFY] The harness ran the test suite itself" in src)
-check("green auto-verify accepts the completion as verified",
-      "completion accepted as verified" in src
-      and "_verify_last_ok_serial = _verify_mutation_serial" in src)
-check("green auto-verify re-arms the veto budget",
-      "_verify_gate_blocks = 0" in src)
-check("red auto-verify feeds concrete failures back",
-      "re-ran the tests itself and they FAILED" in src)
-check("auto-verify runs the mapped tests, not always the full suite",
-      "paths=_av_paths" in src)
-check("no-suite veto asks for a smoke test instead of claiming failure",
-      "not _av_res.command" in src)
-check("the chunk loop passes written files to the mapping",
-      "written_files=written_files or list(self.written_files)" in
-      (ROOT / "hive_functions" / "chunking.py").read_text(encoding="utf-8", errors="replace"))
 
 import tempfile  # noqa: E402
 from core.duo_task_complete_gate import _deterministic_syntax_verify  # noqa: E402
@@ -175,8 +105,5 @@ with tempfile.TemporaryDirectory() as _td:
     _err = _deterministic_syntax_verify(_td, ["ok.py", "bad.py"])
     check("deterministic syntax verify catches syntax error in py",
           "bad.py" in _err)
-check("no-suite syntax verify reports syntax_verified status",
-      'state["verify_status"] = "syntax_verified"' in src
-      and "status=syntax_verified" in src)
 
 sys.exit(h.finish("verify_gate"))

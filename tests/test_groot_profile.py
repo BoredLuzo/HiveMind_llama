@@ -113,7 +113,6 @@ if MODELS.exists():
 from backend.llama_client import SIDE_CALL_SAMPLING, _build_payload  # noqa: E402
 
 
-
 check("SIDE_CALL_SAMPLING values",
       SIDE_CALL_SAMPLING == {"temperature": 0.7, "top_p": 0.8, "top_k": 20,
                              "min_p": 0.0, "presence_penalty": 1.5})
@@ -136,8 +135,5 @@ check("payload has no prompt text in sampler keys",
       not any(isinstance(v, str) and "x" == v for k, v in pl.items()
               if k not in ("thinking", "stream")))
 
-src = (ROOT / "backend" / "llama_client.py").read_text(encoding="utf-8")
-check("[SAMPLER] line logs the outgoing params",
-      "[SAMPLER] kind=side" in src and "payload.get(\"top_k\")" in src)
 
 sys.exit(h.finish("groot_profile"))

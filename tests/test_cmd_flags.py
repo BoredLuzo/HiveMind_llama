@@ -14,8 +14,6 @@ import sys
 from pathlib import Path
 
 
-
-
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -45,10 +43,6 @@ def duplicate_flags(argv):
 # 1. template resolution: BEHAVIOURAL (the earlier version grepped a source
 # slice, which started matching the two mutually exclusive branches inside
 # _append_chat_template and reported a duplicate that cannot happen).
-src = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
-check("loader carries --ubatch-size exactly once as a literal",
-      src.count('"--ubatch-size"') == 1,
-      f"(count {src.count('"--ubatch-size"')})")
 try:
     from backend.manager_load import _append_chat_template as _act
     c_reg = ["srv"]

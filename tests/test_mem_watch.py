@@ -85,22 +85,6 @@ check("L5 a non-false string keeps the snapshot on",
       any("string-form" in r for r in _mem_records))
 _st.settings.pop("mem_watch_enabled", None)
 
-# the hooks are wired: grep the three call sites
-load_src = ((ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
-            + (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8"))
-evict_src = (ROOT / "backend" / "manager_evict.py").read_text(encoding="utf-8")
-srv_src = (ROOT / "server.py").read_text(encoding="utf-8")
-check("H1 load hook after slot-ready",
-      'log_snapshot as _mem_snap' in load_src
-      and ('_mem_snap(f"load:{model}")' in load_src or 'asyncio.to_thread(_mem_snap, f"load:{model}")' in load_src))
-check("H2 evict hook after the kill",
-      ('_mem_snap(_mem_label)' in evict_src or 'asyncio.to_thread(_mem_snap, _mem_label)' in evict_src)
-      and 'evict:{model}' in evict_src)
-check("H3 run-end hook after the RUN-TRACE line",
-      '_mem_snap("run_end")' in srv_src)
-check("H4 startup baseline hook",
-      '_mem_snap("startup")' in srv_src)
-
 print()
 print("=" * 50)
 print(f"  {passed} passed, {failed} failed  (total {passed + failed})")

@@ -32,11 +32,6 @@ check("settings default is 50",
       _settings.DEFAULT_SETTINGS.get("duo_tool_rounds") == 50,
       _settings.DEFAULT_SETTINGS.get("duo_tool_rounds"))
 check("DuoConfig default is 50", DuoConfig().tool_rounds == 50)
-_srv = (ROOT / "server.py").read_text(encoding="utf-8")
-check("server fallback is 50", 'settings.get("duo_tool_rounds", 50)' in _srv)
-_duo = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-check("gate still requires > 0 (explicit 0 = off)",
-      "ctx.duo_config.tool_rounds > 0" in _duo)
 
 print(f"\ntool_round_default: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

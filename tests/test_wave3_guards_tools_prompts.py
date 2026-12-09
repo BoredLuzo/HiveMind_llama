@@ -2,7 +2,7 @@
 """Regression suite for Wave 3 (guard polish, handler edge cases, schemas & prompts).
 
 Covers:
-  1. tool_error_retries & attempts_per_file reset on success + escalation preserves anchor/output.
+  1. one hint per failed call, the tool's own message is kept.
   2. run_bash wedge resets instead of handing command verbs to file-only fix_agent; exit-0 resets.
   3. auto_test_before_complete avoids duplicate tool_call_id, matches parallel run_bash by ID,
      ignores failed writes in _last_edit_idx, and recognizes [run_python: executed successfully].
@@ -73,17 +73,21 @@ h = Harness(pad=True, style="summary")
 check = h.check
 
 
-# ── 1. Guard hint preservation & counter resets ─────────────────────────────
+# ── 1. Error hints: one per failed call, the tool's own message is kept ─────
 _err_msgs: list[dict] = []
-_attempts = {"pf_not_found:a.py": 2}
 _orig_anchor = "[TOOL_ERROR:EDIT_FILE_OLD_TEXT_NOT_FOUND] edit_file: Anchor around line 12: def foo(): pass"
-_new_res, _matched = TEH._inject_tool_error_hints(
+_matched = TEH._inject_tool_error_hints(
     "edit_file", {"path": "a.py"}, _orig_anchor, {"id": "tc_anchor"},
-    _err_msgs, _attempts, {},
+    _err_msgs, {}, edit_hint="[NO-OP] read it again",
 )
-check("1a escalation keeps original anchor snippet in tool message",
+check("1a a repeated failed edit keeps the anchor snippet and gets exactly one advice",
       _matched and len(_err_msgs) == 1 and "Anchor around line 12" in _err_msgs[0]["content"]
-      and "Switch strategy" in _err_msgs[0]["content"])
+      and _err_msgs[0]["content"].count("[AUTOMATED TOOL SYSTEM]") == 1
+      and "[NO-OP]" in _err_msgs[0]["content"])
+check("1a2 a successful result that quotes an error gets no advice",
+      TEH._inject_tool_error_hints(
+          "read_file", {"path": "log.txt"}, "[log.txt]\n" + "x" * 100 + "[TOOL_ERROR:RUN_BASH_BLOCKED] run_bash: no",
+          {"id": "q"}, [], {}) is False)
 
 _tl_msgs: list[dict] = []
 asyncio.run(TEH._handle_too_large(
@@ -114,7 +118,6 @@ def _make_trs(**over):
     kw = dict(
         tool_ctx_lru=ToolContextLRU(default_ttl=3),
         duo_deadline_at=time.monotonic() + 600,
-        attempts_per_file={},
         tool_error_retries={},
         call_sigs=[],
         recent_focus_paths=[],
@@ -135,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="hm_w3_exec_", ignore_cleanup_errors=Tru
     target.write_text("x = 1\n", encoding="utf-8")
 
     # 2a. run_bash exit 0 resets tool_error_retries and run_bash wedge streak
-    _retries = {"RUN_BASH_NONZERO": 3, "RUN_BASH_TIMEOUT": 1, "RUN_BASH_BLOCKED": 1}
+    _retries = {"RUN_BASH_NONZERO:run_bash": 3, "RUN_BASH_TIMEOUT:run_bash": 1, "RUN_BASH_BLOCKED:run_bash": 1}
     _wstate = WH.new_wedge_state(threshold=4)
     WH.note_edit_failure(_wstate, "run_bash", "pytest", '{"cmd":"pytest -q"}', "[TOOL_ERROR:RUN_BASH_NONZERO]")
 
@@ -157,8 +160,8 @@ with tempfile.TemporaryDirectory(prefix="hm_w3_exec_", ignore_cleanup_errors=Tru
             run_id_global="r1", chat_id="ch1", subtask_index=0,
         ))
     check("2a exit-0 run_bash resets RUN_BASH_* retries and wedge streak",
-          _retries["RUN_BASH_NONZERO"] == 0 and _retries["RUN_BASH_TIMEOUT"] == 0
-          and _retries["RUN_BASH_BLOCKED"] == 0 and WH.streak_of(_wstate, "pytest") == 0)
+          _retries["RUN_BASH_NONZERO:run_bash"] == 0 and _retries["RUN_BASH_TIMEOUT:run_bash"] == 0
+          and _retries["RUN_BASH_BLOCKED:run_bash"] == 0 and WH.streak_of(_wstate, "pytest") == 0)
 
     # 2b. run_bash repeated timeout wedge does NOT set wedge_file to command verb
     _wstate2 = WH.new_wedge_state(threshold=4)
@@ -179,20 +182,6 @@ with tempfile.TemporaryDirectory(prefix="hm_w3_exec_", ignore_cleanup_errors=Tru
         ))
     check("2b run_bash wedge never sets wedge_file to command verb",
           _res_to.wedge_file == "" and "[WEDGE] run_bash 'pytest'" in _msgs_to[-1]["content"])
-
-    # 2c. successful write clears attempts_per_file for target
-    _att_clear = {"app.py": 2, "pf_not_found:app.py": 2, "pf_non_unique:app.py": 1}
-    _trs_cl = _make_trs(attempts_per_file=_att_clear)
-    with mock.patch.object(TEH, "_run_inline_tool", side_effect=_fake_exec_ok):
-        asyncio.run(TE.execute_tool_round(
-            tool_calls=[{"id": "c3", "function": {"name": "edit_file", "arguments": '{"path":"app.py","old_text":"x = 1","new_text":"x = 2"}'}}],
-            dtool_msgs=[], round_state=DuoRoundState(), hooks=_hooks, trs=_trs_cl,
-            tool_mode="duo_core", duo_ws=False, workspace_lock=str(ws),
-            exec_model="m", exec_has_thinking=False, tool_think_auto_mode="",
-            run_id_global="r1", chat_id="ch1", subtask_index=0,
-        ))
-    check("2c successful write clears attempts_per_file for target",
-          "pf_not_found:app.py" not in _att_clear and "app.py" not in _att_clear)
 
     # 2d. auto_test_before_complete: 1:1 tool_call_id, parallel run_bash match, ignores failed write
     _at_msgs = [

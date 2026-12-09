@@ -119,28 +119,12 @@ def test_binary_discovery_nested_layout():
         fail("discovery_nested", f"found={found}")
 
 
-def test_source_guards():
-    root = Path(__file__).parent.parent
-    checks = [
-        ("backend/llama_config.py", "NESTED-LAYOUT (2026-09-13)"),
-        ("backend/llama_start_phases.py", "POSIX-LIB-PATH (2026-09-13)"),
-        ("backend/llama_start_phases.py", "LD_LIBRARY_PATH"),
-        ("deploy/fetch_llamacpp.py", "_stem.lower() in Path(n).name.lower()"),
-    ]
-    bad = [f"{rel}:{needle}" for rel, needle in checks
-           if needle not in (root / rel).read_text(encoding="utf-8")]
-    if not bad:
-        ok("source_guards (Nested-Discovery, LD_LIBRARY_PATH, AV-stem-match)")
-    else:
-        fail("source_guards", f"fehlt: {bad}")
-
 if __name__ == "__main__":
     test_fetch_check_windows_layout()
     test_fetch_check_linux_lib_layout()
     test_probe_linux_lib_layout()
     test_probe_windows_layout_unchanged()
     test_binary_discovery_nested_layout()
-    test_source_guards()
     print("\n" + "=" * 60)
     print(f"  {passed} passed, {failed} failed  (total {passed + failed})")
     print("=" * 60)

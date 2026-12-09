@@ -38,7 +38,7 @@ _MAX_SENTINEL = 99           # streak cap for logging sanity
 
 def new_wedge_state(threshold: int = 4) -> dict:
     """Fresh per-chunk detection state (duo_runner creates one per chunk and
-    passes the SAME dict into every ToolRoundState, like attempts_per_file)."""
+    passes the SAME dict into every ToolRoundState)."""
     return {
         "threshold": max(2, int(threshold)),
         "streaks": {},      # norm_path -> consecutive failure count

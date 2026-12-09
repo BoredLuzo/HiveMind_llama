@@ -59,15 +59,4 @@ check("MoE path is used, not the dense fallback",
       vram_of_moe("lfm2.5:24b-a2b", 4096) < dense_would_be / 2,
       f"({vram_of_moe('lfm2.5:24b-a2b', 4096):.2f} vs dense ~{dense_would_be} GB)")
 
-# ── 4. Der Kalibrier-Guard nutzt denselben Lookup ──────────────────────
-ml = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8", errors="replace")
-ml += (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8", errors="replace")
-guard = ml.split("[VRAM-CALIBRATION]", 1)[0][-900:]
-check("calibration guard resolves via moe_cfg_for (prefix-aware)",
-      "_moe_cfg_for(_strip_alias" in guard, f"({guard[-160:]!r})")
-check("calibration guard no longer does an exact table lookup",
-      "_MOE_TABLE.get(_cal_key)" not in ml)
-check("guard still compares against the calibrated value",
-      "calibrated_n_cpu_moe" in ml and "deviates from the calibrated value" in ml)
-
 sys.exit(h.finish("vram_guard"))

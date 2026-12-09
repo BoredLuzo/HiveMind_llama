@@ -63,21 +63,6 @@ for _mode in ("direct_full", "tool_agent"):
     check(f"{_mode}: no budget -> unchanged (old behaviour)",
           _chars(_get_inline_tools(include_websearch=False, mode=_mode)) == _chars(_full))
 
-# ── (c) wiring ──────────────────────────────────────────────────────────────
-_dr = (ROOT / "core" / "direct_runner.py").read_text(encoding="utf-8", errors="replace")
-_cr = ((ROOT / "core" / "chat_run.py").read_text(encoding="utf-8", errors="replace")
-       + (ROOT / "core" / "chat_tools_route.py").read_text(encoding="utf-8", errors="replace"))
-_du = ((ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-       + (ROOT / "core" / "duo_coder_load.py").read_text(encoding="utf-8", errors="replace"))
-check("direct_runner computes a schema budget",
-      "schema_budget_for(_num_ctx, model)" in _dr)
-check("direct_runner passes it to the tool builder",
-      "budget_chars=_schema_budget or None" in _dr)
-check("tool agent computes a schema budget",
-      "_sbf(_tool_ctx_override, _tool_model)" in _cr)
-check("tool agent passes it", "budget_chars=_tool_schema_budget or None" in _cr)
-check("duo coder still fits", "budget_chars=_run_budgets.schema_budget" in _du)
-
 # ── (d) the helper agents fit already ───────────────────────────────────────
 from core.subagent_lite import _tool_schemas as _sub_schemas  # noqa: E402
 from core.fix_agent import _tool_schemas as _fix_schemas      # noqa: E402

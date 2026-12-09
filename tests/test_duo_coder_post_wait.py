@@ -8,7 +8,7 @@ loop, task-death teardown, in-use clear, result unpack). This suite drives
 the helper directly with a fake AgenticToolLoop whose post_with_retry
 covers every exit the carved block has:
 
-  1. loop_detected result   -> action="break", ld_setter(3022), the queued
+  1. loop_detected result   -> action="break", the queued
                                events pass through raw, in-use slot cleared,
                                NO pause/governor cleanup
   2. force_compress result  -> action="continue"
@@ -134,7 +134,6 @@ def _drive(behavior, *, queue_events=(), hb_interval=10**9, chat_id="chat-1",
             q.put_nowait(ev)
         loop = _FakeLoop(behavior)
         st = NS(cached_port=8102, http_404_retries=3)
-        ld_codes = []
         rec = NS(graceful=_Rec(), pause_state=_Rec(), chat_pause=_Rec(),
                  governor=_Rec(), prefill_ports=[])
 
@@ -164,12 +163,11 @@ def _drive(behavior, *, queue_events=(), hb_interval=10**9, chat_id="chat-1",
                 _dtool_msgs=msgs, _parts=parts,
                 _coder_event_q=q, exec_mdl="m", _dport=8101,
                 _hb_interval=hb_interval, _duo_state=st,
-                _ld_setter=ld_codes.append,
             )
             async for ev in gen:
                 yielded.append(ev)
             return NS(yielded=yielded, emitted=events, ps=ps, ctx=ctx,
-                      slot=slot, st=st, ld_codes=ld_codes, loop=loop,
+                      slot=slot, st=st, loop=loop,
                       rec=rec, payload=payload, msgs=msgs, parts=parts)
         finally:
             (DR.clear_graceful_stop, DR._cleanup_pause_state,
@@ -215,7 +213,6 @@ r = _drive(dict(LD_RES), queue_events=[{"type": "token", "content": "a"}])
 check("[ld] action == break (the block's loop_detected exit)",
       r.ps.action == "break")
 check("[ld] run_ended stays False", r.ps.run_ended is False)
-check("[ld] ld_setter ran with the 3022 loop code", r.ld_codes == [3022])
 check("[ld] queue events relayed raw, in order",
       r.yielded == [{"type": "token", "content": "a"}])
 check("[ld] raw result dict passes through by identity",
@@ -238,7 +235,6 @@ r = _drive(dict(FC_RES))
 check("[fc] action == continue (the block's force_compress exit)",
       r.ps.action == "continue")
 check("[fc] run_ended stays False", r.ps.run_ended is False)
-check("[fc] no loop code set", r.ld_codes == [])
 check("[fc] dport / cached_port synced before the continue",
       r.ps.dport == 8200 and r.ps.cached_port == 8102)
 check("[fc] no events emitted by the helper on this exit", r.yielded == [])
@@ -288,7 +284,6 @@ check("[death] no chat pause cleanup when chat_id is None",
 r = _drive(dict(NORMAL_RES))
 check("[ok] action == proceed", r.ps.action == "proceed")
 check("[ok] run_ended stays False", r.ps.run_ended is False)
-check("[ok] no loop code set", r.ld_codes == [])
 check("[ok] raw result passes through by identity",
       r.ps.result is r.loop.behavior)
 check("[ok] dport synced from the result", r.ps.dport == 8200)
@@ -365,7 +360,6 @@ async def _broken_run():
             _coder_event_q=asyncio.Queue(maxsize=20), exec_mdl="m",
             _dport=8101, _hb_interval=10**9,
             _duo_state=NS(cached_port=8102, http_404_retries=1),
-            _ld_setter=lambda code: None,
         )
         async for _ev in gen:
             pass

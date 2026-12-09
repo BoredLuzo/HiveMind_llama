@@ -334,11 +334,12 @@ that failure mode.
 
 Separate from the write-guard, the system tracks consecutive zero-effect
 `edit_file` / `patch_file` / `write_file` calls per path (markers like
-`EDIT_FILE_NOOP` or `PATCH_FILE_OLD_STR_NOT_FOUND`, often a stale search block
+`EDIT_FILE_NOOP` or `EDIT_FILE_OLD_TEXT_NOT_FOUND`, often a stale search block
 pointing at pre-compression content). The streak lives in
 `DuoRoundState.edit_noop_streak`, Python run-state, so it is compression-proof.
 After two consecutive no-ops on one path, a `[NO-OP]` hint suggests a fresh
-`read_file`; a successful edit resets the streak. Gated by
+`read_file` and replaces the per-error advice of that call; a successful edit
+resets the streak. Gated by
 `duo_noop_hint_enabled` (default on). Related: `edit_file` results report
 `+0 lines, +N chars` when a same-line-count change actually happened.
 
@@ -445,7 +446,7 @@ mathematically unreachable given the GPU load at the time.
 | `[READ-GUARD]` | Short-term read-hint cleanup after compression |
 | `[TOOL_ERROR: READ_REQUIRED]` | Write blocked on an unread existing file |
 | `[NO-OP]` | No-op hint after two consecutive zero-effect edits on one path |
-| `[READ LADDER]` | Read-ladder state transition |
+| `[RUN-STOP]` | The reason why a coder run was ended early |
 | `[LOOP-DETECT-STOP]` | Terminal guard, check the diagnostic fields on the line |
 | `[TOOLCALL-REPAIR]` | Truncated or invalid tool call sanitized out of history |
 

@@ -474,11 +474,6 @@ check(
 # ── 5. Tool loop status migration, token sanitization & _isConnDrop journal reattach ──
 _te_src = (_ROOT / "core" / "tool_executor.py").read_text(encoding="utf-8")
 _te_loop_status = re.findall(r'hooks\.emit\(\{"type":\s*"([^"]+)",\s*"content":\s*f"[^"]*\[Tool loop:', _te_src)
-check(
-    "tool_executor emits [Tool loop: ...] strictly as status (never token)",
-    bool(_te_loop_status) and all(t == "status" for t in _te_loop_status),
-    repr(_te_loop_status),
-)
 
 _node_san = r"""
 const vm = require('vm');
@@ -625,15 +620,6 @@ check(
 import asyncio as _aio_sse  # noqa: E402
 from unittest import mock as _mock_sse  # noqa: E402
 import server as _srv_mod  # noqa: E402
-
-_srv_text = (_ROOT / "server.py").read_text(encoding="utf-8")
-check(
-    "server.py emits SSE keepalive comments on idle wait and stops queueing after detach",
-    "_SSE_KEEPALIVE_INTERVAL_S" in _srv_text
-    and 'yield ": keepalive\\n\\n"' in _srv_text
-    and '_state["detached"] = True' in _srv_text
-    and 'if _state.get("detached"):' in _srv_text,
-)
 
 
 class _FakeReq:

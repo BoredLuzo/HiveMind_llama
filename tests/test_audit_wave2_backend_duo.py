@@ -662,7 +662,6 @@ def test_write_tools_statuses_and_stub_echo():
             changed_since_failure=set(),
             last_learned_insight_sig="",
             last_too_large_path=[None],
-            attempts_per_file={},
             tool_error_retries={},
             call_sigs=[],
             recent_focus_paths=[],

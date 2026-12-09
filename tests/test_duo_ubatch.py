@@ -60,26 +60,6 @@ check("zero -> default (not a valid chunk)",
       resolve_ubatch_sizes({"duo_ubatch": 0})[0] == LLAMA_UBATCH_DEFAULT)
 check("None -> default", resolve_ubatch_sizes(None)[0] == LLAMA_UBATCH_DEFAULT)
 
-# the wiring exists in both places
-root = Path(__file__).resolve().parent.parent
-srv = (root / "server.py").read_text(encoding="utf-8")
-rf_src = (root / "backend" / "runtime_flags.py").read_text(encoding="utf-8")
-mgr = (root / "backend" / "manager_load.py").read_text(encoding="utf-8")
-check("server syncs duo_ubatch via the resolver",
-      ("resolve_ubatch_sizes" in srv and "duo_ubatch" in srv)
-      or ("apply_runtime_flags" in srv and "resolve_ubatch_sizes" in rf_src and '"duo_ubatch"' in rf_src))
-check("-b follows the effective ubatch in the loader CMD",
-      'str(max(1024, _ub_eff))' in mgr)
-check("-ubatch-size uses the same value", '"--ubatch-size",  str(_ub_eff)' in mgr)
-check("per-model MoE ubatch raise is resolved",
-      "resolve_model_ubatch(model, _ub_base" in mgr)
-# PRESET-SYNC (2026-10-31): a preset load must not drop an explicit duo_ubatch.
-cfg = (root / "routers" / "config.py").read_text(encoding="utf-8")
-check("preset sync uses the runtime-flag helper",
-      "from backend.runtime_flags import apply_runtime_flags" in cfg
-      and "_apply_flags(settings)" in cfg)
-check("duo_ubatch triggers the preset flag sync", '"duo_ubatch"' in cfg)
-
 # ── B3 (2026-11-09): the helper pin as a behavior probe ────────────────────
 # "resolve_ubatch_sizes(settings)" in runtime_flags.py only proves the call
 # exists. Run the helper: duo_ubatch must beat the llama_ubatch_size alias

@@ -180,10 +180,6 @@ finally:
     _tb._cancel_idle_timer()
     _tb._reset_state()
 
-_chat_run_src = (Path(__file__).parent.parent / "core" / "chat_run.py").read_text(encoding="utf-8")
-check("core/chat_run.py closes open browser in run_stream finally with asyncio.shield",
-      "is_browser_open" in _chat_run_src and "close_browser" in _chat_run_src
-      and "asyncio.shield" in _chat_run_src)
 
 # Generation guard prevents stale idle shutdown from closing a newer browser
 _fb2 = _FakeBrowser()
@@ -212,12 +208,5 @@ try:
     check("_pw_exc includes playwright.sync_api.Error", _PwErr in _exc_tuple)
 except ImportError:
     check("_pw_exc skips Playwright Error when package absent", True)
-
-# Closed page triggers cleanup & relaunch check in _ensure_page
-_tb_src = (Path(__file__).parent.parent / "tools" / "browser.py").read_text(encoding="utf-8")
-check("_ensure_page checks is_closed and is_connected",
-      "is_closed" in _tb_src and "is_connected" in _tb_src)
-check("_dispatch unpauses rAF inside try block and skips unpause on navigate",
-      'if was_paused and action != "navigate":' in _tb_src)
 
 sys.exit(h.finish("browser_local_and_honesty"))

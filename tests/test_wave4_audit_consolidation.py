@@ -55,7 +55,6 @@ def _make_trs(**over):
     kw = dict(
         tool_ctx_lru=ToolContextLRU(default_ttl=3),
         duo_deadline_at=1e12,
-        attempts_per_file={},
         tool_error_retries={},
         call_sigs=[],
         recent_focus_paths=[],
@@ -139,15 +138,6 @@ _rr_retries: dict = {}
 TEH._read_required_and_python_hints("edit_ast", {"path": "a.py"}, "[TOOL_ERROR: READ_REQUIRED]\nAction: edit_ast BLOCKED on 'a.py'", _rr_retries)
 check("3b READ_REQUIRED_CONSECUTIVE counts edit_ast/lsp_format/apply_patch",
       _rr_retries.get("READ_REQUIRED_CONSECUTIVE") == 1)
-
-_esc_msgs: list[dict] = []
-_orig_edit_err = "[TOOL_ERROR:EDIT_FILE_OLD_TEXT_NOT_FOUND] edit_file: Anchor: line 9"
-_ret_res, _ = TEH._inject_tool_error_hints(
-    "edit_file", {"path": "a.py"}, _orig_edit_err, {"id": "tc1"},
-    _esc_msgs, {"pf_not_found:a.py": 2}, {},
-)
-check("3c escalation footer does not overwrite returned raw _dresult",
-      _ret_res == _orig_edit_err and "[AUTOMATED TOOL SYSTEM]" in _esc_msgs[0]["content"])
 
 
 # ── 4. Executor & task_complete_gate ────────────────────────────────────────

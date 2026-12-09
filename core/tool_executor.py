@@ -41,7 +41,7 @@ from core.tool_exec_helpers import (
     _handle_too_large, _inject_tool_error_hints,
     _append_tool_footer,
     _handle_ask_user, _execute_one_tool, _maybe_activate_reactive_think,
-    _run_bash_fail_fix_pass_insight, _patch_file_fallback_hint,
+    _run_bash_fail_fix_pass_insight,
     _read_required_and_python_hints, _unknown_error_hint,
     _track_file_changes, _register_context_lru, _track_edit_noop,
     _recovery_saturated,
@@ -729,7 +729,7 @@ def _handle_tool_error_and_wedge(
                 "not working. Call task_complete with a summary of "
                 "what was accomplished and what remains."
             ))
-        _logger.warning("[EXEC-LD-RAW] loop_detected set (tool=%s)", _dname)
+        _logger.warning("[RUN-STOP] executor: too many failed tool calls (tool=%s)", _dname)
         result.loop_detected = True
         _pair_unexecuted_tool_calls(
             dtool_msgs, tool_calls, _i + 1, "[skipped: round stopped early]",
@@ -858,7 +858,7 @@ def _handle_post_write_housekeeping(
             and _run_bash_confirmed_exit_zero(_dresult)
             and not _tool_call_failed(_dresult, "run_bash")):
         for _rb_rk in ("RUN_BASH_NONZERO", "RUN_BASH_TIMEOUT", "RUN_BASH_BLOCKED"):
-            trs.tool_error_retries[_rb_rk] = 0
+            trs.tool_error_retries[f"{_rb_rk}:run_bash"] = 0
         _wedge_ws_rb = getattr(trs, "wedge_state", None)
         if _wedge_ws_rb is not None and _focus_path:
             _wedge.note_edit_success(_wedge_ws_rb, _focus_path)
@@ -874,17 +874,6 @@ def _handle_post_write_housekeeping(
             if _dname == "apply_patch"
             else [_focus_path]
         )
-        for _sp_ap in (_stale_targets or [_focus_path]):
-            if _sp_ap:
-                for _ap_k in (
-                    _sp_ap,
-                    f"pf_not_found:{_sp_ap}",
-                    f"pf_non_unique:{_sp_ap}",
-                    f"ef_malformed:{_sp_ap}",
-                    f"nb_{_sp_ap}",
-                    f"noop:{_sp_ap}",
-                ):
-                    trs.attempts_per_file.pop(_ap_k, None)
         if _wedge_ws is not None:
             for _sp_w in (_stale_targets or [_focus_path]):
                 if _sp_w:
@@ -1070,7 +1059,7 @@ async def _handle_tool_loop_detection(
         _pair_unexecuted_tool_calls(
             dtool_msgs, tool_calls, _i + 1, "[loop-detection: aborted]",
         )
-        _logger.warning("[EXEC-LD-RAW] loop_detected set (tool=%s)", _dname)
+        _logger.warning("[RUN-STOP] executor: %s (tool=%s)", _loop_label, _dname)
         result.loop_detected = True
         return True
 
@@ -1225,7 +1214,6 @@ async def _execute_tool_round_impl(
         last_learned_insight_sig=trs.last_learned_insight_sig)
     _dname = _dresult = ""
     # LADDER-PERSIST (2026-09-09): ladder counters live in trs across rounds.
-    _round_noop_hints: list[str] = []  # NO-OP hint (2026-09-07): appended as user msg at end of round
     if trs.total_tool_errors is None:
         trs.total_tool_errors = [0]
     _total_tool_errors = trs.total_tool_errors
@@ -1258,9 +1246,8 @@ async def _execute_tool_round_impl(
         if trs.duo_deadline_at and time.monotonic() >= trs.duo_deadline_at:
             _dl_name = _dtc_call.get("function", {}).get("name", "?")
             result.duo_timed_out = True
-            _logger.warning("[EXEC-LD-RAW] loop_detected set (tool=%s)", _dl_name)
             result.loop_detected = True
-            _logger.warning("[EXEC-LOOP-DIAG] loop_detected via deadline (tool=%s)",
+            _logger.warning("[RUN-STOP] executor: deadline reached (tool=%s)",
                             _dl_name)
             _pair_unexecuted_tool_calls(
                 dtool_msgs, tool_calls, _i,
@@ -1517,7 +1504,7 @@ async def _execute_tool_round_impl(
             if isinstance(_should_break, str):
                 result.extra_user_msg = result.extra_user_msg or _should_break
             elif _should_break:
-                _logger.warning("[EXEC-LOOP-DIAG] loop_detected via on_tool_result hook (tool=%s)", _dname)
+                _logger.warning("[RUN-STOP] executor: no progress (tool=%s)", _dname)
                 result.loop_detected = True
                 # HARNESS-STATS: the stuck hook fires on repeated identical calls.
                 try:
@@ -1528,7 +1515,7 @@ async def _execute_tool_round_impl(
                 break
 
         if hooks.is_aborted(chat_id):
-            _logger.warning("[EXEC-LOOP-DIAG] loop_detected via is_aborted chat=%s (tool=%s)", chat_id, _dname)
+            _logger.warning("[RUN-STOP] executor: run aborted chat=%s (tool=%s)", chat_id, _dname)
             result.loop_detected = True
             break
 
@@ -1538,8 +1525,6 @@ async def _execute_tool_round_impl(
         # ── run_bash: fail→fix→pass insight ──
         await _run_bash_fail_fix_pass_insight(_dname, _dargs, _dresult, result, hooks,
                                                workspace_lock, subtask_index)
-        # ── Auto-retry: patch_file fallback hint ──
-        _dresult = _patch_file_fallback_hint(_dname, _dargs, _dresult, trs.attempts_per_file)
         # ── READ_REQUIRED loop-break: 3 consecutive blocks → hard cap ──
         _dresult = _read_required_and_python_hints(_dname, _dargs, _dresult, trs.tool_error_retries)
         # ── Too-large content handling ──
@@ -1559,9 +1544,11 @@ async def _execute_tool_round_impl(
                                     trs.last_too_large_path, round_state, hooks,
                                     tool_mode=tool_mode)
         else:
-            _dresult, _hint_matched = _inject_tool_error_hints(
-                _dname, _dargs, _dresult, _dtc_call, dtool_msgs, trs.attempts_per_file, trs.tool_error_retries,
-                workspace_lock=workspace_lock)
+            _hint_matched = _inject_tool_error_hints(
+                _dname, _dargs, _dresult, _dtc_call, dtool_msgs, trs.tool_error_retries,
+                edit_hint=_track_edit_noop(
+                    _dname, _dresult,
+                    str(_focus_path or (_dargs or {}).get("path", "") or ""), round_state))
             _is_tc_checkpoint = (
                 _dname == "task_complete" and "[task_complete: CHECKPOINT" in str(_dresult)
             )
@@ -1604,20 +1591,6 @@ async def _execute_tool_round_impl(
 
         # Parse errors: decrement on successful write/patch
         _note_successful_write(_dname, _dresult, result, round_state, _total_tool_errors)
-        # NO-OP HINT (2026-09-07): compression-proof run-state streak for
-        # ineffective edits — collected; appended to the message end only after
-        # the complete round (template-safe, like [CTX-HORIZON]).
-        try:
-            _hint_noop = _track_edit_noop(
-                _dname, _dresult,
-                str(_focus_path or (_dargs or {}).get("path", "") or ""),
-                round_state,
-            )
-            if _hint_noop:
-                _round_noop_hints.append(_hint_noop)
-        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
-            pass
-
         # ── File-change tracking ──
         await _track_file_changes(_dname, _dargs, _dresult, result, trs.file_changes,
                                    dtool_msgs, hooks, _is_git_repo, _ws_root)
@@ -1656,13 +1629,6 @@ async def _execute_tool_round_impl(
             break
 
     _warn_duplicate_write_targets(tool_calls, dtool_msgs)
-
-    # NO-OP HINT (2026-09-07): append only after all tool results of this
-    # round, so the assistant(tool_calls) -> tool-result ordering stays
-    # intact.
-    if _round_noop_hints:
-        for _nh in _round_noop_hints:
-            _append_tool_footer(dtool_msgs, _SYS_PREFIX + _nh)
 
     # CACHE-HORIZON (2026-09-04): superseded read_file outputs live in the
     # already-sent prefix and were NOT replaced in-place. One-time tail note

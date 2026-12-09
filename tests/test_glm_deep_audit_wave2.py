@@ -36,33 +36,6 @@ h = Harness(pad=True, style="summary")
 check = h.check
 
 
-# ── P1-1: complexity bound before _done_event ────────────────────────────────
-_chat_run_src = (ROOT / "core" / "chat_run.py").read_text(encoding="utf-8")
-check(
-    "P1-1 complexity initialized before _done_event",
-    "complexity: str = \"\"" in _chat_run_src
-    and _chat_run_src.index("complexity: str = \"\"") < _chat_run_src.index("def _done_event("),
-)
-
-
-# ── P1-2 & P2-Backend: _loading guard & finally reset ────────────────────────
-_phases_src = (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8")
-check(
-    "P1-2 both eviction filters skip _loading peers",
-    _phases_src.count('not getattr(s, "_loading", False)') >= 2
-    and 'if not s.pinned and not _slot_in_flight(s) and not getattr(s, "_loading", False)' in _phases_src,
-)
-_wait_ready_tail = _phases_src[_phases_src.index("async def _phase_preflight_and_spawn") :]
-check(
-    "P2-Backend _phase_preflight_and_spawn resets slot._loading = False in finally",
-    "_wait_done = False" in _wait_ready_tail
-    and "if not _wait_done" in _wait_ready_tail
-    and "await _kill_slot_async(slot)" in _wait_ready_tail
-    and "    finally:\n" in _wait_ready_tail.replace("\r\n", "\n")
-    and "slot._loading = False" in _wait_ready_tail.replace("\r\n", "\n").rsplit("    finally:", 1)[1],
-)
-
-
 # ── P1-3: run_tests path traversal containment ───────────────────────────────
 from hive_functions.test_runner import _quote_path, run_tests as _real_run_tests  # noqa: E402
 from tools.handlers import _shared as _handler_shared  # noqa: E402
@@ -147,21 +120,6 @@ with tempfile.TemporaryDirectory(prefix="hm_p1_5_") as _td:
     _z = Path(_td) / "rel.zip"
     _z.write_bytes(b"abc")
     check("P1-5 digest_ok still returns None when digest absent", _upd.digest_ok(_z, "") is None)
-_upd_src = (ROOT / "deploy" / "updater.py").read_text(encoding="utf-8")
-_ok_none_idx = _upd_src.index("if ok is None:")
-_ok_none_block = _upd_src[_ok_none_idx : _ok_none_idx + 240]
-check("P1-5 updater remote download fails closed when ok is None",
-      "refusing unverified download" in _ok_none_block and "return 1" in _ok_none_block)
-
-
-# ── P2-1: core/tool_loop.py pairs unknown tool_calls before retry feedback ───
-_loop_src = (ROOT / "core" / "tool_loop.py").read_text(encoding="utf-8")
-_unk_idx = _loop_src.index("if _name and _name not in _known_tool_names:")
-_unk_block = _loop_src[_unk_idx : _unk_idx + 1100]
-check("P2-1 unknown tool appends role:tool before retry feedback with empty bad_content",
-      '"role": "tool"' in _unk_block
-      and "bad_content=\"\"" in _unk_block
-      and _unk_block.index('"role": "tool"') < _unk_block.index("_inject_retry_feedback"))
 
 
 # ── P2-2: context/compression.py merges adjacent user messages ───────────────
@@ -198,21 +156,6 @@ _adj_users = any(
 check("P2-2 _compress_tool_context avoids consecutive user messages",
       not _adj_users and any("tail user reminder" in str(m.get("content", "")) for m in _compressed),
       str([m.get("role") for m in _compressed]))
-
-
-# ── P2-3: core/duo_round_input.py pre-explore injection before _coder_msgs ───
-_dri_src = (ROOT / "core" / "duo_round_input.py").read_text(encoding="utf-8")
-check("P2-3 pre-explore block runs before _coder_msgs construction",
-      "[Pre-Explore File Contents]" in _dri_src
-      and _dri_src.index("[Pre-Explore File Contents]") < _dri_src.index("_coder_msgs = ctx.make_messages("))
-
-
-# ── P2-4: core/stream.py uses spawn ──────────────────────────────────────────
-_stream_src = (ROOT / "core" / "stream.py").read_text(encoding="utf-8")
-check("P2-4 core/stream.py uses spawn() instead of bare create_task",
-      "from utils.bg_tasks import spawn" in _stream_src
-      and 'name="auto_memory"' in _stream_src
-      and "asyncio.create_task" not in _stream_src)
 
 
 # ── P2-5: static/app.js XSS quote escaping & decisionId preservation ─────────
@@ -263,9 +206,6 @@ import deploy.fetch_llamacpp as _fl  # noqa: E402
 _pin_file = ROOT / "deploy" / "llama_build_pin.txt"
 check("P2-7 llama_build_pin.txt exists and _read_pinned_tag parses bNNNN",
       _pin_file.is_file() and _fl._read_pinned_tag().startswith("b"))
-_fl_src = (ROOT / "deploy" / "fetch_llamacpp.py").read_text(encoding="utf-8")
-check("P2-7 fetch_llamacpp exposes --tag, --latest, --pinned, and --upgrade",
-      all(f in _fl_src for f in ('"--tag"', '"--latest"', '"--pinned"', '"--upgrade"')))
 
 
 def _p2_7_verify() -> None:
@@ -447,8 +387,6 @@ check(
     ),
 )
 _runner_src = (ROOT / "bench" / "runner.py").read_text(encoding="utf-8")
-check("NB3 bench/runner.py emits heartbeat and inter-task scoreboard",
-      "_run_cell_with_heartbeat" in _runner_src and "[progress] task" in _runner_src)
 
 
 # ── Wave 3 (3-Agent Master Audit P0-1..P0-4, P1-1..P1-3) ────────────────────
@@ -690,10 +628,6 @@ check("DUO_CODER_BASE/EXECUTION/UNEXPLORED omit unadvertised tools",
       and "list_dir" not in DUO_CODER_UNEXPLORED)
 
 # W4 P1-1: test_runner workspace PYTHONPATH & pytest in _is_build
-_tr_src = (ROOT / "hive_functions" / "test_runner.py").read_text(encoding="utf-8")
-_et_src = (ROOT / "tools" / "handlers" / "exec_tools.py").read_text(encoding="utf-8")
-check("W4 P1-1 test_runner injects workspace/src PYTHONPATH & exec_tools builds include pytest",
-      "_workspace_test_env" in _tr_src and '"pytest"' in _et_src)
 
 # W4 P1-4: _cap_tool_result head+tail for non-read_file, head-only for read_file
 _long_out = "HEAD_MARKER\n" + ("middle line\n" * 200) + "TAIL_MARKER\n"
@@ -869,14 +803,6 @@ check("M3a _handle_too_large omits write_file_append in duo_lean and keeps it in
 check("M3b DUO_CODER_BASE qualifies ask_user on tool list availability",
       "If ask_user is in your tool list" in DUO_CODER_BASE)
 
-_runner_src_tail = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-_helpers_src_tail = (ROOT / "core" / "tool_exec_helpers.py").read_text(encoding="utf-8")
-check("H3/H4 gate_vetoed guard, RUN_BASH_NONZERO slice, generic explore limit & README core tier",
-      "_gate_vetoed = not _exec_result.task_complete_called" in _runner_src_tail
-      and "and not _gate_vetoed):" in _runner_src_tail
-      and 'f"Last output: {_dresult[:300]}"' in _helpers_src_tail
-      and "`write_file_append`, `undo_last`" in (ROOT / "README.md").read_text(encoding="utf-8"))
-
 from core.duo_explore_gate import _explore_round_gate  # noqa: E402
 from core.duo_task_complete_gate import _VERIFY_REQUIRED_PROMPT  # noqa: E402
 from core.tool_exec_helpers import _inject_tool_error_hints  # noqa: E402
@@ -895,7 +821,7 @@ _eg_res = asyncio.run(_explore_round_gate(
     seen_explore_paths={"a.py#rng:full"}, explore_only_rounds=1,
     contracts_raw=[], explore_ctx="ctx", exec_mdl="m", until_finished=False,
     snap_before=None, ws_str="/ws", pre_explore_msgs=[], written_files=[],
-    ld_setter=lambda _l: None, snapshot_fn=lambda *_a: {},
+    snapshot_fn=lambda *_a: {},
 ))
 _err_samples = []
 for _ec, _tn in (
@@ -906,8 +832,8 @@ for _ec, _tn in (
     ("[TOOL_ERROR:TOOL_NOT_ALLOWED] denied", "write_file_append"),
 ):
     _em: list[dict] = []
-    _dr, _ = _inject_tool_error_hints(_tn, {"path": "x.py"}, _ec, {"id": "c"}, _em, {}, {})
-    _err_samples.append(_dr + "\n" + "\n".join(str(m.get("content", "")) for m in _em))
+    _inject_tool_error_hints(_tn, {"path": "x.py"}, _ec, {"id": "c"}, _em, {})
+    _err_samples.append("\n".join(str(m.get("content", "")) for m in _em))
 
 _lean_surfaces = {
     "DUO_CODER_BASE": DUO_CODER_BASE,

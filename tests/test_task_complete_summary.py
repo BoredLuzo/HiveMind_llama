@@ -106,7 +106,6 @@ def test_final_summary_turn_helper() -> None:
                 dport=8101,
                 hb_interval=5.0,
                 duo_state=None,
-                ld_setter=lambda _code: None,
                 max_tokens=7300,
                 out=out,
             ):
@@ -161,7 +160,6 @@ def test_final_summary_turn_helper() -> None:
                 dport=8101,
                 hb_interval=5.0,
                 duo_state=None,
-                ld_setter=lambda _code: None,
                 max_tokens=1024,
                 out=out,
             ):
@@ -195,7 +193,6 @@ def test_final_summary_turn_helper() -> None:
                 dport=8101,
                 hb_interval=5.0,
                 duo_state=None,
-                ld_setter=lambda _code: None,
                 max_tokens=1024,
                 out={},
             ):

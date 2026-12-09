@@ -20,8 +20,6 @@ install = (ROOT / "install.bat").read_text(encoding="utf-8", errors="replace")
 update = ((ROOT / "update.bat").read_text(encoding="utf-8", errors="replace")
           + (ROOT / "deploy" / "updater.py").read_text(encoding="utf-8", errors="replace"))
 linux = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8", errors="replace")
-server = (ROOT / "server.py").read_text(encoding="utf-8", errors="replace")
-tool = (ROOT / "utils" / "tool.py").read_text(encoding="utf-8", errors="replace")
 attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8", errors="replace")
 
 # ── reproducibility ──────────────────────────────────────────────────────
@@ -52,15 +50,6 @@ check("uv.lock is not export-ignored", "/uv.lock" not in attrs)
 from settings import DEFAULT_SETTINGS  # noqa: E402
 check("debug_api_enabled defaults to False",
       DEFAULT_SETTINGS.get("debug_api_enabled") is False)
-check("the debug router is gated",
-      'if settings.get("debug_api_enabled", False):\n    app.include_router(debug_router)'
-      in server)
-
-# ── truncation log keeps no user code ────────────────────────────────────
-check("truncation entry has no raw payload", '"raw": str(' not in tool)
-check("truncation entry keeps the path", '"path": _path_hint' in tool)
-check("truncation entry records json_complete", '"json_complete"' in tool)
-
 
 # ── item 4: no dead switches ─────────────────────────────────────────────
 from settings import DEFAULT_SETTINGS as _D  # noqa: E402

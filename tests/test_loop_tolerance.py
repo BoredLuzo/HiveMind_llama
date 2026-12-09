@@ -28,7 +28,7 @@ from core.tool_exec_helpers import ToolRoundState  # noqa: E402
 from hive_functions.loop_machine import ExecutionController  # noqa: E402
 from hive_functions.memory import ToolContextLRU  # noqa: E402
 from tests._harness import Harness  # noqa: E402
-from tools.limits import LOOP_RECOVERIES_MAX  # noqa: E402
+from tools.limits import LOOP_RECOVERIES_MAX, READ_SAME_FILE_LIMIT  # noqa: E402
 
 h = Harness()
 check = h.check
@@ -109,22 +109,50 @@ check("a hint from the stuck hook reaches the model and the run goes on",
       stopped is None and "[NO PROGRESS]" in res.extra_user_msg)
 
 
-# ── 2. stuck handler (run_bash / run_tests / read_file) ─────────────────────
+def _read(path, **extra):
+    return "read_file", {"path": path, **extra}
+
+
+_SKIP = "[SKIP: 'a.js' already read in this session.]"
+
+stopped, msgs, _ = _run((_read(f"f{i}.js") for i in range(20)), "let x")
+check("reading 20 different files is no loop", stopped is None and _hints(msgs) == 0)
+
+stopped, msgs, _ = _run((_read("big.py", start_line=i * 100 + 1, end_line=i * 100 + 100) for i in range(12)), "x")
+check("reading one large file section by section is no loop", stopped is None and _hints(msgs) == 0)
+
+stopped, msgs, _ = _run(itertools.repeat(_read("a.js")), _SKIP)
+check("endless skipped reads of one file get hints first, then end",
+      stopped == READ_SAME_FILE_LIMIT * (LOOP_RECOVERIES_MAX + 1) and _hints(msgs) == LOOP_RECOVERIES_MAX,
+      f"stopped={stopped} hints={_hints(msgs)}")
+
+stopped, msgs, _ = _run((_read("a.js") if i % 2 else _read(f"o{i}.js") for i in range(60)), _SKIP, limit=60)
+check("the same file between other reads is still a loop", stopped is not None)
+
+_edit_between = [_read("a.js")] * (READ_SAME_FILE_LIMIT - 1) + [("write_file", {"path": "a.js", "content": "x"})]
+stopped, msgs, _ = _run(iter((_edit_between * 2)[:-1]), _SKIP)
+check("a write starts the read count over", stopped is None and _hints(msgs) == 0)
+
+
+# ── 2. stuck handler (run_bash / run_tests) ─────────────────────────────────
+wrote_flags: list[bool] = []
+
+
 def _stuck(events):
     """Feed (tool, args, result) triples; return [(index, verdict), ...]."""
-    ctrl, reads = ExecutionController(max_iterations=10), {}
+    ctrl = ExecutionController(max_iterations=10)
 
     async def _emit(_ev):
         return None
 
     ctx = SimpleNamespace(exec_ctrl=ctrl, emit=_emit)
     out = []
+    wrote_flags.clear()
 
     async def _go():
         for i, (tool, args, result) in enumerate(events, 1):
-            verdict, *_ = await stuck_handler(
-                tool, args, result, ctx=ctx, ws_str="/ws", total_tool_rounds=i, read_counts=reads,
-                last_write_round=0, round_wrote_file=False, ld_setter=lambda _n: None)
+            verdict, wrote = await stuck_handler(tool, args, result, ctx=ctx)
+            wrote_flags.append(wrote)
             if verdict:
                 out.append((i, "stop" if verdict is True else "hint"))
             if verdict is True:
@@ -157,8 +185,19 @@ check("different failures behind one long header are not the same failure", _stu
 check("a green run in between starts the count over",
       _stuck((_same_failure[:8] + [("run_bash", {"cmd": "npm test"}, "[run_bash: exit 0]\nall green")]) * 4) == [])
 
-_reads = _stuck([("read_file", {"path": "a.js"}, "let x")] * 40)
-check("re-reading one file gets one hint, then a stop", _reads == [(_N, "hint"), (2 * _N, "stop")], str(_reads))
+check("different silent checks are not one repeated call",
+      _stuck([("run_bash", {"cmd": f"test -f {c * 4}"}, "[run_bash: exit 0]") for c in "abcdefghijklmnop"]) == [])
+
+_red = [("run_tests", {}, "[TOOL_ERROR:TESTS_FAILED] run_tests: [TEST-RESULT] ❌ wall gap")]
+_green = [("run_tests", {}, "[TEST-RESULT] ✅ all passed")]
+check("the same failing test run gets one hint, then a stop", [v for _, v in _stuck(_red * 40)] == ["hint", "stop"])
+check("a green test run starts the count over", _stuck((_red * (_N - 1) + _green) * 4) == [])
+
+_EDIT_OK = ("edit_file", {"path": "a.js"}, "[edit_file: 'a.js' - 1/1 blocks applied]")
+_EDIT_BLOCKED = ("edit_file", {"path": "a.js"}, "[TOOL_ERROR: READ_REQUIRED] Action: edit_file BLOCKED on 'a.js'")
+_verdicts = _stuck([_EDIT_BLOCKED, _EDIT_OK, ("write_file", {"path": "b.js"}, "ok"), ("read_file", {"path": "a.js"}, "x")] * 20)
+check("edits are never judged here and only successful ones count as written",
+      _verdicts == [] and wrote_flags[:4] == [False, True, True, False], str(wrote_flags[:4]))
 
 if __name__ == "__main__":
     sys.exit(h.finish("loop_tolerance"))

@@ -138,7 +138,6 @@ def _make_state(msgs: list[dict], **overrides) -> _DuoCompressCycleState:
         _partial_compression=False,
         _plan_result=None,
         _plan_tracker=None,
-        _read_counts={"a.py": 2},
         _seen_explore_paths={"a.py"},
         _subtasks=["step 1", "step 2"],
         _tool_ctx_lru=_FakeLRU(),
@@ -196,7 +195,6 @@ check("2c happy path shrinks _est_tokens and resets real-token calibration",
       f"est={_ps_ok._est_tokens}")
 check("2d happy path clears loop/explore state and resets LRU",
       _ps_ok._call_sigs == []
-      and _ps_ok._read_counts == {}
       and len(_ps_ok._seen_explore_paths) == 0
       and _ps_ok._explore_only_rounds == 0
       and _ps_ok._no_write_rounds == 0

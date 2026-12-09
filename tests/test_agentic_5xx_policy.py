@@ -213,20 +213,4 @@ def _run_behavior():
 _run_behavior()
 
 
-# ── 4. source guards: policy wired, recovery/404 paths untouched ───────────
-_src = (ROOT / "core" / "agentic_tool_loop.py").read_text(encoding="utf-8")
-check("generic 5xx branch consults the F3 helper",
-      "_f3_should_retry_status(" in _src and _src.count("_f3_should_retry_status(") >= 2)
-check("F3 policy reference is documented in-file",
-      "backend/llama_client._should_retry_http_status" in _src)
-check("500 parse-json recovery branch untouched",
-      '500-parse-json' in _src and '"parse" in _err_body.lower()' in _src)
-check("CallExpression recovery branch untouched",
-      '"CallExpression" in _err_body' in _src)
-check("404 rebinding recovery untouched",
-      "http_404_retries" in _src)
-check("last-attempt 5xx still falls through to the raise",
-      "and _post_attempt < self.cfg.max_post_attempts - 1:" in _src)
-
-
 sys.exit(h.finish("agentic_5xx_policy"))

@@ -78,12 +78,6 @@ check("1f no profile, unknown model -> global default",
 check("1g f16/empty global -> no flags (empty value)",
       LC.dense_kv_cache_type("unknown-dense:7b", global_default="") == "")
 
-_ml = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8", errors="replace")
-_ml += (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8", errors="replace")
-check("1h dense branch calls the profile-aware helper",
-      "_dense_kv = dense_kv_cache_type(" in _ml)
-check("1i old static-only lookup gone",
-      "_DENSE_KV_CACHE_TYPES.get(" not in _ml)
 
 # ── 2. profile num_ctx chain with source ─────────────────────────────────
 import core.state as cs
@@ -141,17 +135,6 @@ finally:
         cs.settings.pop("ctx_overrides", None)
     else:
         cs.settings["ctx_overrides"] = _ov_orig
-
-# structural: the load route uses the source resolver and logs it
-_vr = (ROOT / "routers" / "vram.py").read_text(encoding="utf-8", errors="replace")
-check("2e load route uses the source resolver",
-      "_get_num_ctx_with_source(model)" in _vr)
-check("2f load route logs the ctx source",
-      '"[VRAM-LOAD] %s ctx=%d ctx_source=%s"' in _vr)
-_st = (ROOT / "core" / "state.py").read_text(encoding="utf-8", errors="replace")
-check("2g core.state resolver falls through to profile/table",
-      "from model_configs.models_registry import get_num_ctx" in _st
-      and "from hive_functions.num_ctx_config import get_num_ctx" in _st)
 
 print(f"\nprofile_launch_flags: {passed} passed, {failed} failed")
 

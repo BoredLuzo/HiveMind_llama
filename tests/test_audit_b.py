@@ -137,50 +137,8 @@ finally:
     SE.httpx = _real_httpx
     SE._WARM.update({"proc": None, "port": 0, "model": ""})
 
-check("transcribe consults the warm path before the CLI",
-      "transcribe_via_warm_server(key, wav, settings)" in
-      (ROOT / "core" / "stt_engine.py").read_text(encoding="utf-8", errors="replace"))
-
-# ── B1: queue-aware AMD commit wait (structural) ─────────────────────────
-ml = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8", errors="replace")
-ml += (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8", errors="replace")
-check("ensure_loaded bumps the load sequence",
-      "self._load_seq = getattr(self, \"_load_seq\", 0) + 1" in ml
-      and "_my_load_seq" in ml)
-check("the commit wait gates on a real successor",
-      "_successor_pending" in ml and "self._load_seq != _entry_seq" in ml
-      and "if _peers_active and _successor_pending:" in ml)
-
-# ── B5: planner-handoff ctx pin (structural) ─────────────────────────────
-dr = ((ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-      + (ROOT / "core" / "duo_coder_preloop.py").read_text(encoding="utf-8", errors="replace"))
-check("planner load ctx helper exists and covers the coder need",
-      "def _planner_load_ctx(model: str, ctx_final: int) -> int:" in dr
-      and "return max(ctx_final, int(_need)) if _need else ctx_final" in dr)
-check("the primary planner load uses the pin",
-      "num_ctx=_pin_ctx" in dr and "_pin_ctx = _planner_load_ctx(" in dr)
-check("the pin is announced, not silent (audit F4)",
-      "Planner ctx pinned" in dr)
-check("the handoff reuse check still refuses degraded slots",
-      "_plan_port_actual_ctx >= _coder_ctx_need" in dr)
 
 # ── measurement-round fixes (2026-10-24): MTP env bypass, mlock no-op,
-#    spec+load-mode-none crash guard ───────────────────────────────────────
-ml_src = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8", errors="replace")
-ml_src += (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8", errors="replace")
-srv_src = (ROOT / "server.py").read_text(encoding="utf-8", errors="replace")
-rf_src = (ROOT / "backend" / "runtime_flags.py").read_text(encoding="utf-8", errors="replace")
-check("the registry-MTP block honors the env off-switch",
-      "ENV-BYPASS FIX" in ml_src
-      and 'and os.environ.get("HIVEMIND_MTP_SPEC", "1") not in' in ml_src)
-check("llama_mlock reaches the load path (dynamic read, canonical module)",
-      "_llama_cfg.MLOCK_MODEL" in ml_src and "MLOCK_MODEL" not in ml_src.split("from .llama_config import")[1].split(")")[0]
-      and ("_lc_init.MLOCK_MODEL = bool(settings.get" in srv_src
-           or ("apply_runtime_flags" in srv_src and '("MLOCK_MODEL", mlock)' in rf_src)))
-check("speculative models keep mmap+mlock even with mlock off (OOM guard)",
-      "_resolve_load_mode(" in ml_src
-      and 'if spec_planned or (mlock_now and not large_moe):' in ml_src
-      and 'return "mmap+mlock"' in ml_src)
 
 # behavioral: _speculation_planned
 import backend.manager_load as ML

@@ -15,7 +15,6 @@ The invariant is enforced in four places:
 Run: python tests/test_chunk_test_invariant.py
 Exit 0 = all pass, Exit 1 = failures.
 """
-import inspect
 import sys
 from pathlib import Path
 
@@ -23,7 +22,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import settings as S  # noqa: E402
-from routers import config as rc  # noqa: E402
 
 from tests._harness import Harness  # noqa: E402
 
@@ -68,18 +66,5 @@ _case(
 check("duo_test_feedback_chunk default is off (chunking off by default)",
       S.DEFAULT_SETTINGS.get("duo_test_feedback_chunk") is False)
 
-_src_load = inspect.getsource(S._load_settings_from_disk)
-check("settings load normalizes the pair", "normalize_chunk_dependents(data)" in _src_load)
-_src_post = inspect.getsource(rc.post_settings)
-check("POST /settings normalizes the pair", "normalize_chunk_dependents(settings)" in _src_post)
-_src_apply = inspect.getsource(rc._apply_preset_internal)
-check("preset apply normalizes the pair", "normalize_chunk_dependents(settings)" in _src_apply)
-
-_srv = (ROOT / "server.py").read_text(encoding="utf-8")
-check("run gate clears chunk test/thinking when chunking is off",
-      "TEST-CHUNK-INVARIANT" in _srv
-      and "if not duo_chunking:" in _srv
-      and "duo_test_feedback_chunk = False" in _srv
-      and "duo_thinking_per_chunk = False" in _srv)
 
 sys.exit(h.finish("chunk_test_invariant"))

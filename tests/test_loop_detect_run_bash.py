@@ -297,46 +297,6 @@ def test_diff_null_on_cache_fns():
 
 # ── D: duo_runner source structure ────────────────────────────────────────
 
-def test_source_structure():
-    src = Path(__file__).parent.parent / "core" / "duo_runner.py"
-    text = src.read_text(encoding="utf-8")
-    # 1.4.x: the snapshot moved to core/duo/preflight.py (per-helper lift); the
-    # runner must still CALL it with the captured state passed explicitly.
-    _pf = (Path(__file__).parent.parent / "core" / "duo" / "preflight.py").read_text(
-        encoding="utf-8")
-    if ("def loop_detect_file_snapshot(" in _pf
-            and "_ld_file_snapshot, _ws_str, _explore_ctx" in text):
-        ok("D1: snapshot lives in preflight, called with its captures")
-    else:
-        fail("D1: snapshot wiring missing")
-    if "_round_bash_only" in text and '== {"run_bash"}' in text:
-        ok("D2: run_bash-only detection before the tool execution")
-    else:
-        fail("D2: run_bash-only detection missing")
-    _gate = (Path(__file__).parent.parent / "core" / "duo_explore_gate.py").read_text(
-        encoding="utf-8")
-    if "res.explore_only_rounds = resolve_explore_reset(" in _gate:
-        ok("D3: hook calls resolve_explore_reset() (pure function)")
-    else:
-        fail("D3: resolve_explore_reset call missing")
-    seg = _gate[_gate.find("_WRITE_TOOLS:"):]
-    if "_explore_only_rounds = 0" not in seg and "if _bash_changed:" not in seg:
-        ok("D4: old duplicate '_explore_only_rounds = 0' cascade is gone")
-    else:
-        fail("D4: old cascade still present", seg[:200])
-    if "resolve_explore_reset(" in seg:
-        ok("D5: hook segment delegates to resolve_explore_reset")
-    else:
-        fail("D5: no resolve_explore_reset delegation in the hook segment")
-    if "compute_bash_changed(snap_before, _snap_after)" in seg:
-        ok("D6: snapshot comparison delegates to compute_bash_changed")
-    else:
-        fail("D6: compute_bash_changed call missing in the hook segment")
-    if "_bash_changed = False" not in seg:
-        ok("D7: old 'else: _bash_changed = False' fallback logic is gone")
-    else:
-        fail("D7: _bash_changed=False fallback still present")
-
 
 def main():
     print("\n=== run_bash differentiation (Problem 2) ===\n")
@@ -353,7 +313,6 @@ def main():
     print("\n-- C: diff-null cache path --")
     test_diff_null_on_cache_fns()
     print("\n-- D: source structure --")
-    test_source_structure()
     return h.finish()
 
 

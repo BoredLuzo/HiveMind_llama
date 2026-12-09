@@ -328,12 +328,12 @@ def write_desktop_entries(base: Path, *, refresh_only: bool = False,
     `owner_base` (default `base`) - an update/move must never create a
     launcher the user declined, nor hijack another install's entry. The
     Desktop copy is only written when the folder exists."""
-    owner = str(owner_base or base).rstrip("/")
+    install_root = str(owner_base or base).rstrip("/")
     text = desktop_entry_text(base)
     written: list[Path] = []
     for i, p in enumerate(paths or desktop_entry_paths()):
         if refresh_only:
-            if not p.is_file() or _entry_base(p).rstrip("/") != owner:
+            if not p.is_file() or _entry_base(p).rstrip("/") != install_root:
                 continue
         elif i > 0 and not p.parent.is_dir():
             continue
@@ -479,8 +479,8 @@ def _cmd_unit_info(a: argparse.Namespace) -> int:
 
 def _cmd_desktop(a: argparse.Namespace) -> int:
     base = Path(a.base).resolve()
-    owner = Path(a.owner_base).resolve() if a.owner_base else None
-    written = write_desktop_entries(base, refresh_only=a.refresh_only, owner_base=owner)
+    install_root = Path(a.owner_base).resolve() if a.owner_base else None
+    written = write_desktop_entries(base, refresh_only=a.refresh_only, owner_base=install_root)
     for p in written:
         print(f"  [OK] {'Refreshed' if a.refresh_only else 'Created'}: {p}")
     return 0

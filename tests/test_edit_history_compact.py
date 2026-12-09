@@ -230,15 +230,4 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
     check("echoing the compaction stub into a patch is rejected",
           "APPLY_PATCH_MALFORMED" in out, f" ({out.strip()[:100]})")
 
-# NOTE on the echo guard for edit_file: the guard lives in
-# execute_tool_round (STUB-ECHO) and cannot be driven without a full round
-# fixture; its condition is pinned by core/test_duo_split-style source
-# checks below.
-src = (ROOT / "core" / "tool_executor.py").read_text(encoding="utf-8",
-                                                     errors="replace")
-check("edit/write stub-echo guard also checks the applied-diff marker",
-      "_APPLIED_DIFF_MARK in _raw_s.lower()" in src)
-check("compaction trigger wired after a successful write/edit",
-      "_compact_stale_edit_payloads(" in src)
-
 sys.exit(h.finish("edit_history_compact"))

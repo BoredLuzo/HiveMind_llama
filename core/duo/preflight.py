@@ -8,13 +8,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from core.duo._pre_explore import _explore_extract_files
-from core.duo_helpers import read_loop_key
 from core.run_context import is_ctx_aborted
 from hive_functions.loop_machine import AgentState, StopReason
 import httpx
 from vram.loader import _bk_load
 
-import asyncio, logging, os, subprocess, time
+import asyncio, logging, subprocess, time
 from context.chat import (
     _load_chat_context, _save_chat_context,
 )
@@ -709,14 +708,6 @@ async def _git_checkpoint_at_chunk_start(ctx, _ws_str: str, _di: int,
         return ""
 
 
-def _ld_setter(src_line: int = 0) -> None:
-    import inspect as _insp
-    _cf = _insp.currentframe()
-    _caller_ln = _cf.f_back.f_lineno if (_cf is not None and _cf.f_back is not None) else 0
-    logger.warning("[LD-SET] _loop_detected set at line %d (caller %d)",
-                   src_line, _caller_ln)
-
-
 def loop_detect_file_snapshot(ws_str: str, explore_ctx, pre_explore_msgs, written_files, contracts_raw) -> dict | None:
     try:
         from hive_functions.chunking import (
@@ -958,12 +949,12 @@ async def evict_model_handler(ctx, model: str) -> None:
         logger.warning(f"evict_on_pause failed: {_evict_err}")
 
 
-async def _stuck_verdict(ctx, repeats: int, what: str, ld_setter) -> bool | str:
+async def _stuck_verdict(ctx, repeats: int, what: str) -> bool | str:
     """Turn a repeat count into False (go on), a hint for the model or True (stop)."""
     action = ctx.exec_ctrl.stuck_action(repeats)
     if action == "stop":
         await ctx.emit({"type": "token", "content": f"\n⚠ [Until-Finished] {what} {repeats}× — no progress. Stopping.\n"})
-        ld_setter(2604)
+        logger.warning("[RUN-STOP] %s %dx", what, repeats)
         ctx.exec_ctrl.abort(StopReason.STUCK_IN_LOOP)
         return True
     if action == "hint":
@@ -976,96 +967,50 @@ async def _stuck_verdict(ctx, repeats: int, what: str, ld_setter) -> bool | str:
     return False
 
 
-async def stuck_handler(tn, ta, tr, *, ctx, ws_str: str, total_tool_rounds: int,
-                        read_counts: dict, last_write_round: int,
-                        round_wrote_file: bool, ld_setter):
-    """Return (verdict, loop_detected, last_write_round, round_wrote_file).
+_STUCK_WRITE_TOOLS = frozenset({
+    "write_file", "write_file_append", "edit_file", "patch_file", "replace_lines",
+    "apply_patch", "edit_ast", "lsp_format",
+})
+
+
+async def stuck_handler(tn, ta, tr, *, ctx) -> tuple[bool | str, bool]:
+    """Judge one tool result: (verdict, wrote a file).
 
     verdict: False = go on, a string = hint for the model, True = stop the run.
+    Only verification is judged here - the same output or the same test failure
+    coming back. Repeated calls and repeated reads are the executor's business
+    (_handle_tool_loop_detection).
     """
+    from tools.errors import tool_call_failed
+    txt = str(tr)
     if tn == "run_bash":
         ctx.exec_ctrl.transition(AgentState.VERIFY)
-        # STUCK-SIGNATURE (2026-09-16): record the COMMAND
-        # together with the result. Different verification
-        # commands all return "[run_bash: exit 0 — no output]"
-        # (successful checks are silent!) — result-only
-        # signatures flagged that as a stuck loop (live: 3
-        # different file checks killed the run).
+        # The command is part of the signature: different successful checks all
+        # return "exit 0 - no output" and must not look like one stuck call.
         ctx.exec_ctrl.record_output(
-            str(tr) + "\n[cmd] " + str((ta or {}).get("cmd", ""))[:200],
-            tool_name="run_bash",
-        )
-        from utils.tool import run_bash_failed as _run_bash_failed
-        _bash_failed = _run_bash_failed(str(tr))
-        _vf_streak = ctx.exec_ctrl.note_verify_result(_bash_failed, str(tr))
-        _verdict = await _stuck_verdict(
-            ctx, max(ctx.exec_ctrl.repeat_count(), _vf_streak),
-            "The same run_bash result came back", ld_setter)
-        if _verdict:
-            return _verdict, _verdict is True, last_write_round, round_wrote_file
-    elif tn in ("patch_file", "edit_file"):
-        read_counts.clear()
-        last_write_round = total_tool_rounds
-        ctx.exec_ctrl.transition(AgentState.VERIFY)
-        # Failed/blocked edits (e.g. READ_REQUIRED) must not
-        # count as progress. 2x BLOCKED + 1x successful edit = "3x identical"
-        from tools.errors import tool_call_failed as _tcf_stuck
-        if not _tcf_stuck(tr, tn):
-            round_wrote_file = True
-            # — false-positive stop in chunk 4 with 2/8 chunks done.
+            txt + "\n[cmd] " + str((ta or {}).get("cmd", ""))[:200], tool_name="run_bash")
+        from utils.tool import run_bash_failed
+        streak = ctx.exec_ctrl.note_verify_result(run_bash_failed(txt), txt)
+        return await _stuck_verdict(
+            ctx, max(ctx.exec_ctrl.repeat_count(), streak), "The same run_bash result came back"), False
+    if tn in _STUCK_WRITE_TOOLS:
+        if tn in ("patch_file", "edit_file"):
+            ctx.exec_ctrl.transition(AgentState.VERIFY)
+        # A blocked or failed edit is no progress.
+        if tool_call_failed(tr, tn):
+            return False, False
+        ctx.exec_ctrl.reset_stuck_detection()
+        return False, True
+    if tn == "run_tests":
+        if not tool_call_failed(tr, tn):
             ctx.exec_ctrl.reset_stuck_detection()
-    elif tn == "read_file":
-        _raw_fp = str(ta.get("path", "") or "")
-        _batch_fp = ta.get("paths") if isinstance(ta, dict) else None
-        if isinstance(_batch_fp, list) and _batch_fp:
-            _raw_fp = ",".join(
-                sorted({str(x).strip() for x in ([_raw_fp, *_batch_fp] if _raw_fp else _batch_fp) if str(x or "").strip()})
-            )
-        fp = os.path.normcase(os.path.normpath(_raw_fp)).replace("\\", "/")
-        for _pfx in (
-            (os.path.normcase(os.path.normpath(ws_str or "")).replace("\\", "/") + "/"),
-            "/workspace/",
-            "./",
-        ):
-            if fp.startswith(_pfx):
-                fp = fp[len(_pfx):]
-                break
-        # blocked by the FILE_TOO_LARGE_NEED_RANGE guard against full reads;
-        # 4 chunk reads of the same file = false-positive read loop
-        # (coder 4m53s, loop_detected, written_files=0). New: range-aware
-        # key via read_loop_key — different ranges = progress,
-        _rk = read_loop_key(fp, ta.get("start_line"), ta.get("end_line"), tr)
-        if _rk is not None:
-            read_counts[_rk] = read_counts.get(_rk, 0) + 1
-            _verdict = await _stuck_verdict(
-                ctx, read_counts[_rk], f"{fp} was read without any edit", ld_setter)
-            if _verdict:
-                return _verdict, _verdict is True, last_write_round, round_wrote_file
-    elif tn in ("write_file", "write_file_append", "replace_lines",
-                "apply_patch", "edit_ast", "lsp_format"):
-        read_counts.clear()
-        last_write_round = total_tool_rounds
-        # WRITE-PROGRESS-FIX (Run 14): like edit_file — a successful
-        from tools.errors import tool_call_failed as _tcf_stuck2
-        if not _tcf_stuck2(tr, tn):
-            round_wrote_file = True
-            ctx.exec_ctrl.reset_stuck_detection()
-    elif tn in ("find_files", "search_code", "list_dir"):
-        pass  # counted at round-level below
-    elif tn == "run_tests":
-        # 06:34): green verification = progress — invalidates
-        # calls in between get.
-        from tools.errors import tool_call_failed as _tcf_stuck3
-        if not _tcf_stuck3(tr, tn):
-            ctx.exec_ctrl.reset_stuck_detection()
-            if "[TEST-RESULT] ✅" in str(tr):
+            if "[TEST-RESULT] ✅" in txt:
                 ctx.exec_ctrl.note_verify_result(False, "")
-        elif "[TEST-RESULT] ❌" in str(tr):
-            _verdict = await _stuck_verdict(
-                ctx, ctx.exec_ctrl.note_verify_result(True, str(tr)), "The same test failure came back", ld_setter)
-            if _verdict:
-                return _verdict, _verdict is True, last_write_round, round_wrote_file
-    return False, False, last_write_round, round_wrote_file
+        elif "[TEST-RESULT] ❌" in txt:
+            return await _stuck_verdict(
+                ctx, ctx.exec_ctrl.note_verify_result(True, txt), "The same test failure came back"), False
+    return False, False
+
 
 _VERIFY_VETO_BUDGET = 3
 

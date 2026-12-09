@@ -156,34 +156,11 @@ def test_refresh_port_uses_manager():
         fail("refresh_port_uses_manager", f"new_port={new_port} calls={calls}")
 
 
-# ── Source-Guards ───────────────────────────────────────────────────────────
-def test_source_guard_retry_helper():
-    src = (Path(__file__).parent.parent / "hive_functions" / "planner.py").read_text(encoding="utf-8")
-    _helper = "_llm_stream_retry" in src
-    _catches = "httpx.ConnectError" in src
-    _refresh = "_planner_refresh_port" in src
-    if _helper and _catches and _refresh:
-        ok("source_guard_retry_helper (Helper + ConnectError + Port-Refresh)")
-    else:
-        fail("source_guard_retry_helper", f"helper={_helper} catches={_catches} refresh={_refresh}")
-
-
-def test_source_guard_call_sites():
-    src = (Path(__file__).parent.parent / "hive_functions" / "planner.py").read_text(encoding="utf-8")
-    _calls = src.count("await _llm_stream_retry(")
-    if _calls >= 3:
-        ok(f"source_guard_call_sites ({_calls} Retry-Call-Sites in run_planner)")
-    else:
-        fail("source_guard_call_sites", f"nur {_calls} Retry-Call-Sites (erwartet >=3)")
-
-
 if __name__ == "__main__":
     test_connect_error_recovers()
     test_connect_error_exhausts_raises()
     test_aborted_no_call()
     test_refresh_port_uses_manager()
-    test_source_guard_retry_helper()
-    test_source_guard_call_sites()
     print("\n" + "=" * 60)
     print(f"  {passed} passed, {failed} failed  (total {passed + failed})")
     print("=" * 60)

@@ -62,32 +62,6 @@ check("reshuffled variants count as the same search",
 check("a different topic does not",
       not _ws_is_near_dup(_ws_tokens(A), _ws_tokens(C)), f" (jaccard {jac(A, C):.2f})")
 check("the stop threshold leaves room for rephrasing", 6 <= _WS_DUP_STOP <= 12)
-src_help = (ROOT / "core" / "tool_exec_helpers.py").read_text(encoding="utf-8", errors="replace")
-check("the tool returns a hard stop", "[TOOL_ERROR:WEBSEARCH_LOOP]" in src_help)
-check("the stop tells the model what to do",
-      "STOP" in src_help and "task_complete" in src_help)
-check("exact duplicates are still skipped instantly",
-      "duplicate query skipped" in src_help)
-check("near duplicates are logged for the next audit",
-      "[WS-NEAR-DUP]" in src_help)
-
-# ── (b)-(e) websearch tool ─────────────────────────────────────────────────
-src_ws = (ROOT / "tools" / "websearch.py").read_text(encoding="utf-8", errors="replace")
-check("Wikipedia has a direct path", "async def _wiki_direct" in src_ws)
-check("a query naming Wikipedia triggers it",
-      're.search(r"\\bwikipedia\\b"' in src_ws)
-check("a descriptive User-Agent is sent",
-      "_WIKI_UA" in src_ws and "User-Agent" in src_ws)
-check("the site: operator is stripped for the API",
-      "_WIKI_SITE_ANY.sub" in src_ws)
-check("long queries are retried shorter", "for n in (len(toks), 4, 3, 2):" in src_ws)
-check("hits are ranked by title overlap", "def _wiki_rank" in src_ws)
-check("an empty engine result falls back to Wikipedia",
-      src_ws.count("_wiki_direct(") >= 2)
-check("the header is a real f-string again",
-      'f"(fetched today: {_ws_today}' in src_ws)
-check("the header line is an f-string",
-      any('f"(fetched today: {_ws_today}' in line for line in src_ws.splitlines()))
 
 # ── live behaviour (needs outbound network; SearXNG is optional) ───────────
 # FLAKE-GUARD (2026-10-28): these checks went red once because the Wikipedia

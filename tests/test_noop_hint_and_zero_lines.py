@@ -1,191 +1,67 @@
-"""No-Op-Hint (Run-State, kompressionsfest) + 0-Lines-Klarheit (2026-09-07).
+"""A failed edit gets one piece of advice, and repeated ones a stronger one.
 
-Beobachtung live: nach Full-Compression entfernt [READ-GUARD] read-Pfade; das
-Modell sendet danach stale-SEARCH-edit_file-Calls, die nichts bewirken
-(Log: 155/158/158 chars ueber 3 Runden). Fix: _track_edit_noop zaehlt
-wirkungslose Edits pro Pfad in einem Python-Run-State
-(DuoRoundState.edit_noop_streak) — kein Vertrauen auf Message-History, daher
-uebersteht der Zaehler Full-Compression (analog duo_error_rollup / Read-Guard).
-Ab der 2. No-Op in Folge wird ein read_file-Nudge injiziert
-(Rollback-Flag duo_noop_hint_enabled).
+Ineffective edits are counted per path in Python run state
+(DuoRoundState.edit_noop_streak), so the count survives context compression.
+From the second one in a row the [NO-OP] hint replaces the per-error advice.
 
 Run: python tests/test_noop_hint_and_zero_lines.py
 Exit 0 = all pass, Exit 1 = failures.
 """
 import sys
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-passed = 0
-failed = 0
+import core.state as CS  # noqa: E402
+from core.agentic_duo_state import DuoRoundState  # noqa: E402
+from core.tool_exec_helpers import _HINT_BY_CODE, _inject_tool_error_hints, _track_edit_noop  # noqa: E402
+from tests._harness import Harness  # noqa: E402
+from tools.errors import tool_error_response  # noqa: E402
 
+h = Harness()
+check = h.check
 
-def ok(name):
-    global passed
-    passed += 1
-    print(f"  PASS  {name}")
-
-
-def fail(name, msg=""):
-    global failed
-    failed += 1
-    print(f"  FAIL  {name}  {msg}")
+FP = "C:/x/game.js"
+OK = f"[edit_file: '{FP}' - 1/1 blocks applied (+2 lines)]"
 
 
-# ── Real-Helfer (duck-typed wie im Executor) ────────────────────────────────
-try:
-    from core.agentic_duo_state import DuoRoundState
-    from core.tool_exec_helpers import _track_edit_noop
-    _REAL = True
-except Exception as _imp_err:  # pragma: no cover
-    _REAL = False
-    _imp_reason = str(_imp_err)[:200]
-
-_NOOP_RESULT = "[TOOL_ERROR: EDIT_FILE_NOOP]\nno change - 'C:/x/game.js' already contains exactly this content."
-_OK_RESULT = "[edit_file: 'C:/x/game.js' - 1/1 blocks applied (+2 lines)]"
-_NOBLOCK_RESULT = "[TOOL_ERROR: EDIT_FILE_NO_BLOCKS_APPLIED]\nNo SEARCH/REPLACE blocks could be applied."
+def err(code, tool="edit_file"):
+    return tool_error_response(code, "detail", tool=tool)
 
 
-def test_first_noop_counts_no_hint():
-    if not _REAL:
-        return
+def edits(*results):
+    """Feed edit results for one path, return the no-op hints."""
     rs = DuoRoundState()
-    h = _track_edit_noop("edit_file", _NOOP_RESULT, "C:/x/game.js", rs)
-    if h is None and rs.edit_noop_streak.get("C:/x/game.js") == 1:
-        ok("1. No-Op -> kein Hint, Streak=1 (Run-State)")
-    else:
-        fail("first_noop", f"hint={h!r} streak={rs.edit_noop_streak}")
+    return [_track_edit_noop("edit_file", r, FP, rs) for r in results]
 
 
-def test_second_noop_fires_hint():
-    if not _REAL:
-        return
-    rs = DuoRoundState()
-    _track_edit_noop("edit_file", _NOOP_RESULT, "C:/x/game.js", rs)
-    # "Kompression" simuliert: KEIN Zugriff auf Message-History / kein Reset —
-    # der Zaehler lebt allein im Run-State und bleibt erhalten.
-    h = _track_edit_noop("edit_file", _NOOP_RESULT, "C:/x/game.js", rs)
-    if h is not None and "[NO-OP]" in h and "read_file" in h and rs.edit_noop_streak.get("C:/x/game.js", 0) == 0:
-        ok("2. No-Op (nach sim. Kompression, gleicher Run-State) -> Hint + Streak-Reset")
-    else:
-        fail("second_noop", f"hint={str(h)[:80]!r} streak={rs.edit_noop_streak}")
+NOOP, MISS = err("EDIT_FILE_NOOP"), err("EDIT_FILE_OLD_TEXT_NOT_FOUND")
 
+a, b = edits(NOOP, NOOP)
+check("the first ineffective edit gets no repeat hint, the second does",
+      a is None and b is not None and "[NO-OP]" in b and "read_file" in b)
+a, b = edits(NOOP, MISS)
+check("different reasons for the same file count together", a is None and b is not None)
+check("a successful edit starts the count over", edits(NOOP, OK, NOOP) == [None, None, None])
 
-def test_compression_resilience_no_hint_recomputed_from_msgs():
-    if not _REAL:
-        return
-    # Beweis: Der Zaehler wird NICHT aus der Message-History abgeleitet. Der
-    # erste No-Op fuehrt den Zaehler, ohne dass irgendeine Nachricht existiert.
-    rs = DuoRoundState()
-    _track_edit_noop("patch_file", _NOBLOCK_RESULT, "p", rs)
-    if rs.edit_noop_streak.get("p") == 1:
-        ok("compression-resilient: Zaehler lebt im Run-State (keine Messages noetig)")
-    else:
-        fail("compression_resilience", f"streak={rs.edit_noop_streak}")
+rs = DuoRoundState()
+check("other tools are not counted",
+      _track_edit_noop("read_file", NOOP, FP, rs) is None and not rs.edit_noop_streak)
+with mock.patch.dict(CS.settings, {"duo_noop_hint_enabled": False}):
+    check("duo_noop_hint_enabled=false switches the repeat hint off", edits(NOOP, NOOP) == [None, None])
 
-
-def test_success_resets_streak():
-    if not _REAL:
-        return
-    rs = DuoRoundState()
-    _track_edit_noop("edit_file", _NOOP_RESULT, "C:/x/game.js", rs)
-    _track_edit_noop("edit_file", _OK_RESULT, "C:/x/game.js", rs)  # Erfolg
-    h = _track_edit_noop("edit_file", _NOOP_RESULT, "C:/x/game.js", rs)
-    if h is None and rs.edit_noop_streak.get("C:/x/game.js") == 1:
-        ok("Erfolg resettet Streak; danach zaehlt 1. No-Op wieder frisch")
-    else:
-        fail("success_reset", f"hint={str(h)[:40]!r} streak={rs.edit_noop_streak}")
-
-
-def test_untracked_tools_ignored():
-    if not _REAL:
-        return
-    rs = DuoRoundState()
-    h = _track_edit_noop("read_file", _NOOP_RESULT, "C:/x/game.js", rs)
-    h2 = _track_edit_noop("run_bash", "ok", "C:/x", rs)
-    if h is None and h2 is None and not rs.edit_noop_streak:
-        ok("Nur edit/patch/write werden getrackt")
-    else:
-        fail("untracked", f"h={h!r} h2={h2!r} streak={rs.edit_noop_streak}")
-
-
-def test_no_blocks_and_old_str_not_found_count():
-    if not _REAL:
-        return
-    rs = DuoRoundState()
-    _track_edit_noop("patch_file", _NOBLOCK_RESULT, "q", rs)
-    h = _track_edit_noop("patch_file", "[TOOL_ERROR: PATCH_FILE_OLD_STR_NOT_FOUND]", "q", rs)
-    if h is not None and "[NO-OP]" in h:
-        ok("SEARCH-not-found/No-Block-Edits zaehlen als wirkungslos")
-    else:
-        fail("no_blocks", f"hint={str(h)[:60]!r}")
-
-
-# ── 0-Lines-Klarheit (file_ops Nachricht) ───────────────────────────────────
-def _blocks_msg(delta, applied=1, total=1, chard=0):
-    # Faithful reproduction der Datei-Meldung (file_ops.py SEARCH/REPLACE-Pfad).
-    r = f"[edit_file: 'p' - {applied}/{total} blocks applied ({delta:+d} lines)"
-    if delta == 0:
-        r += f", {chard:+d} chars"
-    return r + "]"
-
-
-def test_zero_lines_shows_chars():
-    msg = _blocks_msg(0, chard=123)
-    if "chars" in msg and "(+0 lines), +123 chars]" in msg:
-        ok("delta==0 -> '+0 lines, +123 chars' (Inline-Fix nicht mehr irrefuehrend)")
-    else:
-        fail("zero_lines_msg", msg)
-
-
-def test_nonzero_lines_unaffected():
-    msg = _blocks_msg(2, chard=0)
-    if "chars" not in msg and "(+2 lines)]" in msg:
-        ok("delta!=0 -> unveraendertes Format (kein char-Zusatz)")
-    else:
-        fail("nonzero_lines_msg", msg)
-
-
-# ── Source-Guards ───────────────────────────────────────────────────────────
-def test_source_guards():
-    root = Path(__file__).parent.parent
-    checks = [
-        ("core/tool_exec_helpers.py", "_track_edit_noop", "_track_edit_noop"),
-        ("core/tool_exec_helpers.py", "duo_noop_hint_enabled", "duo_noop_hint_enabled"),
-        ("core/agentic_duo_state.py", "edit_noop_streak", "edit_noop_streak"),
-        ("core/tool_executor.py", "_round_noop_hints", "_round_noop_hints"),
-        ("tools/handlers/file_ops.py", "0-LINES-CLARITY", "0-LINES-CLARITY"),
-        ("settings_defaults.py", "duo_noop_hint_enabled", "duo_noop_hint_enabled"),
-    ]
-    bad = []
-    for rel, needle, label in checks:
-        try:
-            txt = (root / rel).read_text(encoding="utf-8")
-        except Exception as e:
-            bad.append(f"{rel}:{label} (read fail {e})")
-            continue
-        if needle not in txt:
-            bad.append(f"{rel}:{label}")
-    if not bad:
-        ok("source_guards (Helper + Run-State-Feld + Wiring + Flag)")
-    else:
-        fail("source_guards", f"fehlt: {bad}")
-
+# one advice per call, whatever the error
+for code, row in _HINT_BY_CODE.items():
+    msgs, retries = [], {}
+    for _ in range(max(1, row.repeat_at)):
+        msgs.clear()
+        _inject_tool_error_hints("some_tool", {"path": FP}, err(code, "some_tool"), {"id": "c"}, msgs, retries)
+    text = msgs[0]["content"]
+    check(f"{code}: one result with one filled-in advice",
+          len(msgs) == 1 and text.count("[AUTOMATED TOOL SYSTEM]") == 1
+          and not any(k in text for k in ("{tool}", "{path}", "{n}")), text[-120:])
 
 if __name__ == "__main__":
-    if not _REAL:
-        print(f"  NOTE  real import unavailable: {_imp_reason} - only source guards/replicas run")
-    test_first_noop_counts_no_hint()
-    test_second_noop_fires_hint()
-    test_compression_resilience_no_hint_recomputed_from_msgs()
-    test_success_resets_streak()
-    test_untracked_tools_ignored()
-    test_no_blocks_and_old_str_not_found_count()
-    test_zero_lines_shows_chars()
-    test_nonzero_lines_unaffected()
-    test_source_guards()
-    print("\n" + "=" * 60)
-    print(f"  {passed} passed, {failed} failed  (total {passed + failed})")
-    print("=" * 60)
-    sys.exit(1 if failed else 0)
+    sys.exit(h.finish("noop_hint"))

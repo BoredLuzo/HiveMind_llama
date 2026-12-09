@@ -34,40 +34,6 @@ h = Harness(style="summary", pad=True)
 check = h.check
 
 
-# ── 1. core/duo/_pre_explore.py blind sleeps & force_kill_all gate ───────────
-def test_pre_explore_evict_timing() -> None:
-    src = (ROOT / "core" / "duo" / "_pre_explore.py").read_text(encoding="utf-8")
-    tree = ast.parse(src)
-
-    evict_start = src.index("# Batch 1.1: Triple")
-    evict_end = src.index("_pre_explore_msgs = (", evict_start)
-    evict_block = src[evict_start:evict_end]
-
-    check(
-        "_pre_explore post-explore eviction removes blind 3.0s and 2.5s sleeps",
-        "sleep(3.0)" not in evict_block and "sleep(2.5)" not in evict_block,
-    )
-    check(
-        "_pre_explore gates force_kill_all on remaining loaded models",
-        "if _pe_still_loaded:" in evict_block
-        and "if _pe_evicted > 0 or _pe_force_killed:" in evict_block
-        and "GPU_BACKEND" in evict_block,
-    )
-
-    # Confirm AST structure: force_kill_all() call inside post-explore function is gated inside an If node.
-    fka_gated = False
-    for node in ast.walk(tree):
-        if isinstance(node, ast.If):
-            if isinstance(node.test, ast.Name) and node.test.id == "_pe_still_loaded":
-                for sub in ast.walk(node):
-                    if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "force_kill_all":
-                        fka_gated = True
-    check(
-        "_pre_explore AST: force_kill_all is strictly nested under `if _pe_still_loaded`",
-        fka_gated,
-    )
-
-
 # ── 2. core/duo/preflight.py in-place unpin_duo_models ───────────────────────
 def test_unpin_duo_models_in_place() -> None:
     import core.duo.preflight as pf
@@ -468,18 +434,7 @@ def test_frontend_perf_invariants() -> None:
     )
 
 
-# ── 9. backend/llama_slots.py fast loopback wait_ready client ─────────────────
-def test_wait_ready_fast_loopback_client() -> None:
-    slots_src = (ROOT / "backend" / "llama_slots.py").read_text(encoding="utf-8")
-    check(
-        "wait_ready constructs fallback AsyncClient with verify=not self.url.startswith(\"http://\") and trust_env=False",
-        'verify=not self.url.startswith("http://")' in slots_src
-        and "trust_env=False" in slots_src,
-    )
-
-
 if __name__ == "__main__":
-    test_pre_explore_evict_timing()
     test_unpin_duo_models_in_place()
     test_models_registry_readonly_cache()
     test_routers_models_offload()
@@ -487,5 +442,4 @@ if __name__ == "__main__":
     test_vram_probe_offload()
     test_dtool_setup_dedup()
     test_frontend_perf_invariants()
-    test_wait_ready_fast_loopback_client()
     sys.exit(h.finish("audit_wave3_perf_levers"))

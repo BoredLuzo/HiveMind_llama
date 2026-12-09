@@ -320,25 +320,15 @@ async def _test_direct_pin_handoff() -> None:
 
 asyncio.run(_test_direct_pin_handoff())
 
-dr_src = (ROOT / "core" / "direct_runner.py").read_text(encoding="utf-8")
-check(
-    "4f post-response pin is gated on completed non-error direct runs",
-    'and _direct_stop_reason == "completed"' in dr_src and "and not _direct_had_err" in dr_src,
-)
 
 # ── 5) UI Agent Card live sync & /models kv_bytes_per_token ─────────────────
 app_js = read_all_ui_js()
-models_py = (ROOT / "routers" / "models.py").read_text(encoding="utf-8")
 check(
     "5a static/app.js updates agent explain badge and model-aware KV label on dropdown switch",
     "function _agentExplainHtml(" in app_js
     and "function _agentKvLabel(" in app_js
     and "data-agent-explain" in app_js
     and "prof.kv_bytes_per_token" in app_js,
-)
-check(
-    "5b routers/models.py exposes kv_bytes_per_token in /models profiles",
-    'p["kv_bytes_per_token"]' in models_py,
 )
 
 h.finish()

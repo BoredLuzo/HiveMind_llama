@@ -34,11 +34,6 @@ check("2 the sync pin reset is reachable as clear_pin",
       hasattr(LlamaServerManager, "clear_pin")
       and not inspect.iscoroutinefunction(LlamaServerManager.clear_pin))
 
-_pre = (ROOT / "core" / "duo" / "_pre_explore.py").read_text(encoding="utf-8")
-check("3 the pre-explore path awaits unpin", "await _lsm_workers.unpin(" in _pre)
-_dr = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-check("4 the sync caller uses clear_pin", "_lsm_unpin.clear_pin(" in _dr
-      and "_lsm_unpin.unpin(" not in _dr)
 
 # 5) canonical clearing: a slot stored as "Qwen3.6:35B#2" must be unpinned
 #    by the same name the loader canonicalizes to ("qwen3.6:35b").

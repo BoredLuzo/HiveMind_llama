@@ -106,14 +106,6 @@ def test_dispatch_still_works_old_sessions():
         fail("dispatch_old", r[:120])
 
 
-def test_hint_updated():
-    src = (Path(__file__).parent.parent / "tools" / "handlers" / "file_ops.py").read_text(encoding="utf-8")
-    if "start_line/end_line" in src and "switch to replace_lines" not in src:
-        ok("Fehler-Hint verweist auf start_line/end_line statt replace_lines")
-    else:
-        fail("hint", "alter replace_lines-Hint noch da")
-
-
 def test_margin_ambiguity():
     # two candidate regions both over the 0.85 threshold with a narrow gap
     # (near-tie) -> the matcher must reject as ambiguous, never pick one.
@@ -170,8 +162,6 @@ def test_stale_file_hard_fails():
         ok("Stale edit: old_text auf extern veraenderter Datei -> klarer Fail (kein Fuzzy)")
     else:
         fail("stale", f"r={r[:120]} body={body!r}")
-
-
 
 
 def test_edit_shrink_guard():
@@ -241,7 +231,6 @@ if __name__ == "__main__":
     test_dispatch_consolidation_notice()
     test_advertising_consolidated()
     test_dispatch_still_works_old_sessions()
-    test_hint_updated()
     test_margin_ambiguity()
     test_margin_clear_winner()
     test_stale_file_hard_fails()

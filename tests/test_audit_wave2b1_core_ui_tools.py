@@ -261,7 +261,7 @@ def test_tool_executor_pairing_and_deadline() -> None:
             verify_mutation_serial=0, verify_last_ok_serial=0,
             last_run_bash_failure=None, changed_since_failure=set(),
             last_learned_insight_sig="", last_too_large_path=[None],
-            attempts_per_file={}, tool_error_retries={}, call_sigs=[],
+            tool_error_retries={}, call_sigs=[],
             recent_focus_paths=[], file_changes={}, duo_seen_web_queries=set(),
             cached_coder_port=[None], task_complete_blocked_count=None, total_tool_errors=None,
             allow_send_file=False,

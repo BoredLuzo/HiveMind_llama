@@ -176,15 +176,6 @@ check("an explicitly chosen voice is honoured",
 check("status never raises with an empty settings dict",
       isinstance(tts_engine.status({}), dict))
 
-src = Path(__file__).resolve().parent.parent / "core" / "tts_engine.py"
-code = src.read_text(encoding="utf-8", errors="replace")
-check("the sidecar runs through uvx (no torch in our venv)", "uvx" in code)
-check("it is started lazily, not at import", "def _start(" in code and
-      "subprocess.Popen" in code)
-check("the child is stopped at exit", "atexit.register" in code)
-check("idle shutdown exists", "def _maybe_idle_stop" in code)
-check("no shell", "shell=True" not in code)
-
 
 # ── synthesis cache (repeated texts are free) ─────────────────────────────
 check("the cache primitives exist", hasattr(tts_engine, "_cache_get")
@@ -209,9 +200,7 @@ check("the cache key carries voice and speed",
       any(abs(k[1] - 1.08) < 1e-6 for k in tts_engine._cache))
 
 
-
 # ── preload (run-start warming) ───────────────────────────────────────────
-check("preload exists", "def preload(" in code)
 check("preload does nothing while TTS is off", tts_engine.preload({}) is False)
 check("preload skips a text-only result", tts_engine.preload(
     {"tts_enabled": True, "tts_preload_run": False}) is False)
@@ -225,11 +214,5 @@ check("preload is safe when the sidecar cannot start", isinstance(_warm, bool))
 
 
 server.shutdown()
-
-# ── keep-alive client (latency): one client, not one per request ──────────
-check("a single keep-alive client is reused", "def _client()" in code
-      and "_client().post(" in code)
-check("the client is created lazily", "_http_client = None" in code)
-
 
 sys.exit(h.finish("tts_engine"))

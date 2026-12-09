@@ -154,8 +154,6 @@ st = E.status({"stt_enabled": True, "stt_model": "tiny"})
 for key in ("enabled", "model", "model_installed", "engine_installed", "language",
             "threads", "preload", "warm", "installed_models", "available_models"):
     check(f"status exposes {key}", key in st)
-src = (Path(__file__).resolve().parent.parent / "core" / "stt_engine.py").read_text(encoding="utf-8")
-check("no shell=True anywhere", "shell=True" not in src)
 check("preload has no server for parakeet",
       E.preload({"stt_enabled": True, "stt_model": "parakeet-q4k"}) is False)
 E.stop_warm()

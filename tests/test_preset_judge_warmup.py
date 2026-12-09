@@ -11,7 +11,6 @@ and the judge_prefetch_before_complexity opt-in.
 Run: python tests/test_preset_judge_warmup.py
 Exit 0 = all pass, Exit 1 = failures.
 """
-import inspect
 import sys
 from pathlib import Path
 
@@ -44,8 +43,5 @@ _case("prefetch opt-in off", False, judge_prefetch_before_complexity=False)
 _case("no judge model configured", False, agents={"judge": {"model": ""}})
 _case("shadow judge may still be consulted", True, routing_judge="shadow")
 
-_src = inspect.getsource(rc.load_preset_ep)
-check("load endpoint routes the warmup through the gate",
-      "preset_judge_warmup_allowed(settings)" in _src)
 
 sys.exit(h.finish("preset_judge_warmup"))

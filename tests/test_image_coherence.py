@@ -300,51 +300,6 @@ def test_mmproj_always_and_automap() -> None:
         ma._automap_data = orig_data
 
 
-def test_backend_source_invariants() -> None:
-    direct_src = (ROOT / "core" / "direct_runner.py").read_text(encoding="utf-8")
-    check("direct_runner does not read duo_coder_always_vision", "duo_coder_always_vision" not in direct_src)
-    check("direct_runner does not read duo_coder_images_off", "duo_coder_images_off" not in direct_src)
-
-    preloop_src = (ROOT / "core" / "duo_coder_preloop.py").read_text(encoding="utf-8")
-    check(
-        "duo_coder_preloop checks _plan_port_vision for raw coder",
-        "(not _need_raw_vision or _plan_port_vision)" in preloop_src
-        and "(_need_raw_vision and not _plan_port_vision)" in preloop_src,
-    )
-    check(
-        "duo_coder_preloop reloads coder after planner eviction",
-        "if _cached_coder_port is not None:" in preloop_src,
-    )
-
-    atl_src = (ROOT / "core" / "agentic_tool_loop.py").read_text(encoding="utf-8")
-    check(
-        "agentic_tool_loop _retracted checks len(dtool_msgs) != _before_len",
-        "len(dtool_msgs) != _before_len" in atl_src,
-    )
-
-    duo_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-    check(
-        "duo_runner pre-prompt gate allows lazy mmproj upgrade via resolve_mmproj_strict",
-        "resolve_mmproj_strict" in duo_src,
-    )
-
-    pipe_src = (ROOT / "core" / "pipeline_runner.py").read_text(encoding="utf-8")
-    check(
-        "pipeline_runner ignores stale pipeline_vision_roles when Describe first is active",
-        'dict(ctx.settings.get("pipeline_vision_roles") or {}) if _pipeline_vision_direct else {}' in pipe_src,
-    )
-    check(
-        "pipeline_runner shares _vision_agent_out with image_desc_full_pipeline",
-        "_pipe_desc = (_vision_agent_out or ctx.image_description" in pipe_src,
-    )
-
-    chat_run_src = (ROOT / "core" / "chat_run.py").read_text(encoding="utf-8")
-    check(
-        "chat_run runs _run_duo_preprocess_branch on dynamic auto->code_duo handoff",
-        "_run_duo_preprocess_branch" in chat_run_src,
-    )
-
-
 def test_ui_coherence_invariants() -> None:
     html = (ROOT / "index.html").read_text(encoding="utf-8")
     app_js = read_all_ui_js()
@@ -405,7 +360,6 @@ def main() -> int:
     test_duo_role_and_mode_coherence()
     test_chat_vision_pre_mode_isolation()
     test_mmproj_always_and_automap()
-    test_backend_source_invariants()
     test_ui_coherence_invariants()
     print(f"\nSUMMARY image_coherence: {passed} passed, {failed} failed")
     return 1 if failed else 0

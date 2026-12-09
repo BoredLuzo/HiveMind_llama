@@ -556,7 +556,7 @@
   "except_pass": 0
  },
  "core/duo_helpers.py": {
-  "broad_except": 2,
+  "broad_except": 1,
   "except_pass": 0
  },
  "core/duo_inloop_planner.py": {
@@ -760,6 +760,10 @@
   "except_pass": 0
  },
  "deploy/hardware_autofit.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "deploy/linux_install_tools.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -1447,6 +1451,10 @@
   "broad_except": 0,
   "except_pass": 0
  },
+ "tests/test_backfill_speeds.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "tests/test_background_behavior.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -1492,6 +1500,10 @@
   "except_pass": 0
  },
  "tests/test_browser_blocked_dedup.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_browser_executor_lifecycle.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -1567,6 +1579,10 @@
   "broad_except": 0,
   "except_pass": 0
  },
+ "tests/test_chunk_test_invariant.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "tests/test_chunking_fixes.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -1607,6 +1623,10 @@
   "broad_except": 0,
   "except_pass": 0
  },
+ "tests/test_compression_freed_notice.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "tests/test_compression_plan_anchor.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -1628,10 +1648,6 @@
   "except_pass": 0
  },
  "tests/test_cpt_probe.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_critic_empty_verdict.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -1667,7 +1683,11 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_deadline_and_416.py": {
+ "tests/test_custom_engine_denylist.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_custom_voice_engines.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -1727,10 +1747,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_direct_vision_flag.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_direct_workspace_mode.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -1752,6 +1768,10 @@
   "except_pass": 0
  },
  "tests/test_duo_compress_cycle_behavior.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_duo_compress_failure_paths.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -1795,10 +1815,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_duo_split.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_duo_split_integrity.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -1823,10 +1839,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_ensure_loaded_stale_port.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_env_check.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -1845,10 +1857,6 @@
  },
  "tests/test_external_deepswe.py": {
   "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_fallback_ctx_stall.py": {
-  "broad_except": 1,
   "except_pass": 0
  },
  "tests/test_feature_search_core.py": {
@@ -1876,10 +1884,6 @@
   "except_pass": 0
  },
  "tests/test_follow_ui.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_followup_no_plan.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -1928,6 +1932,10 @@
   "except_pass": 0
  },
  "tests/test_gateway_render.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_gateway_run_lifecycle.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2063,6 +2071,10 @@
   "broad_except": 0,
   "except_pass": 0
  },
+ "tests/test_image_error_recovery.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "tests/test_image_plan.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2139,6 +2151,10 @@
   "broad_except": 0,
   "except_pass": 0
  },
+ "tests/test_linux_install_tools.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "tests/test_linux_parity.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2199,15 +2215,11 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_loop_detect_chunk_read.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_loop_detect_run_bash.py": {
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_loop_detected_stream.py": {
+ "tests/test_loop_tolerance.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2295,10 +2307,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_mcp_stdio_cap.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_mcp_write_without_run_id.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2320,14 +2328,6 @@
   "except_pass": 0
  },
  "tests/test_metrics_and_reasoning_ui.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_mini_shrink_retry.py": {
-  "broad_except": 1,
-  "except_pass": 0
- },
- "tests/test_mismatch_reload.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2392,7 +2392,7 @@
   "except_pass": 0
  },
  "tests/test_noop_hint_and_zero_lines.py": {
-  "broad_except": 2,
+  "broad_except": 0,
   "except_pass": 0
  },
  "tests/test_notify_chats_speed_and_think_order.py": {
@@ -2435,6 +2435,10 @@
   "broad_except": 0,
   "except_pass": 0
  },
+ "tests/test_perf_metrics_accuracy.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
  "tests/test_phone_restriction.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2451,14 +2455,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_planner_cancel_race.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_planner_coder_port_verify.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_planner_connect_recovery.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2468,10 +2464,6 @@
   "except_pass": 0
  },
  "tests/test_planner_preseed_and_briefing.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_planner_reuse_ctx.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2495,19 +2487,15 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_pre_explore_gather.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_pre_explore_globals.py": {
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_prefetch_order.py": {
+ "tests/test_prefill_log_tail.py": {
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_prefill_log_tail.py": {
+ "tests/test_prefill_metrics.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2536,6 +2524,10 @@
   "except_pass": 0
  },
  "tests/test_preset_autoload_guard.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_preset_judge_warmup.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2599,10 +2591,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_read_ladder.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_read_only_detect.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2620,10 +2608,6 @@
   "except_pass": 0
  },
  "tests/test_regression_runner_b9.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_remember_tool.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2671,10 +2655,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_runstate_persistence.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_runtime_flags.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2700,6 +2680,10 @@
   "except_pass": 0
  },
  "tests/test_schema_truth.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_search_code_loop_exempt.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2747,10 +2731,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_side_fallback.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_silent_test_suite.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2783,14 +2763,6 @@
   "broad_except": 1,
   "except_pass": 0
  },
- "tests/test_stream_chat_id.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_stream_gap.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_stt_audio.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2803,18 +2775,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_stuck_bash_reset_threshold.py": {
-  "broad_except": 1,
-  "except_pass": 0
- },
- "tests/test_stuck_edit_false_positive.py": {
-  "broad_except": 1,
-  "except_pass": 0
- },
- "tests/test_stuck_handler_callable.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_swebench_hivemind.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -2824,10 +2784,6 @@
   "except_pass": 0
  },
  "tests/test_taint.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_takeover_polish.py": {
   "broad_except": 0,
   "except_pass": 0
  },
@@ -2979,10 +2935,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_unbound_guards.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_unpin_resolution.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -3027,10 +2979,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_verify_prompt_text.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_version_bump.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -3043,10 +2991,6 @@
   "broad_except": 1,
   "except_pass": 0
  },
- "tests/test_vision_load_race.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_vision_strict.py": {
   "broad_except": 0,
   "except_pass": 0
@@ -3056,6 +3000,10 @@
   "except_pass": 0
  },
  "tests/test_voice_decider.py": {
+  "broad_except": 0,
+  "except_pass": 0
+ },
+ "tests/test_voice_engine_lifecycle.py": {
   "broad_except": 0,
   "except_pass": 0
  },

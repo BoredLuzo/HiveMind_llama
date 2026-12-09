@@ -308,7 +308,6 @@ from core.duo.preflight import (
     _await_with_hb,
     _drain_thinking_rescue,
     _git_checkpoint_at_chunk_start,
-    _ld_setter,
     _llama_prefill_progress,
     _park_on_disconnect,
     _read_hb_interval,
@@ -1578,11 +1577,10 @@ async def _duo_exec_round_task(
     _dr_tcs, _dtool_msgs, _duo_state, _tool_exec_hooks, _tool_ctx_lru,
     _verify_mutation_serial, _verify_last_ok_serial, _last_run_bash_failure,
     _changed_since_failure, _last_learned_insight_sig, _last_too_large_ref,
-    _attempts_per_file, _wedge_state, _tool_error_retries, _call_sigs,
+    _wedge_state, _tool_error_retries, _call_sigs,
     _recent_focus_paths, _file_changes, _duo_seen_web_queries,
     _task_complete_blocked, _total_tool_errors_ref, _tc_consecutive,
-    _at_nosuite_nudged, _consecutive_reads, _last_read_path,
-    _read_ladder_fired, _ws_budget_streak, _ws_disabled, _tool_mode, _duo_ws,
+    _at_nosuite_nudged, _ws_budget_streak, _ws_disabled, _tool_mode, _duo_ws,
     _ws_str, _explore_ctx, _pre_explore_msgs, _written_files, _contracts_raw,
     _coder_event_q, _cached_coder_port, exec_mdl, _exec_has_thinking,
     _tool_think_auto_mode, _run_id_global, _di,
@@ -1623,7 +1621,6 @@ async def _duo_exec_round_task(
         # nudge; the executor state is rebuilt every round, these dicts are not.
         _reads_seen = state.setdefault("_reads_seen", {})
         _freshness_warned = state.setdefault("_freshness_warned", {})
-        _wide_read_streak = state.setdefault("_wide_read_streak", [0])
         _same_file_reads = state.setdefault("_same_file_reads", {})
         _loop_recoveries = state.setdefault("_loop_recoveries", [0])
         _last_test_outcome = state.setdefault("_last_test_outcome", [None])
@@ -1642,7 +1639,6 @@ async def _duo_exec_round_task(
             changed_since_failure=_changed_since_failure,
             last_learned_insight_sig=_last_learned_insight_sig,
             last_too_large_path=_last_too_large_ref,
-            attempts_per_file=_attempts_per_file,
             wedge_state=_wedge_state,
             tool_error_retries=_tool_error_retries,
             call_sigs=_call_sigs,
@@ -1659,10 +1655,6 @@ async def _duo_exec_round_task(
             tc_consecutive=_tc_consecutive,
             at_nosuite_nudged=_at_nosuite_nudged,
             superseded_paths=_superseded_paths,
-            consecutive_reads=_consecutive_reads,
-            last_read_path=_last_read_path,
-            read_ladder_fired=_read_ladder_fired,
-            wide_read_streak=_wide_read_streak,
             same_file_reads=_same_file_reads,
             loop_recoveries=_loop_recoveries,
             recovered_loop_sigs=state.setdefault("_recovered_loop_sigs", set()),
@@ -1749,17 +1741,8 @@ async def _duo_exec_round_task(
         ps.cached_port_ref = _cached_port_ref
 
 
-def _reset_read_and_recovery_state(
-    consecutive_reads: list,
-    last_read_path: list,
-    read_ladder_fired: list,
-    state: dict,
-) -> None:
-    """Reset per-chunk / post-compression read-ladder and recovery counters."""
-    consecutive_reads[0] = 0
-    last_read_path[0] = ""
-    read_ladder_fired[0] = False
-    state.setdefault("_wide_read_streak", [0])[0] = 0
+def _reset_read_and_recovery_state(state: dict) -> None:
+    """Reset per-chunk / post-compression read and recovery counters."""
     state.setdefault("_same_file_reads", {}).clear()
     state.setdefault("_loop_recoveries", [0])[0] = 0
     state.setdefault("_recovered_loop_sigs", set()).clear()
@@ -1825,7 +1808,8 @@ async def _duo_wedge_handoff(
             if _wedge_handoffs_used[0] >= _wedge_max:
                 yield await ctx.emit({"type": "status",
                     "content": f"⚠️ Wedge on {Path(_wedge_path).name} — handoff budget exhausted, escalating to human."})
-                _ld_setter(4650); _loop_detected = True
+                logger.warning("[RUN-STOP] wedge handoff budget used up")
+                _loop_detected = True
                 _wedge_escalated = True
                 _break_out = True; return
             yield await ctx.emit({"type": "wedge_handoff",
@@ -1882,7 +1866,8 @@ async def _duo_wedge_handoff(
                     _wedge_path, str(_fx.get("summary", "fix agent failed")))})
                 yield await ctx.emit({"type": "status",
                     "content": f"⚠️ Wedge handoff failed on {Path(_wedge_path).name} — escalating to human."})
-                _ld_setter(4651); _loop_detected = True
+                logger.warning("[RUN-STOP] wedge handoff failed")
+                _loop_detected = True
                 _wedge_escalated = True
                 _break_out = True; return
     finally:
@@ -2121,7 +2106,7 @@ async def _duo_coder_post_wait(
     ctx, ps: _DuoCoderPostWaitState, *,
     _duo_loop, _tool_payload, _dtool_msgs, _parts,
     _coder_event_q, exec_mdl, _dport, _hb_interval,
-    _duo_state, _ld_setter,
+    _duo_state,
 ):
     # CODE-MOTION (F13 coder-POST-wait carve, 2026-11-08): the in-use slot
     # guard, the post_with_retry task + heartbeat/_coder_event_q drain loop,
@@ -2334,15 +2319,8 @@ async def _duo_coder_post_wait(
         _dr_thinking_parts = _result["dr_thinking_parts"]
         _dr_stream_ok = _result.get("dr_stream_ok", False)
         if _result.get("loop_detected"):
-            logger.warning(
-                "[LD-SRC] AgenticToolLoop loop_detected — result keys=%s dr_stream_ok=%s",
-                sorted(k for k in _result.keys() if k != "dr_content_parts"),
-                _result.get("dr_stream_ok"),
-            )
-            # (F13 carve) the old `_ld_setter(3022); _loop_detected = True`
-            # + `break` surfaces as action="break"; the runner re-derives
-            # the flag from the raw result and breaks its own loop.
-            _ld_setter(3022); _action = "break"; return
+            logger.warning("[RUN-STOP] generation loop detected")
+            _action = "break"; return
         if _result.get("force_compress"):
             # (F13 carve) the old `_force_compress_next = True; continue`
             # surfaces as action="continue"; the runner re-derives the flag
@@ -2715,7 +2693,6 @@ async def _duo_prepare_coder_round_payload(
     _can_compress: bool,
     _total_tool_rounds: int,
     _last_force_compress_round: int,
-    _ld_setter,
     _sanitize_upto: int,
     _active_tools: list,
     _duo_coder_temp,
@@ -2817,7 +2794,6 @@ async def _duo_prepare_coder_round_payload(
         total_tool_rounds=_total_tool_rounds,
         dr=_dr,
         last_force_compress_round=_last_force_compress_round,
-        ld_setter=_ld_setter,
     )
     prep["max_tokens_round"] = _tbg.max_tokens_round
     prep["ctx_full_skips"] = _tbg.ctx_full_skips
@@ -3036,7 +3012,6 @@ async def _duo_recover_coder_connection(
     duo_state,
     exec_mdl: str,
     dtool_opts: dict,
-    ld_setter,
     out: dict,
 ):
     """Handle transport errors during coder tool POST with bounded evict+reload retry."""
@@ -3051,7 +3026,7 @@ async def _duo_recover_coder_connection(
             "type": "status",
             "content": f"⛔ Connection error after {connect_error_retries} retries — stopping.",
         })
-        ld_setter(3601)
+        logger.warning("[RUN-STOP] connection errors to the model server")
         out["break_loop"] = True
         return
     _dce_in_type = type(exc).__name__
@@ -3204,7 +3179,6 @@ async def _duo_final_summary_turn(
     dport: int,
     hb_interval: float,
     duo_state,
-    ld_setter,
     max_tokens: int,
     out: dict,
 ):
@@ -3248,7 +3222,6 @@ async def _duo_final_summary_turn(
             _dport=dport,
             _hb_interval=hb_interval,
             _duo_state=duo_state,
-            _ld_setter=ld_setter,
         ):
             if _sum_ps.run_ended:
                 break
@@ -3679,7 +3652,6 @@ async def _duo_drain_round_steer(
 def _duo_invalidate_masked_read_caches(
     masked_paths: list[str],
     seen_explore_paths: set,
-    read_counts: dict,
     state: dict,
 ) -> None:
     """Clear read/explore caches for paths whose tool outputs were masked."""
@@ -3691,9 +3663,6 @@ def _duo_invalidate_masked_read_caches(
         sp for sp in seen_explore_paths
         if any(_pm_mask(sp.split("#", 1)[0], mn) for mn in _masked_list)
     })
-    for _rk_m in list(read_counts):
-        if any(_pm_mask(_rk_m.split("#", 1)[0], mn) for mn in _masked_list):
-            read_counts.pop(_rk_m, None)
     _sfr_map = state.get("_same_file_reads")
     if isinstance(_sfr_map, dict):
         for _sf_k in list(_sfr_map):
@@ -4168,9 +4137,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         # here and are passed into each round's ToolRoundState.
         _tc_consecutive = [0]          # TC-DE-NAG
         _at_nosuite_nudged = [False]   # SMOKE-NUDGE (once per run)
-        _consecutive_reads = [0]       # READ-LADDER
-        _last_read_path = [""]         # READ-LADDER (path-reset)
-        _read_ladder_fired = [False]   # READ-LADDER
         _ws_budget_streak = [0]        # WEBSEARCH-BUDGET-STOP
         _ws_disabled = [False]         # WEBSEARCH-SOFT-STOP (run-persistent)
         _wedge_handoffs_used = [0]     # WEDGE-HANDOFF: per-run budget ref
@@ -4390,9 +4356,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             ctx.exec_ctrl.transition(AgentState.EXPLORE if (_di == 0 and ctx.duo_config.pre_explore) else AgentState.CODING)
             ctx.exec_ctrl.reset_stuck_detection()  # BUG-NO-RESET FIX
             if _di > 0:
-                _reset_read_and_recovery_state(
-                    _consecutive_reads, _last_read_path, _read_ladder_fired, state
-                )
+                _reset_read_and_recovery_state(state)
             new_transaction().begin()
             # details/semantics see _git_checkpoint_at_chunk_start).
             _ck_out = await _git_checkpoint_at_chunk_start(
@@ -4829,8 +4793,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _grace_round_used   = False  # hard exit if model ignores grace prompt
                     _verify_warned      = False  # only inject verify warning once per run
                     _swa_triggered_compress = False  # only fire proactive SWA compress once per run
-                    _read_counts: dict[str, int] = {}   # file → consecutive reads without edit
-                    _last_write_round: int = 0          # last tool-round that had write/edit/patch
                     _explore_only_rounds: int = 0       # consecutive rounds with only explore tools
                     _no_write_rounds: int = 0           # consecutive rounds WITHOUT any file write (diagnose-flailing guard)
                     _round_wrote_file: bool = False     # did the current round successfully write/edit a file?
@@ -4851,7 +4813,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _rule_compress_used = False
                     _call_sigs: list = []  # loop detection: incremental signatures
                     _last_too_large_ref: list[str] = [""]
-                    _attempts_per_file: dict = {}
                     # WEDGE-HANDOFF (2026-09-17): per-chunk detection state,
                     # passed as the same object into every ToolRoundState.
                     # None = feature off (executor skips all wedge accounting).
@@ -4899,24 +4860,14 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     from infra.ask_user_governor import configure_run as _configure_governor
                     _configure_governor(_run_id_global, until_finished=ctx.duo_config.until_finished, settings=ctx.settings)
                     # ── Build hooks for shared tool executor ──
-                    _ttr_ref: list[int] = [_total_tool_rounds]
                     _dtool_msgs_ref: list[list] = [_dtool_msgs]
-                    async def _stuck_handler(tn, ta, tr, *, _rc=_read_counts, _ttr=_ttr_ref):
-                        # 1.4.x: the body lives in core/duo/preflight.py. Scalars come
-                        # back as a tuple (a closure cannot rebind them from outside);
-                        # _read_counts is the same dict, so its in-place edits stand.
-                        nonlocal _loop_detected, _last_write_round, _round_wrote_file
-                        _handled, _ld, _lwr, _rwf = await stuck_handler(
-                            tn, ta, tr,
-                            ctx=ctx, ws_str=_ws_str,
-                            total_tool_rounds=_ttr[0],
-                            read_counts=_rc,
-                            last_write_round=_last_write_round,
-                            round_wrote_file=_round_wrote_file,
-                            ld_setter=_ld_setter,
-                        )
-                        _loop_detected, _last_write_round, _round_wrote_file = _ld, _lwr, _rwf
-                        return _handled
+                    async def _stuck_handler(tn, ta, tr):
+                        # body: core/duo/preflight.py
+                        nonlocal _loop_detected, _round_wrote_file
+                        _verdict, _wrote = await stuck_handler(tn, ta, tr, ctx=ctx)
+                        _loop_detected = _verdict is True
+                        _round_wrote_file = _round_wrote_file or _wrote
+                        return _verdict
                     # ── Coder live streaming (2026-08-18) ──────────────────────
                     # Unbounded queue so token/status bursts never silently drop
                     # SSE events during long tool rounds.
@@ -4991,7 +4942,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             break
                         if time.monotonic() >= _duo_deadline_at:
                             _duo_timed_out = True
-                            _ld_setter(2677); _loop_detected = True
+                            logger.warning("[RUN-STOP] run deadline reached")
+                            _loop_detected = True
                             yield await ctx.emit({
                                 "type": "status",
                                 "content": "⏱ Tool loop ended due to run timeout.",
@@ -5133,13 +5085,12 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             yield await ctx.emit(_shr_ev)
                         if _shr_masked_paths:
                             _duo_invalidate_masked_read_caches(
-                                _shr_masked_paths, _seen_explore_paths, _read_counts, state,
+                                _shr_masked_paths, _seen_explore_paths, state,
                             )
                         if _shr.masked_n > 0 and not _compress_ok:
                             _lt_cap_mask = 999999 if ctx.duo_config.until_finished else max(240, _max_tool_rounds * 6)
                             if _lifetime_tool_rounds < _lt_cap_mask:
                                 _total_tool_rounds = 0
-                                _ttr_ref[0] = 0
                                 _dr = -1
                                 _last_force_compress_round = -10
                                 _limit_warned = False
@@ -5173,7 +5124,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _partial_compression=_partial_compression,
                                 _plan_result=_plan_result,
                                 _plan_tracker=_plan_tracker,
-                                _read_counts=_read_counts,
                                 _seen_explore_paths=_seen_explore_paths,
                                 _subtasks=_subtasks,
                                 _tool_ctx_lru=_tool_ctx_lru,
@@ -5205,12 +5155,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _compress_fail_streak = _cc_ps._compress_fail_streak
                             _ctx_compressions = _cc_ps._ctx_compressions
                             if _ctx_compressions > _prev_ctx_comp and not _cc_ps.stop:
-                                _reset_read_and_recovery_state(
-                                    _consecutive_reads, _last_read_path, _read_ladder_fired, state
-                                )
-                                _sfr_cmp = state.get("_same_file_reads")
-                                if isinstance(_sfr_cmp, dict):
-                                    _sfr_cmp.clear()
+                                _reset_read_and_recovery_state(state)
                                 if _cc_ps._total_tool_rounds == 0:
                                     _dr = -1
                                     _last_force_compress_round = -10
@@ -5232,7 +5177,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _rule_compress_fails = _cc_ps._rule_compress_fails
                             _rule_compress_used = _cc_ps._rule_compress_used
                             _total_tool_rounds = _cc_ps._total_tool_rounds
-                            _ttr_ref[0] = _total_tool_rounds
                             if _cc_ps.stop:
                                 _tool_round_runtime_error = True
                                 _tool_round_error_text = "[Run stopped: the context could not be compressed any further]"
@@ -5258,7 +5202,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _can_compress=_can_compress,
                             _total_tool_rounds=_total_tool_rounds,
                             _last_force_compress_round=_last_force_compress_round,
-                            _ld_setter=_ld_setter,
                             _sanitize_upto=_sanitize_upto,
                             _active_tools=_active_tools,
                             _duo_coder_temp=_duo_coder_temp,
@@ -5310,7 +5253,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _dtool_msgs=_dtool_msgs, _parts=_parts,
                                 _coder_event_q=_coder_event_q, exec_mdl=exec_mdl,
                                 _dport=_dport, _hb_interval=_hb_interval,
-                                _duo_state=_duo_state, _ld_setter=_ld_setter,
+                                _duo_state=_duo_state,
                             ):
                                 yield _pw_ev
                         except (
@@ -5333,7 +5276,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                     duo_state=_duo_state,
                                     exec_mdl=exec_mdl,
                                     dtool_opts=_dtool_opts,
-                                    ld_setter=_ld_setter,
                                     out=_rec_out,
                                 ):
                                     yield _rec_ev
@@ -5364,7 +5306,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _dr_thinking_parts = _wait_ps.dr_thinking_parts
                         if _wait_ps.action == "break":
                             # the block's only break source is loop_detected
-                            # (the helper already ran _ld_setter(3022)); mirror
+                            # (the helper already logged the stop); mirror
                             # the old `_loop_detected = True` from the raw result.
                             _loop_detected = _loop_detected or bool(
                                 (_wait_ps.result or {}).get("loop_detected"))
@@ -5430,7 +5372,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                     loop_detected=_loop_detected,
                                     should_compress=_should_compress_after_truncated_drop,
                                     build_retry=_build_dropped_tool_retry,
-                                    ld_setter=_ld_setter,
                                     has_thinking=bool(_dr_thinking_parts),
                                 )
                                 _dr_think_only_retries = _dtr.think_only_retries
@@ -5459,7 +5400,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 loop_detected=_loop_detected,
                                 coder_mdl=coder_mdl,
                                 build_soft_check=_build_soft_check,
-                                ld_setter=_ld_setter,
                             )
                             _dr_think_only_retries = _txt.think_only_retries
                             _soft_check_done = _txt.soft_check_done
@@ -5480,7 +5420,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             grace_round_active=_grace_round_active,
                             dr_tcs=_dr_tcs,
                             grace_round_used=_grace_round_used,
-                            ld_setter=_ld_setter,
                         )
                         if _gr.action in ("continue", "break"):
                             # Every tool_call_id from _dr_msg must have a paired role="tool"
@@ -5518,7 +5457,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _changed_since_failure=_changed_since_failure,
                                 _last_learned_insight_sig=_last_learned_insight_sig,
                                 _last_too_large_ref=_last_too_large_ref,
-                                _attempts_per_file=_attempts_per_file,
                                 _wedge_state=_wedge_state,
                                 _tool_error_retries=_tool_error_retries,
                                 _call_sigs=_call_sigs,
@@ -5529,9 +5467,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _total_tool_errors_ref=_total_tool_errors_ref,
                                 _tc_consecutive=_tc_consecutive,
                                 _at_nosuite_nudged=_at_nosuite_nudged,
-                                _consecutive_reads=_consecutive_reads,
-                                _last_read_path=_last_read_path,
-                                _read_ladder_fired=_read_ladder_fired,
                                 _ws_budget_streak=_ws_budget_streak,
                                 _ws_disabled=_ws_disabled,
                                 _tool_mode=_tool_mode, _duo_ws=_duo_ws,
@@ -5639,12 +5574,14 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         if _inv_loop_hit:
                             if _inv_status:
                                 yield await ctx.emit({"type": "status", "content": _inv_status})
-                            _ld_setter(3298); _loop_detected = True
+                            logger.warning("[RUN-STOP] repeated invalid tool calls")
+                            _loop_detected = True
                             break
                         if _new_test_status is not None:
                             _last_test_status = _new_test_status
                         if _exec_result.loop_detected:
-                            _ld_setter(3314); _loop_detected = True
+                            logger.warning("[RUN-STOP] tool executor detected a loop")
+                            _loop_detected = True
                             if _exec_result.duo_timed_out:
                                 _duo_timed_out = True
                         _gate_vetoed = False
@@ -5712,7 +5649,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                         dport=_dport,
                                         hb_interval=_hb_interval,
                                         duo_state=_duo_state,
-                                        ld_setter=_ld_setter,
                                         max_tokens=_duo_coder_tok,
                                         out=_fs_out,
                                     ):
@@ -5722,7 +5658,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 break
                             _gate_vetoed = not _exec_result.task_complete_called
                         _total_tool_rounds += 1
-                        _ttr_ref[0] = _total_tool_rounds
                         _lifetime_tool_rounds += 1
                         # Exploration-loop detection: track rounds with only explore tools
                         _round_tool_names = {
@@ -5742,7 +5677,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             ws_str=_ws_str,
                             pre_explore_msgs=_pre_explore_msgs,
                             written_files=_written_files,
-                            ld_setter=_ld_setter,
                             snapshot_fn=_ld_file_snapshot,
                         )
                         _explore_only_rounds = _eg.explore_only_rounds
@@ -5821,7 +5755,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 verify_mutation_serial=_verify_mutation_serial,
                                 verify_last_ok_serial=_verify_last_ok_serial,
                                 file_changes=_file_changes,
-                                ld_setter=_ld_setter,
                             )
                             _dtool_msgs.extend(_mr.messages)
                             for _mr_ev in _mr.events:
@@ -5853,7 +5786,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     yield await ctx.emit({"type": "token", "content": _err})
                     _tool_round_runtime_error = True
                     _tool_round_error_text = _err
-                    _ld_setter(3636); _loop_detected = True
+                    logger.warning("[RUN-STOP] tool round raised an error")
+                    _loop_detected = True
                 finally:
                     if _dtc_owned and _dtc is not None:
                         try:

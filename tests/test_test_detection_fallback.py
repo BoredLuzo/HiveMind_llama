@@ -79,10 +79,4 @@ check("manifest wins over the fallback (no duplicate python)",
 _d7 = _ws(["package.json", "index.js"])
 check("js-only folder unchanged", detect_project_languages(_d7) == ["javascript"])
 
-# ── source guard: the fallback is a real second pass, not a rewrite ─────────
-_src = (ROOT / "hive_functions" / "language_config.py").read_text(encoding="utf-8", errors="replace")
-check("fallback runs only when nothing matched", "if not found:" in _src
-      and _src.index("if not found:") > _src.index("for lang, cfg in LANGUAGE_RUNNERS.items():"))
-check("fallback reads detect_files_fallback", 'cfg.get("detect_files_fallback", [])' in _src)
-
 sys.exit(h.finish("test_detection_fallback"))

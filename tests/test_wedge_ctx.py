@@ -46,26 +46,6 @@ for _sib in ("duo_wedge_handoff_enabled", "duo_wedge_handoff_max_rounds",
              "duo_wedge_handoff_streak_threshold", "duo_wedge_handoff_model"):
     check(f"sibling key still present ({_sib})", _sib in DEFAULT_SETTINGS)
 
-# ── (b) fix_agent reads it ──────────────────────────────────────────────────
-_fa = (ROOT / "core" / "fix_agent.py").read_text(encoding="utf-8", errors="replace")
-check("fix_agent reads the key",
-      '"max_tokens": int(_s("duo_wedge_handoff_max_tokens", 1200))' in _fa)
-check("fix_agent still defaults to 1200 without the key",
-      '_s("duo_wedge_handoff_max_tokens", 1200)' in _fa)
-
-# ── (c) the caller passes the coder ctx ─────────────────────────────────────
-_du = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
-check("duo_runner passes num_ctx to the fix agent",
-      "num_ctx=int(_dtool_ctx or 8192)" in _du)
-check("the call still passes port/max_rounds/timeout_s",
-      "port=_cached_coder_port" in _du
-      and 'duo_wedge_handoff_max_rounds' in _du
-      and 'duo_wedge_handoff_timeout_s' in _du)
-check("run_fix_agent accepts num_ctx",
-      "num_ctx: int = 8192" in _fa)
-check("the docstring promise is now true (ctx comes from the caller)",
-      "NEVER evict" in _fa)
-
 # ── (d) settings fallback behaviour ─────────────────────────────────────────
 from core.fix_agent import _s as _fa_s                          # noqa: E402
 

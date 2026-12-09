@@ -52,14 +52,14 @@ class _GraceRoundGateResult:
 
 
 def _grace_round_gate(
-    *, grace_round_active, dr_tcs, grace_round_used, ld_setter,
+    *, grace_round_active, dr_tcs, grace_round_used,
 ) -> _GraceRoundGateResult:
     """Decide the next step when a grace round produced non-task_complete calls.
 
     Moved verbatim from the `if _grace_round_active and _dr_tcs:` block in
     run_code_duo's tool-round loop: the one-shot "[GRACE ROUND]" nudge and
     the expired "[GRACE ROUND EXPIRED]" stop (budget exhausted, loop
-    stamped via ld_setter). The runner owns the break/continue and the
+    logged as [RUN-STOP]). The runner owns the break/continue and the
     `_dr_think_only_retries` bump (paired with action == "continue").
     """
     res = _GraceRoundGateResult(grace_round_used=grace_round_used)
@@ -75,7 +75,8 @@ def _grace_round_gate(
             "The run will end."
         )})
         res.chunk_budget_exhausted = True
-        ld_setter(3137); res.loop_detected = True
+        logger.warning("[RUN-STOP] grace round ignored")
+        res.loop_detected = True
         res.action = "break"
         return res
     res.grace_round_used = True
@@ -106,7 +107,7 @@ class _MaxRoundsGateResult:
 
 def _max_rounds_gate(
     *, total_tool_rounds, max_tool_rounds, grace_round_active,
-    verify_mutation_serial, verify_last_ok_serial, file_changes, ld_setter,
+    verify_mutation_serial, verify_last_ok_serial, file_changes,
 ) -> _MaxRoundsGateResult:
     """Decide what happens when the coder tool budget is exhausted.
 
@@ -161,7 +162,7 @@ def _max_rounds_gate(
     # exec_ctrl.abort anymore: the run continues with
     # the next chunk (gate after the round loop).
     res.chunk_budget_exhausted = True
-    ld_setter(3551)
+    logger.warning("[RUN-STOP] tool budget of this chunk used up")
     res.events.append({"type": "status",
         "content": f"\u23f9 Tool budget exhausted ({total_tool_rounds}/{max_tool_rounds - 1} rounds incl. grace) \u2014 ending this chunk."})
     res.action = "break"
@@ -183,7 +184,7 @@ class _ToolBudgetGateResult:
 def _tool_budget_gate(
     *, max_tokens_round, min_viable_budget, ctx_full_skips, est_now,
     dtool_ctx, guard_tokens, can_compress, total_tool_rounds, dr,
-    last_force_compress_round, ld_setter,
+    last_force_compress_round,
 ) -> _ToolBudgetGateResult:
     """Decide after a context-derived tool-output budget was computed.
 
@@ -210,7 +211,7 @@ def _tool_budget_gate(
             "type": "status",
             "content": "⛔ Context cannot be reduced enough for a tool round — run stopped.",
         })
-        ld_setter(3726)
+        logger.warning("[RUN-STOP] context cannot be reduced for another round")
         res.loop_detected = True
         res.action = "break"
         return res

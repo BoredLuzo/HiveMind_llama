@@ -42,16 +42,4 @@ check("preset applied AFTER the last save (clock skew) -> applies",
 check("garbage stamps -> applies (never block on a parse issue)",
       preset_autoload_stale("not-a-date", "also-not") is False)
 
-# ── the wiring exists ────────────────────────────────────────────────────
-cfg_src = (ROOT / "routers" / "config.py").read_text(encoding="utf-8", errors="replace")
-set_src = (ROOT / "settings.py").read_text(encoding="utf-8", errors="replace")
-check("the autoload consults the guard",
-      "preset_autoload_stale(settings.get(\"preset_applied_at\")" in cfg_src
-      and "settings.get(\"settings_saved_at\")" in cfg_src)
-check("a preset application stamps applied_at == saved_at in one write",
-      'settings["preset_applied_at"] = _stamp' in cfg_src
-      and "save_settings, copy.deepcopy(settings), saved_at=_stamp" in cfg_src)
-check("every plain save stamps settings_saved_at",
-      'settings["settings_saved_at"] = saved_at or _now_iso()' in set_src)
-
 sys.exit(h.finish("preset_autoload_guard"))

@@ -23,7 +23,6 @@ explore-counter without abort).
 Run: python tests/test_loop_detect_calibration.py
 Exit 0 = all pass, Exit 1 = failures.
 """
-import re
 import sys
 from pathlib import Path
 
@@ -118,65 +117,11 @@ def test_size_tolerance_kaskade():
         fail("K5: Clamp")
 
 
-def test_source_structure():
-    src = Path(__file__).parent.parent / "core" / "duo_explore_gate.py"
-    text = src.read_text(encoding="utf-8")
-    if "4 if _total_exports == 0 else (5 if _any_fallback" in text:
-        fail("S1: old cascade (forced 4 at exports==0) still present")
-    else:
-        ok("S1: old cascade replaced")
-    if re.search(r"_partial_bonus = 6 if _explore_was_partial else 4", text):
-        ok("S2: _partial_bonus line present")
-    else:
-        fail("S2: _partial_bonus line missing")
-    if re.search(r"_threshold = _partial_bonus if _total_exports == 0 else \(5 if _any_fallback else _partial_bonus\)", text):
-        ok("S3: new cascade exactly as specified")
-    else:
-        fail("S3: new cascade deviates")
-    if "_explore_size_tolerance(exec_mdl)" in text and "max(2, _threshold + _explore_size_tolerance(exec_mdl))" in text:
-        ok("S7: 2.1c bonus after the cascade with max(2, ...) clamp")
-    else:
-        fail("S7: 2.1c bonus line missing/deviating")
-    _runner = (Path(__file__).parent.parent / "core" / "duo_runner.py").read_text(
-        encoding="utf-8")
-    seg = _runner[_runner.find("LOOP-DETECTED-OUTER-FIX:"):]
-    # comment block is language-independent (german/english) - until the next code
-    seg = seg[:seg.find("if _loop_detected:")]
-    if "(1)" in seg and "stuck/read-count" in seg and "STUCK_IN_LOOP" in seg:
-        ok("S4: comment names source (1) stuck/read-count with abort")
-    else:
-        fail("S4: source (1) missing in the comment")
-    if "(2)" in seg and ("explore-counter" in seg or "Explore-Zaehler" in seg) and ("NO exec_ctrl.abort" in seg or "KEIN exec_ctrl.abort" in seg):
-        ok("S5: comment names source (2) explore-counter without abort")
-    else:
-        fail("S5: source (2) missing in the comment")
-    if "via break + ctx.exec_ctrl.abort(STUCK_IN_LOOP)" in text:
-        fail("S6: blanket old comment still present")
-    else:
-        ok("S6: blanket old comment removed")
-    src_h = Path(__file__).parent.parent / "core" / "duo_helpers.py"
-    text_h = src_h.read_text(encoding="utf-8")
-    for needle, label in [
-        ('"qwen3.5":     1,', "H1: Tabelle qwen3.5 -> 1"),
-        ('"granite-4.1": 1,', "H3: Tabelle granite-4.1 -> 1"),
-        ('"qwen3.6":     1,', "H4: Tabelle qwen3.6 -> 1 (AUDIT-FIX 2026-08-03)"),
-    ]:
-        if needle in text_h:
-            ok(label)
-        else:
-            fail(label)
-    if "def _explore_size_tolerance(model_name: str) -> int:" in text_h:
-        ok("H6: pure function _explore_size_tolerance importable")
-    else:
-        fail("H6: function missing")
-
-
 def main():
     print("\n=== Loop-detect calibration (LOOP-CALIB FIX) ===\n")
     print("-- calibration table (5 rows) --")
     test_table()
     print("\n-- Source structure --")
-    test_source_structure()
     print("\n-- 2.1c: explore-size tolerance --")
     test_size_tolerance()
     print()

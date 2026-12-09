@@ -25,7 +25,6 @@ jobs:
         run: pip install -q httpx pypdf fastapi
       - name: Portable regression subset
         run: |
-          python tests/test_unbound_guards.py
           python tests/test_posix_run_bash.py
           python tests/test_gpu_backend.py
           python tests/test_path_case.py

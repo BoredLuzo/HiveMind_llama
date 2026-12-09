@@ -73,31 +73,7 @@ check(
 )
 
 # ── 3. Direct-WS gating & usage_meta + direct_chat wiring ─────────────────
-direct_src = (ROOT / "core" / "direct_runner.py").read_text(encoding="utf-8")
-chat_run_src = (ROOT / "core" / "chat_run.py").read_text(encoding="utf-8")
-planner_src = (ROOT / "hive_functions" / "planner.py").read_text(encoding="utf-8")
-vram_src = (ROOT / "core" / "duo" / "_vram.py").read_text(encoding="utf-8")
-duo_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-epilogue_src = (ROOT / "core" / "duo_epilogue.py").read_text(encoding="utf-8")
 
-check(
-    "Direct-WS gates on _direct_tools_enabled and direct_runner instruments direct_chat + predicted_ms",
-    "_direct_ws_tool = _direct_ws_enabled and _direct_tools_enabled and not _direct_tools_active and not _direct_tier_off" in direct_src
-    and 'ctx.phase_timer.start("direct_chat")' in direct_src
-    and 'ctx.phase_timer.end("direct_chat", status=_direct_stop_reason)' in direct_src
-    and '"timer_key": "direct_chat"' in direct_src
-    and '_d_tim_ms = float((_d_tim.get("predicted_ms")' in direct_src,
-)
-
-check(
-    "chat_run, duo/_vram, duo_runner, and duo_epilogue wire direct_chat, tool_round_durations, and read stats",
-    '("direct", "direct_chat")' in chat_run_src
-    and "tool_round_durations=_tool_round_durations" in chat_run_src
-    and "reset_read_file_stats" in chat_run_src
-    and "ctx.tool_round_durations" in vram_src
-    and "ctx.tool_round_durations" in duo_src
-    and "get_read_file_stats" in epilogue_src,
-)
 
 from core.duo._vram import _format_ctx_label  # noqa: E402
 

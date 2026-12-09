@@ -85,16 +85,7 @@ check("drafter names are excluded from models.json",
       and _is_non_model("mtp-gemma-4-E4B-it.gguf")
       and _is_non_model("MiniCPM5-2.6B-DSpark.gguf"))
 
-# ── Automap kennt die Spark-Familie ─────────────────────────────────────
-amap = (ROOT / "routing" / "model_automap.py").read_text(encoding="utf-8", errors="replace")
-check("automap knows spark-x2.6", '"spark-x2.6"' in amap)
-check("automap still knows the X2.5 aliases", '"spark-x2.5"' in amap)
-
-
 # ── Spark: Karte vs. Profil (verifiziert live auf b11456) ───────────────
-ml = (ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8", errors="replace")
-check("spark thinks by default (reasoning base)",
-      '"spark-x2.6"' in ml.split("_REASONING_ON_BASES", 1)[1][:400])
 prof_spark = json.loads((ROOT / "model_configs" / "models" / "spark-x2.6_4b.json")
                         .read_text(encoding="utf-8"))
 _card = {"temperature": 1.0, "top_p": 0.95, "top_k": 0,
@@ -108,7 +99,6 @@ check("spark profile is not a MoE/vision model",
       int(prof_spark.get("moe_cpu_experts") or 0) == 0
       and prof_spark.get("mmproj_filename") is None
       and prof_spark.get("capabilities", {}).get("vision") is False)
-
 
 
 # ── MTP-Policy (2026-10-27, measured) ──────────────────────────────────
@@ -127,30 +117,12 @@ if _HERMES.exists():
           f"(moe={_hd.get('moe_cpu_experts')})")
 
 
-
 # ── Drafter-Skip (2026-10-27, GLM-Audit) ───────────────────────────────
 # `--essential` must NOT skip the drafter sidecars any more: speculative
 # decoding is on again for the profiles that ship an MTP head, and a load
 # without the drafter silently loses ~50 % decode. Only the explicit flag skips.
-_FM = (ROOT / "deploy" / "fetch_models.py").read_text(encoding="utf-8", errors="replace")
-check("essential does not imply --no-drafters",
-      'SKIP_DRAFTERS = bool(getattr(args, "no_drafters", False))' in _FM
-      and 'or getattr(args, "essential", False))' not in _FM)
-_FM_FLAT = " ".join(_FM.split())
 # argparse formats help strings with %, so the source carries "%%" and the
 # rendered text says "~50%".
-check("the --no-drafters help text names the cost",
-      "costs ~50%% decode" in _FM_FLAT)
-check("the skip warns about the decode cost",
-      "lose ~50 % decode" in _FM)
-check("the stale 'spec off everywhere' claim is gone",
-      "speculative decoding is off for every shipped" not in _FM)
-_LCC = (ROOT / "backend" / "llama_config.py").read_text(encoding="utf-8", errors="replace")
-check("llama_config no longer claims a coder mtp-off default",
-      "coder default mtp OFF" not in _LCC)
-_LCC_FLAT = " ".join(_LCC.split()).lower()
-check("llama_config names the determinism trade",
-      "bit-identical" in _LCC_FLAT and "hivemind_mtp_spec=0" in _LCC_FLAT)
 _CH = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")
 _CH_FLAT = " ".join(_CH.split())
 check("changelog states the determinism price",

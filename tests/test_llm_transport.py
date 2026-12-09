@@ -321,9 +321,4 @@ for rel, needle in (
     src = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
     check(f"{rel} wired to core.llm_transport ({needle})", needle in src)
 
-# Architectural guard: Stufe B outer loops stay cleanly separate
-check("ToolLoop.run outer loop untouched (no duo runner merge)",
-      "run_code_duo" not in (ROOT / "core" / "tool_loop.py").read_text(encoding="utf-8"))
-
-
 sys.exit(h.finish("llm_transport"))

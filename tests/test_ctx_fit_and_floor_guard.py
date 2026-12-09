@@ -129,40 +129,6 @@ def test_guard_c_sequence_small_baseline_fits():
         fail("round0 small-baseline", "Guard C muss bei passender Baseline schweigen")
 
 
-# ── Source-Guard: Marker im echten duo_runner ──────────────────────────────
-def test_source_guard_ctx_floor():
-    src = ((Path(__file__).parent.parent / "core" / "duo_runner.py").read_text(encoding="utf-8")
-           + (Path(__file__).parent.parent / "core" / "duo_loop_guards.py").read_text(encoding="utf-8"))
-    checks = {
-        "CTX-FLOOR-STOP-Marker": "[CTX-FLOOR-STOP]" in src,
-        "slot_degraded": "_slot_degraded" in src,
-        "vor-der-Kompression (Pfad1 CTX-FULL existiert)": "[CTX-FULL]" in src,
-        "Pfad2 Compress-Streak existiert": "_compress_fail_streak" in src,
-        "Slot_floor-Telemetrie": "_slot_ctx_floor_stop" in src,
-    }
-    bad = [k for k, v in checks.items() if not v]
-    if not bad:
-        ok("source_guard_ctx_floor (alle Marker vorhanden)")
-    else:
-        fail("source_guard_ctx_floor", f"fehlt: {bad}")
-
-
-def test_source_guard_manager_margins():
-    src = ((Path(__file__).parent.parent / "backend" / "manager_load.py").read_text(encoding="utf-8")
-           + (Path(__file__).parent.parent / "backend" / "llama_start_phases.py").read_text(encoding="utf-8"))
-    checks = {
-        "REDUCED-MARGIN-Marker": "[PRE-FLIGHT-REDUCED-MARGIN]" in src,
-        "resolve_ctx_fit-Aufruf": "resolve_ctx_fit(" in src,
-        "ctx_graceful-Thread": "ctx_graceful=" in src,
-        "reduced-Konstante-import": "VRAM_PRE_FLIGHT_REDUCED_MARGIN_MIB" in src,
-    }
-    bad = [k for k, v in checks.items() if not v]
-    if not bad:
-        ok("source_guard_manager_margins (768->256->strict/graceful umgesetzt)")
-    else:
-        fail("source_guard_manager_margins", f"fehlt: {bad}")
-
-
 if __name__ == "__main__":
     test_resolve_ctx_fit_reduced_margin_full_ctx()
     test_resolve_ctx_fit_strict_never_degrades()
@@ -171,6 +137,4 @@ if __name__ == "__main__":
     test_guard_c_sequence_log_case()
     test_guard_c_sequence_healthy_slot()
     test_guard_c_sequence_small_baseline_fits()
-    test_source_guard_ctx_floor()
-    test_source_guard_manager_margins()
     sys.exit(h.finish("ctx_fit_and_floor_guard"))

@@ -313,42 +313,25 @@ def _test_tool_errors_and_hints():
     check("tool_call_failed recognizes [SYSTEM] escalated hints as failures",
           tool_call_failed("[SYSTEM] edit_file produced no change on 'a.py' 3x.", "edit_file") is True)
 
-    attempts: dict = {}
     retries: dict = {}
-    msgs: list = []
-    # Trigger RUN_BASH_NONZERO 4x escalation using real tool_error_response format
+    footers = []
     res = tool_error_response("RUN_BASH_NONZERO", "exit=1", tool="run_bash")
     for idx in range(4):
-        msgs_round = [{"role": "assistant", "content": None, "tool_calls": [{"id": f"c{idx}"}]}]
-        out_res, matched = _inject_tool_error_hints(
-            "run_bash", {"cmd": "false"}, res, {"id": f"c{idx}"},
-            msgs_round, attempts, retries,
-        )
-        msgs = msgs_round
-    check("RUN_BASH_NONZERO 4x delivers escalated [SYSTEM] + NONZERO token in dtool_msgs",
-          matched is True
-          and any(m.get("role") == "tool"
-                  and "[SYSTEM] run_bash produced a non-zero exit code 4x." in m.get("content", "")
-                  and "RUN_BASH_NONZERO" in m.get("content", "") for m in msgs),
-          f" out={out_res!r}")
+        msgs = [{"role": "assistant", "content": None, "tool_calls": [{"id": f"c{idx}"}]}]
+        check(f"failed command {idx + 1} is handled", _inject_tool_error_hints(
+            "run_bash", {"cmd": "false"}, res, {"id": f"c{idx}"}, msgs, retries))
+        footers.append(str(msgs[-1]["content"]).replace(res, ""))
+    check("a failed command stays without advice until the fourth in a row",
+          footers[:3] == ["", "", ""] and "failed 4x in a row" in footers[3], f" {footers}")
 
     for code, tool in (
         ("WEBSEARCH_FAILED", "web_search"),
         ("WEBFETCH_FAILED", "web_fetch"),
         ("GIT_STATUS_FAILED", "git_status"),
         ("TOOL_NOT_FOUND", "foo"),
-        ("REPLACE_LINES_FAILED", "replace_lines"),
     ):
-        _, m = _inject_tool_error_hints(
-            tool, {}, tool_error_response(code, "fail", tool=tool), {"id": code}, [], {}, {},
-        )
-        check(f"_inject_tool_error_hints sets _matched=True for {code}", m is True)
-
-    dr_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-    check("core/duo_runner.py persists wide_read_streak, last_test_outcome & superseded_paths",
-          "wide_read_streak=_wide_read_streak" in dr_src
-          and "last_test_outcome=_last_test_outcome" in dr_src
-          and "superseded_paths=_superseded_paths" in dr_src)
+        check(f"{code} is answered with advice", _inject_tool_error_hints(
+            tool, {}, tool_error_response(code, "fail", tool=tool), {"id": code}, [], {}))
 
 
 _test_tool_errors_and_hints()

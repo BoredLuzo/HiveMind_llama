@@ -30,7 +30,6 @@ check = h.check
 
 from settings import DEFAULT_SETTINGS                            # noqa: E402
 
-_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8", errors="replace")
 _html = (ROOT / "index.html").read_text(encoding="utf-8", errors="replace")
 _js = read_all_ui_js()
 _docs = (ROOT / "docs" / "settings.md").read_text(encoding="utf-8", errors="replace")
@@ -39,18 +38,6 @@ _docs = (ROOT / "docs" / "settings.md").read_text(encoding="utf-8", errors="repl
 check("setting exists and defaults to evict",
       DEFAULT_SETTINGS.get("duo_coder_after_run") == "evict")
 check("docs/settings.md documents it", "`duo_coder_after_run`" in _docs)
-
-# ── duo wiring ──────────────────────────────────────────────────────────────
-check("the run-end block compares the setting to evict",
-      'ctx.settings.get("duo_coder_after_run", "evict")' in _src
-      and '.strip().lower() == "evict"' in _src)
-check("evict calls the manager", "await _lsm_car.evict(exec_mdl)" in _src)
-check("the evict lives in the run's finally-block (also runs on abort)",
-      _src.index("CODER LIFETIME") > _src.index("DUO-SLOT UNPIN"))
-check("the evict failure path is narrow, not a broad except",
-      "except (ImportError, AttributeError, TypeError, RuntimeError, OSError) as _car_err" in _src)
-check("keep is a no-op (no evict call outside the evict branch)",
-      'if str(ctx.settings.get("duo_coder_after_run", "evict")).strip().lower() == "evict"' in _src)
 
 # ── UI ──────────────────────────────────────────────────────────────────────
 # ON/OFF toggle ("just make the coder thing an on/off

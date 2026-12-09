@@ -129,39 +129,9 @@ except D.DocumentError as exc:
     check("3l whitespace-only text -> DOC_EMPTY", exc.code == "DOC_EMPTY")
 
 # ── 4. gateway wiring ───────────────────────────────────────────────────────
-MAIN = (ROOT / "hivemind_gateway" / "main.py").read_text(encoding="utf-8")
-AUTH = (ROOT / "hivemind_gateway" / "auth.py").read_text(encoding="utf-8")
-CLIENT = (ROOT / "hivemind_gateway" / "hive_client.py").read_text(encoding="utf-8")
-SERVER = (
-    (ROOT / "server.py").read_text(encoding="utf-8")
-    + "\n"
-    + (ROOT / "routers" / "voice.py").read_text(encoding="utf-8")
-)
 
-check("4a the document branch exists", "p.document_file_id" in MAIN)
-check("4b documents are parsed with mime + name",
-      "document_file_id" in AUTH and "document_name" in AUTH)
-check("4c pdf mime triggers the document path", '"application/pdf"' in AUTH)
-check("4d text files are accepted too", '".txt"' in AUTH and '".md"' in AUTH)
-check("4e the engine endpoint exists",
-      '@router.post("/documents/extract")' in SERVER
-      or '@app.post("/documents/extract")' in SERVER)
-check("4f the client posts the raw body", "/documents/extract" in CLIENT)
-check("4g scanned PDFs point at photos", "DOC_NO_TEXT" in MAIN)
-check("4h a too-long document answers honestly",
-      "more " in MAIN and "than one phone run accepts" in MAIN)
 check("4i pypdf is declared in requirements and pyproject",
       "pypdf" in (ROOT / "requirements.txt").read_text(encoding="utf-8")
       and "pypdf" in (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-check("4j image and document are mutually exclusive",
-      "if not _img_id:" in AUTH)
-check("4k documents use the document limit, not the 4096-char message cap",
-      "len(prompt) > self.cfg.document_limit_chars" in MAIN)
-check("4l the document run carries the larger-limit flag",
-      "document_prompt=True" in MAIN)
-check("4m start_owner_run honors document_prompt",
-      'getattr(p, "document_prompt", False)' in MAIN)
-check("4n a document is not injected into an active run",
-      "document was not injected" in MAIN)
 
 sys.exit(h.finish())

@@ -36,7 +36,7 @@ from context.ctx_guard import (
     should_use_partial as _ctx_should_use_partial,
 )
 from core.duo.preflight import (
-    _build_plan_anchor_text, _build_plan_pin_msg, _ld_setter,
+    _build_plan_anchor_text, _build_plan_pin_msg,
     _strip_stale_ctx_notices,
 )
 from core.duo_helpers import (
@@ -325,7 +325,6 @@ async def _duo_compress_cycle(ctx, ps):
     _partial_compression = ps._partial_compression
     _plan_result = ps._plan_result
     _plan_tracker = ps._plan_tracker
-    _read_counts = ps._read_counts
     _seen_explore_paths = ps._seen_explore_paths
     _subtasks = ps._subtasks
     _tool_ctx_lru = ps._tool_ctx_lru
@@ -744,7 +743,8 @@ async def _duo_compress_cycle(ctx, ps):
                     _compress_fail_streak, False, 3,
                 )
                 if _compress_stop:
-                    _ld_setter(2906); _loop_detected = True
+                    logger.warning("[RUN-STOP] compression no longer frees context")
+                    _loop_detected = True
                     yield await ctx.emit({
                         "type": "status",
                         "content": "⛔ Context compression repeatedly fails to shrink the context (3x) — run stopped.",
@@ -840,7 +840,8 @@ async def _duo_compress_cycle(ctx, ps):
         3,
     )
     if _compress_stop and _total_tool_rounds > 0:
-        _ld_setter(2906); _loop_detected = True
+        logger.warning("[RUN-STOP] compression no longer frees context")
+        _loop_detected = True
         yield await ctx.emit({
             "type": "status",
             "content": "⛔ Context compression repeatedly fails to shrink the context (3x) — run stopped.",
@@ -954,7 +955,6 @@ async def _duo_compress_cycle(ctx, ps):
     #    comes (the fallback summary loses the anchor otherwise).
     try:
         _call_sigs.clear()
-        _read_counts.clear()
         _seen_explore_paths.clear()
         _explore_only_rounds = 0
         _no_write_rounds = 0
@@ -1077,7 +1077,6 @@ class _DuoCompressCycleState:
     _partial_compression: bool = False
     _plan_result: "PlannerResult | None" = None
     _plan_tracker: "PlanTracker | None" = None
-    _read_counts: dict = dataclasses.field(default_factory=dict)
     _seen_explore_paths: set = dataclasses.field(default_factory=set)
     _subtasks: list = dataclasses.field(default_factory=list)
     _tool_ctx_lru: object = None

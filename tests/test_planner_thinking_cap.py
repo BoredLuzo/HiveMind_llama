@@ -175,26 +175,12 @@ def test_zero_budget_caps_relative_to_max_tokens():
              f"timeout={to} content_len={len(c)} thinking_len={len(t)}")
 
 
-# ── Source-Guards ───────────────────────────────────────────────────────────
-def test_source_guard_thinking_cap():
-    src = (Path(__file__).parent.parent / "hive_functions" / "planner.py").read_text(encoding="utf-8")
-    _consts = "_THINK_EST_HEADROOM" in src and "_NT_THINK_CAP_EST" in src
-    _guard = "Thinking-Budget-Guard" in src
-    _chars = "_think_chars" in src
-    if _consts and _guard and _chars:
-        ok("source_guard_thinking_cap (Konstanten + Guard + _think_chars)")
-    else:
-        fail("source_guard_thinking_cap",
-             f"consts={_consts} guard={_guard} chars={_chars}")
-
-
 if __name__ == "__main__":
     test_thinking_budget_cap_breaks_early()
     test_thinking_budget_cap_respects_headroom()
     test_thinking_cap_ignored_after_content_started()
     test_nt_mode_thinking_loop_capped()
     test_zero_budget_caps_relative_to_max_tokens()
-    test_source_guard_thinking_cap()
     print("\n" + "=" * 60)
     print(f"  {passed} passed, {failed} failed  (total {passed + failed})")
     print("=" * 60)

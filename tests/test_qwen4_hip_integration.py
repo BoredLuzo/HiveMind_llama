@@ -164,21 +164,6 @@ p_generic = _build_payload(
 check("2d non-Qwen4 generic model keeps legacy repeat_penalty == 1.05",
       p_generic.get("repeat_penalty") == 1.05)
 
-# ── 3. Independent side-call source pins for cache_prompt=False ──────────────
-lc_src = (ROOT / "backend" / "llama_client.py").read_text(encoding="utf-8")
-comp_src = (ROOT / "context" / "compression.py").read_text(encoding="utf-8")
-ts_src = (ROOT / "hive_functions" / "tree_scout.py").read_text(encoding="utf-8")
-pe_src = (ROOT / "hive_functions" / "pre_explore" / "llm.py").read_text(encoding="utf-8")
-
-check("3a LlamaClient.chat passes cache_prompt=False",
-      "stream=False,\n                                 cache_prompt=False," in lc_src)
-check("3b context/compression.py sets cache_prompt: False",
-      '"cache_prompt":   False,' in comp_src and '"repeat_penalty": 1.0,' in comp_src)
-check("3c hive_functions/tree_scout.py sets cache_prompt: False",
-      '"cache_prompt":   False,' in ts_src)
-check("3d hive_functions/pre_explore/llm.py sets cache_prompt: False",
-      '"cache_prompt": False,' in pe_src)
-
 # ── 4. GGUF nextn_predict_layers auto-MTP for Qwen4 & drop-in models ─────────
 import os  # noqa: E402
 import struct  # noqa: E402

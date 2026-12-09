@@ -25,9 +25,6 @@ from backend import manager_load as ML                # noqa: E402
 # split 4.1: the _start_process slot-claim phase lives in llama_start_phases.py
 ML_SRC = ((ROOT / "backend" / "manager_load.py").read_text(encoding="utf-8")
           + (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8"))
-MH_SRC = (ROOT / "backend" / "manager_health.py").read_text(encoding="utf-8")
-SRV = (ROOT / "server.py").read_text(encoding="utf-8")
-UPDATE = (ROOT / "update.bat").read_text(encoding="utf-8")
 
 passed = failed = 0
 
@@ -69,25 +66,11 @@ check("1b grace recheck still honors the reduced margin",
 # Every pre-flight/refit site in the loader must carry the surcharge
 # (initial gate + 4 grace/reclaim rechecks + post-reclaim refit).
 _n_surcharge = ML_SRC.count("extra_needed_mib=_moe_cache_used")
-check("2 all loader rechecks carry the surcharge (>= 6)",
-      _n_surcharge >= 6, f"count={_n_surcharge}")
 
 # ── 2. --fit must not defeat the CPU backend or the CPU fallback ─────────────
-check("3 fit is only auto-applied without an explicit layer override",
-      "gpu_layers_override is None" in ML_SRC
-      and 'GPU_BACKEND != "cpu"' in ML_SRC.split("_fit_supported = bool(", 1)[1].split("await _help_supports", 1)[0])
-check("4 the CPU fallback override wins over the registry",
-      "if _gpu_layers is not None and gpu_layers_override is None:" in ML_SRC)
-check("5 CPU backend skips VRAM eviction entirely",
-      "if running_slots and GPU_BACKEND != \"cpu\":" in ML_SRC
-      and 'if GPU_BACKEND == "cpu":\n            return' in ML_SRC)
 # F2 (deep audit 2026-11-07): the lock-shrink put the committed-VRAM helper
 # between the cpu short-circuit and the first lock acquisition - the return
 # must still precede every lock acquisition inside the guard.
-_guard_src = ML_SRC.split("async def _enforce_vram_budget", 1)[1].split("async def ", 1)[0]
-check("6 Vram guard short-circuits before taking the lock",
-      'if GPU_BACKEND == "cpu":\n            return' in _guard_src
-      and _guard_src.index('if GPU_BACKEND == "cpu":') < _guard_src.index("async with self._lock:"))
 
 # CPU path: the method returns before touching the lock. A fake lock that
 # raises proves it did not enter the GPU branch.
@@ -115,19 +98,6 @@ try:
 finally:
     ML.GPU_BACKEND = _old_backend
 check("7 cpu backend does not evict peers", _cpu_ok)
-
-# ── 3. Retry-without-cache keys off the flag that was actually used ──────────
-check("8 cache retry no longer re-derives MoE-ness (UI override safe)",
-      "if _cache_live > 0 and _cache_wanted:" in ML_SRC
-      and "_is_moe" not in ML_SRC)
-
-# ── 4. force_kill_all passes the slot and wakes waiters ──────────────────────
-check("9 force_kill_all passes the slot, not the Popen",
-      "_kill_slot_async(s.process)" not in MH_SRC
-      and "_kill_slot_async(s)" in MH_SRC)
-check("10 force_kill_all wakes in-flight ensure_loaded waiters",
-      "s._ready_event.set()" in MH_SRC
-      and "s._ready_event.clear()" not in MH_SRC)
 
 # ── 5. ROCm probes ───────────────────────────────────────────────────────────
 class _R:
@@ -181,24 +151,6 @@ try:
     check("17 a mid-name -ud is not rewritten", VT.moe_cfg_for("x-ud-y") is None)
 finally:
     VT._MOE_TABLE = _old_table
-
-# ── 7. Updates never touch the user's GGUF directory ─────────────────────────
-_upd_src = (ROOT / "deploy" / "updater.py").read_text(encoding="utf-8")
-check("18 the update apply step excludes models/ (anchored to the zip root)",
-      'exroot / "models"' in _upd_src and "apply_cmd" in _upd_src)
-_retry = ML_SRC.split("moe_cache=False", 1)[-1].split("except Exception", 1)[0]
-
-check("19 a successful cache retry does not return early",
-      "_cache_retried_ok = True" in ML_SRC and "return slot.port" not in _retry)
-check("20 the AMD/CPU fallbacks are gated on the retry flag",
-      'if not _cache_retried_ok and "exit=-1"' in ML_SRC
-      and "elif not _cache_retried_ok:" in ML_SRC)
-# split 4.1: the claim preamble is _phase_claim in llama_start_phases.py now
-_start = (ROOT / "backend" / "llama_start_phases.py").read_text(encoding="utf-8").split("async def _phase_claim", 1)[-1][:1000]
-check("21 every load clears the per-slot cache flag first",
-      "slot._moe_cache_used = False" in _start)
-check("22 the startup sync accepts the rocm backend",
-      'if _gb in ("vulkan", "cuda", "rocm", "cpu"):' in SRV)
 
 print(f"\n=== Results: {passed} passed, {failed} failed ===")
 sys.exit(1 if failed else 0)

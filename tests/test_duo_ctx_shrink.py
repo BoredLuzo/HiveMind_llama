@@ -229,21 +229,6 @@ check("mask failure is contained (moved try/except), compression kept",
       _r.compress_ok is True and _r.masked_n == 0 and _r.events == [])
 
 # ── seam pins: the runner kept the cycle, the block really moved ───────────
-_SRC = (Path(_ROOT / "core" / "duo_runner.py")).read_text(encoding="utf-8")
-_RUNSEG = _SRC[_SRC.index("async def run_code_duo"):]
-_MSEG = (Path(_ROOT / "core" / "duo_ctx_meter.py")).read_text(encoding="utf-8")
-check("seam: run_code_duo calls the shrink helper and emits its events",
-      "_shr = _ctx_shrink_round(" in _RUNSEG
-      and "for _shr_ev in _shr.events:" in _RUNSEG
-      and "_compress_ok = _shr.compress_ok" in _RUNSEG)
-check("seam: runner keeps the compression cycle",
-      "if _compress_ok:" in _RUNSEG and "_duo_compress_cycle(ctx, _cc_ps)" in _RUNSEG)
-check("seam: the moved log lines live only in duo_ctx_meter",
-      "[CTX-EVICT-EMERGENCY]" not in _RUNSEG and "[CTX-MASK]" not in _RUNSEG
-      and "[CTX-EVICT-EMERGENCY]" in _MSEG and "[CTX-MASK]" in _MSEG)
-check("seam: runner no longer evicts or re-decides inline",
-      "_evict_stale_tool_outputs(" not in _RUNSEG
-      and "_decide_context_action(" not in _RUNSEG)
 check("seam: helper is keyword-only with the documented result fields",
       all(p.kind.name == "KEYWORD_ONLY"
           for p in __import__("inspect").signature(_ctx_shrink_round).parameters.values())

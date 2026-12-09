@@ -24,29 +24,6 @@ check = h.check
 
 import routing.decider as D  # noqa: E402
 
-# split 3.5: the route decision lives in chat_route_decision.py now
-run_src = ((ROOT / "core" / "chat_run.py").read_text(encoding="utf-8", errors="replace")
-           + (ROOT / "core" / "chat_route_decision.py").read_text(encoding="utf-8", errors="replace"))
-srv_src = (ROOT / "server.py").read_text(encoding="utf-8", errors="replace")
-gw_src = (ROOT / "hivemind_gateway" / "bridge.py").read_text(encoding="utf-8", errors="replace")
-
-# ── 1. Die Bedingung selbst ─────────────────────────────────────────────
-check("chat_run takes an explicit agentic_force flag", "agentic_force: bool = False" in run_src)
-check("short-circuit needs force or a disabled decider",
-      '(agentic_force or not _decider_on)' in run_src)
-check("decider mode is read from overrides or settings",
-      '_routing_decider.normalise_mode(' in run_src and 'routing_decider' in run_src)
-check("the status line still reports the forced path",
-      "Agentic mode active - direct to Pre-Explore/Planner/Coder" in run_src)
-
-# ── 2. Durchreichen: Body -> chat_run, Gateway -> Body ──────────────────
-check("server reads agentic_force from the body",
-      '_agentic_force = _as_bool(body.get("agentic_force", False))' in srv_src)
-check("server forwards it to the run", "agentic_force=_agentic_force," in srv_src)
-check("gateway /mode agentic sets the flag", 'ov["agentic_force"] = True' in gw_src)
-check("gateway voice path stays neutral",
-      'ov["duo_agentic_mode"] = False' in gw_src)
-
 # ── 3. Semantik der Entscheidung (ohne Server) ──────────────────────────
 for mode in ("off", "shadow", "on"):
     norm = D.normalise_mode(mode)

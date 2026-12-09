@@ -39,7 +39,7 @@ def _run(**over):
         seen_explore_paths={"old.py#rng:full"}, explore_only_rounds=0,
         contracts_raw=[], explore_ctx="ctx", exec_mdl="m",
         until_finished=False, snap_before=None, ws_str="/ws",
-        pre_explore_msgs=[], written_files=[], ld_setter=lambda _l: None,
+        pre_explore_msgs=[], written_files=[], 
         snapshot_fn=_snapshot,
     )
     kw.update(over)
@@ -63,11 +63,10 @@ _ctx, _r = _run(
 check("a new explore path ends the streak of repeated rounds",
       _r.explore_only_rounds == 0 and not _r.loop_detected)
 
-_ld: list[int] = []
-_ctx, _r = _run(explore_only_rounds=5, ld_setter=_ld.append)
-check("threshold reached breaks and stamps the ledger",
+_ctx, _r = _run(explore_only_rounds=5)
+check("threshold reached ends the run",
       _r.explore_only_rounds == 6 and _r.loop_detected is True
-      and _r.action == "break" and _ld == [3408])
+      and _r.action == "break")
 check("both abort events are emitted",
       [e["type"] for e in _ctx.events] == ["status", "token"]
       and "explore-only" in _ctx.events[1]["content"])

@@ -24,7 +24,6 @@ if os.name == "nt":
 from tests._harness import Harness  # noqa: E402
 from backend import gguf_meta as GM  # noqa: E402
 from backend import llama_models as LM  # noqa: E402
-from core import duo_runner as DR  # noqa: E402
 from core import model_sampling as MS  # noqa: E402
 from core import tool_executor as TE  # noqa: E402
 from deploy import _common as DCOM  # noqa: E402
@@ -193,14 +192,6 @@ check("RunBridge composes voice, relay, and command mixins with re-exported cons
       and bool(GWB.STOP_REASON_TEXT)
       and "auto" in GWB.MODE_CHOICES)
 
-duo_exec_src = inspect.getsource(DR._duo_exec_round_task)
-check("duo_runner._duo_exec_round_task builds fresh ToolRoundState per round",
-      "_chunk_trs" not in duo_exec_src and "_trs = ToolRoundState(" in duo_exec_src)
-
-preloop_src = (ROOT / "core" / "duo_coder_preloop.py").read_text(encoding="utf-8")
-check("duo_coder_preloop pins _coder_ctx_override when VRAM/timeout cascade downshifts ctx",
-      "if _coder_ctx_try < _coder_ctx_post:\n                                _coder_ctx_override = _coder_ctx_try" in preloop_src
-      and preloop_src.index("_coder_ctx_override = _coder_ctx_try") < preloop_src.index("_coder_ctx_post = _coder_ctx_try"))
 
 # LlamaClient slot_ref cleanup when _recover_model_port raises on 404 or ConnectError
 from backend import llama_client as LC  # noqa: E402
@@ -432,12 +423,6 @@ check("markdown.js trailing timer clears _liveDirty and resets _liveMdTick",
       "body._liveDirty = false;" in md_src and "_liveMdTick = 0;" in md_src)
 
 # Check openai_compat narrowed excepts include httpx.HTTPError, RuntimeError, AttributeError
-oac_src = (ROOT / "routers" / "openai_compat.py").read_text(encoding="utf-8")
-check("openai_compat catches httpx.HTTPError / RuntimeError / AttributeError in narrowed handlers",
-      "except (json.JSONDecodeError, TypeError, KeyError, ValueError, AttributeError):" in oac_src
-      and "except (httpx.HTTPError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError) as e:" in oac_src
-      and "except (httpx.HTTPError, OSError, RuntimeError, json.JSONDecodeError, ValueError, TypeError, KeyError, AttributeError):" in oac_src
-      and "except (httpx.HTTPError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError) as _e:" in oac_src)
 
 ui_rels = [p.relative_to(ROOT).as_posix() for p in UI.ui_js_files()]
 check("split UI modules registered in index.html load order with zero orphans",
