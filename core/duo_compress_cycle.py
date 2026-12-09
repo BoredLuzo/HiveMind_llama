@@ -68,7 +68,7 @@ def _append_or_merge_user_msg(msgs: list, text: str) -> None:
     msgs.append({"role": "user", "content": text})
 
 
-def build_context_freed_notice(before_est: int, after_est: int, ctx_limit: int) -> str:
+def build_context_freed_notice(before_est: float, after_est: float, ctx_limit: float) -> str:
     """Model-facing notice after a successful context compression.
 
     CONTEXT-FREED-NOTICE (2026-12-09): the compression summary header says
