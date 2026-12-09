@@ -2236,7 +2236,8 @@ async def _duo_coder_post_wait(
                 if not is_ctx_aborted(ctx):
                     raise
                 logger.warning("[CODER-ROUND-FAIL] transport error after abort")
-                ctx.phase_timer.skip("coder_loop")
+                # end (not skip): keep the coder loop's accumulated timings
+                ctx.phase_timer.end("coder_loop", status="aborted")
                 if _inuse_slot is not None:
                     try:
                         _inuse_slot.clear_in_flight()
@@ -2264,7 +2265,8 @@ async def _duo_coder_post_wait(
                     "[CODER-ROUND-FAIL] post task interrupted (%s)",
                     "aborted" if is_ctx_aborted(ctx) else "timeout",
                 )
-                ctx.phase_timer.skip("coder_loop")
+                ctx.phase_timer.end("coder_loop",
+                                    status="aborted" if is_ctx_aborted(ctx) else "timeout")
                 if _inuse_slot is not None:
                     try:
                         _inuse_slot.clear_in_flight()
@@ -2292,7 +2294,7 @@ async def _duo_coder_post_wait(
                 )
                 yield await ctx.emit({"type": "status",
                     "content": f"⛔ Coder round failed ({type(_pt_exc).__name__}): {str(_pt_exc)[:140]}"})
-                ctx.phase_timer.skip("coder_loop")
+                ctx.phase_timer.end("coder_loop", status="runtime_error")
                 if _inuse_slot is not None:
                     try:
                         _inuse_slot.clear_in_flight()

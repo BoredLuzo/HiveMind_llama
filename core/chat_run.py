@@ -428,12 +428,18 @@ async def _run_stream_locked(
                 logger.debug("[CHAT-RUN] cache telemetry log skipped: %s", _e)
             _pt_key = str(data.get("timer_key") or _pt_key_for_phase(_ph))
             if _ct_n > 0:
+                # PREFILL (2026-12-09): recomputed prompt tokens go into the
+                # same PhaseTimer pot as prompt_ms (add_real only books them
+                # together), so prefill = prompt_n / prompt_s never mixes
+                # ledger phases (critic, tool_agent) with timer pots.
                 _phase_timer.add_real(
                     _pt_key,
                     _ct_n,
                     float(data.get("gen_ms") or 0.0),
                     e2e_ms=float(data.get("e2e_ms") or 0.0),
                     prompt_ms=float(data.get("prompt_ms") or 0.0),
+                    prompt_n=max(0, int(data.get("prompt_tokens") or 0)
+                                 - int(data.get("cached_tokens") or 0)),
                 )
         if data.get("type") == "run_meta" and isinstance(data.get("models"), dict):
             _ledger.models.update(data["models"])
@@ -518,7 +524,8 @@ async def _run_stream_locked(
                         "decode_tps": round(_p_tps, 2)})
         else:
             # Server without a usage block: at least book the time as a phase
-            _phase_timer.add_real(_pipeline_timer_key(phase), 0, _gen_ms, e2e_ms=_e2e_ms, prompt_ms=_prompt_ms)
+            _phase_timer.add_real(_pipeline_timer_key(phase), 0, _gen_ms, e2e_ms=_e2e_ms,
+                                  prompt_ms=_prompt_ms, prompt_n=max(0, _pt - _ca))
 
     def _stop_reason_bucket(stop_reason: str) -> str:
         return _bucket_stop_reason(stop_reason)
@@ -540,6 +547,7 @@ async def _run_stream_locked(
             _phases_gen_ms: dict = {}
             _phases_e2e_ms: dict = {}
             _phases_prompt_ms: dict = {}
+            _phases_prefill_tokens: dict = {}
             try:
                 _snap = _phase_timer.snapshot()
                 _PIPELINE_PHASES = (("analyst", "pipeline_analyst"),
@@ -568,6 +576,9 @@ async def _run_stream_locked(
                     _ps = _ent.get("prompt_s")
                     if _ps:
                         _phases_prompt_ms[_pname] = int(round(float(_ps) * 1000))
+                        _pn = int(_ent.get("prompt_n") or 0)
+                        if _pn > 0:
+                            _phases_prefill_tokens[_pname] = _pn
                 for _pname, _skey in (("pre_explore", "pre_explore"), ("planner", "soft_planner"),
                                       ("coder", "coder_loop"), ("direct", "direct_chat")) + _PIPELINE_PHASES:
                     if not _phases.get(_pname):
@@ -619,6 +630,8 @@ async def _run_stream_locked(
                     "phases_gen_ms": _phases_gen_ms,
                     "phases_e2e_ms": _phases_e2e_ms,
                     "phases_prompt_ms": _phases_prompt_ms,
+                    # recomputed prompt tokens booked with phases_prompt_ms
+                    "phases_prefill_tokens": _phases_prefill_tokens,
                     # MODE-TRACKING (2026-10-20): what actually ran, not just what
                     # the UI requested - pipeline/direct/code_duo are the routes.
                     "mode": _route_for_stats,

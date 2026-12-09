@@ -1316,14 +1316,20 @@ function _perfOnDone(d) {
   if (_e2eRate > 0) {
     S.perfE2eRate = _e2eRate;
   }
-  // PREFILL-PILL: run-level rate from PhaseTimer's total prompt_s. The server
-  // totals win; usage_meta's accumulated prompt_ms is the fallback for older
-  // engines that do not emit phase_timings.
-  var _dPromptTok = parseInt(d.prompt_tokens_total, 10) || S.runPromptTokens || 0;
-  var _dCachedTok = parseInt(d.cached_tokens_total, 10) || S.runCachedTokens || 0;
-  var _dRecomputed = Math.max(0, _dPromptTok - _dCachedTok);
+  // PREFILL-PILL: run-level rate = PhaseTimer total prompt_n / prompt_s. Both
+  // are booked together per call (only calls that report prompt_ms), so rounds
+  // without timings cannot skew the rate. Fallback: the per-round sums from
+  // usage_meta (same pairing, collected client-side).
   var _dPromptS = parseFloat(_ptTot.prompt_s || 0);
-  var _dPromptMs = _dPromptS > 0 ? (_dPromptS * 1000) : (Number(S.runPromptMs) || 0);
+  var _dPromptN = parseInt(_ptTot.prompt_n || 0, 10) || 0;
+  var _dRecomputed, _dPromptMs;
+  if (_dPromptS > 0 && _dPromptN > 0) {
+    _dRecomputed = _dPromptN;
+    _dPromptMs = _dPromptS * 1000;
+  } else {
+    _dRecomputed = Number(S.runRecomputedTokens) || 0;
+    _dPromptMs = Number(S.runPromptMs) || 0;
+  }
   var _dPrefillTps = _prefillTps(_dRecomputed, _dPromptMs);
   if (_dPrefillTps > 0) {
     S.perfPrefillTps = _dPrefillTps;

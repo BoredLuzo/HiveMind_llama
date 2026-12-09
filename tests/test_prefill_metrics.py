@@ -82,6 +82,72 @@ check("phases_prompt_ms persisted in token_stats.json",
       _rec.get("phases_prompt_ms") == {"coder": 2000},
       f"({_rec.get('phases_prompt_ms')})")
 
+check("phases_prefill_tokens persisted (empty map for callers without it)",
+      _rec.get("phases_prefill_tokens") == {}, f"({_rec.get('phases_prefill_tokens')})")
+
+# ── 2b. exact pairing: phases_prefill_tokens wins over ledger prompt-cached ─
+# A critic round books its prompt time into the coder pot (coder_loop) but its
+# tokens under the ledger key "critic": the old formula divided coder-only
+# tokens by coder+critic time. phases_prefill_tokens pairs them.
+_paired = ts.aggregate_by_model({"2026-12-09": {"run_list": [
+    {"t": "11:00:00", "tokens": 100, "elapsed_s": 5, "stop_reason": "completed",
+     "models": {"coder": "m-pair"}, "phases": {"coder": 100},
+     "phases_gen_ms": {"coder": 3000},
+     "phases_prompt": {"coder": 1000, "critic": 600},
+     "phases_cached": {"coder": 600, "critic": 0},
+     "phases_prompt_ms": {"coder": 5000},
+     "phases_prefill_tokens": {"coder": 1000},
+     "requests": 2}]}})
+_prow = next((r for r in _paired if r["model"] == "m-pair"), {})
+check("paired prefill uses phases_prefill_tokens (1000 / 5 s = 200)",
+      abs(float(_prow.get("prefill_tps") or 0) - 200.0) < 0.05, f"({_prow.get('prefill_tps')})")
+_legacy = ts.aggregate_by_model({"2026-12-09": {"run_list": [
+    {"t": "11:05:00", "tokens": 100, "elapsed_s": 5, "stop_reason": "completed",
+     "models": {"direct": "m-legacy"}, "phases": {"direct": 100},
+     "phases_gen_ms": {"direct": 3000}, "phases_prompt_ms": {"direct": 2000},
+     "prompt_tokens": 900, "cached_tokens": 500, "requests": 1}]}})
+_lrow = next((r for r in _legacy if r["model"] == "m-legacy"), {})
+check("legacy record (no phases_prefill_tokens) falls back to run prompt - cached",
+      abs(float(_lrow.get("prefill_tps") or 0) - 200.0) < 0.05, f"({_lrow.get('prefill_tps')})")
+
+# ── 2c. PhaseTimer: prompt_n pairs with prompt_ms; skip/end keep counters ───
+from infra.phase_timer import PhaseTimer  # noqa: E402
+
+_pt = PhaseTimer()
+_pt.start("coder_loop")
+_pt.add_real("coder_loop", 50, 1000.0, e2e_ms=3000.0, prompt_ms=2000.0, prompt_n=400)
+_pt.add_real("coder_loop", 50, 1000.0, e2e_ms=1000.0, prompt_ms=0.0, prompt_n=900)
+_snap = _pt.snapshot()
+check("prompt_n is only booked with a positive prompt_ms",
+      _snap["coder_loop"]["prompt_n"] == 400 and _snap["total"]["prompt_n"] == 400,
+      f"({_snap['coder_loop'].get('prompt_n')})")
+_pt.skip("coder_loop", status="aborted")
+_snap = _pt.snapshot()
+check("skip() on a phase that ran ends it and keeps its timings",
+      _snap["coder_loop"]["status"] == "aborted"
+      and _snap["coder_loop"]["real_tokens"] == 100
+      and _snap["coder_loop"]["gen_s"] == 2.0
+      and _snap["coder_loop"]["prompt_s"] == 2.0
+      and _snap["coder_loop"]["duration_s"] is not None,
+      f"({_snap['coder_loop']})")
+_pt2 = PhaseTimer()
+_pt2.add_real("coder_loop", 10, 500.0, prompt_ms=100.0, prompt_n=50)
+_pt2.end("coder_loop", status="aborted")
+_s2 = _pt2.snapshot()["coder_loop"]
+check("end() after add_real-only booking keeps counters",
+      _s2["real_tokens"] == 10 and _s2["prompt_n"] == 50 and _s2["status"] == "aborted",
+      f"({_s2})")
+_pt3 = PhaseTimer()
+_pt3.skip("soft_planner")
+check("skip() on a never-run phase still marks it skipped",
+      _pt3.snapshot()["soft_planner"]["status"] == "skipped")
+_pt4 = PhaseTimer()
+_pt4.start("coder_loop")
+_pt4.add_real("coder_loop", 5, 100.0, prompt_ms=200.0, prompt_n=20)
+_pt4.start("coder_loop")
+check("start() restart keeps prompt_n",
+      _pt4.snapshot()["coder_loop"]["prompt_n"] == 20)
+
 # ── 3. source guards: wiring stays in place ────────────────────────────────
 _transport = (ROOT / "static" / "js" / "stream_transport.js").read_text(encoding="utf-8")
 _handlers = (ROOT / "static" / "js" / "stream_handlers.js").read_text(encoding="utf-8")
@@ -106,6 +172,16 @@ check("footer tooltip shows prefill rate and time",
       "stats.prefill_tps" in _chats and "prefill ' +" in _chats)
 check("chat_run records phases_prompt_ms",
       "_phases_prompt_ms" in _chat_run and '"phases_prompt_ms": _phases_prompt_ms' in _chat_run)
+check("chat_run books prompt_n with prompt_ms and records phases_prefill_tokens",
+      "prompt_n=max(0," in _chat_run
+      and '"phases_prefill_tokens": _phases_prefill_tokens' in _chat_run)
+check("done rate prefers PhaseTimer total prompt_n / prompt_s",
+      "_ptTot.prompt_n" in _transport and "S.runRecomputedTokens" in _transport
+      and "d.prompt_tokens_total" not in _transport)
+_duo = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
+check("duo abort/timeout/error paths END coder_loop instead of skipping it",
+      'phase_timer.skip("coder_loop")' not in _duo
+      and _duo.count('phase_timer.end("coder_loop"') >= 3)
 check("token stats stores and aggregates prefill",
       '"phases_prompt_ms": dict(run_record.get("phases_prompt_ms") or {})' in _token_stats
       and 'row["prefill_tps"]' in _token_stats)

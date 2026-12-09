@@ -14,6 +14,13 @@ _PHASE_LABELS: dict[str, str] = {
     "direct_chat":  "Direct",
 }
 
+# Accumulated per-phase counters. They must survive a restart (start()) and an
+# early stop (skip() after the phase already ran), otherwise aborted runs lose
+# their decode/e2e/prefill timings in token_stats.
+_COUNTER_KEYS: tuple[str, ...] = (
+    "output_tokens", "real_tokens", "gen_s", "e2e_s", "prompt_s", "prompt_n",
+)
+
 
 class PhaseTimer:
 
@@ -35,7 +42,7 @@ class PhaseTimer:
             "status":  "running",
             "skipped": False,
         }
-        for _k in ("output_tokens", "real_tokens", "gen_s", "e2e_s", "prompt_s"):
+        for _k in _COUNTER_KEYS:
             if _k in _prev:
                 _entry[_k] = _prev[_k]
         self._phases[phase] = _entry
@@ -60,12 +67,22 @@ class PhaseTimer:
         entry["end"]    = now
         entry["status"] = status
 
-    def skip(self, phase: str) -> None:
-
-
+    def skip(self, phase: str, status: str = "skipped") -> None:
+        """Marks a phase as skipped. A phase that already ran (started or has
+        accumulated counters) is ended with `status` instead, so its timings
+        are kept."""
         if phase not in self._order:
             self._order.append(phase)
         _now = time.monotonic()
+        _prev = self._phases.get(phase)
+        if _prev and (_prev.get("start") is not None
+                      or any(_k in _prev for _k in _COUNTER_KEYS)):
+            if _prev.get("end") is None:
+                _prev["end"] = _now
+                _prev["status"] = status
+            if _prev.get("start") is None:
+                _prev["start"] = _prev["end"]
+            return
         self._phases[phase] = {
             "start":   _now,
             "end":     _now,
@@ -112,9 +129,11 @@ class PhaseTimer:
         *,
         e2e_ms: float = 0.0,
         prompt_ms: float = 0.0,
+        prompt_n: int = 0,
     ) -> None:
-
-
+        """Books one LLM call. `prompt_n` (recomputed prompt tokens = prompt -
+        cached) is only counted together with a positive `prompt_ms`, so the
+        prefill rate prompt_n / prompt_s always pairs tokens with their time."""
         if phase not in self._order:
             self._order.append(phase)
         ph = self._phases.setdefault(phase, {
@@ -124,13 +143,16 @@ class PhaseTimer:
         ph.setdefault("gen_s", 0.0)
         ph.setdefault("e2e_s", 0.0)
         ph.setdefault("prompt_s", 0.0)
+        ph.setdefault("prompt_n", 0)
         ph["real_tokens"] += int(tokens or 0)
         _gms = float(gen_ms or 0.0)
         _ems = float(e2e_ms or 0.0) or _gms
         _pms = float(prompt_ms or 0.0)
         ph["gen_s"] += _gms / 1000.0
         ph["e2e_s"] += _ems / 1000.0
-        ph["prompt_s"] += _pms / 1000.0
+        if _pms > 0:
+            ph["prompt_s"] += _pms / 1000.0
+            ph["prompt_n"] += max(0, int(prompt_n or 0))
 
     # -- Output ---------------------------------------------------------------
 
@@ -164,6 +186,7 @@ class PhaseTimer:
                 "gen_s":         round(entry.get("gen_s", 0.0), 2),
                 "e2e_s":         round(entry.get("e2e_s", 0.0), 2),
                 "prompt_s":      round(entry.get("prompt_s", 0.0), 2),
+                "prompt_n":      int(entry.get("prompt_n", 0)),
             }
 
         total_s = sum(
@@ -174,12 +197,14 @@ class PhaseTimer:
         total_e2e_s = round(sum(v["e2e_s"] for v in out.values()), 2)
         total_prompt_s = round(sum(v["prompt_s"] for v in out.values()), 2)
         total_real = sum(int(v["real_tokens"]) for v in out.values())
+        total_prompt_n = sum(int(v["prompt_n"]) for v in out.values())
         out["total"] = {
             "duration_s": round(total_s, 2),
             "status":     "aggregated",
             "gen_s":      total_gen_s,
             "e2e_s":      total_e2e_s,
             "prompt_s":   total_prompt_s,
+            "prompt_n":   total_prompt_n,
             "real_tokens": total_real,
         }
         return out

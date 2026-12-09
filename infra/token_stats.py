@@ -126,6 +126,7 @@ def _record_run(run_record: dict) -> None:
             "phases_gen_ms": dict(run_record.get("phases_gen_ms") or {}),
             "phases_e2e_ms": dict(run_record.get("phases_e2e_ms") or {}),
             "phases_prompt_ms": dict(run_record.get("phases_prompt_ms") or {}),
+            "phases_prefill_tokens": dict(run_record.get("phases_prefill_tokens") or {}),
             "ui_mode": str(run_record.get("ui_mode") or ""),
             "mode": str(run_record.get("mode") or ""),
             # EDITOR-CONTEXT (2026-10-21): did an IDE feed this run, and how much
@@ -190,6 +191,7 @@ def aggregate_by_model(daily: dict, day: str | None = None,
             prompt_ms_map = run.get("phases_prompt_ms") or {}
             prompt_map = run.get("phases_prompt") or {}
             cached_map = run.get("phases_cached") or {}
+            prefill_tok_map = run.get("phases_prefill_tokens")
             _seen = set()
             for role in _ROLES:
                 val = models.get(role)
@@ -216,13 +218,19 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                 _gen_sec = float(gen_ms_map.get(role) or 0) / 1000.0
                 _e2e_sec = float(e2e_ms_map.get(role) or 0) / 1000.0
                 # PREFILL (2026-12-09): recomputed prompt tokens / prompt time.
-                _prompt_tok = int(prompt_map.get(role) or 0)
-                _cached_tok = int(cached_map.get(role) or 0)
+                # Newer records carry phases_prefill_tokens, booked in the same
+                # PhaseTimer pot as phases_prompt_ms (exact pairing). Older
+                # records fall back to the ledger's prompt - cached.
                 _prompt_sec = float(prompt_ms_map.get(role) or 0) / 1000.0
-                if role == "direct" and _prompt_tok <= 0:
-                    _prompt_tok = int(run.get("prompt_tokens") or 0)
-                    _cached_tok = int(run.get("cached_tokens") or 0)
-                _recomputed_tok = max(0, _prompt_tok - _cached_tok)
+                if isinstance(prefill_tok_map, dict):
+                    _recomputed_tok = max(0, int(prefill_tok_map.get(role) or 0))
+                else:
+                    _prompt_tok = int(prompt_map.get(role) or 0)
+                    _cached_tok = int(cached_map.get(role) or 0)
+                    if role == "direct" and _prompt_tok <= 0:
+                        _prompt_tok = int(run.get("prompt_tokens") or 0)
+                        _cached_tok = int(run.get("cached_tokens") or 0)
+                    _recomputed_tok = max(0, _prompt_tok - _cached_tok)
                 if role == "direct":
                     _tok = int(run.get("tokens") or 0)
                     # Legacy direct runs only have wall-clock elapsed (includes cold load);

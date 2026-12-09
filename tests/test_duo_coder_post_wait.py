@@ -58,9 +58,13 @@ class _Rec:
 class _PhaseTimer:
     def __init__(self):
         self.skipped = []
+        self.ended = []
 
     def skip(self, name):
         self.skipped.append(name)
+
+    def end(self, name, status="ok"):
+        self.ended.append((name, status))
 
 
 class _Slot:
@@ -179,7 +183,8 @@ def _no_cleanup(r, label):
     check(f"[{label}] no pause/governor/graceful cleanup on this exit",
           not (r.rec.graceful.calls or r.rec.pause_state.calls
                or r.rec.chat_pause.calls or r.rec.governor.calls))
-    check(f"[{label}] phase_timer untouched", r.ctx.phase_timer.skipped == [])
+    check(f"[{label}] phase_timer untouched",
+          r.ctx.phase_timer.skipped == [] and r.ctx.phase_timer.ended == [])
     check(f"[{label}] duo_stop_reason unchanged",
           r.ctx.duo_stop_reason == "")
 
@@ -260,8 +265,9 @@ check("[death] done event carries runtime_error + metrics",
       _done.get("stop_reason") == "runtime_error"
       and _done.get("metrics") == 1)
 check("[death] ctx.duo_stop_reason set", r.ctx.duo_stop_reason == "runtime_error")
-check("[death] phase_timer skipped coder_loop",
-      r.ctx.phase_timer.skipped == ["coder_loop"])
+check("[death] phase_timer ENDS coder_loop (keeps its timings, no skip)",
+      r.ctx.phase_timer.ended == [("coder_loop", "runtime_error")]
+      and r.ctx.phase_timer.skipped == [])
 check("[death] graceful stop cleared for the run",
       r.rec.graceful.calls == [(("run-1",), {})])
 check("[death] run pause state cleaned",
