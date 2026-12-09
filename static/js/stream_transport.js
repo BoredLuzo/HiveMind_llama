@@ -942,6 +942,13 @@ function _perfResetRuntimeState() {
   S.perfRunGenMs = 0;
   S.perfRunE2eMs = 0;
   S.perfCompressing = false;
+  // PREFILL-PILL (2026-12-09): live heartbeat state plus the last round's
+  // recomputed prompt rate/time, used by the perf bar and the run stats.
+  S.perfPrefillLive = null;
+  S.perfPrefillTps = 0;
+  S.perfPrefillMs = 0;
+  S.runPromptMs = 0;
+  S.runRecomputedTokens = 0;
 }
 
 // ── GROSSE PERF-BAR UNTEN (AUDIT-R2+ 2026-08-25) ─────────────────────────────
@@ -963,6 +970,7 @@ function _pbbEnsure() {
           + '<span class="ctx-perf-item live" id="pbb-tok" data-tip-title="Output tokens" data-tip="Tokens generated in this run so far, across all rounds." role="note" tabindex="0">out: --</span>'
           + '<span class="ctx-perf-item live" id="pbb-rate" data-tip-title="End-to-end LLM rate" data-tip="Output tokens per second including prompt processing and vision encode (excluding tool execution)." role="note" tabindex="0">e2e: --</span>'
           + '<span class="ctx-perf-item live" id="pbb-decode" data-tip-title="Decode rate" data-tip="Pure decode tokens per second while the model is generating (prompt processing and tools excluded)." role="note" tabindex="0">decode: --</span>'
+          + '<span class="ctx-perf-item live" id="pbb-prefill" data-tip-title="Prefill rate" data-tip="Prompt tokens processed per second (cached tokens excluded). While a prompt is being processed this is live with its percent; after a round it shows the server-reported rate and prefill time." role="note" tabindex="0">prefill: --</span>'
         + '</div>'
         + '<div class="ctx-perf">'
           + '<span class="ctx-perf-item ok" id="pbb-in" data-tip-title="Prompt tokens (run total)" data-tip="Total prompt tokens sent across completed requests in this run. Updates when each request finishes." role="note" tabindex="0">in: --</span>'
@@ -985,6 +993,7 @@ function _pbbEnsure() {
     tok: document.getElementById('pbb-tok'),
     rate: document.getElementById('pbb-rate'),
     decode: document.getElementById('pbb-decode'),
+    prefill: document.getElementById('pbb-prefill'),
     inEl: document.getElementById('pbb-in'),
     cached: document.getElementById('pbb-cached'),
     newEl: document.getElementById('pbb-new'),
@@ -1013,6 +1022,39 @@ function _perfLiveOutTokens(finalized) {
   if (finalized) return _real > 0 ? _real : _est;
   var _inf = Math.max(0, parseInt(S.perfInFlightTokens || 0, 10) || 0);
   return _real > 0 ? (_real + _inf) : _est;
+}
+
+// PREFILL-PILL (2026-12-09): prompt-processing rate.
+// The server reports prompt_ms plus prompt/cached token counts, so the
+// recomputed prompt is `prompt - cached`; rate = recomputed / prompt_ms.
+// While a prefill runs, the coder heartbeat carries a live tps + progress.
+function _fmtPrefillRate(v) {
+  var n = Number(v) || 0;
+  if (n <= 0) return '0';
+  return n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10);
+}
+
+function _prefillTps(recomputedTokens, promptMs) {
+  var t = Math.max(0, Number(recomputedTokens) || 0);
+  var ms = Math.max(0, Number(promptMs) || 0);
+  return (t > 0 && ms > 0) ? (t / (ms / 1000)) : 0;
+}
+
+function _prefillPillText(live, tps, ms) {
+  if (live && Number(live.tps) > 0) {
+    var pct = Math.max(0, Math.min(100, Math.round((Number(live.progress) || 0) * 100)));
+    return 'prefill: ' + _fmtPrefillRate(live.tps) + ' t/s' + (pct > 0 ? ' (' + pct + '%)' : '');
+  }
+  var rate = Number(tps) || 0;
+  var sec = Math.max(0, Number(ms) || 0) / 1000;
+  if (rate > 0) {
+    return 'prefill: ' + _fmtPrefillRate(rate) + ' t/s' + (sec > 0 ? ' \u00b7 ' + sec.toFixed(1) + 's' : '');
+  }
+  return 'prefill: --';
+}
+if (typeof window !== 'undefined') {
+  window._prefillPillText = _prefillPillText;
+  window._prefillTps = _prefillTps;
 }
 
 function _perfRender(finalized) {
@@ -1079,6 +1121,9 @@ function _perfRender(finalized) {
         _e.textContent = 'decode: ' + (_liveDec > 0 ? '~' + _liveDec.toFixed(1) + ' t/s' : '--');
       }
     }
+    if ((_e = _els.prefill)) {
+      _e.textContent = _prefillPillText(S.perfPrefillLive, S.perfPrefillTps, S.perfPrefillMs);
+    }
     if ((_e = _els.inEl)) _e.textContent = S.runPromptTokens > 0 ? ('in: ' + _fmtTokens(S.runPromptTokens)) : 'in: --';
     if ((_e = _els.cached))
       _e.textContent = S.runPromptTokens > 0
@@ -1124,6 +1169,8 @@ function _perfRender(finalized) {
 
 function _perfOnToken(content) {
   if (!content) return;
+  // PREFILL-PILL: the first output token means prompt processing is done.
+  if (S.perfPrefillLive) S.perfPrefillLive = null;
   if (!S.perfRunStartedAt) _perfResetRuntimeState();
   var _now = Date.now();
   if (!S.perfFirstTokenAt) { S.perfFirstTokenAt = _now; S.perfLastTokAt = _now; }
@@ -1269,6 +1316,20 @@ function _perfOnDone(d) {
   if (_e2eRate > 0) {
     S.perfE2eRate = _e2eRate;
   }
+  // PREFILL-PILL: run-level rate from PhaseTimer's total prompt_s. The server
+  // totals win; usage_meta's accumulated prompt_ms is the fallback for older
+  // engines that do not emit phase_timings.
+  var _dPromptTok = parseInt(d.prompt_tokens_total, 10) || S.runPromptTokens || 0;
+  var _dCachedTok = parseInt(d.cached_tokens_total, 10) || S.runCachedTokens || 0;
+  var _dRecomputed = Math.max(0, _dPromptTok - _dCachedTok);
+  var _dPromptS = parseFloat(_ptTot.prompt_s || 0);
+  var _dPromptMs = _dPromptS > 0 ? (_dPromptS * 1000) : (Number(S.runPromptMs) || 0);
+  var _dPrefillTps = _prefillTps(_dRecomputed, _dPromptMs);
+  if (_dPrefillTps > 0) {
+    S.perfPrefillTps = _dPrefillTps;
+    S.perfPrefillMs = _dPromptMs;
+  }
+  S.perfPrefillLive = null;
   S.perfCompressing = false;
   _perfRender(true);
 

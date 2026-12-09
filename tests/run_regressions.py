@@ -244,6 +244,7 @@ SUITES = [
     ("pre_explore_gather",   "tests/test_pre_explore_gather.py",      20),
     ("routing_decider",     "tests/test_routing_decider.py",         15),
     ("token_stats",          "tests/test_token_stats_by_model.py",       15),
+    ("prefill_metrics",      "tests/test_prefill_metrics.py",            20),
     ("write_hang",            "tests/test_write_hang_bounded.py",       20),
     ("verify_gate",           "tests/test_verify_gate.py",               15),
     ("stuck_handler",         "tests/test_stuck_handler_callable.py",        20),

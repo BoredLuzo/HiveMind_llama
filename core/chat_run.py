@@ -539,6 +539,7 @@ async def _run_stream_locked(
             _phases_ms: dict = {}
             _phases_gen_ms: dict = {}
             _phases_e2e_ms: dict = {}
+            _phases_prompt_ms: dict = {}
             try:
                 _snap = _phase_timer.snapshot()
                 _PIPELINE_PHASES = (("analyst", "pipeline_analyst"),
@@ -564,6 +565,9 @@ async def _run_stream_locked(
                     _es = _ent.get("e2e_s")
                     if _es:
                         _phases_e2e_ms[_pname] = int(round(float(_es) * 1000))
+                    _ps = _ent.get("prompt_s")
+                    if _ps:
+                        _phases_prompt_ms[_pname] = int(round(float(_ps) * 1000))
                 for _pname, _skey in (("pre_explore", "pre_explore"), ("planner", "soft_planner"),
                                       ("coder", "coder_loop"), ("direct", "direct_chat")) + _PIPELINE_PHASES:
                     if not _phases.get(_pname):
@@ -614,6 +618,7 @@ async def _run_stream_locked(
                     "phases_ms": _phases_ms,
                     "phases_gen_ms": _phases_gen_ms,
                     "phases_e2e_ms": _phases_e2e_ms,
+                    "phases_prompt_ms": _phases_prompt_ms,
                     # MODE-TRACKING (2026-10-20): what actually ran, not just what
                     # the UI requested - pipeline/direct/code_duo are the routes.
                     "mode": _route_for_stats,

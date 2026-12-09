@@ -82,6 +82,7 @@ async function loadTokenStats() {
           f = _flat[m.model] = {model: m.model, runs: 0, aborts: 0, completed: 0,
                                 decTimed: 0, decSecs: 0, legTimed: 0, legSecs: 0,
                                 e2eTimed: 0, e2eSecs: 0, logTps: 0,
+                                prefillTimed: 0, prefillSecs: 0,
                                 tokens: 0, estimated: false, hasDecode: false};
         }
         f.runs += (m.runs || 0);
@@ -102,6 +103,8 @@ async function loadTokenStats() {
         }
         f.e2eTimed += (m.e2e_tokens || 0);
         f.e2eSecs += (m.e2e_seconds || 0);
+        f.prefillTimed += (m.prefill_tokens || 0);
+        f.prefillSecs += (m.prefill_seconds || 0);
         f.tokens += (m.tokens || 0);
         f.estimated = f.estimated || !!m.estimated;
         if ((m.tps || 0) > (f.apiTps || 0)) {
@@ -121,6 +124,7 @@ async function loadTokenStats() {
           f.tps = (f.legTimed && f.legSecs) ? f.legTimed / f.legSecs : (f.apiTps || 0);
         }
         f.e2eTps = (f.e2eTimed && f.e2eSecs) ? f.e2eTimed / f.e2eSecs : 0;
+        f.prefillTps = (f.prefillTimed && f.prefillSecs) ? f.prefillTimed / f.prefillSecs : 0;
         f.crashFree = judged > 0 ? f.completed / judged : 0;
         f.judged = judged;
         return f;
@@ -137,7 +141,9 @@ async function loadTokenStats() {
         var _cfColor = f.crashFree >= 0.8 ? '#3a9960' : (f.crashFree >= 0.6 ? '#c0a020' : '#a06060');
         var _isActive = !!_filterTag && _filterTag === f.model;
         var _spdTip = f.hasDecode
-          ? ('pure decode speed (excl. prefill & tools)' + (f.e2eTps > 0 ? ' \u00b7 end-to-end (incl. prefill): ' + f.e2eTps.toFixed(1) + ' tok/s' : ''))
+          ? ('pure decode speed (excl. prefill & tools)'
+            + (f.e2eTps > 0 ? ' \u00b7 end-to-end (incl. prefill): ' + f.e2eTps.toFixed(1) + ' tok/s' : '')
+            + (f.prefillTps > 0 ? ' \u00b7 prefill: ' + f.prefillTps.toFixed(1) + ' tok/s' : ''))
           : (_logSpeed
             ? 'median decode speed from the llama-server log (' + (f.speedSamples || 0) + ' samples)'
             : 'legacy wall-clock phase rate (recorded before decode-only timing)');
@@ -151,6 +157,8 @@ async function loadTokenStats() {
             (f.tps && (_logSpeed || _legacyPhase || f.estimated)
               ? '<sup style="font-size:6px;color:#5a6a7a">' + (_logSpeed ? '~' : '*') + '</sup>' : '') +
             '</span>' +
+          '<span style="flex:0 0 68px;text-align:right;color:#9a74dc" title="Prefill: recomputed prompt tokens per second (cached tokens excluded), aggregated over the same window.">' +
+            (f.prefillTps ? f.prefillTps.toFixed(1) + ' tok/s' : '\u2013') + '</span>' +
           '<span style="flex:0 0 92px;text-align:right;color:' + _cfColor + '" title="completed runs / runs without your own stops (abort + graceful)">' +
             Math.round(f.crashFree * 100) + '% <span style="color:#4a5a6a">(' + f.completed + '/' + f.judged + ')</span></span>' +
         '</div>';
@@ -159,6 +167,7 @@ async function loadTokenStats() {
         'font-family:\'IBM Plex Mono\',monospace;font-size:8px;color:#55657a">' +
         '<span style="flex:1 1 auto"></span>' +
         '<span style="flex:0 0 70px;text-align:right">decode</span>' +
+        '<span style="flex:0 0 68px;text-align:right">prefill</span>' +
         '<span style="flex:0 0 92px;text-align:right">crash-free</span>' +
       '</div>';
       byModelHtml =
@@ -175,6 +184,7 @@ async function loadTokenStats() {
             '<span style="color:#5a6a7a">crash-free</span> completed \u00f7 runs without your own stops (abort, graceful)' +
             '<br><span style="color:#5a6a7a">~</span> median decode speed from the llama-server log ' +
             '<span style="color:#5a6a7a">*</span> legacy wall-clock phase rate ' +
+            '<br><span style="color:#5a6a7a">prefill</span> recomputed prompt tok/s (cached tokens excluded)' +
             '<br><span style="color:#5a6a7a">click a model</span> filters the runs below to that model' +
           '</div>' +
         '</div>';

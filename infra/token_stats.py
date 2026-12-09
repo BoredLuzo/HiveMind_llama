@@ -125,6 +125,7 @@ def _record_run(run_record: dict) -> None:
             "phases_ms": dict(run_record.get("phases_ms") or {}),
             "phases_gen_ms": dict(run_record.get("phases_gen_ms") or {}),
             "phases_e2e_ms": dict(run_record.get("phases_e2e_ms") or {}),
+            "phases_prompt_ms": dict(run_record.get("phases_prompt_ms") or {}),
             "ui_mode": str(run_record.get("ui_mode") or ""),
             "mode": str(run_record.get("mode") or ""),
             # EDITOR-CONTEXT (2026-10-21): did an IDE feed this run, and how much
@@ -186,6 +187,9 @@ def aggregate_by_model(daily: dict, day: str | None = None,
             ms = run.get("phases_ms") or {}
             gen_ms_map = run.get("phases_gen_ms") or {}
             e2e_ms_map = run.get("phases_e2e_ms") or {}
+            prompt_ms_map = run.get("phases_prompt_ms") or {}
+            prompt_map = run.get("phases_prompt") or {}
+            cached_map = run.get("phases_cached") or {}
             _seen = set()
             for role in _ROLES:
                 val = models.get(role)
@@ -202,6 +206,7 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                     "timed_tokens": 0, "timed_runs": 0, "seconds": 0.0,
                     "gen_tokens": 0, "gen_seconds": 0.0,
                     "e2e_tokens": 0, "e2e_seconds": 0.0,
+                    "prefill_tokens": 0, "prefill_seconds": 0.0,
                     "stop": {}, "aborted": 0, "graceful": 0, "excluded": 0,
                     "last": "", "estimated": False,
                 })
@@ -210,6 +215,14 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                 _sec = float(ms.get(role) or 0) / 1000.0
                 _gen_sec = float(gen_ms_map.get(role) or 0) / 1000.0
                 _e2e_sec = float(e2e_ms_map.get(role) or 0) / 1000.0
+                # PREFILL (2026-12-09): recomputed prompt tokens / prompt time.
+                _prompt_tok = int(prompt_map.get(role) or 0)
+                _cached_tok = int(cached_map.get(role) or 0)
+                _prompt_sec = float(prompt_ms_map.get(role) or 0) / 1000.0
+                if role == "direct" and _prompt_tok <= 0:
+                    _prompt_tok = int(run.get("prompt_tokens") or 0)
+                    _cached_tok = int(run.get("cached_tokens") or 0)
+                _recomputed_tok = max(0, _prompt_tok - _cached_tok)
                 if role == "direct":
                     _tok = int(run.get("tokens") or 0)
                     # Legacy direct runs only have wall-clock elapsed (includes cold load);
@@ -219,7 +232,7 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                     # record without a phase split: run total for the SIZE only
                     _tok = int(run.get("tokens") or 0)
                     row["estimated"] = True
-                if _tok <= 0 and _sec <= 0 and _gen_sec <= 0:
+                if _tok <= 0 and _sec <= 0 and _gen_sec <= 0 and _prompt_sec <= 0:
                     # The role was only configured (e.g. critic in 70 duo runs without
                     # a single round) - do not count it as a run
                     row["runs"] -= 1
@@ -237,6 +250,9 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                 if _e2e_sec > 0 and _tok > 0:
                     row["e2e_seconds"] += _e2e_sec
                     row["e2e_tokens"] += _tok
+                if _prompt_sec > 0 and _recomputed_tok > 0:
+                    row["prefill_seconds"] += _prompt_sec
+                    row["prefill_tokens"] += _recomputed_tok
                 sr = str(run.get("stop_reason") or "completed")
                 row["stop"][sr] = row["stop"].get(sr, 0) + 1
                 if sr == "aborted":
@@ -246,7 +262,9 @@ def aggregate_by_model(daily: dict, day: str | None = None,
                 row["last"] = max(row["last"], str(run.get("t") or ""))
     out = []
     for row in rows.values():
-        if not row["tokens"] and not row["seconds"] and not row["gen_seconds"]:
+        _pt = row.pop("prefill_tokens", 0)
+        _ps = row.pop("prefill_seconds", 0.0)
+        if not row["tokens"] and not row["seconds"] and not row["gen_seconds"] and not _pt:
             continue
         _g_sec = row.pop("gen_seconds", 0.0)
         _g_tok = row.pop("gen_tokens", 0)
@@ -271,6 +289,10 @@ def aggregate_by_model(daily: dict, day: str | None = None,
             else:
                 _sec = row["seconds"]
                 row["tps"] = round(row["timed_tokens"] / _sec, 1) if _sec and row["timed_tokens"] else 0.0
+        if _pt > 0 and _ps > 0:
+            row["prefill_tps"] = round(_pt / _ps, 1)
+            row["prefill_tokens"] = _pt
+            row["prefill_seconds"] = round(_ps, 3)
         row["excluded"] = row["aborted"] + row["graceful"]   # you stopped it
         _judged = row["runs"] - row["excluded"]
         row["completed_share"] = round(

@@ -22,6 +22,17 @@ var EVENT_HANDLERS = {
         + ((d.prefill.n || 0) >= 1000 ? ((d.prefill.n / 1000).toFixed(1) + 'k') : (d.prefill.n || 0))
         + (d.prefill.total ? '/' + ((d.prefill.total >= 1000) ? ((d.prefill.total / 1000).toFixed(1) + 'k') : d.prefill.total) : '')
         + ' tok \u00b7 ' + Math.round(d.prefill.tps || 0) + ' tok/s)' : '');
+    // PREFILL-PILL (2026-12-09): live rate + percent in the perf bar.
+    if (_pf && Number(_pf.tps) > 0) {
+      S.perfPrefillLive = {progress: Number(_pf.progress) || 0,
+                           n: Number(_pf.n) || 0,
+                           total: Number(_pf.total) || 0,
+                           tps: Number(_pf.tps) || 0};
+      _perfRender(false);
+    } else if (S.perfPrefillLive) {
+      S.perfPrefillLive = null;
+      _perfRender(false);
+    }
     scrollBtmIfNearBottom(120);
   },
 
@@ -61,6 +72,30 @@ var EVENT_HANDLERS = {
     // previously discarded even though the server accumulates it per phase.
     if (d.prompt_tokens) S.runPromptTokens = (S.runPromptTokens || 0) + parseInt(d.prompt_tokens, 10);
     if (d.cached_tokens) S.runCachedTokens = (S.runCachedTokens || 0) + parseInt(d.cached_tokens, 10);
+    // PREFILL-PILL (2026-12-09): per-round rate from the server timings.
+    // recomputed = prompt - cached; the run totals are summed for the done event.
+    var _pfPms = parseFloat(d.prompt_ms || 0);
+    if (isFinite(_pfPms) && _pfPms > 0) {
+      var _pfPt = parseInt(d.prompt_tokens, 10) || 0;
+      var _pfCt = parseInt(d.cached_tokens, 10) || 0;
+      var _pfRec = Math.max(0, _pfPt - _pfCt);
+      S.runPromptMs = (S.runPromptMs || 0) + _pfPms;
+      S.runRecomputedTokens = (S.runRecomputedTokens || 0) + _pfRec;
+      var _pfTps = _prefillTps(_pfRec, _pfPms);
+      if (_pfTps > 0) {
+        S.perfPrefillTps = _pfTps;
+        S.perfPrefillMs = _pfPms;
+      }
+      S.perfPrefillLive = null;
+    } else {
+      // Newer engines may report the rate directly (no prompt_ms).
+      var _pfDirect = parseFloat(d.prompt_tps || 0);
+      if (isFinite(_pfDirect) && _pfDirect > 0) {
+        S.perfPrefillTps = _pfDirect;
+        S.perfPrefillMs = 0;
+        S.perfPrefillLive = null;
+      }
+    }
     // AUDIT-R2+ (2026-08-25): request counters + live render of the perf pills —
     // in/cached/reqs are now visible DURING the run, not only in done.
     S.runRequestCount = (S.runRequestCount || 0) + Math.max(1, parseInt(d.requests || 1, 10) || 1);
@@ -2071,12 +2106,16 @@ var EVENT_HANDLERS = {
                          model: String(d.model || ''),
                          tps: (S.perfTokRate > 0 ? S.perfTokRate : 0),
                          e2e_tps: (S.perfE2eRate > 0 ? Math.round(S.perfE2eRate * 10) / 10 : 0),
+                         prefill_tps: (S.perfPrefillTps > 0 ? Math.round(S.perfPrefillTps * 10) / 10 : 0),
+                         prefill_s: (S.perfPrefillMs > 0 ? Math.round(S.perfPrefillMs / 100) / 10 : 0),
                          tps_kind: (S.perfTokRateKind || 'wall')};
       if (typeof renderRunStatsLine === 'function') renderRunStatsLine(S._lastRunStats);
     }
     S.runPromptTokens = 0;
     S.runCachedTokens = 0;
     S.runRequestCount = 0;
+    S.runPromptMs = 0;
+    S.runRecomputedTokens = 0;
     setTimeout(loadMemory, 300);
     if (cfgState.learningMode) {
       setTimeout(function() {

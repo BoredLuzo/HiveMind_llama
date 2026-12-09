@@ -498,6 +498,12 @@ function renderRunStatsLine(stats, footEl) {
   if (stats.tps > 0 && stats.tps_kind === 'decode') title += ' (decode)';
   else if (stats.tps > 0 && stats.tps_kind === 'wall') title += ' (wall)';
   if (stats.e2e_tps > 0) title += ' \u00b7 e2e ' + (Math.round(stats.e2e_tps * 10) / 10) + ' t/s';
+  // PREFILL-PILL (2026-12-09): keep the long-term prompt speed in the hover
+  // detail (and in msg.stats, so a reloaded chat shows it again).
+  if (stats.prefill_tps > 0) {
+    title += ' \u00b7 prefill ' + (Math.round(stats.prefill_tps * 10) / 10) + ' t/s'
+      + (stats.prefill_s > 0 ? ' (' + (Math.round(stats.prefill_s * 10) / 10) + 's)' : '');
+  }
   if (stats.model) title += (title ? ' \u00b7 ' : '') + stats.model;
   if (stats.prompt > 0) title += ' \u00b7 ' + _fmtTokens(stats.prompt) + ' prompt';
   if (stats.requests > 0) title += ' \u00b7 ' + stats.requests + ' requests';
