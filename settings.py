@@ -79,6 +79,28 @@ def load_settings(*, strict: bool = False) -> dict:
         return data
 
 
+def normalize_chunk_dependents(s: dict) -> bool:
+    """Clear chunk-dependent flags when their prerequisite is off (in place).
+
+    TEST-CHUNK-INVARIANT (2026-12-09): per-chunk tests and per-chunk thinking
+    only exist while chunking runs, and chunking needs the planner. Old
+    settings/presets could carry ``duo_test_feedback_chunk=true`` with
+    ``duo_chunking=false``; the coder then kept running the chunk auto-test
+    while the UI showed the toggle off ("tests are off" but run_tests ran).
+    Returns True when something was changed.
+    """
+    changed = False
+    if not bool(s.get("duo_planner_enabled", False)) and bool(s.get("duo_chunking", False)):
+        s["duo_chunking"] = False
+        changed = True
+    if not bool(s.get("duo_chunking", False)):
+        for _k in ("duo_test_feedback_chunk", "duo_thinking_per_chunk"):
+            if bool(s.get(_k, False)):
+                s[_k] = False
+                changed = True
+    return changed
+
+
 def _load_settings_from_disk(*, strict: bool = False) -> dict:
     if SETTINGS_FILE.exists():
         _max_attempts = 4 if strict else 1
@@ -181,6 +203,16 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                         _sa[_ak].setdefault("max_tokens", _av.get("max_tokens", 400))
                         _sa[_ak].setdefault("thinking", _av.get("thinking", False))
                         _sa[_ak].setdefault("thinking_budget", _av.get("thinking_budget", 0))
+                # TEST-CHUNK-INVARIANT: repair old chunk-dependent pairs on load
+                # (the persisted true is what kept forcing chunk auto-tests).
+                if normalize_chunk_dependents(data):
+                    _logger.warning(
+                        "[settings] normalized chunk-dependent flags: chunking=%s "
+                        "chunk_test=%s thinking_per_chunk=%s",
+                        bool(data.get("duo_chunking")),
+                        bool(data.get("duo_test_feedback_chunk")),
+                        bool(data.get("duo_thinking_per_chunk")),
+                    )
                 return data
             except (PermissionError, OSError) as _io_err:
                 if strict and _attempt + 1 < _max_attempts:
@@ -195,7 +227,9 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                     raise
                 _logger.warning("[settings] failed to parse settings.json: %s", _parse_err)
                 break
-    return copy.deepcopy(DEFAULT_SETTINGS)
+    _defaults = copy.deepcopy(DEFAULT_SETTINGS)
+    normalize_chunk_dependents(_defaults)
+    return _defaults
 
 
 def _now_iso() -> str:

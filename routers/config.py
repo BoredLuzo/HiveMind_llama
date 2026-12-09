@@ -14,6 +14,7 @@ from settings_defaults import SETTINGS_SCHEMA_EXCLUDED_KEYS, SETTINGS_UI_META
 from settings import (
     save_settings,
     load_presets, save_presets,
+    normalize_chunk_dependents,
     get_custom_prompt, save_custom_prompt,
     delete_custom_prompts_for_preset, copy_prompts_to_preset,
     PRESET_PROMPT_ROLES,
@@ -218,6 +219,10 @@ def _preset_snapshot(extra: dict | None = None) -> dict:
             _ag_snap[_role] = _dst
     snap["agents"] = _ag_snap
     snap["prompts"] = {}
+    # TEST-CHUNK-INVARIANT (2026-12-09): never SAVE the invalid pair
+    # (chunking off + chunk test/thinking on) into a preset - a preset saved
+    # before the invariant existed would otherwise resurrect it on load.
+    normalize_chunk_dependents(snap)
     return snap
 
 
@@ -291,6 +296,10 @@ async def _apply_preset_internal(name: str, *, persist: bool = True,
             continue
         settings[key] = copy.deepcopy(value)
         _applied_keys.add(key)
+    # TEST-CHUNK-INVARIANT (2026-12-09): per-chunk tests/thinking are chunk-only;
+    # a preset with chunking (or the planner) off must not resurrect them.
+    if normalize_chunk_dependents(settings):
+        logger.warning("[PRESET] normalized chunk-dependent flags for '%s'", name)
     apply_settings_to_pipeline(settings)
     # PRESET-LOAD-SYNC (2026-10-28, preset audit): these five settings are
     # llama-server STARTUP flags held in module globals (server.py:370-405).
@@ -974,6 +983,11 @@ async def post_settings(req: Request):
             if "planner_reasoning_effort" in data:
                 data["planner_reasoning_effort"] = _norm_post_re(data.get("planner_reasoning_effort"))
     settings.update(data)
+    # TEST-CHUNK-INVARIANT (2026-12-09): a POST that turns chunking (or the
+    # planner) off must clear the dependent chunk flags, not only hide the UI
+    # row - the saved true kept forcing the chunk auto-test.
+    if normalize_chunk_dependents(settings):
+        logger.warning("[settings] normalized chunk-dependent flags (POST)")
     # UI-SAVE-FLAG-SYNC: sync all runtime flags (ubatch, cache, checkpoints,
     # vram_preflight_gate, KV cache, spec decode, sampling, compression) live.
     if _RUNTIME_FLAG_KEYS & set(data):

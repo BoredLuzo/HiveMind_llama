@@ -295,6 +295,7 @@ SUITES = [
     ("split_audit_fixes",      "tests/test_split_audit_fixes.py",           60),
     ("git_init_clone",        "tests/test_git_init_clone.py",               180),
     ("chunk_render_no_write",  "tests/test_chunk_render_no_write_pin.py",      30),
+    ("chunk_test_invariant",   "tests/test_chunk_test_invariant.py",           30),
     ("settings_foreign_write", "tests/test_settings_foreign_write_warning.py", 30),
     ("git_ws_guard_init",      "tests/test_git_ws_guard_and_init.py",          150),
     ("ws_guards_chats_skills", "tests/test_ws_guards_chats_skills.py",         60),

@@ -15,6 +15,12 @@ Fix: onChunkingChange(persist) — render calls pass persist=false and never
 post; the real user toggle (index.html chunking checkbox) keeps the old
 persisting behavior. This suite pins the wiring via source anchors (no JS
 test infra in the repo — anchor style per house rules).
+
+2026-12-09 POLICY UPDATE: per-chunk tests require chunking. With
+duo_chunking=false the value IS off (settings load/POST/preset apply and the
+coder gate normalize it), so the UI clears the in-memory value again — but
+the POST stays render-gated. A stored true can no longer force chunk tests
+while the toggle shows off.
 """
 import sys
 from pathlib import Path
@@ -51,15 +57,13 @@ def main() -> int:
 
     # the four render-driven posts are the bug surface — all must be gated
     check("B1: chunk=false post gated",
-          "postSettings({duo_test_feedback_chunk: false});" in APP
-          and "if (_persist) { // TEST-FEEDBACK-CLEAR" in APP)
-    _mark = APP.index("if (_persist) { // TEST-FEEDBACK-CLEAR")
-    _reset = APP.index("S.duoTestFeedbackChunk = false;")
-    check("B1b: render no longer clears the chunk-test state in memory "
-          f"(reset at +{_reset - _mark})",
-          0 <= _reset - _mark <= 250)
-    check("B1c: an enabled chunk test stays visible without chunking",
-          "if (tfChunkRow) tfChunkRow.style.display = S.duoTestFeedbackChunk ? '' : 'none';" in APP)
+          "if (_persist) postSettings({duo_test_feedback_chunk: false});" in APP)
+    # 2026-12-09 policy: per-chunk tests require chunking, so with chunking
+    # off the UI clears the value (the server normalizes the same pair on
+    # load/POST/preset apply). Only the POST stays render-gated.
+    check("B1b: chunking off forces the chunk test off in the UI",
+          "S.duoTestFeedbackChunk = false;" in APP
+          and "if (tfChunkRow) tfChunkRow.style.display = 'none';" in APP)
     check("B2: thinking-restore post gated",
           "if (_persist) postSettings({duo_agentic_thinking: S.duoAgenticThinking});" in APP)
     check("B3: tbc-clear post gated",

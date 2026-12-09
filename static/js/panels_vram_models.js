@@ -117,18 +117,14 @@ function onChunkingChange(persist) {
         }
         if (thinkHint) thinkHint.textContent = 'Default when Planner Effort is Auto';
         if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
-        // TEST-FEEDBACK-STATE (2026-12-09): render calls (persist=false) must
-        // not clear the saved per-chunk test value in memory either - the
-        // server kept running the chunk test while the UI showed "off"
-        // (duo_test_feedback_chunk stayed true on disk). Only a real chunking
-        // toggle clears it; an enabled setting stays visible without chunking
-        // (it then applies to the single chunk).
-        if (_persist) { // TEST-FEEDBACK-CLEAR
-            S.duoTestFeedbackChunk = false;
-            if (tfChunkToggle) { tfChunkToggle.checked = false; }
-            postSettings({duo_test_feedback_chunk: false});
-        }
-        if (tfChunkRow) tfChunkRow.style.display = S.duoTestFeedbackChunk ? '' : 'none';
+        // TEST-CHUNK-INVARIANT (2026-12-09): per-chunk tests require chunking -
+        // with chunking off the setting IS off (the server normalizes the same
+        // pair on load/POST/preset apply). Render-only calls still must not
+        // POST, so a page load cannot rewrite settings by itself.
+        S.duoTestFeedbackChunk = false;
+        if (tfChunkToggle) { tfChunkToggle.checked = false; }
+        if (tfChunkRow) tfChunkRow.style.display = 'none';
+        if (_persist) postSettings({duo_test_feedback_chunk: false});
     }
 }
 function updatePlannerHint() {

@@ -140,7 +140,7 @@ its comment) in either file, then re-run the generator.
 | `duo_symbol_ref_max_items` | int | `120` | yes |  |
 | `duo_symbol_ref_top_k` | int | `2` | yes |  |
 | `duo_test_feedback` | bool | `False` | yes |  |
-| `duo_test_feedback_chunk` | bool | `True` | yes | LOOP-DEFAULT : per-chunk auto-test + self-fix now ships ON. The EDIT→TEST→FIX loop is this harness's core idea — the per-chunk verify (and the edit→test mapping) only ran for users who found this toggle, so most agentic runs finished without any test feedback. Both… |
+| `duo_test_feedback_chunk` | bool | `False` | yes | TEST-CHUNK-INVARIANT : per-chunk tests require chunking. With duo_chunking=false the value is forced off on settings load, POST and preset apply, and the coder gates on it - a saved/preset true used to keep running the chunk auto-test while the UI showed the toggle… |
 | `duo_test_feedback_final` | bool | `True` | yes | TESTING-DEFAULT : the final auto-test is on by default — |
 | `duo_thinking_per_chunk` | bool | `False` | yes |  |
 | `duo_tool_autopromote_max_rounds` | int | `4` | yes |  |

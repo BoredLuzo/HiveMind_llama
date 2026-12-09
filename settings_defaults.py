@@ -386,12 +386,14 @@ DEFAULT_SETTINGS = {
     "duo_peer_ratings_agentic": False,
     "duo_tool_autopromote_max_rounds": 4,
     "duo_test_feedback":       False,
-    # LOOP-DEFAULT (2026-10-23): per-chunk auto-test + self-fix now ships ON.
-    # The EDIT→TEST→FIX loop is this harness's core idea — the per-chunk
-    # verify (and the edit→test mapping) only ran for users who found this
-    # toggle, so most agentic runs finished without any test feedback.
-    # Both this and duo_test_feedback_final must be ON for the full loop.
-    "duo_test_feedback_chunk": True,
+    # TEST-CHUNK-INVARIANT (2026-12-09): per-chunk tests require chunking.
+    # With duo_chunking=false the value is forced off on settings load, POST
+    # and preset apply, and the coder gates on it - a saved/preset true used
+    # to keep running the chunk auto-test while the UI showed the toggle off
+    # ("tests are off" but run_tests still ran). Turning chunking on does NOT
+    # silently force tests on: this toggle is the explicit opt-in for the
+    # EDIT→TEST→FIX loop.
+    "duo_test_feedback_chunk": False,
     # TESTING-DEFAULT (2026-08-12): the final auto-test is on by default —
     "duo_test_feedback_final": True,
     # SELECTIVE-TESTS (D4, 2026-11-09): run_tests scopes pytest/npm to the

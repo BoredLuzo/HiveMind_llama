@@ -93,6 +93,38 @@ def main():
         else:
             fail(f"{_secret} must stay excluded")
 
+    # ── TEST-CHUNK-INVARIANT (2026-12-09): a preset with chunking off must
+    # not resurrect the chunk-only test/thinking flags (they kept forcing
+    # chunk auto-tests while the UI showed the toggle off).
+    _FAKE_PRESETS["chunk-off"] = {
+        "duo_chunking": False,
+        "duo_test_feedback_chunk": True,
+        "duo_thinking_per_chunk": True,
+    }
+    rc.load_presets = lambda: dict(_FAKE_PRESETS)
+    _before_chunk_dep = (
+        _s.get("duo_chunking"), _s.get("duo_test_feedback_chunk"),
+        _s.get("duo_thinking_per_chunk"), _s.get("duo_planner_enabled"),
+    )
+    _s["duo_planner_enabled"] = False
+    _s["duo_chunking"] = False
+    _s["duo_test_feedback_chunk"] = True     # stale pair the invariant repairs
+    _s["duo_thinking_per_chunk"] = True
+    _applied_chunk = asyncio_run(rc._apply_preset_internal("chunk-off", persist=False))
+    if (_applied_chunk
+            and _s.get("duo_test_feedback_chunk") is False
+            and _s.get("duo_thinking_per_chunk") is False):
+        ok("preset apply clears chunk test/thinking when chunking is off")
+    else:
+        fail("chunk-dependent preset flags",
+             repr({k: _s.get(k) for k in (
+                 "duo_chunking", "duo_test_feedback_chunk",
+                 "duo_thinking_per_chunk", "duo_planner_enabled")}))
+    _s["duo_chunking"] = _before_chunk_dep[0]
+    _s["duo_test_feedback_chunk"] = _before_chunk_dep[1]
+    _s["duo_thinking_per_chunk"] = _before_chunk_dep[2]
+    _s["duo_planner_enabled"] = _before_chunk_dep[3]
+
     # restore whatever the run had before
     _s["git_commit_prefix"] = _before_prefix
     if _had_img_mode:

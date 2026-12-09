@@ -1408,6 +1408,14 @@ async def stream(req: Request):
     _duo_tf_legacy = _body_or_settings("duo_test_feedback", default=False)
     duo_test_feedback_chunk = _as_bool(_body_or_settings("duo_test_feedback_chunk", default=_duo_tf_legacy))
     duo_test_feedback_final = _as_bool(_body_or_settings("duo_test_feedback_final", default=_duo_tf_legacy))
+    # TEST-CHUNK-INVARIANT (2026-12-09): per-chunk tests/thinking only exist
+    # while chunking runs, and chunking needs the planner. A stale saved/preset
+    # true (or a body override) must not force chunk tests with chunking off.
+    if not duo_planner and duo_chunking:
+        duo_chunking = False
+    if not duo_chunking:
+        duo_test_feedback_chunk = False
+        duo_thinking_per_chunk = False
     _duo_coder_tool_thinking_explicit = "duo_coder_tool_thinking" in body
     duo_coder_tool_thinking = _as_bool(_body_or_settings("duo_coder_tool_thinking", default=False))
     duo_coder_tool_thinking_auto_mode = str(_body_or_settings("duo_coder_tool_thinking_auto_mode", default="off")).strip().lower()
