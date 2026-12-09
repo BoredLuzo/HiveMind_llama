@@ -39,8 +39,8 @@ python deploy\fetch_woof.py --check    REM is Underdog Woof installed?
 
 Linux: `sudo deploy/install_linux.sh --voice` (speech to text), `--tts` (text to
 speech) or `--both`; env equivalents `HIVEMIND_VOICE=1` / `HIVEMIND_TTS=1`.
-For Underdog Woof on Linux, select **Underdog Woof** under *Settings → Voice*
-and click *Download*, or run `.venv/bin/python deploy/fetch_woof.py`.
+`--woof` adds Underdog Woof. A local install uses the same options with
+`deploy/setup_voice.sh`.
 
 Then: *Settings → Voice → Speech to text*. A Telegram voice note works once
 `voice_in = true` in `gateway.toml` (or the switch in *Settings → Telegram

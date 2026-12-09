@@ -38,9 +38,7 @@ DEFAULT_SETTINGS = {
     "agents_user_model_choice": {},
     "agents_user_sampling_choice": {},
     "max_iterations":          2,
-    # DEFAULT-MODE: a fresh install answers in the chat/direct route. The old
-    # value "simple" is the same route under a legacy name - the UI calls it
-    # CHAT, so the default says chat.
+    # DEFAULT-MODE: chat, auto, pipeline or code_duo. "simple" is the old name of chat.
     "mode":                    "chat",
     "active_preset":           None,
 
@@ -251,6 +249,9 @@ DEFAULT_SETTINGS = {
     # hardware (Vulkan) the barely-shrunken large prompts cost far more in
     # per-round prefill/decode than the occasional cache miss - and the
     # owner's live test read the full mode as "fast + actually empties".
+
+    # Compress only the older part of the history and keep the recent messages
+    # unchanged (more prompt cache reuse, less space freed).
     "duo_partial_compression":   False,
     "duo_compress_mode":         "auto",  # Context compression strategy ("auto", "mask_only", "partial", or "full").
     # MASK-FIRST (2026-10-14, audit phase 4): deterministic observation
@@ -322,8 +323,7 @@ DEFAULT_SETTINGS = {
     # DEFAULT-PLANNER: plan first. The planner shares the coder context
     # (duo_planner_use_coder_ctx), so this costs no second model load.
     "duo_planner_enabled":     True,
-    # Thinking → hermes-MoE thought until the 600s wall timeout and delivered empty
-    # output. 4k was too tight for complex plans → 8k default (2026-08-31).
+    # Thinking budget of the planner. 4k was too tight for complex plans.
     "duo_planner_thinking_budget": 8000,
     "duo_planner_ctx_cap":     None,
     "duo_planner_ctx_target":  None,
@@ -481,10 +481,7 @@ DEFAULT_SETTINGS = {
     "duo_wedge_handoff_max_per_run":     2,
     "duo_wedge_handoff_timeout_s":       900,
     "duo_wedge_handoff_max_rounds":      10,
-    # MAX-TOKENS-KEY (2026-10-17): core/fix_agent.py has always read this key
-    # (int(_s("duo_wedge_handoff_max_tokens", 1200))), but it was missing here
-    # and in docs/settings.md - the value was fixed at 1200 and could not be
-    # configured. Listed now so the UI/settings.json can set it.
+    # Output limit of the fix agent per round.
     "duo_wedge_handoff_max_tokens":      1200,
     "duo_wedge_handoff_model":           "",   # empty = coder model (fresh context, same weights)
     "keep_awake_during_run":   True,

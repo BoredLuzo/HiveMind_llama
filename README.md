@@ -9,177 +9,147 @@
 browser, on your own GPU or CPU.** It is built on `llama.cpp`, needs no cloud
 API keys and has no per-token fees, and your code, chats and memories stay on
 your machine. Ask a quick question, or hand it a coding task: it explores your
-project, edits files, runs your tests and fixes what fails — all from one web UI
-at `http://localhost:8001`.
+project, edits files, runs your tests and fixes what fails.
 
 ![HiveMind web UI — Simple/Direct chat with live web search and Agent Mode controls](docs/screenshot.png)
 
 ## What you get
 
-- **One local UI for quick answers and real coding work.** Use plain chat
-  (optionally with tools and web search) for everyday questions, or switch to
-  the coding agent for multi-step tasks. `Auto` mode picks for you.
-- **Bring your own models.** Drop any `.gguf` file into your `models/` folder and
-  it shows up in the UI. HiveMind reads the file, picks sensible launch
-  settings, and loads and unloads models to fit your GPU memory (Vulkan, CUDA,
-  ROCm or CPU). An optional installer downloads a tested preset catalog.
-  (Multi-part files and vision add-on files are detected automatically.)
-- **A coding agent that checks its work.** The agent works in an
-  explore → edit → test → fix loop. After it changes code it runs your tests (or
-  a syntax/smoke check) before it is allowed to finish; if it still cannot
-  verify after up to 3 vetoes, the result is flagged as unverified instead of
-  silently accepted.
-- **Safer edits.** Multi-file patch editing, compiler/linter feedback from
-  language servers after each edit, an optional action-approval gate, and
-  checkpoints so long tasks resume after an engine restart.
-- **Prompts stay small on long tasks.** A ranked repo map and bounded code
-  search give the model the right files, and long runs compress their own
-  context while keeping the cached prompt prefix intact. (Under the hood:
-  Tree-Scout ranking, Deep Retrieval, KV-cache-preserving compression — see
-  [docs/architecture.md](docs/architecture.md).)
-- **Everything around it is optional and local.** Web search through SearXNG,
-  MCP server and client, scheduled automations, voice input/output, and Telegram
-  remote control (voice notes, images, PDFs, approvals).
-
-Token budgets (tool schema, tool results, injected hints, read caps) are
-derived at run time from the model's context length.
+- **One UI for quick answers and real coding work.** Use plain chat, with or
+  without tools and web search, or switch to the coding agent for multi-step
+  tasks. `Auto` mode picks for you.
+- **Your own models.** Drop a `.gguf` file into `models/` and it shows up in the
+  UI. HiveMind reads the file, picks sensible launch settings, and loads and
+  unloads models to fit your GPU memory. An optional installer downloads tested
+  models.
+- **A coding agent that checks its work.** After it changes code, it has to run
+  your tests (or a syntax check) before it may finish. If it cannot verify the
+  result, it says so.
+- **Safer edits.** Compiler and linter feedback after each edit, undo, and an
+  optional approval step before anything is written or executed.
+- **Long tasks.** The agent compresses its own context when it fills up, and a
+  split task resumes after a restart.
+- **Optional extras, all local:** web search, voice, Telegram remote control,
+  scheduled runs, and MCP in both directions.
 
 ## Quick start
 
 ### Windows
 
 ```bat
-install.bat          REM interactive installer (Python, uv, deps, llama.cpp)
-setup_models.bat     REM download, register, or add custom GGUF models
-start_hivemind.bat   REM start the server on http://localhost:8001
+install.bat          REM Python, dependencies and llama.cpp
+setup_models.bat     REM download models or register your own
+start_hivemind.bat   REM start the server
+update.bat           REM later: update to the latest release
 ```
 
 ### Linux
 
 ```bash
-./install.sh          # interactive installer (Python, uv, deps, GPU backend, llama.cpp, optionals)
-./setup_models.sh     # download, register, or add custom GGUF models
-./start_hivemind.sh   # start the server on http://localhost:8001
-./update.sh           # update from the latest GitHub release (keeps settings/models/.venv)
-
-# Headless systemd service into /opt/hivemind:
-./install.sh --systemd    # or: sudo deploy/install_linux.sh (HIVEMIND_GPU_BACKEND=vulkan|cuda|rocm|cpu)
+./install.sh          # Python, dependencies and llama.cpp
+./setup_models.sh     # download models or register your own
+./start_hivemind.sh   # start the server
+./update.sh           # later: update to the latest release
 ```
 
-Open `http://localhost:8001`, set a project directory in **Workspace**, and send
-a message. Drop any extra `.gguf` weights into `models/` (or
-`HIVEMIND_MODELS_DIR`) for automatic discovery. Full setup notes and smoke test:
-[docs/guide.md](docs/guide.md#linux-details).
+`./install.sh --systemd` installs HiveMind as a service in `/opt/hivemind`, and
+`./install.sh --move-to DIR` moves an existing install with all its data.
 
-## Hardware & backends
+Open `http://localhost:8001`, choose a project folder under **Workspace** and
+send a message. Updates keep your settings, chats and models. More details:
+[installation guide](docs/guide.md#installation).
 
-- **OS & Python:** Windows 10/11 or Linux, **Python 3.12–3.14** (auto-installed
-  by `uv`).
-- **8 GB+ VRAM GPU:** Recommended for `Simple / Direct`, sequential solo
-  **Code Duo**, and **Critic-Duo** when using a small co-resident reviewer
-  (`gemma-4:e4b-it-qat` or `lfm3:1.7b-qad` alongside the 4B coder — rule: `critic != coder`;
-  Vulkan on AMD/Intel, CUDA on NVIDIA, ROCm/CPU supported).
-- **16 GB+ VRAM (or hybrid CPU/MoE offload):** Recommended for running two large
-  models simultaneously, heavy MoE weights, or 100k+ context windows.
-- **System RAM:** 32 GB+ is recommended when you offload MoE experts to the CPU
-  (the offloaded weights live in RAM).
-- **Disk:** model files dominate. A starter set of three small models (for example
-  `gemma-4:e4b-it-qat`, `qwen3.5:4b-mtp`, `lfm3:1.7b-qad`)
-  is about 8.6 GB including vision projectors and drafters. Adding one 26B–35B MoE model adds
-  roughly 13–18 GB, so about 22–27 GB in total. The full optional installer
-  catalog (`9` performance-class models, including projectors and speculative-decoding drafters) is
-  about 51.3 GB. Sizes and hardware tiers are listed in the
-  [download catalog](docs/guide.md#download-catalog); `python deploy/fetch_models.py --list-only`
-  (or `python deploy/recommend_models.py --plan`) is the authoritative answer.
-- **Optional tooling:** Git, Docker Desktop (for local SearXNG web search),
-  and language servers via `deploy\install_lsp_packs.bat`. See
-  [docs/guide.md](docs/guide.md#requirements).
+## Hardware
 
-## Run modes & tool tiers
+| | |
+|---|---|
+| System | Windows 10/11 or Linux. Python 3.12–3.14 is installed for you. |
+| GPU | 8 GB VRAM or more recommended: Vulkan (AMD, Intel), CUDA (NVIDIA) or ROCm (AMD). CPU-only works, but slowly. |
+| RAM | 32 GB or more for large MoE models that do not fit into VRAM. |
+| Disk | About 9 GB for the starter set of three small models. The full catalog has 10 models and needs about 85 GB. |
 
-| Mode | Purpose | How it runs |
-|---|---|---|
-| **Auto** | Mixed daily queries & coding | Routes non-coding questions and simple read/list lookups to `Direct`, and real coding tasks to `Code Duo` (via keyword rules, optional CPU GLiNER decider, or LLM Judge). |
-| **Simple / Direct** *(default)* | Fast chat & single-turn tools | Single model with configurable tool tier (`off`, `readonly`, `research`, `python`, `mcp`, `full`), `/pause`/`/resume`, and mid-run steering. |
-| **Code Duo (`Agentic` / `Critic-Duo`)** | Autonomous coding & multi-step fixes | `Agentic` runs one solo coder loop in VRAM (`Explore -> Edit -> Test -> Fix`); `Critic-Duo` adds a dedicated review loop. Optional Planner, chunking (chunks resume across restarts), and `🛡 Action Approval` gate. |
-| **Pipeline** | Structured synthesis | `Analyst -> Refiner -> Critic -> Synthesizer` multi-stage flow with optional constraint verification. |
+With 8 GB of VRAM, one model runs at a time, which is enough for chat and the
+solo agent. For two large models at once or contexts above 100k tokens, plan for
+16 GB or more. The [download catalog](docs/guide.md#download-catalog) lists every
+model with its size.
 
-Three coder tool tiers trade schema overhead against breadth (`Tools & Optionals` sidebar):
+## Modes
 
-- **Lean (`duo_lean`, 8 tools):** Minimal orthogonal core (`read_file`, `edit_file`, `write_file`, `search_code`, `find_files`, `run_bash`, `run_tests`, `task_complete`).
-- **Core (`duo_core`, default — 18 desktop tools + `+Subagent` = 19; `+send_file` on Telegram; `+view_image` when vision is active):** Adds `apply_patch`, `write_file_append`, `undo_last`, `list_dir`, `get_signatures`, `find_references`, `lsp_diagnostics`, `run_python`, `ask_user`, and `get_datetime`, with optional `+Websearch` and `+Git`.
-- **Full (`duo_full`, 36 inline + extras / 42 allowlisted names):** Adds `install_package`, background processes, full `lsp_*` navigation/refactoring, `browser`, `view_image` (vision-active runs), MCP client tools, and `remember`.
+| Mode | Use it for |
+|---|---|
+| **Chat** *(default)* | Quick questions, with as many or as few tools as you allow. |
+| **Agentic** | Coding tasks. One model plans, edits, tests and fixes. |
+| **Critic-Duo** | Like Agentic, with a second model that reviews the changes. |
+| **Pipeline** | Longer texts and analysis in four steps: analyst, refiner, critic, synthesizer. |
+| **Auto** | Sends questions to chat and coding tasks to the agent. |
 
-Mode details and architecture: [docs/guide.md](docs/guide.md#run-modes) and
-[docs/architecture.md](docs/architecture.md).
+How many tools the agent gets is up to you: `lean` (8), `core` (the default) or
+`full`. Fewer tools leave more context for the task, which helps small models.
+See the [guide](docs/guide.md#run-modes).
 
-![HiveMind Solo Agentic Coder — direct tool loop without Planner or Chunking](docs/screenshot_coder.png)
+![HiveMind agent in solo mode](docs/screenshot_coder.png)
 
-![HiveMind Agentic Mode — Planner, Subtask-Plan, Chunked Execution and Agentic options](docs/screenshot_agentic.png)
+![HiveMind agent with planner and subtasks](docs/screenshot_agentic.png)
 
 ## Benchmarks
 
-Same-model, same-`llama-server` comparisons (every harness hits the identical local endpoint with identical per-cell timeouts and hidden tests). The tables below report the latest completed runs from **`v1.6.4` (2026-11-21)** and **`v1.6.3` (2026-11-18)**; **newer `v1.6.8` benchmark re-runs are pending**.
+All harnesses use the same model on the same `llama-server`, with the same time
+limits and hidden tests. These are the last completed runs; newer versions have
+not been measured on these suites yet.
 
-### Aider Polyglot (34 Python Exercism tasks × 3 runs = 102 cells/harness)
+**Aider Polyglot**, 34 Python tasks × 3 runs, `qwen3.6:35b-a3b-mtp`, A100 40 GB,
+HiveMind 1.6.4 (2026-11-21):
 
-`qwen3.6:35b-a3b-mtp` (`120k` context, NVIDIA A100 40 GB, HiveMind `v1.6.4`, measured 2026-11-21; see [bench/README.md](bench/README.md#measured-results)):
+| Harness | Solved per attempt | Solved within 3 runs | Median time | Tokens | Timeouts |
+|---|---|---|---|---|---|
+| HiveMind (`core`) | 58.8% | 79.4% | 26.9 s | 1.70 M | 2 |
+| Hermes | 55.9% | 70.6% | 71.8 s | 3.41 M | 17 |
+| Aider | 52.9% | 67.6% | 41.1 s | 0.91 M | 4 |
+| HiveMind (`lean`) | 52.0% | 76.5% | 29.5 s | 1.63 M | 6 |
+| Pi | 51.0% | 64.7% | 31.6 s | 1.28 M | 4 |
 
-| Condition | `pass@1` (95% CI) | `pass@3` | Median Time | Net Tokens | KV Cache | Timeouts |
-|---|---|---|---|---|---|---|
-| **`hivemind_duo`** (`duo_core`) | **58.8%** (60/102, `[49.1%, 67.9%]`) | **79.4%** (27/34) | **26.9 s** | 1.70 M | **93.2%** | **2** |
-| `hermes` | 55.9% (57/102, `[46.2%, 65.1%]`) | 70.6% (24/34) | 71.8 s | 3.41 M | 80.7% | 17 |
-| `aider` | 52.9% (54/102, `[43.3%, 62.3%]`) | 67.6% (23/34) | 41.1 s | 0.91 M\* | —\* | 4 |
-| `hivemind_duo_lean` (`duo_lean`) | 52.0% (53/102, `[42.4%, 61.4%]`) | 76.5% (26/34) | 29.5 s | 1.63 M | 92.7% | 6 |
-| `pi` | 51.0% (52/102, `[41.4%, 60.5%]`) | 64.7% (22/34) | 31.6 s | 1.28 M | 90.1% | 4 |
+The differences in the first column are within the margin of error. HiveMind had
+the lowest median time and the fewest timeouts, Aider needed the fewest tokens.
+HiveMind turns thinking off in tool rounds, the others ran with the server
+default, and that explains part of the speed difference.
 
-\* Aider's CLI reports rounded token totals with no prompt-cache split. Pass-rate 95% Wilson CIs overlap at `N = 102`; `hivemind_duo` ranked #1 (or tied #1) in all three runs while running **2.7× faster in median wall time**, spending **50% fewer net tokens**, and hitting **8.5× fewer timeouts** than the closest competitor (`hermes`). Note on thinking mode: `llama-server` ran with Qwen3.6's default `--reasoning on`; `hivemind_duo` / `hivemind_duo_lean` disable tool-round thinking by default (`enable_thinking=false`), whereas `aider`, `hermes`, and `pi` inherit the server default.
+**Starter suite**, 21 small tasks, `qwen3.5:4b-mtp`, HiveMind 1.6.3 (2026-11-18):
+HiveMind solved 20 of 21 tasks (median 27.7 s), Aider 18 of 21 (median 20.9 s).
 
-### Local 4B starter suite (21 tasks, `qwen3.5:4b-mtp`, HiveMind `v1.6.3`, measured 2026-11-18)
+Method, confidence intervals and commands: [bench/README.md](bench/README.md).
 
-| Condition | Pass Rate | Median Wall Time | Notes |
-|---|---|---|---|
-| `hivemind_duo` (`duo_core`) | **95.2%** (20/21) | 27.7 s | Autonomous tool loop + verification gate + edit salvage (~84% cached prefix reuse) |
-| `aider` | 85.7% (18/21) | 20.9 s | Lower per-turn prompt tokens; Aider's CLI token count is rounded and not cache-aware |
+## Optional extras
 
-Methodology, per-run breakdowns, and reproduction commands live in [bench/README.md](bench/README.md).
-
-## Optional integrations
-
-| Integration | What it provides | Docs |
+| Extra | What it does | Docs |
 |---|---|---|
-| **Voice (STT / TTS)** | Local speech-to-text (`whisper.cpp` / Parakeet) and text-to-speech (`Pocket TTS` or optional Voice by [Underdog Woof](https://underdog.ai) — [Underdog Non-Commercial License 1.0](https://huggingface.co/ConwayResearch/Underdog-Woof/blob/main/LICENSE)), off by default | [docs/voice_setup.md](docs/voice_setup.md), [docs/voice_licenses.md](docs/voice_licenses.md) |
-| **Telegram Gateway** | Remote control from your phone: voice notes, images, PDFs, diff/action approvals | [docs/gateway_setup.md](docs/gateway_setup.md) |
-| **MCP (Server & Client)** | Expose HiveMind tools to IDEs over stdio/HTTP with Origin/auth guards, or consume external MCP servers | [docs/mcp.md](docs/mcp.md), [docs/mcp_client.md](docs/mcp_client.md) |
-| **Language Servers (LSP)** | Auto-attaches compiler/linter diagnostics after edits and enables symbol navigation | [docs/lsp.md](docs/lsp.md) |
-| **Headless Browser** | Headless Chromium inspection (`navigate`, `snapshot`, `click`, `evaluate`, console logs) | [docs/guide.md](docs/guide.md#tools) |
-| **Vision / Image Processing** | Per-mode multimodal `--mmproj` or `Describe first` preprocessing, mid-run image steers, optional saved uploads | [docs/guide.md](docs/guide.md#image-processing) |
-| **Automations** | Engine-scheduled recurring (`every 40m`, cron) or one-shot runs with tool/MCP access in the `Automations` tab | [docs/guide.md](docs/guide.md#ui-and-control) |
-| **Soul *(experimental)*** | Peer-rating personality/style adaptation stored locally | [docs/guide.md](docs/guide.md#learning-and-memory) |
-| **OpenAI-compatible API** | `/v1/chat/completions` direct chat (model, history, temperature, `max_tokens`) & token-gated agent tool loop (`model="agent"`) | [docs/guide.md](docs/guide.md#api) |
+| Web search | Searches through your own SearXNG container | [guide](docs/guide.md#searxng-web-search) |
+| Voice | Local speech to text and text to speech. Voice by [Underdog Woof](https://underdog.ai) is optional ([non-commercial license](https://huggingface.co/ConwayResearch/Underdog-Woof/blob/main/LICENSE)) | [setup](docs/voice_setup.md), [licences](docs/voice_licenses.md) |
+| Telegram | Start runs, get results and approve actions from your phone | [setup](docs/gateway_setup.md) |
+| MCP | Use HiveMind's tools in your IDE, or external MCP servers in HiveMind | [server](docs/mcp.md), [client](docs/mcp_client.md) |
+| Language servers | Compiler errors after each edit, go to definition, rename | [LSP](docs/lsp.md) |
+| Images | Show screenshots to a vision model, or have them described first | [guide](docs/guide.md#image-processing) |
+| Automations | One-time and recurring runs | [guide](docs/guide.md#ui-and-control) |
+| API | OpenAI-compatible `/v1/chat/completions` | [guide](docs/guide.md#api) |
 
-## Privacy & network boundaries
+## Privacy
 
-HiveMind makes no hidden telemetry or cloud calls. Chats, settings, memories,
-and logs stay inside the install directory. See [docs/privacy.md](docs/privacy.md)
-for the complete audit table:
+HiveMind sends no telemetry. Chats, settings, memories and logs stay in the
+install folder. It goes online only for things you use: model downloads, updates,
+web search, Telegram or MCP servers. At startup it also asks GitHub for a newer
+version, which `HIVEMIND_NO_UPDATE_CHECK=1` turns off. The full list of
+connections is in [docs/privacy.md](docs/privacy.md).
 
-| Destination | Trigger | Disable |
-|---|---|---|
-| Hugging Face | Downloading a model/voice or `hf auth login` | Point `models/` (`HIVEMIND_MODELS_DIR`) at existing local GGUFs |
-| SearXNG (`->` DuckDuckGo Web / Yahoo / Google CSE) | Running a web search | Keep SearXNG stopped; leave `+Websearch` off |
-| `github.com` / `api.github.com` | `fetch_llamacpp` / `fetch_whisper` updates and startup version check (no personal data) | Provide binaries manually; set `HIVEMIND_NO_UPDATE_CHECK=1` |
-| Telegram Bot API | Telegram gateway enabled | Keep gateway off and revoke bot token |
+## Documentation
 
-## Documentation & license
+- [User guide](docs/guide.md): installation, modes, models, configuration, troubleshooting
+- [Settings](docs/settings.md): every setting with its default
+- [Architecture](docs/architecture.md): how context, compression and guards work
+- [Contributing](CONTRIBUTING.md): branches, tests and releases
 
-- [docs/guide.md](docs/guide.md) — installation, run modes, tool tiers, model catalog, VRAM sizing, context compression, troubleshooting.
-- [docs/architecture.md](docs/architecture.md) — pipeline architecture, pinning, context guards, and runner modularization.
-- [docs/settings.md](docs/settings.md) — generated reference of all settings (`settings_defaults.py` / `settings.py`).
-- [docs/privacy.md](docs/privacy.md) — full outbound network boundary matrix.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — branch model (`dev` / `main`), regression gates, and release workflow.
+## License
 
-**Author:** Luzo ([BoredLuzo](https://github.com/BoredLuzo))  
-**License:** Source-available under **Business Source License 1.1** ([LICENSE](LICENSE)) — private and non-commercial production use is permitted; commercial use requires a license from the author; converts to MIT on 2030-09-01.
+Source-available under the [Business Source License 1.1](LICENSE). Private and
+non-commercial use is free, commercial use needs a license from the author. The
+code converts to MIT on 2030-09-01.
 
-© 2026 Luzo (BoredLuzo)
+© 2026 Luzo ([BoredLuzo](https://github.com/BoredLuzo))

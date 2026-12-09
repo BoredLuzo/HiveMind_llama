@@ -1,4 +1,4 @@
-# HiveMind coding benchmark (D1 scaffold)
+# HiveMind coding benchmark
 
 A deliberately small local harness for one question: **does HiveMind add value
 over the same model and a mature CLI harness?** Absolute scores are not the
@@ -108,7 +108,7 @@ External suites are also wired under `bench/tasks_polyglot/` (10 bundled Exercis
 
 ## Measured results
 
-The tables below document the latest completed runs (`v1.6.4` on 2026-11-21 and `v1.6.3` on 2026-11-18); **`v1.6.5` benchmark re-runs are pending**.
+The tables show the last completed runs: HiveMind 1.6.4 on 2026-11-21 and 1.6.3 on 2026-11-18. Newer versions have not been measured on these suites yet.
 
 ### Aider Polyglot — 34 Python tasks × 3 runs (`qwen3.6:35b-a3b-mtp`, `120k` ctx, A100 40 GB, HiveMind `v1.6.4`, measured 2026-11-21)
 
@@ -122,7 +122,13 @@ The tables below document the latest completed runs (`v1.6.4` on 2026-11-21 and 
 | `hivemind_duo_lean` | 53/102 (52.0%) | `[42.4%, 61.4%]` | 26/34 (76.5%) | `17 · 18 · 18` | 29.5 s (`20.9 s`) | 103.2 m | 1.63 M | 92.7% | 6 |
 | `pi` | 52/102 (51.0%) | `[41.4%, 60.5%]` | 22/34 (64.7%) | `17 · 18 · 17` | 31.6 s (`20.1 s`) | 96.2 m | 1.28 M | 90.1% | 4 |
 
-\* Aider reports rounded token totals with no cache breakdown. `pass@1` 95% CIs overlap at `N = 102` (paired McNemar `hivemind_duo` vs `hermes` `p = 0.66`, vs `aider` `p = 0.39`, vs `pi` `p = 0.17`). Across all three runs `hivemind_duo` finished #1 (or tied #1) in every run, achieved the highest `pass@3` (`27/34`), lowest median wall time (`26.9 s`), highest KV-cache reuse (`93.2%`), and fewest timeouts (`2/102`). Note on thinking mode: `llama-server` ran with Qwen3.6's default `--reasoning on`; `hivemind_duo` / `hivemind_duo_lean` disable tool-round thinking by default (`enable_thinking=false`), whereas `aider`, `hermes`, and `pi` inherit the server default.
+\* Aider reports rounded token totals without a cache breakdown.
+
+How to read this:
+
+- **Pass rate:** the confidence intervals overlap. The differences are not statistically significant (paired McNemar, `hivemind_duo` vs `hermes` `p = 0.66`, vs `aider` `p = 0.39`, vs `pi` `p = 0.17`).
+- **Speed and reliability:** `hivemind_duo` has the lowest median time, the highest cache reuse and the fewest timeouts. Aider uses the fewest tokens and the least total time.
+- **Thinking mode:** `llama-server` ran with the Qwen3.6 default `--reasoning on`. HiveMind turns thinking off in tool rounds (`enable_thinking=false`); the other harnesses inherit the server default. Part of the speed difference comes from that.
 
 ### Local starter suite — 21 tasks (`qwen3.5:4b-mtp`, HiveMind `v1.6.3`, measured 2026-11-18)
 

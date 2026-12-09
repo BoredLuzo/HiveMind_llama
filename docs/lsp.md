@@ -86,7 +86,12 @@ therefore reaches rust-analyzer; broken or missing files answer `{}`.
 
 ## Server registry
 
-(Batch installer: `deploy\install_lsp_packs.bat`; quick probe: `python deploy\lsp_selftest.py`.)
+`deploy\install_lsp_packs.bat` (Windows) and `deploy/install_lsp_packs.sh` (Linux)
+install the common servers, `python deploy/lsp_selftest.py` checks the result. Go
+and Lua have to be installed by hand.
+
+HiveMind bundles none of these servers. Your package manager downloads them, and
+each keeps its own licence (MIT, Apache-2.0 or BSD-3-Clause).
 
 | Language | Default candidates | Install |
 |---|---|---|

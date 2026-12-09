@@ -1,8 +1,9 @@
-# Voice licensing — what we may use, and what it obliges
+# Voice licences
 
-Checked 2026-10-17 against the **installed packages** (not from memory) and the
-Hugging Face / GitHub metadata. This page exists because one shipped voice is
-non-commercial and two models carry attribution obligations.
+Which licences the optional voice engines, models and voices use, and what they
+ask of you. One Pocket TTS voice and the whole Underdog Woof backend are
+non-commercial, and two models require attribution. HiveMind ships none of them;
+they are downloaded when you enable voice.
 
 ## Summary
 
@@ -25,10 +26,6 @@ has **no single license** - each folder has its own. Read out of the installed
 
 | Voice | Source file | License |
 |---|---|---|
-
-`kyutai/tts-voices` declares **no single licence** for the collection -
-each recording is governed by the dataset it came from, listed per file below.
-
 | `anna` (shipped default) | `vctk/p228_023_enhanced.wav` | CC BY 4.0 |
 | `alba` | `alba-mackenna/casual.wav` | CC BY 4.0 |
 | `eve` | `vctk/p361_023_enhanced.wav` | CC BY 4.0 |
@@ -42,8 +39,7 @@ Consequences:
 1. **CC BY 4.0 (VCTK, Alba MacKenna)**: commercial use is allowed, **attribution is
    required**. The Voice card prints the license per voice and a credit line
    (`core.tts_engine.ATTRIBUTION`); the README links here.
-2. **`cosette` is non-commercial.** It stays selectable (private use is fine - the
-   owner's own settings pin it), but it is **not** the shipped default any more.
+2. **`cosette` is non-commercial.** It stays selectable for private use, but it is **not** the default.
    A fresh install starts on `anna` (CC BY 4.0). The dropdown labels it
    `non-commercial`.
 3. **Do not add a voice from `expresso/` or `ears/` as a default** - both are

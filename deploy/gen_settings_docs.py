@@ -93,7 +93,10 @@ def _comments() -> dict[str, str]:
     return out
 
 
-_DATE_PAREN = re.compile(r"\(\s*20\d\d-\d\d-\d\d[^)]*\)")
+# "(2026-01-31)", "(audit W2-3, 2026-01-31)": the whole bracket is bookkeeping.
+_DATE_PAREN = re.compile(r"\([^()]*\b20\d\d-\d\d-\d\d[^()]*\)")
+# "MASK-FIRST:" / "DEEP RETRIEVAL:" - the marker that names a comment block.
+_LEAD_TAG = re.compile(r"^[A-Z][A-Z0-9/ -]{2,}(?<! ):\s+")
 _TAG_PAREN = re.compile(r"\(\s*(?:audit|owner|user request|live)[^)]*\)", re.I)
 
 
@@ -114,7 +117,13 @@ def _clean_note(note: str) -> str:
     note = re.sub(r"\b20\d\d-\d\d-\d\d\b", "", note)
     note = re.sub(r"\s*\(\s*\)", "", note)
     note = re.sub(r"\s{2,}", " ", note)
-    return re.sub(r"^[\s:,-]+", "", note).strip()
+    note = re.sub(r"\s+([:,;.])(?=\s|$)", r"\1", note)
+    note = re.sub(r"^[\s:,-]+", "", note).strip()
+    note = re.sub(r"\s*─+\s*", ": ", note).strip(" —:-")
+    body = _LEAD_TAG.sub("", note)
+    if body != note and body.split(" ")[0].isalpha():
+        body = body[0].upper() + body[1:]
+    return body
 
 
 def _cell(value: object) -> str:

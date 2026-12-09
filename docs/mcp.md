@@ -1,15 +1,16 @@
-# MCP / IDE integration
+# HiveMind as an MCP server
 
-HiveMind is usable from an IDE in two directions. Both are local-only by default.
+This page is about using HiveMind's tools from an IDE. To use external MCP
+servers inside HiveMind, see [mcp_client.md](mcp_client.md). Everything here is
+local-only by default.
 
-> The opposite direction, using **external** MCP servers as tools, is the
-> MCP client beta: [mcp_client.md](mcp_client.md).
+`python tools/mcp_config_gen.py` prints a ready-to-paste configuration for Claude
+Desktop, Cline, Zed and VS Code.
 
 ## 1. HiveMind → IDE (MCP server, port 8090)
 
-`start_mcp.bat` starts an MCP server (`infra/mcp_server.py`) with stdio and an
-HTTP transport. It exposes read tools always, write and exec tools only as an
-opt-in.
+`start_mcp.bat` or `./start_mcp.sh` starts the server. It supports stdio and HTTP.
+Read tools are always available, write and exec tools only if you allow them.
 
 | Transport | Read | Write | Exec (`shell`, `run_bash`, `run_python`, `run_tests`) | `query` |
 |---|---|---|---|---|
@@ -24,15 +25,14 @@ plus the write tier (`write_file`, `write_file_append`, `patch_file`,
 `edit_file`, `edit_ast`, `replace_lines`, `memory_set`, `git_commit`) and the
 exec tier (`shell`, `run_bash`, `run_python`, `run_tests`).
 
-Phase 2 additions (2026-10-31):
+Some of them in detail:
 
 - **`git_diff`** (read): bounded `git diff` with optional `ref` (commit-ish or
   `A..B` range) and `path` filter. The ref is validated (no leading dash, no
   shell metacharacters) and the call runs argv-only, never through a shell.
 - **`git_commit`** (write tier, mutating): commits **explicitly listed paths
   only** — `git add -- <paths>` + `git commit -m <message> -- <paths>`. The
-  whole index is never staged (`git add -A` is impossible by construction),
-  the workspace root itself is refused, and the paths must resolve inside the
+  whole index is never staged, the workspace root itself is refused, and the paths must resolve inside the
   workspace. Gated exactly like the other mutating tools (`MCP_ALLOW_WRITE=1`).
 - **`run_tests`** (exec tier, stdio only): auto-detects pytest / `npm test` /
   `cargo test` / `go test` or runs an explicit `cmd` (prefix allowlist, no
@@ -42,14 +42,11 @@ Phase 2 additions (2026-10-31):
   currently loaded models with VRAM (Ollama `GET /api/ps`) and the ports.
   Read-only: it loads nothing.
 
-### Hardening (2026-10-21)
+### Limits and safety
 
 - **Path containment is strict.** A path that resolves outside the workspace is
-  rejected with `PATH_OUTSIDE_WORKSPACE`; it is no longer silently rewritten to
-  `WORKSPACE/<name>`. `..` escapes and NUL bytes are rejected; absolute paths
+  rejected with `PATH_OUTSIDE_WORKSPACE`. `..` escapes and NUL bytes are rejected; absolute paths
   that resolve inside the workspace are allowed.
-- **One governance funnel.** `tools/call` *and* the internal dispatch path check
-  the transport tiers, so a write tool cannot be reached through routing.
 - **Transport limits.** Header block ≤ `MCP_MAX_HEADER_BYTES` (32 KB, else 431),
   body ≤ `MCP_MAX_BODY_BYTES` (2 MB, else 413), at most `MCP_MAX_CONCURRENCY`
   (8) parallel requests, at most `MCP_MAX_CONNECTIONS` (32) open connections
@@ -60,7 +57,7 @@ Phase 2 additions (2026-10-31):
   `Content-Length` is validated. The stdio line cap equals
   `MCP_MAX_BODY_BYTES`, so a payload that fits over HTTP also fits over
   stdio.
-- **Governance is visible.** Every tool call writes one line to stderr:
+- **Call log.** Every tool call writes one line to stderr:
   `[MCP-CALL] transport=http tool=read_file ok=true elapsed=0.02s bytes=123`
   (denials carry `denied_reason=...`).
 - **Host and auth.** The HTTP transport rejects non-loopback `Host` headers
@@ -68,10 +65,10 @@ Phase 2 additions (2026-10-31):
   token is set. Binding to a non-loopback address without `MCP_HTTP_TOKEN`
   refuses startup with a `RuntimeError`.
 
-### Protocol 2026-07-28 (minimal, 2026-11-01)
+### Protocol 2026-07-28
 
-The 2026-07-28 revision removed sessions and the initialize handshake —
-HiveMind's baseline flow was already stateless, so support is minimal:
+This revision works without sessions and without the initialize handshake.
+HiveMind supports the basics:
 
 - `server/discover` answers `{serverInfo, protocolVersions, capabilities}`
   on both transports; a 2026 client probes it instead of initializing.
@@ -81,25 +78,23 @@ HiveMind's baseline flow was already stateless, so support is minimal:
   stateless path. No session is created for a 2026 initialize (echoed
   verbatim, no `Mcp-Session-Id`).
 - A batched initialize is always answered on the 2024 baseline, whatever
-  version it offers (audit F-1).
-- Deliberately NOT implemented (deprecated or out of scope for now):
+  version it offers.
+- Not supported:
   `resultType` on results, `Mcp-Method`/`Mcp-Name` header enforcement,
   `ttlMs`/`cacheScope` cache hints, `subscriptions/listen`, MRTR
   (input_required), OAuth changes, and the -32002→-32602 resource error
   renumber.
 
-### Annotations, resources, prompts (phase 2, 2026-10-31)
+### Annotations, resources, prompts
 
-**Tool annotations.** Every `tools/list` entry now carries `annotations`
+**Tool annotations.** Every `tools/list` entry carries `annotations`
 (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Read
 tools are `readOnlyHint=true` + `idempotentHint=true`; the write/edit class
 adds `destructiveHint=true`; shell/exec and `query` add `openWorldHint=true`;
 `git_commit`, `run_tests`, `write_file_append` and `memory_set` are mutating
-but not destructive. They are hints — clients may ignore them, and the tier
-gates above are unchanged, so existing clients keep working.
+but not destructive. They are only hints, the tiers above decide what is allowed.
 
-**Resources** (server direction). The `initialize` capabilities now include
-`resources` and `prompts` alongside `tools`.
+**Resources** (server direction). Files of the workspace, readable by the client:
 
 - `resources/list` — workspace files only (the workspace root is the allowlist,
   never the disk). Hidden dirs and junk/privacy dirs (`.git`, `__pycache__`,
@@ -115,9 +110,7 @@ gates above are unchanged, so existing clients keep working.
   the read with a clear `-32002` error — `settings.json` can carry preset API
   keys, so auto-discovery surfaces never see them.
 - `resources/templates/list` — one template, `hivemind://workspace/{path}`, to
-  read a file by its workspace-relative path. (This method is a 2025-revision
-  addition; serving it on the 2024-11-05 baseline is harmless for old clients
-  and useful for new ones.)
+  read a file by its workspace-relative path.
 - Not found / too large / binary / secret-denied answer `-32002` with the
   reason; a missing, non-string or wrong-scheme URI answers `-32602`.
 
@@ -127,7 +120,7 @@ gates above are unchanged, so existing clients keep working.
 (300 chars) plain-text substitutions — a prompt never executes anything by
 itself. Unknown prompts and missing required arguments answer `-32602`.
 
-### Protocol 2025-06-18: negotiation, sessions, GET-SSE stream (2026-10-31)
+### Protocol versions, sessions and the event stream
 
 `initialize` negotiates per request: the server echoes the offered version
 when it implements it and answers with the `2024-11-05` baseline otherwise.
@@ -146,8 +139,7 @@ subsequent POST to `/mcp` of that protocol generation must return the id in
 the `Mcp-Session-Id` request header: missing or unknown → `404` with a
 JSON-RPC `-32001` error body. A POST is treated as 2025-generation when it
 carries `Mcp-Session-Id` or a 2025 `MCP-Protocol-Version` header; a POST
-without either is a legacy `2024-11-05` request and is byte-identical to the
-old behaviour — that is exactly what keeps old clients working. Sessions
+without either is treated as a `2024-11-05` request. Sessions
 expire after `MCP_SESSION_TTL_S` (default 3600 s) idle; the table is swept
 lazily on every session-table access (per-request sweep). At most
 `MCP_SESSION_MAX` (default 64) sessions live at once; the oldest is evicted
@@ -162,20 +154,17 @@ It carries every notification the server emits for that session — JSON-RPC
 frames as `id: <n>` / `event: message` / `data: {...}` (today: the `query`
 progress notifier) — plus `: keep-alive` comments every `MCP_SSE_KEEPALIVE_S`
 (default 15 s) as the heartbeat. POSTs are answered on their own connections
-exactly as before and only fan their notifications out to the stream, so an
+and only fan their notifications out to the stream, so an
 open stream never blocks a POST. Reconnects replay missed events via the
 `Last-Event-ID` header: each session keeps the last 500 events under
 monotonically increasing ids ("1", "2", …), and a GET with `Last-Event-ID: n`
 first receives every buffered event newer than `n` before going live.
 
-**Still unsupported (as before).** `sampling/createMessage`,
+**Not supported.** `sampling/createMessage`,
 `elicitation/create` and `completion/complete` answer `-32601`; the
 `initialize` capabilities stay `tools` + `resources` + `prompts`.
 
-**2024-11-05 clients are unaffected.** No session header is issued or
-required for them, stdio never needs a session (it is inherently one
-session; a `Mcp-Session-Id` header would be accepted and ignored there), and
-every legacy request/response byte-flow is identical.
+**2024-11-05 clients and stdio** need no session.
 
 ### Env reference
 
@@ -249,7 +238,7 @@ Neovim all have a trivial path to that (an HTTP call on a document listener).
 ## 3. The engine endpoint behind it (`POST /internal/tool/exec`)
 
 Both directions above end up in the engine when the MCP server proxies a tool
-call. That endpoint is hardened as well (2026-10-21):
+call. Its rules:
 
 - **Host guard**: only loopback `Host` headers (plus `MCP_HTTP_EXTRA_HOSTS`) are
   accepted, which blocks DNS rebinding.

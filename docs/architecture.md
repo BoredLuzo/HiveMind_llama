@@ -91,8 +91,7 @@ contents matters a lot downstream; that distinction is covered in section 6.
 
 How context behaves across an agentic coder run: where it lives, what survives
 compression, what breaks the prompt cache, and which guards keep the loop
-honest. Verified against the code; a few numbers are measured from live runs
-and marked as such.
+honest. A few numbers are measured from live runs and marked as such.
 
 ## 3. The run at a glance
 
@@ -156,9 +155,8 @@ instead by the compression validator's anchor check (section 7).
 ## 6. The context-truth flag
 
 `has_explore_ctx` must reflect whether real file contents are in context. A
-static symbol map is not file content, and confusing the two was once the root
-cause of blind full-file overwrites: the model was told twice (template plus
-rule text) that it did not need to read, when only a symbol index was present.
+static symbol map is not file content. A model that is told it already knows a
+file when it has only seen the symbol index overwrites that file blindly.
 
 The flag's source of truth is Python state, not message sniffing:
 `_explore_has_contents = bool(state.get("_pre_explore_msgs")) or
@@ -258,14 +256,12 @@ and recovers over the next rounds.
 
 ### Emergency eviction
 
-In-place history eviction is no longer a normal-path mechanism.
+Changing history in place is the exception, not the normal path.
 `[CTX-EVICT-EMERGENCY]` fires only when the compression cap
 (`duo_max_compressions`, default 40) is exhausted and the ctx guard reports
-over 90 percent. It goes through `evict_stale_tool_outputs` /
-`evict_stale_reads_for_path`, which respect `cache_horizon`: messages already
-sent to llama.cpp are never mutated in place, only the tail is rewritten. The
-old `duo_cache_friendly_ctx` path was removed entirely; compression-first is
-unconditional now.
+over 90 percent. It replaces stale tool outputs with recall markers and
+respects `cache_horizon`: messages already sent to llama.cpp are never changed
+in place, only the tail is rewritten.
 
 Slot eviction (LRU, pre-flight, idle, in `backend/manager_evict.py`) is VRAM
 management, not context management. A VRAM-driven slot kill does wipe the
@@ -320,15 +316,8 @@ the full write/edit family (`edit_file`, `patch_file`, `apply_patch`,
 `write_file`, `write_file_append`, `replace_lines`) on unseen existing files
 with `READ_REQUIRED`.
 
-A note on `patch_file`: the engine handler `_inline_tool_patch_file` was removed
-(models use `edit_file` directly); the MCP server keeps `patch_file` as a
-compatibility alias forwarded to `edit_file`. Every prompt and doc points at
-`edit_file`. Old persisted sessions therefore have to be re-run, not replayed,
-and `patch_file` is no longer advertised to models. The model-facing toolset is
-`edit_file` (search/replace) plus `write_file`. An earlier, broader version of
-the guard also blocked `edit_file`, which produced unusable empty-diff errors
-on legitimate full-file rewrites; the current narrow scope does not reproduce
-that failure mode.
+The model-facing toolset is `edit_file` (search/replace) plus `write_file`.
+`patch_file` exists only in the MCP server, as an alias for `edit_file`.
 
 ## 10. No-op edit detection
 
@@ -347,21 +336,26 @@ Known trade-off: arg-compact strips written content from history, which can
 push later rounds into full-file rewrite churn on files whose content is no
 longer visible. Size thresholds or a read-first nudge would reduce it.
 
-## 11. Read ladder
+## 11. Loop detection
 
-`core/tool_exec_helpers.py` (`_update_read_ladder`, called by `core/tool_executor.py`) tracks consecutive reads per path. Only repeated reads
-of the same path escalate the counter; reading a different path resets it, and
-any write, edit or run call resets it to zero and clears the fired flag.
-Re-exploring many different files therefore never fires the ladder. Only
-re-reading the same file without acting does, once the streak reaches three,
-no ladder hint is active, and at least one write/edit/run result is already in
-the round messages. That last condition keeps the ladder quiet during a
-model's first legitimate exploration wave.
+All repeat detectors share one rule: hint first, stop later. A detected loop
+gives the model a recovery hint and a fresh count. Only a model that loops again
+after `LOOP_RECOVERIES_MAX` hints (2, `tools/limits.py`), without a new
+successful write in between, ends the run as `loop_detected`.
 
-The ladder state persists on `ToolRoundState` and is Python run-state.
-Related loop mechanics: when the round budget expires mid-work, one grace
-round is granted, and a successful write extends the run deadline by 300
-seconds.
+- **Repeated calls.** The same call counts as a loop only when its result does
+  not change either. New output counts as progress.
+- **Repeated reads.** The counter is kept per file and line range. The same
+  range read `READ_SAME_FILE_LIMIT` times (5) without a write, edit, test or
+  shell command in between is a loop. Reading many different files, or a large
+  file piece by piece, never is.
+
+Server errors, timeouts, user aborts and a full context report their own stop
+reason and are never shown as a loop.
+
+Related limits: when the round budget runs out in the middle of work, the run
+gets one grace round, and a successful write can extend the run deadline once by
+300 seconds.
 
 ## 12. Ctx sizing and VRAM fallbacks
 
@@ -377,9 +371,8 @@ seconds.
 4. If nothing fits, or the caller is strict: an explicit `VRAMPreFlightError`
    with model-swap suggestions. Coder loads are strict. There is no silent
    degradation for them: the requested ctx either fits at full or reduced
-   margin, or the load fails loudly. This replaced an earlier bug where the
-   system silently loaded at ctx=4096, too small for a typical coder system
-   prompt, and produced an immediate confusing loop-detect stop.
+   margin, or the load fails loudly. A silent load at ctx=4096 would be too
+   small for a typical coder system prompt.
 
 Guard C (`[CTX-FLOOR-STOP]`) closes the remaining gap: if a slot still came up
 degraded and the round-1 baseline (pinned system, map, plan, goal) already
@@ -406,9 +399,7 @@ fit — a different smaller model never silently takes over the coder role.
 
 VRAM reclaim after an eviction targets the achievable reduced-margin threshold
 rather than the original full-margin target, and aborts early when no
-measurable progress (under 64 MiB) is being made. This replaced a prior bug
-where the system waited a futile 45 to 90 seconds for a VRAM target that was
-mathematically unreachable given the GPU load at the time.
+measurable progress (under 64 MiB) is being made.
 
 ## 13. Log marker reference
 
@@ -465,8 +456,5 @@ mathematically unreachable given the GPU load at the time.
 5. Compression optimizes for relevance, not a token quota. Even the escalated
    retry only asks for more aggressive cutting, never a fixed percentage.
 
-Some numbers in this document (prefix sizes, compression duration, cache reuse
-ranges, reclaim wait times) are measured from live runs and consistent with,
-but not derivable from, the code. Everything else matches the code; since
-HiveMind moves fast, prefer function names over remembered line numbers when
-you go looking.
+Prefix sizes, compression duration and cache reuse ranges in this document are
+measured from live runs, not derived from the code.
