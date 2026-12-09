@@ -1478,6 +1478,24 @@ async def save_preset_ep(name: str, req: Request):
     return {"ok": True, "name": name}
 
 
+def preset_judge_warmup_allowed(s: dict) -> bool:
+    """True only when a preset load may warm the judge model.
+
+    PRESET-JUDGE-WARMUP-FIX (2026-12-09): the load endpoint warmed the judge
+    unconditionally. With ``routing_judge=off`` that loaded an unused model and
+    evicted the active coder on every preset load (live 2026-12-08: LFM3 1.7B
+    loaded and evicted again within 3 s while a 15 GB coder sat in VRAM). Warm
+    only when the judge can actually be consulted, a model is configured, and
+    the user opted into judge prefetch.
+    """
+    _m = str(((s.get("agents") or {}).get("judge") or {}).get("model") or "").strip()
+    if not _m:
+        return False
+    if str(s.get("routing_judge") or "").strip().lower() == "off":
+        return False
+    return bool(s.get("judge_prefetch_before_complexity", False))
+
+
 @router.post("/presets/{name}/load")
 async def load_preset_ep(name: str):
     try:
@@ -1491,9 +1509,9 @@ async def load_preset_ep(name: str):
     # (and the next preset snapshot) keeps the pre-load budgets.
     _synced = _sync_pipeline_agents()
     try:
-        if _state.pipeline:
+        if _state.pipeline and preset_judge_warmup_allowed(settings):
             judge_agent = _state.pipeline.agents.get("judge")
-            if judge_agent:
+            if judge_agent and str(getattr(judge_agent, "model", "") or "").strip():
                 _wm3_ctx = _get_num_ctx(judge_agent.model)
                 await _bk_load(judge_agent.model, keep_alive="10m", num_ctx=_wm3_ctx or None)
     except Exception as exc:

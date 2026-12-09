@@ -51,7 +51,15 @@ def main() -> int:
 
     # the four render-driven posts are the bug surface — all must be gated
     check("B1: chunk=false post gated",
-          "if (_persist) postSettings({duo_test_feedback_chunk: false});" in APP)
+          "postSettings({duo_test_feedback_chunk: false});" in APP
+          and "if (_persist) { // TEST-FEEDBACK-CLEAR" in APP)
+    _mark = APP.index("if (_persist) { // TEST-FEEDBACK-CLEAR")
+    _reset = APP.index("S.duoTestFeedbackChunk = false;")
+    check("B1b: render no longer clears the chunk-test state in memory "
+          f"(reset at +{_reset - _mark})",
+          0 <= _reset - _mark <= 250)
+    check("B1c: an enabled chunk test stays visible without chunking",
+          "if (tfChunkRow) tfChunkRow.style.display = S.duoTestFeedbackChunk ? '' : 'none';" in APP)
     check("B2: thinking-restore post gated",
           "if (_persist) postSettings({duo_agentic_thinking: S.duoAgenticThinking});" in APP)
     check("B3: tbc-clear post gated",
