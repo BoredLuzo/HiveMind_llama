@@ -1126,7 +1126,7 @@ def _bucket_stop_reason(stop_reason: str) -> str:
         return "timeout"
     if sr in {"hard_stop", "error"}:
         return "runtime_load_error"
-    if sr in ("max_tool_rounds", "verification_required_after_write"):
+    if sr in ("max_tool_rounds", "verification_required_after_write", "tool_round_error"):
         return "tool_error"
     return "unknown_error"
 

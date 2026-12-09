@@ -138,12 +138,14 @@ for _ in range(3):
     _loop = _loop or _res.loop_detected
 check("3 rounds of the same search_code do not abort", _loop is False)
 
-# 3. Non-search tools keep the hard loop stop (3x identical list_dir).
+# 3. Non-search tools keep the hard loop stop once the recovery hints are spent.
+_trs = _fresh_state()
+_trs.loop_recoveries[0] = 99
 _res, _hooks, _msgs, _trs = run_round([
     tc("list_dir", {"path": "."}),
     tc("list_dir", {"path": "."}),
     tc("list_dir", {"path": "."}),
-])
+], trs=_trs)
 check("3x identical list_dir still aborts", _res.loop_detected is True)
 
 if __name__ == "__main__":

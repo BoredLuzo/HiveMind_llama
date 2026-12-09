@@ -51,6 +51,8 @@ async def _duo_run_finalize(ctx, ps):
         ctx.duo_stop_reason = "graceful_stop"
     elif ps._duo_timed_out:
         ctx.duo_stop_reason = "timeout"
+    elif ps._tool_round_error:
+        ctx.duo_stop_reason = "tool_round_error"
     elif ps._duo_hard_stop:
         ctx.duo_stop_reason = "hard_stop"
     elif ps._loop_detected and ps._wedge_escalated:
@@ -71,7 +73,8 @@ async def _duo_run_finalize(ctx, ps):
     # LOOP-AUTO-STOP COMMIT (2026-10-08, user feedback: unexpected run stops): the
     # owner aborts stay commit-free by design.
     if (ctx.duo_config.git_autocommit
-            and ctx.duo_stop_reason in ("completed", "graceful_stop", "loop_detected")
+            and ctx.duo_stop_reason in ("completed", "graceful_stop", "loop_detected",
+                                         "tool_round_error")
             and ps._ws_str):
         _ac_final = await _auto_commit_chunk(ctx.user_input, "", ps._ws_str, True,
                                              files=list(ps._cs.written_files[-50:]),
@@ -164,7 +167,7 @@ async def _duo_run_finalize(ctx, ps):
             "route": "code_duo",
             "stop_reason": str(ctx.duo_stop_reason or ""),
             "written_files": sorted(ps._written_files or []),
-            "loop_detected": bool(ps._loop_detected),
+            "loop_detected": bool(ps._loop_detected and not ps._tool_round_error),
             "explore_only_rounds": int(ps._explore_only_rounds),
             "total_tool_rounds": int(ps._lifetime_tool_rounds),
         })
@@ -176,7 +179,7 @@ async def _duo_run_finalize(ctx, ps):
     # after the verify gate, so a file can never go out before the final test.
     # If the model forgot to call send_file, exactly one deliverable file in
     # the run is sent automatically; multiple candidates stay manual.
-    _loop_file_delivery = (ctx.duo_stop_reason == "loop_detected"
+    _loop_file_delivery = (ctx.duo_stop_reason in ("loop_detected", "tool_round_error")
                            and bool(ps._pending_send_files))
     if ((ctx.duo_stop_reason == "completed" or _loop_file_delivery)
             and str(ctx.settings.get("source") or "").startswith("telegram")
@@ -189,7 +192,7 @@ async def _duo_run_finalize(ctx, ps):
             try:
                 yield await ctx.emit({
                     "type": "status",
-                    "content": ("⚠ Run ended in a loop — delivering the "
+                    "content": ("⚠ Run stopped early — delivering the "
                                 "explicitly queued file(s) now."),
                 })
             except (OSError, RuntimeError, ValueError, TypeError,
@@ -283,6 +286,7 @@ class _DuoRunFinalizeState:
     _graceful_stopped: bool = False
     _duo_timed_out: bool = False
     _loop_detected: bool = False
+    _tool_round_error: bool = False
     _wedge_escalated: bool = False
     _model_load_failed: bool = False
     _pending_send_files: list = dataclasses.field(default_factory=list)

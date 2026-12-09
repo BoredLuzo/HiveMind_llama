@@ -60,8 +60,8 @@ _ctx, _r = _run(
     dr_tcs=[{"function": {"name": "read_file",
                           "arguments": {"path": "new.py"}}}],
     seen_explore_paths=set(), explore_only_rounds=3)
-check("a new explore path does not increment the streak",
-      _r.explore_only_rounds == 3 and not _r.loop_detected)
+check("a new explore path ends the streak of repeated rounds",
+      _r.explore_only_rounds == 0 and not _r.loop_detected)
 
 _ld: list[int] = []
 _ctx, _r = _run(explore_only_rounds=5, ld_setter=_ld.append)

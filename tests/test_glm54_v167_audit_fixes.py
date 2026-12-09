@@ -355,6 +355,7 @@ async def _run_all() -> None:
                 "F3a-default: omitted more_work_remaining on in_progress still checkpoints",
                 tc_implicit_cp.startswith("[task_complete: CHECKPOINT"),
             )
+            from tools.limits import LOOP_RECOVERIES_MAX
             trs_f3 = ToolRoundState(tool_ctx_lru=ToolContextLRU(), duo_deadline_at=time.monotonic() + 60)
             msgs_f3: list[dict] = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
             hooks_f3 = SimpleNamespace(
@@ -365,7 +366,8 @@ async def _run_all() -> None:
                 evict_model=lambda m: asyncio.sleep(0),
             )
             res_f3 = None
-            for r_i in range(3):
+            # 3 calls per detected loop: two recovery hints, then the stop
+            for r_i in range(3 * (LOOP_RECOVERIES_MAX + 1)):
                 tcs_cp = [{
                     "id": f"cp_{r_i}",
                     "function": {
@@ -392,7 +394,7 @@ async def _run_all() -> None:
                     subtask_index=0,
                 )
             check(
-                "F3b: 3x identical task_complete checkpoints trigger loop detection",
+                "F3b: endless identical task_complete checkpoints end as a loop",
                 bool(res_f3 and res_f3.loop_detected),
             )
 

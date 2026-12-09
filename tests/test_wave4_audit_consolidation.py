@@ -64,7 +64,7 @@ def _make_trs(**over):
         cached_coder_port=[None],
         task_complete_blocked_count=[0],
         total_tool_errors=[0],
-        edit_loop_recoveries=[0],
+        loop_recoveries=[0],
     )
     kw.update(over)
     return TEH.ToolRoundState(**kw)
@@ -165,7 +165,8 @@ with tempfile.TemporaryDirectory(prefix="hm_w4_loop_") as td4:
     ws4 = Path(td4)
     (ws4 / "a.txt").write_text("hi\n", encoding="utf-8")
     # Round 1: 3x identical succeeding write_file_append('x') -> 1x soft recovery + records recovered sig
-    # Round 2: 3x identical succeeding write_file_append('x') -> must NOT reset edit_loop_recoveries, aborts
+    # Round 2+: the same append must NOT reset loop_recoveries and aborts once the hints are spent
+    from tools.limits import LOOP_RECOVERIES_MAX
     _trs_loop = _make_trs()
     _hooks4 = TE.ToolExecHooks(emit=_noop_emit, is_aborted=lambda _c: False, on_tool_result=None)
 
@@ -189,6 +190,8 @@ with tempfile.TemporaryDirectory(prefix="hm_w4_loop_") as td4:
             exec_model="m", exec_has_thinking=False, tool_think_auto_mode="",
             run_id_global="r4", chat_id="ch4", subtask_index=0,
         ))
+        _rec_after_r1 = _trs_loop.loop_recoveries[0]
+        _trs_loop.loop_recoveries[0] = LOOP_RECOVERIES_MAX
         _res_loop = asyncio.run(TE.execute_tool_round(
             tool_calls=_append_calls_r2,
             dtool_msgs=_loop_msgs, round_state=DuoRoundState(), hooks=_hooks4, trs=_trs_loop,
@@ -196,8 +199,9 @@ with tempfile.TemporaryDirectory(prefix="hm_w4_loop_") as td4:
             exec_model="m", exec_has_thinking=False, tool_think_auto_mode="",
             run_id_global="r4", chat_id="ch4", subtask_index=0,
         ))
-    check("4c repeated succeeding write_file_append recovers once then hard-aborts instead of infinite loop",
-          not _res_r1.loop_detected and _res_loop.loop_detected is True and _trs_loop.edit_loop_recoveries[0] == 1)
+    check("4c repeated succeeding write_file_append recovers, then hard-aborts instead of infinite loop",
+          not _res_r1.loop_detected and _res_loop.loop_detected is True
+          and _rec_after_r1 == 1 and _trs_loop.loop_recoveries[0] == LOOP_RECOVERIES_MAX)
 
     # 4d exit-0 run_bash stdout containing '[exit code: 1]' passes pre-task_complete verify
     _stdout_ec_msgs = [

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Awaitable, cast
 
 from tools.runner import _run_inline_tool
-from tools.limits import READ_SAME_FILE_ABORT
+from tools.limits import LOOP_RECOVERIES_MAX, READ_SAME_FILE_LIMIT
 from utils.tool import (
     parse_tool_args as _parse_tool_args,
     run_bash_confirmed_exit_zero as _run_bash_confirmed_exit_zero,
@@ -60,6 +60,8 @@ _logger = logging.getLogger("tool_executor")
 # audit runs died mid-search after 16 rounds with 0 writes. All other tools
 # keep the full loop detection.
 _LOOP_EXEMPT_TOOLS = frozenset({"search_code"})
+# "3 passed in 0.52s": the run time alone does not make a result new.
+_RE_DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?m?s\b")
 
 
 def _extract_apply_patch_paths(dargs: dict | None, *, existing_only: bool = False) -> list[str]:
@@ -153,8 +155,9 @@ class ToolExecHooks:
     """Callbacks wired by duo_runner to inject context-dependent behaviour."""
     emit: Callable[[dict], Awaitable[None]]
     is_aborted: Callable[[str], bool]                     # (chat_id) -> bool
-    on_tool_result: Callable[[str, dict, str], Awaitable[bool | None]] | None = None
-    # ^ (tool_name, args, result) -> return True to break loop (stuck detection)
+    on_tool_result: Callable[[str, dict, str], Awaitable[bool | str | None]] | None = None
+    # ^ (tool_name, args, result) -> True ends the run (stuck detection), a
+    #   string is a hint for the model and the run goes on
     remember_insight: Callable[..., Awaitable] | None = None
     evict_model: Callable[[str], Awaitable] | None = None
 
@@ -980,6 +983,10 @@ async def _handle_tool_loop_detection(
             _args_str = _raw_s
     else:
         _args_str = _raw_s
+    # A repeated observation (browser, status, list ...) that returns something
+    # new is progress, not a loop. Writes and failures count by arguments alone.
+    if _dname not in WRITE_TOOLS and not _tool_call_failed(_dresult, _dname):
+        _args_str += "|" + _RE_DURATION.sub("", str(_dresult or ""))
     _new_sig = _dname + "|" + hashlib.md5(_args_str.encode("utf-8", errors="replace")).hexdigest()
     _is_bg_poll = _dname in BG_POLL_TOOLS
     _is_loop_exempt = _dname in _LOOP_EXEMPT_TOOLS
@@ -1004,9 +1011,11 @@ async def _handle_tool_loop_detection(
         await hooks.emit({"type": "status", "content": (
             f"[background poll {_bg_poll_n}x — spacing hint injected]")})
 
-    if (_last3_identical or _period2_loop or _period3_loop) and not _is_loop_exempt:
+    _same_file_loop = _same_file_read_cnt >= READ_SAME_FILE_LIMIT
+    if (_last3_identical or _period2_loop or _period3_loop or _same_file_loop) and not _is_loop_exempt:
         _loop_label = (
-            "3x identical" if _last3_identical
+            f"same file read {_same_file_read_cnt}x" if _same_file_loop
+            else "3x identical" if _last3_identical
             else ("ABAB pattern" if _period2_loop else "ABCABC pattern")
         )
         if _dname == "run_bash":
@@ -1027,9 +1036,8 @@ async def _handle_tool_loop_detection(
             )})
             trs.call_sigs.clear()
             return True
-        if (_dname in ("edit_file", "patch_file", "replace_lines", "apply_patch", "write_file", "write_file_append")
-                and trs.edit_loop_recoveries[0] < 1):
-            trs.edit_loop_recoveries[0] += 1
+        if trs.loop_recoveries[0] < LOOP_RECOVERIES_MAX:
+            trs.loop_recoveries[0] += 1
             trs.recovered_loop_sigs.update(trs.call_sigs[-6:])
             if _focus_path:
                 try:
@@ -1041,15 +1049,21 @@ async def _handle_tool_loop_detection(
             _pair_unexecuted_tool_calls(
                 dtool_msgs, tool_calls, _i + 1, "[loop-detection: skipped]",
             )
+            _advice = (
+                "without advancing the file. Re-read the target file with read_file "
+                "(verify exact whitespace and content), then apply a corrected edit or "
+                "rewrite the file cleanly with write_file."
+            ) if _dname in WRITE_TOOLS else (
+                "and the result did not change. Work with the result you already have, "
+                "or use different arguments or a different tool."
+            )
             dtool_msgs.append({"role": "user", "content": (_SYS_PREFIX +
-                f"[LOOP DETECTED] {_dname} was called repeatedly with identical arguments ({_loop_label}) "
-                f"without advancing the file.\n"
-                f"STOP repeating that {_dname} call. Re-read the target file with read_file "
-                f"(verify exact whitespace and content), then apply a corrected edit or rewrite "
-                f"the file cleanly with write_file. If you are genuinely stuck, call "
-                f'task_complete(status={{"completed": [...], "blockers": ["..."], "build_status": "blocked"}}).'
+                f"[LOOP DETECTED] {_dname} was called repeatedly with identical arguments "
+                f"({_loop_label}) {_advice} Do NOT repeat the same call. If you are genuinely "
+                f'stuck, call task_complete(status={{"completed": [...], "blockers": ["..."], "build_status": "blocked"}}).'
             )})
             trs.call_sigs.clear()
+            trs.same_file_reads.clear()
             return True
         await hooks.emit({"type": "status", "content": f"[Tool loop: {_loop_label} — aborted]"})
         _append_tool_footer(dtool_msgs, "[loop-detection: aborted]")
@@ -1080,22 +1094,6 @@ async def _handle_tool_loop_detection(
                 'task_complete(status={"completed": [...], "blockers": ["..."], "build_status": "blocked"}).'
             ))
 
-    elif _same_file_read_cnt >= READ_SAME_FILE_ABORT:
-        await hooks.emit({
-            "type": "status",
-            "content": f"[Tool loop: read_file repeated {_same_file_read_cnt}x on '{_focus_path}' — aborted]",
-        })
-        _append_tool_footer(dtool_msgs, "[loop-detection: aborted]")
-        _pair_unexecuted_tool_calls(
-            dtool_msgs, tool_calls, _i + 1, "[loop-detection: aborted]",
-        )
-        _logger.warning(
-            "[EXEC-LD-RAW] loop_detected set (tool=read_file, same_file=%s, count=%d)",
-            _focus_path, _same_file_read_cnt,
-        )
-        result.loop_detected = True
-        return True
-
     _cur_sig = trs.call_sigs[-1] if trs.call_sigs else ""
     if (
         _dname in WRITE_TOOLS
@@ -1105,7 +1103,7 @@ async def _handle_tool_loop_detection(
         and _cur_sig not in trs.recovered_loop_sigs
         and _cur_sig not in trs.call_sigs[:-1]
     ):
-        trs.edit_loop_recoveries[0] = 0
+        trs.loop_recoveries[0] = 0
     return False
 
 
@@ -1516,7 +1514,9 @@ async def _execute_tool_round_impl(
         # ── Until-Finished stuck detection + user abort ──
         if hooks.on_tool_result:
             _should_break = await hooks.on_tool_result(_dname, _dargs, _dresult)
-            if _should_break:
+            if isinstance(_should_break, str):
+                result.extra_user_msg = result.extra_user_msg or _should_break
+            elif _should_break:
                 _logger.warning("[EXEC-LOOP-DIAG] loop_detected via on_tool_result hook (tool=%s)", _dname)
                 result.loop_detected = True
                 # HARNESS-STATS: the stuck hook fires on repeated identical calls.

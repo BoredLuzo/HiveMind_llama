@@ -374,7 +374,7 @@ class SchedulerManager:
                     chat_id, "assistant",
                     f"✅ Automation finished ({stop_reason}).", job)
             status = "ok" if stop_reason == "completed" else (
-                "partial" if stop_reason in ("loop_detected", "max_tool_rounds")
+                "partial" if stop_reason in ("loop_detected", "max_tool_rounds", "tool_round_error")
                 else "failed")
             if self._last_ask_preview and status != "ok":
                 # The run paused on a question/card at least once - the

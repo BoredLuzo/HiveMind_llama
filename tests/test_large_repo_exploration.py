@@ -22,7 +22,7 @@ from core.plan_tracker import Plan, PlanStep, PlanTracker  # noqa: E402
 from core.tool_exec_helpers import ToolRoundState, _track_same_file_read  # noqa: E402
 from core.tool_guards import make_tool_context_compactor  # noqa: E402
 from tests._harness import Harness  # noqa: E402
-from tools.limits import READ_SAME_FILE_ABORT  # noqa: E402
+from tools.limits import READ_SAME_FILE_LIMIT  # noqa: E402
 from tools.runner import (  # noqa: E402
     _files_read_in_run,
     _files_seen_in_run,
@@ -257,7 +257,7 @@ async def _run_all() -> None:
             max_same_cnt = max(max_same_cnt, cnt)
         check(
             "420 distinct read_file rounds keep explore_only_rounds=0 and same_file_cnt=1",
-            explore_rounds == 0 and max_same_cnt == 1 and max_same_cnt < READ_SAME_FILE_ABORT,
+            explore_rounds == 0 and max_same_cnt == 1 and max_same_cnt < READ_SAME_FILE_LIMIT,
             f"explore_rounds={explore_rounds} max_same={max_same_cnt}",
         )
 

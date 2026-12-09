@@ -22,6 +22,8 @@ STOP_REASON_TEXT = {
     "graceful_stop": "⏹ Run was stopped gracefully.",
     "aborted": "⏹ Run was aborted.",
     "loop_detected": "⏹ Run aborted (repetition loop detected).",
+    "tool_round_error": "⏹ Run stopped: the model server rejected a request "
+                        "(not a loop). Send a follow-up to continue.",
     "wedge_escalated": "⏹ Run aborted (wedged edit, "
                        "repair failed).",
     "halted": "⏹ Run halted.",

@@ -82,7 +82,7 @@ class _Hooks:
         pass
 
 
-def run_round(tool_calls, *, poll_state, call_sigs=None):
+def run_round(tool_calls, *, poll_state, call_sigs=None, loop_recoveries=None):
     hooks = _Hooks()
     msgs: list = []
     trs = ToolRoundState(
@@ -92,6 +92,7 @@ def run_round(tool_calls, *, poll_state, call_sigs=None):
         poll_state=poll_state,
         task_complete_blocked_count=[0],
         total_tool_errors=[0],
+        loop_recoveries=loop_recoveries or [0],
         allow_send_file=False,
     )
     res = asyncio.run(TE.execute_tool_round(
@@ -164,7 +165,8 @@ _aborted_real = False
 for _i in range(3):
     _res, _hooks, _msgs = run_round(
         [tc("list_dir", {"path": "."})],
-        poll_state=_loop_state, call_sigs=_sigs_loop)
+        poll_state=_loop_state, call_sigs=_sigs_loop,
+        loop_recoveries=[99])  # recovery hints already used up
     _aborted_real = _aborted_real or _res.loop_detected
 check("3x identical non-poll tool still aborts (loop protection intact)",
       _aborted_real is True)

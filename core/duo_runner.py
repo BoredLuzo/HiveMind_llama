@@ -1625,7 +1625,7 @@ async def _duo_exec_round_task(
         _freshness_warned = state.setdefault("_freshness_warned", {})
         _wide_read_streak = state.setdefault("_wide_read_streak", [0])
         _same_file_reads = state.setdefault("_same_file_reads", {})
-        _edit_loop_recoveries = state.setdefault("_edit_loop_recoveries", [0])
+        _loop_recoveries = state.setdefault("_loop_recoveries", [0])
         _last_test_outcome = state.setdefault("_last_test_outcome", [None])
         _superseded_paths = state.setdefault("_superseded_paths", [])
         _trs = ToolRoundState(
@@ -1664,7 +1664,7 @@ async def _duo_exec_round_task(
             read_ladder_fired=_read_ladder_fired,
             wide_read_streak=_wide_read_streak,
             same_file_reads=_same_file_reads,
-            edit_loop_recoveries=_edit_loop_recoveries,
+            loop_recoveries=_loop_recoveries,
             recovered_loop_sigs=state.setdefault("_recovered_loop_sigs", set()),
             ws_budget_streak=_ws_budget_streak,
             ws_disabled=_ws_disabled,
@@ -1761,7 +1761,7 @@ def _reset_read_and_recovery_state(
     read_ladder_fired[0] = False
     state.setdefault("_wide_read_streak", [0])[0] = 0
     state.setdefault("_same_file_reads", {}).clear()
-    state.setdefault("_edit_loop_recoveries", [0])[0] = 0
+    state.setdefault("_loop_recoveries", [0])[0] = 0
     state.setdefault("_recovered_loop_sigs", set()).clear()
     state.setdefault("_superseded_paths", []).clear()
 
@@ -5063,6 +5063,10 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _loop_detected = _lg_ps.loop_detected
                         _slot_ctx_floor_stop = _lg_ps.slot_ctx_floor_stop
                         if _lg_ps.action == "break":
+                            # STOP-TRUTH: these three stops are server/context
+                            # limits, not a repeating model.
+                            _tool_round_runtime_error = True
+                            _tool_round_error_text = "[Run stopped: the model server or its context window is no longer usable]"
                             break
                         _cm = _ctx_meter_round(
                             dtool_ctx=_dtool_ctx,
@@ -5230,6 +5234,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _total_tool_rounds = _cc_ps._total_tool_rounds
                             _ttr_ref[0] = _total_tool_rounds
                             if _cc_ps.stop:
+                                _tool_round_runtime_error = True
+                                _tool_round_error_text = "[Run stopped: the context could not be compressed any further]"
                                 break
                         _prep_out: dict = {}
                         async for _prep_ev in _duo_prepare_coder_round_payload(
@@ -5266,6 +5272,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _loop_detected = _prep_out["loop_detected"]
                         _sanitize_upto = _prep_out["sanitize_upto"]
                         if _prep_out["action"] == "break":
+                            _tool_round_runtime_error = True
+                            _tool_round_error_text = "[Run stopped: the context leaves no room for another tool round]"
                             break
                         if _prep_out["action"] == "continue":
                             _dr -= 1
@@ -5360,6 +5368,12 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             # the old `_loop_detected = True` from the raw result.
                             _loop_detected = _loop_detected or bool(
                                 (_wait_ps.result or {}).get("loop_detected"))
+                            # STOP-TRUTH (2026-12-09): a server error is not a
+                            # repeating model - same path as a raised error.
+                            _stop_error = (_wait_ps.result or {}).get("stop_error")
+                            if _stop_error:
+                                _tool_round_runtime_error = True
+                                _tool_round_error_text = str(_stop_error)
                             break
                         if _wait_ps.action == "continue":
                             # the block's only continue source is force_compress.
@@ -6210,6 +6224,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             _duo_hard_stop=_duo_hard_stop,
             _duo_timed_out=_duo_timed_out,
             _loop_detected=_loop_detected,
+            _tool_round_error=_tool_round_runtime_error,
             _lifetime_tool_rounds=_lifetime_tool_rounds,
             _explore_only_rounds=_explore_only_rounds,
             _est_tokens=_est_tokens,
@@ -6240,6 +6255,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             _graceful_stopped=_graceful_stopped,
             _duo_timed_out=_duo_timed_out,
             _loop_detected=_loop_detected,
+            _tool_round_error=_tool_round_runtime_error,
             _wedge_escalated=_wedge_escalated,
             _model_load_failed=_model_load_failed,
             _ws_str=_ws_str,

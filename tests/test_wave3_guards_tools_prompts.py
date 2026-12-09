@@ -123,7 +123,7 @@ def _make_trs(**over):
         cached_coder_port=[None],
         task_complete_blocked_count=[0],
         total_tool_errors=[0],
-        edit_loop_recoveries=[0],
+        loop_recoveries=[0],
     )
     kw.update(over)
     return TEH.ToolRoundState(**kw)

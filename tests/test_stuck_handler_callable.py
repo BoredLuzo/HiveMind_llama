@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from core.duo.preflight import stuck_handler  # noqa: E402
+from hive_functions.loop_machine import ExecutionController  # noqa: E402
 
 from tests._harness import Harness  # noqa: E402
 
@@ -27,8 +28,10 @@ class _Ctrl:
         self.resets = 0
         self.aborted = None
 
-    def is_stuck(self):
-        return self._stuck
+    def repeat_count(self):
+        return 2 * self.max_repeats if self._stuck else 1
+
+    stuck_action = ExecutionController.stuck_action
 
     def transition(self, _s):
         pass
@@ -77,13 +80,17 @@ check("write_file marks progress", rwf is True)
 check("write_file resets the stuck history", ctx.exec_ctrl.resets == 1)
 
 # ── the stuck branch aborts ───────────────────────────────────────────────
-# NB: only the edit/patch branch calls is_stuck() - the write_file branch only
-# resets and records progress, so edit_file is the branch that can abort.
 ctx = _Ctx(stuck=True)
-handled, ld, _lwr, _rwf = call("edit_file", {"path": "x.py"}, "ok", ctx, total=4)
-check("stuck edit_file is handled", handled is True)
-check("stuck edit_file sets loop_detected", ld is True)
-check("stuck edit_file aborts the control", ctx.exec_ctrl.aborted is not None)
+handled, ld, _lwr, _rwf = call("run_bash", {"cmd": "x"}, "same", ctx, total=4)
+check("stuck run_bash is handled", handled is True)
+check("stuck run_bash sets loop_detected", ld is True)
+check("stuck run_bash aborts the control", ctx.exec_ctrl.aborted is not None)
+# an edit is never the repeated call itself: it must not end the run because
+# of the run_bash outputs recorded before it
+ctx = _Ctx(stuck=True)
+handled, ld, _lwr, _rwf = call("edit_file", {"path": "x.py"}, "[TOOL_ERROR:X] edit_file: no", ctx, total=4)
+check("a failed edit after repeated run_bash output does not stop the run",
+      handled is False and ld is False and ctx.exec_ctrl.aborted is None)
 
 # ── read loop counting uses the range-aware key ───────────────────────────
 counts = {}

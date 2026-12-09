@@ -3,8 +3,8 @@
 Reading many DIFFERENT files (or sequential line ranges of a large file) is
 normal repo exploration and must NEVER inject a [READ LADDER] hint or abort.
 Only looping repeatedly on the SAME file/slice (including [SKIP: ... already
-read] repeats) without an intervening write/edit/test/bash aborts the run
-with loop_detected=True.
+read] repeats) without an intervening write/edit/test/bash counts as a loop:
+it gets LOOP_RECOVERIES_MAX hints, then the run ends with loop_detected=True.
 
 Run: python tests/test_read_ladder.py
 """
@@ -23,7 +23,7 @@ from tests._harness import Harness  # noqa: E402
 from core.tool_exec_helpers import ToolRoundState, _mode_can_write  # noqa: E402
 from hive_functions.memory import ToolContextLRU  # noqa: E402
 from core.agentic_duo_state import DuoRoundState  # noqa: E402
-from tools.limits import READ_SAME_FILE_ABORT  # noqa: E402
+from tools.limits import LOOP_RECOVERIES_MAX, READ_SAME_FILE_LIMIT  # noqa: E402
 import core.tool_executor as TE  # noqa: E402
 
 h = Harness(pad=True, style="summary")
@@ -40,7 +40,7 @@ for _ro in ("duo_readonly", "pre_explore", "critic_verify", "direct",
 # ── (b) source guard: no cross-file Read-Ladder hint in tool_executor ───────
 _src = (ROOT / "core" / "tool_executor.py").read_text(encoding="utf-8", errors="replace")
 check("tool_executor has no [READ LADDER] hint injection", "[READ LADDER]" not in _src)
-check("tool_executor uses READ_SAME_FILE_ABORT", "READ_SAME_FILE_ABORT" in _src)
+check("tool_executor uses READ_SAME_FILE_LIMIT", "READ_SAME_FILE_LIMIT" in _src)
 
 
 async def _noop_emit(_ev):
@@ -133,33 +133,39 @@ for i in range(8):
         _range_aborted = True
 check("8 distinct line ranges of one large file: no abort", not _range_aborted)
 
-# C4: same file repeated READ_SAME_FILE_ABORT times with [SKIP:] -> ABORTS
+# C4: same file repeated with [SKIP:] -> hints first, ABORTS when they are used up
 _h_skip = _Harness(fake_result="[SKIP: 'loop.py' already read in this session.]")
 _skip_res = None
-for i in range(READ_SAME_FILE_ABORT):
+_skip_stops = []
+for i in range(READ_SAME_FILE_LIMIT * (LOOP_RECOVERIES_MAX + 1)):
     _skip_res = _h_skip.round([_call(i, "loop.py")])
-check(f"same file [SKIP:] repeated {READ_SAME_FILE_ABORT}x aborts as loop_detected",
+    _skip_stops.append(_skip_res.loop_detected)
+check(f"the first {LOOP_RECOVERIES_MAX} detected read loops only get a hint",
+      not any(_skip_stops[:-1])
+      and sum("[LOOP DETECTED]" in str(m.get("content", "")) for m in _h_skip.msgs) == LOOP_RECOVERIES_MAX)
+check("endless [SKIP:] reads of one file still abort as loop_detected",
       bool(_skip_res and _skip_res.loop_detected) and len(_h_skip.hints()) == 0)
 
 # C5: same file repeated across rounds interleaved with other files -> ABORTS at threshold
 _h_inter = _Harness()
+_h_inter.trs.loop_recoveries[0] = LOOP_RECOVERIES_MAX
 _inter_res = None
-for i in range(READ_SAME_FILE_ABORT):
+for i in range(READ_SAME_FILE_LIMIT):
     _h_inter.round([_call(2 * i, f"other_{i}.py")])
     _inter_res = _h_inter.round([_call(2 * i + 1, "stuck.py")])
-check(f"same file interleaved with other reads aborts at {READ_SAME_FILE_ABORT}x",
+check(f"same file interleaved with other reads aborts at {READ_SAME_FILE_LIMIT}x",
       bool(_inter_res and _inter_res.loop_detected))
 
 # C6: write between same-file reads resets counter -> NO abort
 _h_rst = _Harness(fake_result="[SKIP: 'a.py' already read]")
 _rst_aborted = False
-for i in range(READ_SAME_FILE_ABORT - 1):
+for i in range(READ_SAME_FILE_LIMIT - 1):
     if _h_rst.round([_call(i, "a.py")]).loop_detected:
         _rst_aborted = True
 _h_rst.fake_result = "[write_file: ok]"
 _h_rst.round([_call(99, "a.py", tool="write_file")])
 _h_rst.fake_result = "[SKIP: 'a.py' already read]"
-for i in range(READ_SAME_FILE_ABORT - 1):
+for i in range(READ_SAME_FILE_LIMIT - 1):
     if _h_rst.round([_call(100 + i, "a.py")]).loop_detected:
         _rst_aborted = True
 check("write resets same-file read counter (no abort)", not _rst_aborted)

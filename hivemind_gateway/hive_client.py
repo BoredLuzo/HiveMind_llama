@@ -18,6 +18,7 @@ DONE_STOP_REASONS = (
     "completed", "error", "model_load_failed", "timeout", "hard_stop",
     "graceful_stop", "loop_detected", "wedge_escalated", "halted",
     "aborted", "max_tool_rounds", "verification_required_after_write",
+    "tool_round_error",
 )
 
 

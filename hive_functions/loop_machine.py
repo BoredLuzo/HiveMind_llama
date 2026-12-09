@@ -81,26 +81,36 @@ class ExecutionController:
         sem = self._semantic_signature(norm)
         self._last_outputs.append(norm)
         self._last_semantic.append(sem)
-        if len(self._last_outputs) > self.max_repeats + 1:
-            self._last_outputs.pop(0)
-        if len(self._last_semantic) > self.max_repeats + 1:
-            self._last_semantic.pop(0)
+        # keep enough history to see the stop threshold (2x max_repeats)
+        del self._last_outputs[:-2 * self.max_repeats]
+        del self._last_semantic[:-2 * self.max_repeats]
+
+    def repeat_count(self) -> int:
+        """How many of the latest outputs in a row match the newest one.
+
+        The semantic comparison also catches tiny wording changes that keep
+        repeating the same outcome.
+        """
+        count = 0
+        for norm, sem in zip(reversed(self._last_outputs), reversed(self._last_semantic)):
+            if (norm != self._last_outputs[-1]
+                    and self._jaccard(self._last_semantic[-1], sem) < 0.92):
+                break
+            count += 1
+        return count
 
     def is_stuck(self) -> bool:
-        if len(self._last_outputs) < self.max_repeats:
-            return False
-        last = self._last_outputs[-self.max_repeats:]
-        if len(set(last)) == 1:
-            return True
+        return self.repeat_count() >= self.max_repeats
 
-        # Semantic guard: catches tiny wording changes that keep repeating the same outcome.
-        sem_last = self._last_semantic[-self.max_repeats:]
-        if len(sem_last) < self.max_repeats:
-            return False
-        anchor = sem_last[0]
-        if not anchor:
-            return False
-        return all(self._jaccard(anchor, cur) >= 0.92 for cur in sem_last[1:])
+    def stuck_action(self, repeats: int) -> str:
+        """Single rule for every repeat counter: "" go on, "hint", or "stop".
+
+        The model is told once at max_repeats and gets the same number of
+        tries again to change course before the run is stopped.
+        """
+        if repeats >= 2 * self.max_repeats:
+            return "stop"
+        return "hint" if repeats == self.max_repeats else ""
 
     def reset_stuck_detection(self):
 
@@ -120,7 +130,9 @@ class ExecutionController:
             self.verify_fail_sig = ""
             return 0
         cleaned = re.sub(r"\n\[cmd\]\s*[^\n]*\s*$", "", (output or "").strip())
-        sig = self._normalize(cleaned)[:300]
+        # Compare the whole (already shortened) output: the first lines are often
+        # only the runner's header, so different failures looked identical.
+        sig = self._normalize(cleaned)
         if not sig:
             return self.verify_fail_streak
         same = (

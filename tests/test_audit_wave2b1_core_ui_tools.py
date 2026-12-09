@@ -349,7 +349,7 @@ def test_tool_executor_pairing_and_deadline() -> None:
             _tc("n4", "read_file", {"path": "b.py"}),
             _tc("n5", "list_dir", {"path": "."}),
         ],
-        _mk_trs(),
+        _mk_trs(loop_recoveries=[99]),  # recovery hints already used up
         {"read_file": "content"},
     ))
     nl_tool_ids = [m.get("tool_call_id") for m in msgs_nl if m.get("role") == "tool"]

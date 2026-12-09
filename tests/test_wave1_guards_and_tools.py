@@ -11,7 +11,7 @@ Covers:
   5. taint.wrap_result skips [TOOL_ERROR responses without tainting run.
   6. Read-Ladder: range-read neutrality, failed/SKIP exclusion, run_tests/edit_ast/lsp_format
      reset, suppressed saturation gating.
-  7. edit_loop_recoveries reset on write + write_file soft recovery enabled.
+  7. loop_recoveries reset on write + write_file soft recovery enabled.
   8. apply_patch/edit_ast in preflight, duo_explore_gate, plan_tracker + _EDIT_NO_CHANGE_MARKERS.
   9. lsp_format._apply_text_edits EOF without trailing newline & same-position order.
  10. filter_secret_search_rows non-greedy match (URL port leak) & workspace forwarding.
@@ -240,7 +240,7 @@ def test_5_taint_skips_tool_errors() -> None:
 
 
 def test_6_and_7_read_ladder_and_edit_loop_recovery() -> None:
-    """Fix 6 & 7: Read-Ladder range/skip/saturation + edit_loop_recoveries reset & write_file."""
+    """Fix 6 & 7: Read-Ladder range/skip/saturation + loop_recoveries reset & write_file."""
     trs = ToolRoundState(tool_ctx_lru=ToolContextLRU(default_ttl=3))
     for _ in range(10):
         TEH._update_read_ladder(trs, "read_file", False, "big.py", range_read=True)
@@ -286,7 +286,7 @@ def test_6_and_7_read_ladder_and_edit_loop_recovery() -> None:
           and not any("Read-Ladder:" in str(e.get("content", "")) for e in emitted),
           f"fired={trs2.read_ladder_fired[0]} emitted={emitted}")
 
-    # 7a: write_file gets 1x soft recovery; 7b: successful write resets edit_loop_recoveries
+    # 7a: write_file gets 1x soft recovery; 7b: successful write resets loop_recoveries
     trs3 = ToolRoundState(
         tool_ctx_lru=ToolContextLRU(default_ttl=3),
         duo_deadline_at=time.monotonic() + 300,
@@ -305,8 +305,8 @@ def test_6_and_7_read_ladder_and_edit_loop_recovery() -> None:
             run_id_global="r3", chat_id="c3", subtask_index=0,
         ))
     check("7a 3x write_file loop triggers 1x soft recovery without aborting",
-          not res_wf.loop_detected and trs3.edit_loop_recoveries[0] == 1,
-          f"loop={res_wf.loop_detected} rec={trs3.edit_loop_recoveries}")
+          not res_wf.loop_detected and trs3.loop_recoveries[0] == 1,
+          f"loop={res_wf.loop_detected} rec={trs3.loop_recoveries}")
 
     ok_calls = [{"id": "w_ok", "type": "function", "function": {"name": "write_file", "arguments": '{"path": "a.py", "content": "y"}'}}]
     wf_msgs.append({"role": "assistant", "content": "", "tool_calls": ok_calls})
@@ -318,8 +318,8 @@ def test_6_and_7_read_ladder_and_edit_loop_recovery() -> None:
             exec_has_thinking=False, tool_think_auto_mode="off",
             run_id_global="r3", chat_id="c3", subtask_index=1,
         ))
-    check("7b successful write resets edit_loop_recoveries to 0",
-          trs3.edit_loop_recoveries[0] == 0, f"rec={trs3.edit_loop_recoveries}")
+    check("7b successful write resets loop_recoveries to 0",
+          trs3.loop_recoveries[0] == 0, f"rec={trs3.loop_recoveries}")
 
 
 def test_8_allowlists_and_noop_markers() -> None:

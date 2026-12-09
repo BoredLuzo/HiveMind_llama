@@ -14,7 +14,9 @@ from core.llm_transport import (
     apply_tool_call_grammar as _t_apply_grammar,
     build_chat_url as _t_chat_url,
     disable_thinking_in_payload as _t_disable_thinking,
+    drop_failed_images as _t_drop_images,
     extract_response_error_text as _t_err_text,
+    is_image_error as _t_is_image_error,
     get_port_lock as _t_port_lock,
     iter_sse_json as _t_iter_sse,
     normalize_chat_payload as _t_norm_payload,
@@ -254,6 +256,22 @@ class AgenticToolLoop(ToolLoop):
         Returns ("continue", payload) to retry or ("break", payload) to exit
         the POST attempt loop. Unhandled 4xx / exhausted 5xx raise RuntimeError.
         """
+        # IMAGE-FAIL (2026-12-09): a rejected image costs the image, not the
+        # run. First the newest one (older prefix stays cached), then all.
+        _img_body = await _t_err_text(_resp, limit=300)
+        if (_post_attempt < self.cfg.max_post_attempts - 1
+                and _t_is_image_error(_resp.status_code, _img_body)):
+            _first = "image-dropped" not in _dr_post_errors
+            _dropped = _t_drop_images(dtool_msgs, newest_only=_first)
+            if _dropped:
+                _dr_post_errors["image-dropped"] = _dr_post_errors.get("image-dropped", 0) + 1
+                logger.warning("[IMAGE-FAIL] HTTP %s: %s - retrying without %d image(s)",
+                               _resp.status_code, _img_body[:200], _dropped)
+                await self._emit({"type": "status", "content":
+                    f"⚠ The server could not process {_dropped} image(s) — "
+                    "continuing without them."})
+                return "continue", _t_norm_payload({**payload, "messages": dtool_msgs})
+
         #  5xx Handler
         if _resp.status_code in (500, 502, 503, 504) and _post_attempt < self.cfg.max_post_attempts - 1:
             _dr_post_errors["5xx"] = _dr_post_errors.get("5xx", 0) + 1
@@ -283,6 +301,7 @@ class AgenticToolLoop(ToolLoop):
                     # is a handled end, not a missing stream.
                     result["dr_stream_ok"] = True
                     result["loop_detected"] = True
+                    result["stop_error"] = _parts[-1]
                     return "break", payload
                 self.round_state.force_grammar = True
                 dtool_msgs.append({"role": "assistant", "content": "[previous tool call was truncated]"})
@@ -355,6 +374,7 @@ class AgenticToolLoop(ToolLoop):
             await self._emit({"type": "token", "content": _parts[-1]})
             result["dr_stream_ok"] = True   # A5: handled stop
             result["loop_detected"] = True
+            result["stop_error"] = _parts[-1]
             return "break", payload
 
         if _resp.status_code == 400 and any(k in _err_body.lower() for k in ("exceed", "context", "token", "prompt")):
@@ -380,7 +400,10 @@ class AgenticToolLoop(ToolLoop):
             _parts.append(f"[Tool round error HTTP 400: {_err_body[:200]}]")
             await self._emit({"type": "token", "content": _parts[-1]})
             result["dr_stream_ok"] = True   # A5: handled stop
+            # STOP-TRUTH (2026-12-09): loop_detected only ends the round loop;
+            # stop_error makes the runner report tool_round_error, not a loop.
             result["loop_detected"] = True
+            result["stop_error"] = _parts[-1]
             return "break", payload
 
         _dr_post_errors[f"unhandled-{_resp.status_code}"] = _dr_post_errors.get(f"unhandled-{_resp.status_code}", 0) + 1

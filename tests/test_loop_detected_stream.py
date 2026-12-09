@@ -22,7 +22,7 @@ check = h.check
 
 
 _hits = re.findall(
-    r'result\["dr_stream_ok"\] = True[^\n]*\n\s*(?:#.*\n\s*)?result\["loop_detected"\] = True',
+    r'result\["dr_stream_ok"\] = True[^\n]*\n(?:\s*#.*\n)*\s*result\["loop_detected"\] = True',
     SRC)
 check("1 every loop-detected break marks the stream as received",
       len(_hits) == 3, f"({len(_hits)}/3)")

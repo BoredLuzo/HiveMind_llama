@@ -1771,11 +1771,11 @@ class ToolRoundState:
     wide_read_streak: list = field(default_factory=lambda: [0])
     # SAME-FILE-READ-LOOP (2026-11-27): per-(path, start_line, end_line) repeat
     # read counts without an intervening write/edit/test/bash. Replaces the
-    # cross-file Read-Ladder hint with an exact same-file loop abort.
+    # cross-file Read-Ladder hint with an exact same-file loop check.
     same_file_reads: dict = field(default_factory=dict)
-    # EDIT-LOOP-SOFT-RECOVERY (2026-11-26): allow one soft recovery injection on
-    # the first 3x identical edit_file/patch loop before hard-aborting the run.
-    edit_loop_recoveries: list = field(default_factory=lambda: [0])
+    # LOOP-SOFT-RECOVERY: recovery hints given so far (max LOOP_RECOVERIES_MAX,
+    # reset by a fresh successful write) before a detected loop ends the run.
+    loop_recoveries: list = field(default_factory=lambda: [0])
     recovered_loop_sigs: set = field(default_factory=set)
     # WEBSEARCH-BUDGET-STOP (2026-09-17): consecutive budget-exhausted
     # web_search calls; >=2 stops the run (run-persistent ref).

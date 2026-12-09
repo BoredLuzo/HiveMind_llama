@@ -30,12 +30,15 @@ PREFILL_MIN_PROMPT_TOKENS = 512
 # core/budgets.py persists a per-model EMA from prompt_n/prompt_ms telemetry.
 PREFILL_TPS_DEFAULT = 20.0
 
-# ── same-file read-loop abort threshold (2026-11-27) ───────────────────────
+# ── tool-loop detection ─────────────────────────────────────────────────────
 # Reading many DIFFERENT files (or sequential line ranges of a big file) is
-# normal repo work and must never inject a Read-Ladder hint. Only looping on
-# the SAME file/slice (including repeated [SKIP:] calls) with no write/edit/
-# test/bash in between aborts the run as loop_detected.
-READ_SAME_FILE_ABORT = 5
+# normal repo work. Only the SAME file/slice (including repeated [SKIP:]
+# calls) read this often with no write/edit/test/bash in between is a loop.
+READ_SAME_FILE_LIMIT = 5
+# A detected loop first gets a recovery hint and a fresh count. Only a model
+# that loops again after this many hints, without a new successful write in
+# between, ends the run as loop_detected.
+LOOP_RECOVERIES_MAX = 2
 
 # ── fractions of n_ctx (the actual dials) ───────────────────────────────────
 # Tool-result cap:      0.12 × n_ctx × cpt, clamp(TOOL_RESULT_MIN/MAX)
@@ -49,19 +52,19 @@ SCHEMA_FRAC = 0.25
 # Injection budget:     0.10 × n_ctx × cpt — shared pool for nudges/anchors/
 #                       menus; per-message cap is a third of it.
 INJECTION_FRAC = 0.10
-
-# ── named floors / ceilings (the only hard numbers) ─────────────────────────
-TOOL_RESULT_MIN, TOOL_RESULT_MAX = 2_000, 24_000
 # Project rules:        HIVEMIND.md is injected COMPLETE up to this share of
 #                       the window; other rule files keep their fixed cap.
 RULES_FULL_FRAC = 0.15
+
+# ── named floors / ceilings (the only hard numbers) ─────────────────────────
+TOOL_RESULT_MIN, TOOL_RESULT_MAX = 2_000, 24_000
 READ_CHAR_MIN, READ_CHAR_MAX = 8_000, 64_000
 SCHEMA_MIN, SCHEMA_MAX = 3_000, 40_000
 INJECTION_MIN, INJECTION_MAX = 800, 12_000
+RULES_FULL_MAX = 64_000
 # anchor window (± lines around the closest fuzzy match): derived from the
 # injection budget divided by AVG_LINE_CHARS × 8, clamped.
 ANCHOR_MIN, ANCHOR_MAX = 3, 15
-RULES_FULL_MAX = 64_000
 # too-large-read signature outline: anchor lines × this multiple
 OUTLINE_PER_ANCHOR = 6
 # average content line length used to convert char budgets to line counts

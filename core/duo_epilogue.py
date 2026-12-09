@@ -32,10 +32,22 @@ async def _duo_session_epilogue(ctx, ps):
     _parts = ps._parts or []
     _plan_result = ps.carry.get("_plan_result")
     _inloop_plan_text = ps.carry.get("_inloop_plan_text") or ""
+    # One ladder for the visible text, the log and the saved context. Timeouts,
+    # server errors and aborts also leave the loop via _loop_detected.
+    if _duo_timed_out:
+        _eff_stop = "timeout_guard"
+    elif ps._tool_round_error:
+        _eff_stop = "tool_round_error"
+    elif is_ctx_aborted(ctx):
+        _eff_stop = "aborted"
+    elif _loop_detected:
+        _eff_stop = "loop_detected"
+    else:
+        _eff_stop = "completed"
     if _loop_detected:
         _written_list = sorted(ps._written_files or [])
         _auto_summary = (
-            f"[AUTO-STOP] Run terminated (loop_detected).\n"
+            f"[AUTO-STOP] Run terminated ({_eff_stop}).\n"
             f"Files written ({len(_written_list)}): "
             + (", ".join(_written_list[:12]) + ("..." if len(_written_list) > 12 else "")
                if _written_list else "none")
@@ -46,8 +58,9 @@ async def _duo_session_epilogue(ctx, ps):
         _drop_diag_names = list(ps.carry.get("_drop_names") or [])[-8:]
         _drop_diag_retries = ps.carry.get("_dr_dropped_tool_retries", "n/a")
         logger.warning(
-            "[AUTO-STOP] loop_detected Diagnose: tool_errors=%d explore_only_rounds=%d "
+            "[AUTO-STOP] %s Diagnose: tool_errors=%d explore_only_rounds=%d "
             "last_bash_failure=%s written_files=%d dropped_tool_retries=%s drop_names=%s",
+            _eff_stop,
             (ps.carry['_total_tool_errors_ref'][0] if ps.carry['_total_tool_errors_ref'] else -1),
             ps._explore_only_rounds,
             ps.carry['_last_run_bash_failure'],
@@ -70,14 +83,6 @@ async def _duo_session_epilogue(ctx, ps):
             from tools.runner import _files_read_in_run
             ps.carry['_read_final'] = _files_read_in_run.get(None)
             ps.carry['_last_plan'] = ((_plan_result.plan_content if _plan_result else "") or _inloop_plan_text or "")[:8000]
-            if _duo_timed_out:
-                _eff_stop = "timeout_guard"
-            elif _loop_detected:
-                _eff_stop = "loop_detected"
-            elif is_ctx_aborted(ctx):
-                _eff_stop = "aborted"
-            else:
-                _eff_stop = "completed"
             # ATOMIC-CONTEXT (audit 2026-11-03): load-modify-save raced with
             # the resume-block writer (which used _mutate_chat_context) and
             # could drop its fields. Mutate under the per-chat lock.
@@ -295,6 +300,7 @@ class _DuoSessionEpilogueState:
     _duo_hard_stop: bool = False
     _duo_timed_out: bool = False
     _loop_detected: bool = False
+    _tool_round_error: bool = False
     _lifetime_tool_rounds: int = 0
     _explore_only_rounds: int = 0
     _est_tokens: int = 0

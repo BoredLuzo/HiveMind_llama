@@ -958,10 +958,31 @@ async def evict_model_handler(ctx, model: str) -> None:
         logger.warning(f"evict_on_pause failed: {_evict_err}")
 
 
+async def _stuck_verdict(ctx, repeats: int, what: str, ld_setter) -> bool | str:
+    """Turn a repeat count into False (go on), a hint for the model or True (stop)."""
+    action = ctx.exec_ctrl.stuck_action(repeats)
+    if action == "stop":
+        await ctx.emit({"type": "token", "content": f"\n⚠ [Until-Finished] {what} {repeats}× — no progress. Stopping.\n"})
+        ld_setter(2604)
+        ctx.exec_ctrl.abort(StopReason.STUCK_IN_LOOP)
+        return True
+    if action == "hint":
+        await ctx.emit({"type": "status", "content": f"⚠ {what} {repeats}× — asking the model to change its approach."})
+        return (
+            f"[NO PROGRESS] {what} {repeats}x. Repeating it will not help. Re-read the "
+            "actual error and the code it points to, then try a DIFFERENT approach. If you "
+            "are blocked, call task_complete and name the blocker."
+        )
+    return False
+
+
 async def stuck_handler(tn, ta, tr, *, ctx, ws_str: str, total_tool_rounds: int,
                         read_counts: dict, last_write_round: int,
                         round_wrote_file: bool, ld_setter):
-    loop_detected = False  # set on the stuck branches, returned on every path
+    """Return (verdict, loop_detected, last_write_round, round_wrote_file).
+
+    verdict: False = go on, a string = hint for the model, True = stop the run.
+    """
     if tn == "run_bash":
         ctx.exec_ctrl.transition(AgentState.VERIFY)
         # STUCK-SIGNATURE (2026-09-16): record the COMMAND
@@ -976,15 +997,12 @@ async def stuck_handler(tn, ta, tr, *, ctx, ws_str: str, total_tool_rounds: int,
         )
         from utils.tool import run_bash_failed as _run_bash_failed
         _bash_failed = _run_bash_failed(str(tr))
-        _note_vf = getattr(ctx.exec_ctrl, "note_verify_result", None)
-        _vf_streak = _note_vf(_bash_failed, str(tr)) if callable(_note_vf) else 0
-        if ctx.exec_ctrl.is_stuck() or _vf_streak >= ctx.exec_ctrl.max_repeats:
-            _repeat_n = _vf_streak if _vf_streak >= ctx.exec_ctrl.max_repeats else ctx.exec_ctrl.max_repeats
-            await ctx.emit({"type": "token", "content": f"\n⚠ [Until-Finished] Same test output {_repeat_n}× — no progress. Declaring blocker and stopping.\n"})
-            ld_setter(2610 if _vf_streak >= ctx.exec_ctrl.max_repeats and not ctx.exec_ctrl.is_stuck() else 2604)
-            loop_detected = True
-            ctx.exec_ctrl.abort(StopReason.STUCK_IN_LOOP)
-            return True, loop_detected, last_write_round, round_wrote_file
+        _vf_streak = ctx.exec_ctrl.note_verify_result(_bash_failed, str(tr))
+        _verdict = await _stuck_verdict(
+            ctx, max(ctx.exec_ctrl.repeat_count(), _vf_streak),
+            "The same run_bash result came back", ld_setter)
+        if _verdict:
+            return _verdict, _verdict is True, last_write_round, round_wrote_file
     elif tn in ("patch_file", "edit_file"):
         read_counts.clear()
         last_write_round = total_tool_rounds
@@ -996,11 +1014,6 @@ async def stuck_handler(tn, ta, tr, *, ctx, ws_str: str, total_tool_rounds: int,
             round_wrote_file = True
             # — false-positive stop in chunk 4 with 2/8 chunks done.
             ctx.exec_ctrl.reset_stuck_detection()
-        if ctx.exec_ctrl.is_stuck():
-            await ctx.emit({"type": "token", "content": f"\n⚠ [Until-Finished] Same {tn} on same file {ctx.exec_ctrl.max_repeats}× — no progress. Declaring blocker and stopping.\n"})
-            ld_setter(2623); loop_detected = True
-            ctx.exec_ctrl.abort(StopReason.STUCK_IN_LOOP)
-            return True, loop_detected, last_write_round, round_wrote_file
     elif tn == "read_file":
         _raw_fp = str(ta.get("path", "") or "")
         _batch_fp = ta.get("paths") if isinstance(ta, dict) else None
@@ -1024,12 +1037,10 @@ async def stuck_handler(tn, ta, tr, *, ctx, ws_str: str, total_tool_rounds: int,
         _rk = read_loop_key(fp, ta.get("start_line"), ta.get("end_line"), tr)
         if _rk is not None:
             read_counts[_rk] = read_counts.get(_rk, 0) + 1
-            if read_counts[_rk] >= 4 and (total_tool_rounds - last_write_round) >= 4:
-                await ctx.emit({"type": "token",
-                    "content": f"\n⚠ [Until-Finished] Read {fp} {read_counts[_rk]}× without edits — read-loop detected. Stopping."})
-                loop_detected = True
-                ctx.exec_ctrl.abort(StopReason.STUCK_IN_LOOP)
-                return True, loop_detected, last_write_round, round_wrote_file
+            _verdict = await _stuck_verdict(
+                ctx, read_counts[_rk], f"{fp} was read without any edit", ld_setter)
+            if _verdict:
+                return _verdict, _verdict is True, last_write_round, round_wrote_file
     elif tn in ("write_file", "write_file_append", "replace_lines",
                 "apply_patch", "edit_ast", "lsp_format"):
         read_counts.clear()
@@ -1045,20 +1056,16 @@ async def stuck_handler(tn, ta, tr, *, ctx, ws_str: str, total_tool_rounds: int,
         # 06:34): green verification = progress — invalidates
         # calls in between get.
         from tools.errors import tool_call_failed as _tcf_stuck3
-        _note_vf = getattr(ctx.exec_ctrl, "note_verify_result", None)
         if not _tcf_stuck3(tr, tn):
             ctx.exec_ctrl.reset_stuck_detection()
-            if "[TEST-RESULT] ✅" in str(tr) and callable(_note_vf):
-                _note_vf(False, "")
-        elif "[TEST-RESULT] ❌" in str(tr) and callable(_note_vf):
-            _vf_rt = _note_vf(True, str(tr))
-            if _vf_rt >= ctx.exec_ctrl.max_repeats:
-                await ctx.emit({"type": "token", "content": f"\n⚠ [Until-Finished] Same test failure {_vf_rt}× across edits — stopping.\n"})
-                ld_setter(2610)
-                loop_detected = True
-                ctx.exec_ctrl.abort(StopReason.STUCK_IN_LOOP)
-                return True, loop_detected, last_write_round, round_wrote_file
-    return False, loop_detected, last_write_round, round_wrote_file
+            if "[TEST-RESULT] ✅" in str(tr):
+                ctx.exec_ctrl.note_verify_result(False, "")
+        elif "[TEST-RESULT] ❌" in str(tr):
+            _verdict = await _stuck_verdict(
+                ctx, ctx.exec_ctrl.note_verify_result(True, str(tr)), "The same test failure came back", ld_setter)
+            if _verdict:
+                return _verdict, _verdict is True, last_write_round, round_wrote_file
+    return False, False, last_write_round, round_wrote_file
 
 _VERIFY_VETO_BUDGET = 3
 

@@ -44,8 +44,8 @@ async def _explore_round_gate(
     if round_tool_names and round_tool_names.issubset(_EXPLORE_TOOLS):
         _new_explore = _collect_new_explore_paths(dr_tcs, seen_explore_paths)
         res.explored_new = bool(_new_explore)
-        if not _new_explore:
-            res.explore_only_rounds += 1
+        # consecutive rounds only: a new target is progress and starts over
+        res.explore_only_rounds = 0 if _new_explore else res.explore_only_rounds + 1
         _total_exports = sum(len(c.get("exports", [])) for c in (contracts_raw or []))
         _any_fallback = any(c.get("_fallback") for c in (contracts_raw or [])
                             if isinstance(c, dict))

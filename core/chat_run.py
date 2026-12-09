@@ -539,7 +539,7 @@ async def _run_stream_locked(
             logger.info("[A-P2-7] real eval_counts=%d prompt=%d cached=%d (by phase=%s) heuristic=%d -- recording %d",
                         _real_total, _prompt_total, _cached_total,
                         _ledger.real_by_phase, _ledger.token_estimate, _tokens_to_record)
-        _record_ok = (stop_reason in ("completed", "loop_detected", "timeout", "hard_stop", "graceful_stop", "aborted")
+        _record_ok = (stop_reason in ("completed", "loop_detected", "timeout", "hard_stop", "graceful_stop", "aborted", "tool_round_error")
                       and not bool(_run_settings.get("smoke_test")))
         if _record_ok and _tokens_to_record > 0:
             _phases = dict(_ledger.real_by_phase)

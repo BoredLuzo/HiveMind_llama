@@ -99,16 +99,12 @@ def test_run_tests_reset_wired():
 
 
 def test_stuck_message_dynamic():
-    """W2: the stuck message uses max_repeats instead of a hard '3x'."""
+    """W2: the stuck message names the real count instead of a hard '3x'."""
     src = (Path(__file__).parent.parent / "core" / "duo" / "preflight.py").read_text(encoding="utf-8")
-    for needle in ('"Same test output 3', '"Same {tn} on same file 3'):
-        if needle in src:
-            fail(f"W2: hard '3x' message still present: {needle}")
-            return
-    if "max_repeats" in src:
-        ok("W2: messages use max_repeats")
+    if "{what} {repeats}×" in src:
+        ok("W2: messages name the real repeat count")
     else:
-        fail("W2: max_repeats missing")
+        fail("W2: repeat count missing in the stuck message")
 
 
 def test_default_threshold_in_class():

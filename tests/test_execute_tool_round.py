@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 import core.tool_executor as TE
+from tools.limits import LOOP_RECOVERIES_MAX  # noqa: E402
 from core.tool_exec_helpers import ToolRoundState
 from core.agentic_duo_state import DuoRoundState
 
@@ -87,7 +88,7 @@ def run_round(tool_calls, dtool_msgs=None, round_state=None, **over):
         attempts_per_file={}, tool_error_retries={}, call_sigs=[],
         recent_focus_paths=[], file_changes={}, duo_seen_web_queries=set(),
         cached_coder_port=[None], task_complete_blocked_count=None, total_tool_errors=None,
-        allow_send_file=False,
+        allow_send_file=False, loop_recoveries=[0],
     )
     trs = over.pop("trs", None)
     if trs is None:
@@ -248,16 +249,23 @@ check("run_bash loop re-inject tools", any("LOOP DETECTED" in str(m.get("content
                                            "full toolset" in str(m.get("content", "")) for m in msgs))
 check("run_bash loop non-bash hint", any("Choose a non-run_bash action" in str(m.get("content", "")) for m in msgs))
 
-# 10b. Non-bash ABAB loop -> still aborts (unchanged behaviour).
+# 10b. Non-bash ABAB loop -> recovery hints first; once they are used up it aborts.
+_spent = {"loop_recoveries": [LOOP_RECOVERIES_MAX]}
 _HANDLERS["read_file"] = "file content"
 res, hooks, msgs, rs, seen, ltl = run_round([
     tc("read_file", {"path": "a.py"}), tc("read_file", {"path": "b.py"}),
     tc("read_file", {"path": "a.py"}), tc("read_file", {"path": "b.py"}),
 ])
+check("first non-bash loop only gets a hint", res.loop_detected is False
+      and any("[LOOP DETECTED] read_file" in str(m.get("content", "")) for m in msgs))
+res, hooks, msgs, rs, seen, ltl = run_round([
+    tc("read_file", {"path": "a.py"}), tc("read_file", {"path": "b.py"}),
+    tc("read_file", {"path": "a.py"}), tc("read_file", {"path": "b.py"}),
+], **_spent)
 check("non-bash loop detected", res.loop_detected is True)
 check("non-bash loop aborted msg", any("loop-detection: aborted" in str(m.get("content", "")) for m in msgs))
 
-# 10c. edit_file 3x identical loop -> 1x soft recovery, 2nd loop aborts.
+# 10c. edit_file 3x identical loop -> soft recoveries, then the loop aborts.
 _HANDLERS["edit_file"] = "[TOOL_ERROR:EDIT_FILE_NOOP] edit_file: no change"
 _edit_trs = _fresh_state()
 _edit_msgs = []
@@ -266,14 +274,15 @@ res1, hooks1, _edit_msgs, _, _, _ = run_round(
     [_edit_call, _edit_call, _edit_call], dtool_msgs=_edit_msgs, trs=_edit_trs)
 check("edit_file 1st loop uses soft recovery (not aborted)",
       res1.loop_detected is False
-      and _edit_trs.edit_loop_recoveries[0] == 1
+      and _edit_trs.loop_recoveries[0] == 1
       and len(_edit_trs.call_sigs) == 0
       and any("LOOP DETECTED" in str(m.get("content", "")) and "write_file" in str(m.get("content", ""))
               for m in _edit_msgs if m.get("role") == "user"))
+_edit_trs.loop_recoveries[0] = LOOP_RECOVERIES_MAX
 _edit_call2 = tc("edit_file", {"path": "presets.js", "old_text": "a", "new_text": "b"})
 res2, hooks2, _edit_msgs, _, _, _ = run_round(
     [_edit_call2, _edit_call2, _edit_call2], dtool_msgs=_edit_msgs, trs=_edit_trs)
-check("edit_file 2nd loop hard-aborts",
+check("edit_file loop hard-aborts once the hints are used up",
       res2.loop_detected is True
       and any("loop-detection: aborted" in str(m.get("content", "")) for m in _edit_msgs))
 
@@ -334,7 +343,7 @@ res, hooks, msgs, rs, seen, ltl = run_round(
 check("deadline-grace not on failure", run_round.last_trs.duo_deadline_at < time.monotonic() + 299)
 
 # ── 15. SAME-FILE READ-LOOP GUARD (2026-11-27): replaces Read-Ladder;
-#        only repeated reads of the SAME file abort (5x), different files stay silent. ──
+#        only repeated reads of the SAME file count (5x), different files stay silent. ──
 _HANDLERS["read_file"] = "content"
 _prior_write = [{"role": "tool", "name": "write_file", "content": "[write_file: ok]", "tool_call_id": "w1"}]
 # 5x SAME path with differing non-range args -> aborts as loop_detected
@@ -344,7 +353,7 @@ res, hooks, msgs, rs, seen, ltl = run_round([
     tc("read_file", {"path": "a.py", "offset": 3}),
     tc("read_file", {"path": "a.py", "offset": 4}),
     tc("read_file", {"path": "a.py", "offset": 5}),
-], dtool_msgs=list(_prior_write))
+], dtool_msgs=list(_prior_write), **_spent)
 check("same-file read loop aborts at 5x without READ LADDER hint",
       res.loop_detected is True and not any("[READ LADDER]" in str(m.get("content", "")) for m in msgs))
 # 3x DIFFERENT paths -> no abort, no hint
@@ -385,6 +394,7 @@ _slot_defs = dict(
     attempts_per_file={}, tool_error_retries={}, call_sigs=[],
     recent_focus_paths=[], file_changes={}, duo_seen_web_queries=set(),
     cached_coder_port=[None], task_complete_blocked_count=None, total_tool_errors=None,
+    **_spent,
 )
 _persist_trs = _TRS(**_slot_defs)
 _prior_write = [{"role": "tool", "name": "write_file", "content": "[write_file: ok]", "tool_call_id": "w1"}]

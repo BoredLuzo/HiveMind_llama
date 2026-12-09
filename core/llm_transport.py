@@ -8,6 +8,7 @@ import contextlib
 from dataclasses import dataclass, field
 import json
 import logging
+import re
 import time
 from typing import Any, AsyncGenerator, Awaitable, Callable
 
@@ -365,6 +366,49 @@ async def extract_response_error_text(resp: httpx.Response, limit: int = 300) ->
     except (httpx.HTTPError, RuntimeError) as exc:
         _log.debug("Failed to read HTTP error body (status=%s): %s", getattr(resp, "status_code", "?"), exc)
     return (getattr(resp, "text", "") or "")[:limit]
+
+
+# IMAGE-FAIL (2026-12-09, live): one screenshot the vision encoder had no VRAM
+# for (HTTP 400 invalid_image_error) ended a 59-minute coder run.
+_IMAGE_ERROR_RE = re.compile(
+    r"invalid_image_error|vision encode"
+    r"|(?:fail|unable|could not|cannot)[^.\n]{0,40}\bimage"
+    r"|\bimage[^.\n]{0,40}(?:fail|invalid|unsupported|not supported)", re.IGNORECASE)
+
+IMAGE_DROPPED_NOTE = (
+    "[IMAGE NOT SHOWN: the server could not process this image (often too "
+    "little free VRAM). You have NOT seen it - do not describe or judge its "
+    "content. Continue with text-based checks and do not load the same image "
+    "again right away.]")
+
+
+def is_image_error(status_code: int, body: str) -> bool:
+    """True when the server rejected the request because of an image part."""
+    return int(status_code) in (400, 413, 415, 422, 500) and bool(
+        _IMAGE_ERROR_RE.search(body or ""))
+
+
+def drop_failed_images(messages: list, *, newest_only: bool) -> int:
+    """Replace image parts by IMAGE_DROPPED_NOTE, in place. Returns the count.
+
+    newest_only touches just the last message that carries images: everything
+    before it stays byte-identical, so the KV-cache prefix survives. The dicts
+    are shared with the caller's history - a dropped image is not sent again."""
+    dropped = 0
+    for msg in reversed(messages or []):
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            continue
+        rest = [p for p in content
+                if not (isinstance(p, dict) and p.get("type") == "image_url")]
+        if len(rest) == len(content):
+            continue
+        dropped += len(content) - len(rest)
+        texts = [str(p.get("text") or "") for p in rest if isinstance(p, dict)]
+        msg["content"] = "\n\n".join([t for t in texts if t] + [IMAGE_DROPPED_NOTE])
+        if newest_only:
+            break
+    return dropped
 
 
 async def iter_sse_json(resp: httpx.Response) -> AsyncGenerator[dict, None]:
@@ -783,6 +827,15 @@ async def _handle_tool_loop_http_error(
     """
     cfg = loop_obj.cfg
     err_body = await extract_response_error_text(resp, limit=300)
+
+    if attempt < cfg.max_post_attempts - 1 and is_image_error(resp.status_code, err_body):
+        dropped = drop_failed_images(payload.get("messages") or [], newest_only=attempt == 0)
+        if dropped:
+            _log.warning("[IMAGE-FAIL] HTTP %s: %s - retrying without %d image(s)",
+                         resp.status_code, err_body[:200], dropped)
+            events_out.append({"type": "status", "content":
+                f"⚠ The server could not process {dropped} image(s) — continuing without them."})
+            return "retry", payload
 
     if resp.status_code in (500, 502, 503, 504):
         low = err_body.lower()
