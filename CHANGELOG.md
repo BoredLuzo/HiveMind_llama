@@ -1,3 +1,19 @@
+## [1.7.6] - 2026-12-09
+
+Preset loads no longer warm an unused judge model (LFM3 loaded and evicted the
+active coder), and per-chunk tests/thinking are now strictly chunk-only: with
+chunking off they are forced off on settings load, POST, preset save/apply and
+in the run, so a stale saved/preset value cannot force tests while the UI
+shows them off.
+
+### Fixed
+- **Preset load no longer loads an unused judge (`routers/config.py`):**
+  - `load_preset_ep` warmed the judge unconditionally. With `routing_judge=off` that loaded LFM3 1.7B, evicted the active 15 GB coder, and evicted LFM again when the run started (live log: load + evict within 3 s). `preset_judge_warmup_allowed()` now requires a configured judge model, `routing_judge != off` and the `judge_prefetch_before_complexity` opt-in.
+- **Per-chunk tests/thinking require chunking (`settings.py`, `settings_defaults.py`, `routers/config.py`, `server.py`, `static/js/panels_vram_models.js`):**
+  - `normalize_chunk_dependents()` forces `duo_test_feedback_chunk` and `duo_thinking_per_chunk` off when `duo_chunking` is off (and forces chunking off without the planner) on settings load/defaults, POST /settings, preset save/apply and in the run's `DuoConfig`. A saved/preset `true` kept running the chunk auto-test while the UI showed the toggle off.
+  - `duo_test_feedback_chunk` now defaults to off (chunking is off by default); enabling chunking does not silently enable tests. `docs/settings.md` regenerated. The chunking-off UI branch clears the chunk-test state again while render calls still never POST.
+- **Regression coverage (`tests/test_preset_judge_warmup.py`, `tests/test_chunk_test_invariant.py`, `tests/test_chunk_render_no_write_pin.py`, `tests/test_preset_never_keys_apply.py`):** judge-warmup gate, chunk/planner cascade, preset save/apply normalization and the render-must-not-write anchors.
+
 ## [1.7.5] - 2026-12-09
 
 Exact live-decode tracking in Direct, planner, and tool streams (server token
