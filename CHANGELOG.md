@@ -1,3 +1,16 @@
+## [1.7.7] - 2026-12-09
+
+The coder is now told what a context compression freed: after every successful
+compression it receives a `[CONTEXT FREED]` notice with the estimated
+compressed/available tokens and an explicit instruction not to repeat
+searches/reads whose results are already summarized.
+
+### Fixed
+- **Compression reports freed/available context to the model (`core/duo_compress_cycle.py`, `tests/test_compression_freed_notice.py`):**
+  - After a successful tool-context compression the coder gets a user-role notice: `~X tokens compressed (Y% smaller: ~before -> ~after est. tokens); ~Z tokens of the ~ctx-token window are free again`, plus "do not repeat searches/reads whose results are summarized above; re-read a file only when you need its exact content to edit it".
+  - Previously the compression summary header said only "previous tool calls compressed" and the `✅ Context compressed (X -> Y)` status was UI-only, so the model re-ran already-summarized searches (observed as post-compression re-search loops).
+  - The notice is appended through `_append_or_merge_user_msg` (role alternation preserved) for the LLM summary, partial escalation and the rule-based fallback; a non-shrinking context or the no-bloat restore emits none.
+
 ## [1.7.6] - 2026-12-09
 
 Preset loads no longer warm an unused judge model (LFM3 loaded and evicted the
