@@ -89,8 +89,21 @@ var EVENT_HANDLERS = {
       S.perfTurnLiveDecode = _tps;
       S.perfTurnLiveServer = true;
     }
+    var _dtok = parseInt(d.tokens || 0, 10) || 0;
+    if (_dtok > 0 && _dtok > (S.perfInFlightTokens || 0)) {
+      S.perfInFlightTokens = _dtok;
+    }
     if (typeof d.activity === 'string' && d.activity) {
       S.perfTurnActivity = d.activity;
+    }
+    if (S.curAgent && typeof _perfLiveOutTokens === 'function' && typeof _perfLiveDisplayRate === 'function') {
+      var _at = document.getElementById(S.curAgent.tid);
+      if (_at) {
+        var _t = _perfLiveOutTokens(false) || 0;
+        var _rVal = _perfLiveDisplayRate(false);
+        var _r = _rVal > 0 ? _rVal.toFixed(1) + ' t/s' : '';
+        _at.textContent = _t + ' tok' + (_r ? ' \u00b7 ' + _r : '');
+      }
     }
     _perfRender(false);
   },

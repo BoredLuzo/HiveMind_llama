@@ -164,10 +164,11 @@ _pt = PhaseTimer()
 _pt.start("direct_chat")
 _pt.add_tokens(247)  # heuristic
 _pt.add_real("direct_chat", 191, 1810.0, e2e_ms=5500.0)
+_pt.start("direct_chat")  # restarting phase must not wipe accumulated real timings
 _pt.end("direct_chat", status="completed")
 _snap = _pt.snapshot()
 check(
-    "PhaseTimer exposes real_tokens=191 separately from heuristic output_tokens=247",
+    "PhaseTimer exposes real_tokens=191 separately from heuristic output_tokens=247 and preserves on restart",
     _snap["direct_chat"]["real_tokens"] == 191
     and _snap["direct_chat"]["output_tokens"] == 247
     and abs(_snap["direct_chat"]["gen_s"] - 1.81) < 0.01

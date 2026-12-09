@@ -1021,11 +1021,13 @@ class AgenticToolLoop(ToolLoop):
                         elif _sse_cont:
                             _live_txt = _sse_cont
                             _live_act = "writing"
-                        if _live_txt:
+                        _srv_ct = int(_sse_usage.get("completion_tokens") or 0) if isinstance(_sse_usage, dict) else 0
+                        if _live_txt or _srv_ct > 0:
                             _dl_ev = _decode_tracker.observe(
                                 now=time.monotonic(),
                                 delta_text=_live_txt,
                                 activity=_live_act,
+                                server_total_tokens=(_srv_ct if _srv_ct > 0 else None),
                             )
                             if _dl_ev is not None:
                                 await self._emit(_dl_ev)

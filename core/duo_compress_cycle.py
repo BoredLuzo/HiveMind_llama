@@ -1028,9 +1028,16 @@ async def _duo_compress_cycle(ctx, ps):
     # CONTEXT-FREED-NOTICE (2026-12-09): tell the MODEL how much was freed and
     # that the window has room again; the UI-only "Context compressed" status
     # never entered its context, so it kept re-searching summarized results.
+    # Re-estimate after inventory + plan-pin so the reported free room matches
+    # the actual post-rewrite messages the model receives.
     try:
+        _after_notice_est = (
+            _estimate_ctx_tokens(_dtool_msgs)
+            if _compression_rewrote_msgs
+            else _est_tokens_after_compress
+        )
         _freed_notice = build_context_freed_notice(
-            _est_tokens_before_compress, _est_tokens_after_compress, _dtool_ctx)
+            _est_tokens_before_compress, _after_notice_est, _dtool_ctx)
         if _freed_notice:
             _append_or_merge_user_msg(_dtool_msgs, _freed_notice)
     except (TypeError, ValueError, AttributeError) as _cf_err:

@@ -1057,10 +1057,14 @@ function _perfRender(finalized) {
     }
     if ((_e = _els.tok)) _e.textContent = 'out: ' + (_outT > 0 ? _fmtTokens(_outT) : '--');
     var _e2eLive = (S.perfRealTokens > 0 && S.perfRunE2eMs > 0) ? (S.perfRealTokens / (S.perfRunE2eMs / 1000)) : 0;
+    var _e2eEst = (!finalized && _e2eLive <= 0 && _outT > 0 && S.perfRunStartedAt > 0)
+      ? (_outT / Math.max(0.25, (Date.now() - S.perfRunStartedAt) / 1000))
+      : 0;
     var _e2eVal = (finalized && S.perfE2eRate > 0) ? Number(S.perfE2eRate) : (_e2eLive > 0 ? _e2eLive : 0);
     if ((_e = _els.rate)) {
       if (_e2eVal > 0) _e.textContent = 'e2e: ' + _e2eVal.toFixed(1) + ' t/s';
-      else _e.textContent = (_rateVal > 0 ? _rateVal.toFixed(1) : '--') + ' t/s';
+      else if (_e2eEst > 0) _e.textContent = 'e2e: ~' + _e2eEst.toFixed(1) + ' t/s';
+      else _e.textContent = 'e2e: --';
     }
     if ((_e = _els.decode)) {
       var _liveTurnDec = (!finalized && (S.perfTurnLiveServer || S.perfInFlightChars > 0)) ? Number(S.perfTurnLiveDecode || 0) : 0;

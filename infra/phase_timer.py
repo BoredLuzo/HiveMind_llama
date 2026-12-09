@@ -25,15 +25,20 @@ class PhaseTimer:
     # -- Control ------------------------------------------------------------
 
     def start(self, phase: str) -> None:
-        """Starts a phase. A second call overwrites the start timestamp."""
+        """Starts a phase. Preserves any accumulated token/timing counters if restarted."""
         if phase not in self._order:
             self._order.append(phase)
-        self._phases[phase] = {
+        _prev = self._phases.get(phase) or {}
+        _entry: dict = {
             "start":   time.monotonic(),
             "end":     None,
             "status":  "running",
             "skipped": False,
         }
+        for _k in ("output_tokens", "real_tokens", "gen_s", "e2e_s", "prompt_s"):
+            if _k in _prev:
+                _entry[_k] = _prev[_k]
+        self._phases[phase] = _entry
 
     def end(self, phase: str, status: str = "ok") -> None:
 
