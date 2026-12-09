@@ -1,3 +1,25 @@
+## [1.7.8] - 2026-12-09
+
+Loop detection is tolerant and stop reasons are honest, Linux installs can be
+moved and updated like on Windows, and prefill speed is measured correctly.
+
+### Added
+- **Linux:** `install.sh --move-to DIR` moves an install with its data, repairs the venv launchers, the desktop entry and the systemd unit. `update.sh` updates local and systemd installs.
+- **Prompt:** the coder gets a description of the shell `run_bash` really starts, and `HIVEMIND.md` complete up to 15% of the context window.
+- **UI:** prefill rate in the perf bar and in the run stats.
+
+### Changed
+- **Loop detection:** every repeat detector gives a hint first, starts a fresh count and stops only when the model keeps going. New output from a repeated call counts as progress.
+- **Edit errors:** one hint per failed call, taken from one table. Repeated reads are judged in one place, the unused read ladder is removed.
+- **Logging:** routine run steps log as INFO. Early stops log a readable `[RUN-STOP]` reason.
+- **Tests:** checks that only compared the wording of Python source are removed (481 to 451 suites). Six loop suites became one behavioural suite.
+
+### Fixed
+- A vision error on the newest image no longer ends a run: the image is dropped and the request retried.
+- Server errors, timeouts, aborts and a full context report their own stop reason instead of `loop_detected`.
+- Prefill speed divides prompt tokens by their own timings; aborted, timed-out and failed rounds keep theirs.
+- The freed-context estimate is taken after the inventory message is added.
+
 ## [1.7.7] - 2026-12-09
 
 The coder is now told what a context compression freed: after every successful

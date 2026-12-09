@@ -1,30 +1,16 @@
 # Release 1.7.6
 
-Preset loads stay config-only (no more unused judge warmup), and per-chunk
-tests/thinking are strictly chunk-only: with chunking off they are forced off
-on settings load, POST, preset save/apply and in the run, so a stale
-saved/preset value can no longer run tests while the UI shows them off.
+Loading a preset no longer pushes your model out of VRAM, and chunk tests really stay off when they are switched off.
 
-No settings are reset and no existing model has to be re-downloaded. Upgrade
-with `update.bat` (Windows) or `./update.sh` (Linux).
+## Fixed
 
-## Preset Load: No Unused Judge Warmup
+- **Loading a preset only changes settings.** It used to load the small judge model even when the judge was turned off, which evicted the active coder model. The judge is now preloaded only if it is in use and preloading is enabled.
+- **Chunk tests and chunk thinking need chunking.** An old preset could keep per-chunk tests running while the UI showed them as off. Both are now switched off whenever chunking is off.
 
-- **`load_preset_ep` (`routers/config.py`):**
-  - The endpoint warmed the judge model unconditionally. With `routing_judge=off` that loaded LFM3 1.7B, evicted the active 15 GB coder from VRAM, and evicted LFM again when the run started (live log 2026-12-08: load + evict within 3 s, twice the churn).
-  - `preset_judge_warmup_allowed()` now gates the warmup: a judge model must be configured, `routing_judge` must not be `off`, and `judge_prefetch_before_complexity` must be enabled (the existing opt-in). A preset load otherwise only changes settings, exactly like the agent-card save path.
+## Changed
 
-## Per-Chunk Tests Are Chunk-Only
+- **Per-chunk tests are off by default.** Turning on chunking does not turn them on; use their own switch. The test at the end of a run is a separate setting and works as before.
 
-- **Settings invariant (`settings.py`, `routers/config.py`, `server.py`):**
-  - `normalize_chunk_dependents()` clears `duo_test_feedback_chunk` and `duo_thinking_per_chunk` whenever `duo_chunking` is off, and clears chunking itself when the planner is off. It runs on settings load/defaults, `POST /settings`, preset save and preset apply; the run's `DuoConfig` enforces the same pair as defense in depth.
-  - Live finding: an old preset/settings file carried `duo_chunking=false` + `duo_test_feedback_chunk=true`; the coder kept running the chunk auto-test while the UI showed the toggle off ("tests are off" but `run_tests` still ran).
-  - `duo_test_feedback_chunk` now defaults to `false` (chunking is off by default). Enabling chunking does **not** silently enable tests — the toggle is the explicit opt-in. `docs/settings.md` regenerated.
-- **UI (`static/js/panels_vram_models.js`):**
-  - The chunking-off branch clears the chunk-test state and hides the row again, matching the server invariant; render calls still never POST, so a page load cannot rewrite settings by itself.
-- **Unchanged:** `duo_test_feedback_final` is independent and the final verify gate still honours `false` (no forced final tests or smoke checks); auto-test-on-edit stays opt-in.
+## Upgrading
 
-## Verification
-
-- `python -m ruff check .` — clean.
-- `python tests/run_regressions.py` — **475/475** standalone suites pass (new: `tests/test_preset_judge_warmup.py`, `tests/test_chunk_test_invariant.py`; extended: `tests/test_chunk_render_no_write_pin.py`, `tests/test_preset_never_keys_apply.py`).
+Run `update.bat` (Windows) or `./update.sh` (Linux). Downloaded models stay as they are.
