@@ -1,3 +1,26 @@
+## [Unreleased]
+
+Runs that cannot start say why and what to do, new model generations need no
+version entry, and starting a server no longer blocks a run.
+
+### Added
+- **Models:** one check before every run names the problem and the next step: no model selected, file or part missing, llama.cpp missing or too old, no usable GPU build. The reason stays in the chat and also reaches Telegram and automations.
+- **llama.cpp:** HiveMind compares the architecture of a model file with the ones the installed llama.cpp knows. The list of minimum builds per model family is gone, except for one Qwen4 entry.
+- **Updater and download:** `deploy/check_engine.py` offers a llama.cpp update when an installed model needs one.
+
+### Changed
+- **`run_bash`:** commands that end with `&` and server starts like `node serve.mjs` or `npm run dev` run in the background. The model gets the first output and a handle. The same command again returns the running server instead of a second one.
+- **UI:** the wait line names the running tool. "Processing context" appears only while the model works.
+- **Load errors:** permanent problems are tried once instead of five times. The last real error is shown instead of "(VRAM/ctx)".
+
+### Fixed
+- The download fetches both Qwen4 files in one go and reports a half-finished model.
+- A running model is no longer unloaded for one that cannot start.
+- `server & other command` returns when the command is done, not after 90 seconds.
+- Unknown stop reasons no longer look like a completed run, and `error` events are shown.
+- "Who are you?" works when a role has no model, and a coder without tools finishes its run.
+- Download sizes in the menu, the README and the guide match the catalog.
+
 ## [1.7.8] - 2026-12-09
 
 Loop detection is tolerant and stop reasons are honest, Linux installs can be

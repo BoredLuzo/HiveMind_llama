@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 import backend.llama_config as LC  # noqa: E402
 import backend.model_ready as MR  # noqa: E402
 from backend.llama_manager_utils import VRAMPreFlightError  # noqa: E402
+from core import chat_shortcuts as CS  # noqa: E402
 from core import chat_tools_route as CTR  # noqa: E402
 from core import duo_coder_load as DCL  # noqa: E402
 from core import stream as ST  # noqa: E402
@@ -197,5 +198,56 @@ done = [e for e in _run_tool_route() if e["type"] == "done"]
 check("tool route: one done with the reason",
       len(done) == 1 and done[0]["stop_reason"] == "model_load_failed"
       and done[0].get("detail") == "reason\nfix", str(done))
+
+
+
+# ── 5. "Who are you?" lists every role, also one without a model ─────────────
+def _self_question(direct_model: str) -> tuple[list[dict], list[str]]:
+    prompts: list[str] = []
+
+    async def _emit(ev):
+        return ev
+
+    async def _answer(_model, messages, *_a, **_kw):
+        prompts.append(str(messages))
+        yield "I am HiveMind."
+
+    def _agent(name: str, model: str) -> SimpleNamespace:
+        return SimpleNamespace(name=name, model=model, temperature=0.3, max_tokens=100,
+                               thinking=False, thinking_budget=0)
+
+    pipeline = SimpleNamespace(
+        agents={"direct": _agent("Direct", direct_model), "judge": _agent("Judge", "")},
+        _is_list_memory_request=lambda _t: False, _is_forget_request=lambda _t: False,
+        _is_memory_request=lambda _t: False, _is_self_question=lambda _t: True)
+    memory = SimpleNamespace(list_memories=lambda: [], add_to_session=lambda *_a: None)
+    state = CS._ChatShortcutState(
+        user_input="Who are you?", run_id="model-ready-self", run_settings={},
+        carry={"emit": _emit, "_done_event": lambda elapsed, reason, **extra:
+               {"type": "done", "stop_reason": reason, **extra}})
+
+    async def _collect():
+        return [ev async for ev in CS._chat_memory_shortcuts(state)]
+
+    with mock.patch.object(CS._state, "pipeline", pipeline), \
+            mock.patch.object(CS._state, "memory", memory), \
+            mock.patch.object(CS, "registry_all", return_value={}), \
+            mock.patch.object(CS, "get_learned_config", side_effect=lambda _p, m, _a: None if m else 1 / 0), \
+            mock.patch.object(CS, "read_learning_log", return_value=[]), \
+            mock.patch.object(CS, "first_model_problem",
+                              new=mock.AsyncMock(side_effect=lambda m: None if m[0] else NOT_READY)), \
+            mock.patch.object(CS, "_make_messages", side_effect=lambda _p, system, *_a: [system]), \
+            mock.patch("core.llm_stream._pipeline_chat_stream", _answer), \
+            mock.patch.dict(sys.modules, {"server": SimpleNamespace(S_models_cache=[], THIS_FILE=ROOT / "server.py")}):
+        return asyncio.run(_collect()), prompts
+
+
+events, prompts = _self_question("m:1b")
+check("self question: a role without a model does not crash it",
+      events[-1].get("stop_reason") == "self_query_completed" and "Judge" in prompts[0], str(events[-1]))
+events, prompts = _self_question("")
+check("self question: without a chat model the reason is shown",
+      events[-1].get("stop_reason") == "model_load_failed" and events[-1].get("detail") == "reason\nfix"
+      and not prompts, str(events[-1]))
 
 sys.exit(h.finish("model_ready"))

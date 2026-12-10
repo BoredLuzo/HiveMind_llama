@@ -66,7 +66,7 @@ send a message. Updates keep your settings, chats and models. More details:
 | System | Windows 10/11 or Linux. Python 3.12–3.14 is installed for you. |
 | GPU | 8 GB VRAM or more recommended: Vulkan (AMD, Intel), CUDA (NVIDIA) or ROCm (AMD). CPU-only works, but slowly. |
 | RAM | 32 GB or more for large MoE models that do not fit into VRAM. |
-| Disk | About 9 GB for the starter set of three small models. The full catalog has 10 models and needs about 85 GB. |
+| Disk | About 10 GB for the starter set of three small models. The full catalog has 10 models and needs about 93 GB. |
 
 With 8 GB of VRAM, one model runs at a time, which is enough for chat and the
 solo agent. For two large models at once or contexts above 100k tokens, plan for

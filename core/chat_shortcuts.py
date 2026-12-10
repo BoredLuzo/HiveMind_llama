@@ -11,6 +11,7 @@ import dataclasses
 import logging
 import time
 
+from backend.model_ready import first_model_problem
 from context.chat_util import _extract_memory, _make_messages
 from core import state as _state
 from core.state import registry_all
@@ -111,10 +112,19 @@ async def _chat_memory_shortcuts(ps):
         from server import S_models_cache, THIS_FILE
         from core.llm_stream import _pipeline_chat_stream
         logger.info("[RUN-ENTRY] early return: self_question")
+        if _problem := await first_model_problem([_state.pipeline.agents["direct"].model]):
+            yield await emit(_done_event(round(time.time() - t_total, 1), "model_load_failed",
+                                         detail=str(_problem)))
+            _unregister_abort(run_id)
+            ps.handled = True
+            return
         reg         = registry_all()
         model_lines = []
         for a_key, a in _state.pipeline.agents.items():
             model       = reg.get(a_key, a.model)
+            if not model:
+                model_lines.append(f"- {a.name} ({a_key}): no model selected")
+                continue
             has_learned = get_learned_config(THIS_FILE, model, a_key) is not None
             log_entries = len(read_learning_log(THIS_FILE, model, limit=100))
             model_lines.append(

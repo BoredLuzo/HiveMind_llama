@@ -15,7 +15,7 @@ and the quick start see the [README](../README.md).
   (NVIDIA) or ROCm (AMD). CPU-only works, but slowly. Plan for 16 GB or more if
   you want several loaded models at once or contexts above 100k tokens.
 - 32 GB of system RAM or more if large MoE models should run partly on the CPU.
-- Disk: about 9 GB for the starter set of three small models, about 85 GB for all
+- Disk: about 10 GB for the starter set of three small models, about 93 GB for all
   10 models of the [download catalog](#download-catalog).
 - Optional: Git, and Docker for web search through SearXNG.
 - Optional on Windows: Git for Windows or the Windows Core Utils
@@ -374,12 +374,12 @@ RAM. `python deploy/recommend_models.py --plan` shows the suggestion,
 |---|---|---|---|
 | `gemma-4:e4b-it-qat` | unsloth/gemma-4-E4B-it-qat-GGUF | Starter set: all-rounder with vision | 4.2 GB + 0.9 GB mmproj + 60 MB MTP |
 | `qwen3.5:4b-mtp` | unsloth/Qwen3.5-4B-MTP-GGUF | Starter set: coding and planning | 2.8 GB + 0.6 GB mmproj |
-| `lfm3:1.7b-qad` | LiquidAI/LFM3-1.7B-GGUF | Starter set: small helper, runs on 4 GB | 1.0 GB |
+| `lfm3:1.7b-qad` | LiquidAI/LFM3-1.7B-GGUF | Starter set: small helper, runs on 4 GB | 1.1 GB |
 | `lfm3-omni:2b` | LiquidAI/LFM3-Omni-2B-GGUF | Small vision model for 4–6 GB | 1.0 GB + 0.3 GB mmproj |
 | `lfm3:1.7b-uncensored-ad` | AtomicChat/LFM3-1.7B-Uncensored-GGUF | Small uncensored helper | 1.1 GB |
 | `nvidia-nemotron-3.5-bolt:e4b` | abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF | Reasoning, coding and vision on 8 GB | 4.8 GB + 0.56 GB mmproj + 0.40 GB DFlash |
 | `qwen3.5:9b-mtp` | unsloth/Qwen3.5-9B-MTP-GGUF | Coding and vision on 8–12 GB | 5.9 GB + 0.9 GB mmproj |
-| `qwen3.6:35b-a3b-mtp` | unsloth/Qwen3.6-35B-A3B-MTP-GGUF | Large MoE coder: 24 GB, or 8 GB with 32 GB RAM | 17.0 GB + 0.9 GB mmproj |
+| `qwen3.6:35b-a3b-mtp` | unsloth/Qwen3.6-35B-A3B-MTP-GGUF | Large MoE coder: 24 GB, or 8 GB with 32 GB RAM | 18.2 GB + 0.9 GB mmproj |
 | `inkling-2-mini` | ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF | MoE coder with vision: 16 GB, or 8 GB with 32 GB RAM | 9.8 GB + 0.6 GB mmproj |
 | `qwen4:35b-a3b` | ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF | Newest large MoE coder with vision: 32 GB, or 8 GB with 48–64 GB RAM | 15.5 GB + 21.8 GB n-gram + 0.9 GB mmproj |
 
@@ -395,7 +395,7 @@ Which ones to pick:
 
 Vision files and draft models are downloaded together with their model. Models you
 already have can be registered with `[R]` or `[C]`. If a model needs a newer
-llama.cpp, run `update_llama`.
+llama.cpp, the download and the updater say so and offer the update.
 
 ## UI and control
 
@@ -591,6 +591,10 @@ Both restart HiveMind after a crash or a reboot. `/health` reports the status.
 
 **A model is not found.** Its GGUF file is neither in `models/` nor in
 `models.json`. Run `setup_models` and register it.
+
+**"Model could not be loaded".** The chat names the reason and the next step, for
+example a llama.cpp that is too old for the model. `python deploy/check_engine.py`
+checks all installed models at once.
 
 **`llama-server` does not start.** Run `update_llama`, or set `HIVEMIND_LLAMA_BIN`
 to a working build. On AMD and Intel use the Vulkan build, not CUDA, and update the

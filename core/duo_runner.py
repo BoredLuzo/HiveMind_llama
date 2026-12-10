@@ -4495,6 +4495,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 ]
             _loop_detected = False
             _inner_pause_aborted = False
+            _total_edit_lines = 0
             if _is_tool_round:
                 _tm_what = (_subtask[:52] + '…') if _subtask and len(_subtask) > 52 else (_subtask or 'Writing code')
                 _tm_of   = f'/{_n_items}' if _n_items > 1 else ''
@@ -4800,7 +4801,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _no_write_nudged: bool = False      # nudge already injected once for this streak
                     _verify_streak_nudged: bool = False # cross-edit verify failure streak nudge
                     _seen_explore_paths: set = set()
-                    _total_edit_lines: int = 0
                     _ctx_pressure_warned = False
                     _ctx_critical_warned = False
                     # CACHE-FRIENDLY (2026-09-04): Cap from settings, much

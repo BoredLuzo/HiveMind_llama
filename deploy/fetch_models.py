@@ -5,7 +5,7 @@ fetch_models.py
 Downloads the condensed performance-class HiveMind models from Hugging Face
 and populates models.json with all GGUFs found in the models folder.
 
-Essential Starter Set (`--essential`, 3 models, ~8.6 GB, fits any 8 GB GPU):
+Essential Starter Set (`--essential`, 3 models, ~10 GB, fits any 8 GB GPU):
   gemma-4:e4b-it-qat          UD-Q4_K_XL — Direct / Vision / All-rounder (+MTP)
   qwen3.5:4b-mtp              Q4_K_M     — Duo Coder / Planner (MTP + Vision)
   lfm3:1.7b-qad               Q4_0       — Tool-calling subagent / Judge (~1 GB, lowest latency)
@@ -177,12 +177,12 @@ ESSENTIAL_KEYS = {
 SKIP_DRAFTERS = False
 
 SPECS: list[dict] = [
-    # ── Tier 1: Essential Starter Set (fits any 8 GB GPU, ~8.6 GB total) ──
+    # ── Tier 1: Essential Starter Set (fits any 8 GB GPU, ~10 GB total) ──
     {
         "key": "gemma-4:e4b-it-qat",
         "tag": "gemma-4:e4b-it-qat",
         "tier": "Essential (All-rounder + Vision + MTP)",
-        "disk_gb": "~4.5 GB",
+        "disk_gb": "~5.3 GB",
         "hw_req": "6-8+ GB VRAM (100% GPU)",
         "role_hint": "Recommended Direct / Vision (~65-77 tok/s)",
         "desc": "Gemma-4 E4B-IT QAT (All-rounder/Vision, ~4.2GB + mmproj, +MTP drafter)",
@@ -210,7 +210,7 @@ SPECS: list[dict] = [
         "key": "qwen3.5:4b-mtp",
         "tag": "qwen3.5:4b-mtp",
         "tier": "Essential (Fast Coder/Planner + MTP)",
-        "disk_gb": "~3.1 GB",
+        "disk_gb": "~3.5 GB",
         "hw_req": "6-8+ GB VRAM (100% GPU)",
         "role_hint": "Recommended Duo Coder / Planner (~75-80 tok/s)",
         "desc": "Qwen3.5 4B MTP (Duo Coder/Planner default, MTP spec-decode, ~2.8GB + mmproj)",
@@ -225,7 +225,7 @@ SPECS: list[dict] = [
         "key": "lfm3:1.7b-qad",
         "tag": "lfm3:1.7b-qad",
         "tier": "Essential / 4 GB VRAM (Low-Latency Subagent)",
-        "disk_gb": "~1.0 GB",
+        "disk_gb": "~1.1 GB",
         "hw_req": "4+ GB VRAM (100% GPU)",
         "role_hint": "Recommended Tool Subagent (~110+ tok/s)",
         "desc": "LFM3 1.7B QAD Q4_0 (tool-calling subagent, ~1GB, needs llama.cpp b12001+)",
@@ -344,7 +344,7 @@ SPECS: list[dict] = [
         "key": "qwen3.5:9b-mtp",
         "tag": "qwen3.5:9b-mtp",
         "tier": "8-12 GB Power Class (Heavy Dense Vision Coder + MTP)",
-        "disk_gb": "~6.5 GB",
+        "disk_gb": "~6.8 GB",
         "hw_req": "8-12+ GB VRAM (GPU, tight on 8 GB)",
         "role_hint": "Upgrade: Heavy Dense Vision Coder (~34 tok/s)",
         "desc": "Qwen3.5 9B MTP Q4_K_M (Heavy dense coder + vision, ~5.9GB + mmproj)",
@@ -360,7 +360,7 @@ SPECS: list[dict] = [
         "key": "qwen3.6:35b-a3b-mtp",
         "tag": "qwen3.6:35b-a3b-mtp",
         "tier": "Flagship MoE / 24+ GB VRAM or 8 GB+32 GB RAM (35B Coder + MTP)",
-        "disk_gb": "~17.6 GB",
+        "disk_gb": "~19.1 GB",
         "hw_req": "24+ GB VRAM  OR  8 GB VRAM + 32+ GB RAM (CPU-MoE RAM-Offload)",
         "role_hint": "Upgrade: 35B Flagship Coder via RAM-Offload (~20-22 tok/s on 32GB RAM)",
         "desc": "Qwen3.6 35B A3B MTP UD-IQ4_XS (Flagship MoE coder/planner + MTP, ~17.0GB + mmproj)",
@@ -1143,6 +1143,11 @@ def _resolve_only(args_only: str) -> list[dict] | None:
     return [s for s in SPECS if s["key"] in chosen]
 
 
+def catalog_gb(specs: list[dict]) -> float:
+    """Download size of these catalog entries, with projectors and drafters."""
+    return sum(float(re.sub(r"[^\d.]", "", s["disk_gb"])) for s in specs)
+
+
 def _check_engine(ask: bool) -> None:
     """A new model can need a newer llama.cpp. Never fails the download."""
     script = ROOT / "deploy" / "check_engine.py"
@@ -1196,7 +1201,8 @@ def main() -> int:
         # Clear visual starter overview + detected hardware guidance + upgrade index.
         v_gb, r_gb, g_name = probe_hardware()
         _ess = [sp for sp in SPECS if sp['key'] in ESSENTIAL_KEYS]
-        print("  ESSENTIAL SET [E] - recommended starter defaults (~12.5 GB total incl. mmproj/drafters)")
+        print("  ESSENTIAL SET [E] - recommended starter defaults "
+              f"(~{catalog_gb(_ess):.0f} GB total incl. mmproj/drafters)")
         print("  " + "=" * 72)
         print()
         for _sp in _ess:
@@ -1211,7 +1217,8 @@ def main() -> int:
         print(format_hardware_plan(v_gb, r_gb, g_name))
         print()
         _rest = [sp for sp in SPECS if sp['key'] not in ESSENTIAL_KEYS]
-        print(f"  ALSO AVAILABLE - OPTIONAL UPGRADES (choose [S] to pick any [1]-[{len(SPECS)}])")
+        print(f"  ALSO AVAILABLE - OPTIONAL UPGRADES (choose [S] to pick any [1]-[{len(SPECS)}], "
+              f"whole catalog ~{catalog_gb(SPECS):.0f} GB)")
         print("  " + "-" * 72)
         for _sp in _rest:
             _idx = next((i + 1 for i, item in enumerate(SPECS) if item['key'] == _sp['key']), 0)

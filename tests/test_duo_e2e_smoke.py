@@ -8,12 +8,14 @@ execution internals are covered by test_execute_tool_round; deeper paths
 (planner, chunk resume, compression) are follow-up segments of this suite.
 """
 import asyncio
+import dataclasses
 import httpx
 import json
 import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest import mock
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
@@ -27,7 +29,7 @@ check = h.check
 
 
 MODEL = "qwen3.5:4b"
-PORT = 8101
+PORT = 1  # never a real one: 8101 may be the engine of a running HiveMind
 
 # ── the scripted llama-server ────────────────────────────────────────────
 _post_bodies: list[dict] = []
@@ -204,11 +206,19 @@ def _build(monkey_events: list):
     return ctx
 
 
-async def _drive(model_problem=None):
+async def _drive(model_problem=None, plain_coder=False):
     events: list = []
     from core.duo_runner import run_code_duo
     ctx = _build(events)
     ctx.model_problem = model_problem
+    if plain_coder:
+        async def _answer(*_a, **_kw):
+            yield "print('hi')"
+
+        ctx.duo_config = dataclasses.replace(
+            ctx.duo_config, agentic_mode=False, coding_mode=False, tool_rounds=0)
+        ctx.model_profile = lambda *_a, **_kw: {"tool_call": False}
+        ctx.pipeline_chat_stream = _answer
     async for _ev in run_code_duo(ctx):
         events.append(_ev)
     return events
@@ -238,6 +248,10 @@ try:
     _events = asyncio.run(_drive())
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
+    _verdict = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'},
+                  usage=None, status_code=200, raw={})
+    with mock.patch("core.llm_transport.post_chat_json", mock.AsyncMock(return_value=_verdict)):
+        _plain = asyncio.run(asyncio.wait_for(_drive(plain_coder=True), timeout=60))
 finally:
     import core.duo_runner as DR
     DR.httpx = httpx
@@ -276,5 +290,9 @@ check("a model that cannot start ends the run at once, with the reason",
       len(_done) == 1 and _done[0].get("stop_reason") == "model_load_failed"
       and _done[0].get("detail") == "reason\nfix"
       and len(_post_bodies) == _posts_before, f"({_done})")
+
+_done = [e for e in _plain if isinstance(e, dict) and e.get("type") == "done"]
+check("a coder without tools finishes its run",
+      len(_done) == 1 and _done[0].get("stop_reason") == "completed", f"({_done})")
 
 sys.exit(h.finish("duo_e2e_smoke"))
