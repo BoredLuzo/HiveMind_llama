@@ -222,6 +222,17 @@ def kill_tree(proc, taskkill_timeout: int = 5) -> None:
                 pass
 
 
+def kill_group_leftovers(proc) -> None:
+    """Kill what a finished shell left running. On Windows closing the job does it."""
+    _killpg = getattr(os, "killpg", None)
+    if _IS_WIN or _killpg is None or not getattr(proc, "pid", None):
+        return
+    try:
+        _killpg(proc.pid, getattr(signal, "SIGKILL"))  # spawn_kwargs(): pid == group id
+    except OSError:
+        pass
+
+
 async def kill_tree_and_reap(proc, taskkill_timeout: int = 5) -> None:
     """kill_tree + reap, for subprocesses killed on a timeout: the shell
     wrapper is dead but must be waited on, or the event loop's child

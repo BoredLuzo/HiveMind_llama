@@ -508,6 +508,7 @@ SUITES = [
     ("qwen4_hip_integration", "tests/test_qwen4_hip_integration.py", 30),
     ("fetch_required_sidecar", "tests/test_fetch_required_sidecar.py", 30),
     ("model_ready",            "tests/test_model_ready.py",            60),
+    ("run_bash_servers",       "tests/test_run_bash_servers.py",      120),
     # polish & technical-debt sweep (2026-12-08): behavior suites for edges the
     # earlier suites left unpinned (see the module docstrings).
     ("backfill_speeds", "tests/test_backfill_speeds.py", 30),

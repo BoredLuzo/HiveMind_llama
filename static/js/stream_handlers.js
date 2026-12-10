@@ -17,7 +17,12 @@ var EVENT_HANDLERS = {
       document.getElementById('chat').appendChild(_hbEl);
     }
     var _pf = d.prefill;
-    _hbEl.textContent = '\u23F3 Processing context\u2026 ' + (d.elapsed || '') + 's'
+    // While a tool runs, name it: the model is not working then.
+    var _toolOn = d.phase === 'tool' && S.perfToolStart > 0;
+    _hbEl.textContent = d.phase === 'tool'
+      ? '\u23F3 Running ' + (_toolOn ? S.perfToolLabel : 'tools') + '\u2026 '
+        + (_toolOn ? Math.round((Date.now() - S.perfToolStart) / 1000) : (d.elapsed || 0)) + 's'
+      : '\u23F3 Processing context\u2026 ' + (d.elapsed || '') + 's'
       + (_pf ? ' \u00b7 Prefill ' + Math.round((d.prefill.progress || 0) * 100) + '% ('
         + ((d.prefill.n || 0) >= 1000 ? ((d.prefill.n / 1000).toFixed(1) + 'k') : (d.prefill.n || 0))
         + (d.prefill.total ? '/' + ((d.prefill.total >= 1000) ? ((d.prefill.total / 1000).toFixed(1) + 'k') : d.prefill.total) : '')

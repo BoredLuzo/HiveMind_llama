@@ -1722,7 +1722,7 @@ async def _duo_exec_round_task(
             if time.monotonic() - _hb_last >= _hb_interval:
                 _hb_total = int(time.monotonic() - _hb_start)
                 _hb_last = time.monotonic()
-                yield await ctx.emit({"type": "heartbeat", "elapsed": _hb_total})
+                yield await ctx.emit({"type": "heartbeat", "elapsed": _hb_total, "phase": "tool"})
             await asyncio.sleep(0.02)
         _exec_result = None if _timed_out else _exec_task.result()
         # DEADLINE-GRACE (2026-09-09): pull the extended

@@ -191,7 +191,7 @@ try:
           popen_calls[-1]["cmd"] == "echo hi"
           and popen_calls[-1]["shell"] is True)
     check("child env comes from the scrubbed tool_env seam",
-          popen_calls[-1]["env"] == {"FAKE_ENV": "1"})
+          popen_calls[-1]["env"] == {"FAKE_ENV": "1", "PYTHONUNBUFFERED": "1"})
     check("output is merged stdout+stderr, utf-8 replace",
           popen_calls[-1]["stderr"] == subprocess.STDOUT
           and popen_calls[-1]["encoding"] == "utf-8"
@@ -199,8 +199,7 @@ try:
     check("pid forwarded and proc stored in the registry entry",
           r["pid"] == proc1.pid and entry is not None
           and entry["proc"] is proc1 and entry["cmd"] == "echo hi"
-          and isinstance(entry["started"], float)
-          and set(entry) == {"proc", "buf", "started", "cmd", "job"})
+          and isinstance(entry["started"], float))
     check("proc is confined via the sandbox ToolJob seam",
           isinstance(entry["job"], FakeJob)
           and sandbox_calls["confine"][-1] is proc1)

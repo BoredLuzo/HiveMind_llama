@@ -899,10 +899,19 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                     tool="run_bash",
                     details={"cmd": str(cmd)[:400]},
                 )
-            stdout_raw, stderr_raw, returncode, timed_out = await _stream_proc(
-                _stream_cmd, _bash_timeout, str(workspace),
-                _tool_env_with_python(workspace),
-            )
+            from tools.background import background_part
+            _bg_cmd = None if _bench_cmd else background_part(cmd)
+            if _bg_cmd:
+                _bg_res = await _start_in_background(_bg_cmd, workspace)
+                if isinstance(_bg_res, str):
+                    return _bg_res
+                # It ended right away: an ordinary command with an ordinary result.
+                (stdout_raw, returncode), stderr_raw, timed_out = _bg_res, "", False
+            else:
+                stdout_raw, stderr_raw, returncode, timed_out = await _stream_proc(
+                    _stream_cmd, _bash_timeout, str(workspace),
+                    _tool_env_with_python(workspace),
+                )
         finally:
             if _ka_task:
                 _ka_task.cancel()
@@ -913,14 +922,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             _partial_out, _partial_err, _partial_block = _format_timeout_partial(
                 stdout_raw, stderr_raw
             )
-            _longrun = re.search(
-                r"(http\.server|uvicorn|flask|gunicorn|npm\s+(run\s+)?(dev|start)|vite|next\s+dev|watch)",
-                str(cmd).lower())
             _hint = (
-                "\n\nThis looks like a LONG-RUNNING process (server/watcher). "
-                "Do NOT retry it with run_bash — use the start_background tool instead, "
-                "then check with get_background_output and stop with stop_background."
-                if _longrun else
                 "\n\nIf this is a long-running process (dev server, watcher, or interactive GUI/game main loop), "
                 "do NOT re-run it directly in run_bash — use start_background for servers, or verify "
                 "GUI/game modules with a non-blocking smoke test / headless script instead."
@@ -1409,6 +1411,38 @@ async def _inline_tool_install_package(args: dict, workspace: Path, workspace_lo
     return _res
 
 
+def _background_head(res: dict) -> str:
+    """First line for the model: the handle, and what happened to older processes."""
+    state = "already running, not started again" if res.get("already_running") else "started"
+    head = f"[background {state}] handle={res['handle']} pid={res['pid']}"
+    if old := res.get("evicted"):
+        head += (f"\n[NOTE] Process limit reached — OLDEST background process was "
+                 f"evicted and terminated: handle={old.get('handle')} pid={old.get('pid')} "
+                 f"cmd={old.get('cmd', '')!r}. Its old handle is now dead.")
+    return head
+
+
+async def _start_in_background(cmd: str, workspace: Path) -> str | tuple[str, int]:
+    """Start *cmd* in the background. (output, exit code) if it ends at once,
+    otherwise the text for the model with the handle and the first output."""
+    from tools import background as bg
+    res = await asyncio.to_thread(bg.start_background, cmd, cwd=str(workspace))
+    if not res.get("ok"):
+        return _tool_error_response("BACKGROUND_START_FAILED", str(res.get("error", "unknown")),
+                                    tool="run_bash")
+    handle = res["handle"]
+    code = await asyncio.to_thread(bg.wait_for_start, handle)
+    output = bg.background_buffer(handle)
+    if code is not None:
+        await asyncio.to_thread(bg.stop_background, handle)
+        return output, code
+    return (f"{_background_head(res)}\n"
+            "This command does not end by itself, so it keeps running in the background. "
+            f"Output so far:\n{output.strip()[-4000:] or '(none yet)'}\n"
+            f"Check it with get_background_output('{handle}'), "
+            f"stop it with stop_background('{handle}'). To restart it, stop it first.")
+
+
 async def _inline_tool_start_background(args: dict, _workspace: Path, _workspace_lock: str | None) -> str:
     from tools.background import start_background
     cmd = str(args.get("cmd", "")).strip()
@@ -1429,15 +1463,7 @@ async def _inline_tool_start_background(args: dict, _workspace: Path, _workspace
         return _tool_error_response("BACKGROUND_START_FAILED", f"{type(e).__name__}: {str(e)[:160]}", tool="start_background")
     if not res.get("ok"):
         return _tool_error_response("BACKGROUND_START_FAILED", str(res.get("error", "unknown")), tool="start_background")
-    _evict_note = ""
-    if res.get("evicted"):
-        _ev = res["evicted"]
-        _evict_note = (
-            f"\n[NOTE] Process limit reached — OLDEST background process was "
-            f"evicted and terminated: handle={_ev.get('handle')} pid={_ev.get('pid')} "
-            f"cmd={_ev.get('cmd', '')!r}. Its old handle is now dead."
-        )
-    return (f"[background started] handle={res['handle']} pid={res['pid']}{_evict_note}\n"
+    return (f"{_background_head(res)}\n"
             f"Check output with get_background_output('{res['handle']}'), stop with stop_background('{res['handle']}').")
 
 
@@ -1467,7 +1493,10 @@ async def _inline_tool_stop_background(args: dict, _workspace: Path, _workspace_
 async def _stream_proc(cmd: list[str], timeout_s: int, cwd: str, env: dict,
                        line_cap: int = 300) -> tuple[str, str, int, bool]:
     from collections import deque
-    from tools.sandbox import ToolJob as _ToolJob, spawn_kwargs as _spawn_kwargs, kill_tree_and_reap as _kill_tree_and_reap
+    from tools.sandbox import (
+        ToolJob as _ToolJob, kill_group_leftovers as _kill_group_leftovers,
+        kill_tree_and_reap as _kill_tree_and_reap, spawn_kwargs as _spawn_kwargs,
+    )
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdin=asyncio.subprocess.DEVNULL,
@@ -1555,12 +1584,31 @@ async def _stream_proc(cmd: list[str], timeout_s: int, cwd: str, env: dict,
                     line_txt += " ...[line truncated]"
                 buf.append(line_txt)
 
+    async def _run() -> None:
+        readers = asyncio.gather(drain(proc.stdout, stdout_buf), drain(proc.stderr, stderr_buf))
+        try:
+            # proc.wait() may itself wait for the pipes, the return code does not.
+            while proc.returncode is None and not readers.done():
+                await asyncio.wait({readers}, timeout=0.1)
+            if proc.returncode is not None:
+                await asyncio.wait({readers}, timeout=1.0)
+                if not readers.done():
+                    # `server & other command`: the shell is done, the server
+                    # holds the output open and would keep us here until the limit.
+                    _kill_group_leftovers(proc)
+                    stdout_buf.append("[note: the command left a process running. It was stopped "
+                                      "together with the command. Use start_background for servers.]")
+                    return
+            await readers
+            await proc.wait()
+        finally:
+            if not readers.done():
+                readers.cancel()
+                await asyncio.gather(readers, return_exceptions=True)
+
     try:
         try:
-            await asyncio.wait_for(
-                asyncio.gather(drain(proc.stdout, stdout_buf), drain(proc.stderr, stderr_buf), proc.wait()),
-                timeout=timeout_s,
-            )
+            await asyncio.wait_for(_run(), timeout=timeout_s)
         except asyncio.TimeoutError:
             # Spares the downstream /IM massacre on powershell.exe.
             if _job is not None:

@@ -2,6 +2,7 @@
 
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 import subprocess
@@ -14,6 +15,25 @@ logger = logging.getLogger("hivemind.background")
 _MAX_OUTPUT_CHARS = 20000
 _READ_CHUNK_CHARS = 4096
 _MAX_PROCESSES = 8
+
+# A single & (not &&, 2>&1 or &>) and everything else that separates commands.
+_TRAILING_AMP = re.compile(r"(?<![&>])&\s*$")
+_SEPARATORS = re.compile(r"&&|\|\||[;\n|]|(?<![>&])&(?![>&])")
+# Commands that only end when someone stops them. Matched against the last part
+# of a command line, without env assignments, nohup and package runners.
+_SERVER = re.compile(
+    r"(?:(?:node|bun|deno run|tsx|ts-node|python3?|py)(?: -\S+)* (?:\S*[/\\])?"
+    r"(?:dev[-_.]?)?serve(?:r)?\.(?:[cm]?[jt]s|py)"
+    r"|(?:npm|pnpm|yarn|bun)(?: run)? (?:dev|start|serve|preview|watch)(?::\S+)?"
+    r"|(?:python3?|py)(?: -\S+)* (?:http\.server|(?:uvicorn|hypercorn|flask|streamlit) .+)"
+    r"|(?:python3?|py) \S*manage\.py runserver"
+    r"|uvicorn \S+|gunicorn \S+|hypercorn \S+|flask .*run|streamlit run \S+"
+    r"|(?:next|nuxt|astro) (?:dev|start|preview)"
+    r"|ng serve|webpack serve|webpack-dev-server|http-server|live-server|serve|nodemon"
+    r"|rails s(?:erver)?|php -S \S+)(?: .*)?"
+    r"|vite(?: dev| serve| preview)?(?: -.*)?",
+)
+_PREFIX = re.compile(r"(?:\w+=\S*|nohup|exec|npx(?: -y| --yes)?|bunx|uv run|poetry run)\s+")
 
 _REGISTRY: dict[str, dict] = {}
 _LOCK = threading.Lock()
@@ -81,10 +101,63 @@ def _reader(handle: str, proc: subprocess.Popen):
         logger.debug("[bg] reader stopped for %s: %s", handle, exc)
 
 
+def background_part(cmd: str) -> str | None:
+    """The command to run in the background, or None if it ends by itself.
+
+    Background is what the model asked for with a trailing ``&``, or a command
+    line that ends in a server. A wrong guess costs nothing: whoever starts it
+    waits for a quick end and then has the normal result.
+    """
+    cmd = (cmd or "").strip()
+    if _TRAILING_AMP.search(cmd):
+        return _TRAILING_AMP.sub("", cmd).strip() or None
+    last = " ".join(_SEPARATORS.split(cmd)[-1].split())
+    if last.count('"') % 2 or last.count("'") % 2:  # the separator was inside quotes
+        return None
+    while (m := _PREFIX.match(last)):
+        last = last[m.end():]
+    program, _, args = last.partition(" ")
+    program = re.split(r"[/\\]", program)[-1].removesuffix(".exe")
+    return cmd if _SERVER.fullmatch(f"{program} {args}".strip()) else None
+
+
+def wait_for_start(handle: str, max_s: float = 6.0, quiet_s: float = 1.0) -> int | None:
+    """Wait for an early end or the first output. Exit code, None if still running."""
+    with _LOCK:
+        entry = _REGISTRY.get(handle)
+    if entry is None:
+        return None
+    deadline = time.monotonic() + max_s
+    size, changed = 0, time.monotonic()
+    while time.monotonic() < deadline:
+        code = entry["proc"].poll()
+        if code is not None:
+            entry["reader"].join(timeout=1.0)
+            return code
+        if len(entry["buf"]) != size:
+            size, changed = len(entry["buf"]), time.monotonic()
+        elif size and time.monotonic() - changed >= quiet_s:
+            break
+        time.sleep(0.05)
+    return None
+
+
+def _running_twin(cmd: str, cwd: str | Path | None) -> dict | None:
+    with _LOCK:
+        for handle, entry in _REGISTRY.items():
+            if (entry["cmd"], entry.get("cwd")) == (cmd, str(cwd or "")) and entry["proc"].poll() is None:
+                return {"ok": True, "handle": handle, "pid": entry["proc"].pid, "already_running": True}
+    return None
+
+
 def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
+    """Start *cmd*, or return the running process if the same command already
+    runs in the same folder: a second server would only fight for the port."""
     cmd = (cmd or "").strip()
     if not cmd:
         return {"ok": False, "error": "start_background requires a non-empty 'cmd'."}
+    if twin := _running_twin(cmd, cwd):
+        return twin
 
     import os as _os_bg
     import tools.handlers.exec_tools as _et_bg
@@ -156,6 +229,8 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
             _bg_env = _tool_env(workspace=cwd) if cwd is not None else _tool_env()
         except TypeError:
             _bg_env = _tool_env()
+        # Python holds output back when it goes into a pipe.
+        _bg_env = {"PYTHONUNBUFFERED": "1", **_bg_env}
 
         _build_win_cmd: Any = getattr(_et_bg, "_build_win_shell_cmd", None)
         _popen_kw = {
@@ -190,15 +265,23 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
     _job = _ToolJob.confine(proc)
 
     handle = uuid.uuid4().hex[:12]
-    entry = {"proc": proc, "buf": "", "started": time.time(), "cmd": cmd, "job": _job}
+    reader = threading.Thread(target=_reader, args=(handle, proc), daemon=True)
+    entry = {"proc": proc, "buf": "", "started": time.time(), "cmd": cmd, "cwd": str(cwd or ""),
+             "job": _job, "reader": reader}
     with _LOCK:
         _REGISTRY[handle] = entry
-    threading.Thread(target=_reader, args=(handle, proc), daemon=True).start()
+    reader.start()
     logger.info("[BACKGROUND] started %s pid=%d cmd=%s", handle, proc.pid, cmd[:120])
     result = {"ok": True, "handle": handle, "pid": proc.pid}
     if evicted:
         result["evicted"] = evicted
     return result
+
+
+def background_buffer(handle: str) -> str:
+    with _LOCK:
+        entry = _REGISTRY.get(handle)
+        return entry["buf"] if entry else ""
 
 
 def get_background_output(handle: str) -> str:

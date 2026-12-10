@@ -876,6 +876,26 @@ def main() -> int:
                     repr(ends)[:300],
                 )
 
+                # 8c. the wait line names what is really running
+                waits = page.evaluate(
+                    """() => {
+                      const line = (ev) => {
+                        handleEvent(Object.assign({ type: 'heartbeat', elapsed: 45 }, ev));
+                        return document.getElementById('status-el').textContent;
+                      };
+                      handleEvent({ type: 'tool_call', name: 'run_bash', args: { cmd: 'npm test' } });
+                      const tool = line({ phase: 'tool' });
+                      const model = line({});
+                      S.perfToolStart = 0;
+                      return { tool, model };
+                    }"""
+                )
+                check(
+                    "8c. heartbeat: names the tool while it runs, the context only while the model works",
+                    "run_bash" in waits["tool"] and "context" not in waits["tool"] and "context" in waits["model"],
+                    repr(waits),
+                )
+
                 with lock:
                     unmocked = list(unexpected_routes)
                 check(
