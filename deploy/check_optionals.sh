@@ -101,6 +101,12 @@ if [ "$HAVE_BROWSER" -eq 0 ]; then
   MISS_BROWSER=1
 fi
 
+# Knows every installed model? Asks for an update only when one is needed.
+check_engine() {
+  [ -n "$PY" ] && [ -f deploy/check_engine.py ] || return 0
+  if [ "$DRY_RUN" -eq 1 ]; then "$PY" deploy/check_engine.py --dry-run; else "$PY" deploy/check_engine.py; fi
+}
+
 MISS_COUNT=$((MISS_STT + MISS_TTS + MISS_DEC + MISS_BROWSER))
 
 echo ""
@@ -112,7 +118,7 @@ if [ "$MISS_COUNT" -eq 0 ]; then
   echo "   Everything optional is already installed:"
   echo "     speech to text, text to speech, routing decider, browser tool."
   echo ""
-  echo "   Tip: refresh llama.cpp anytime with ./update_llama.sh"
+  check_engine
   echo ""
   exit 0
 fi
@@ -122,7 +128,7 @@ fi
 [ "$MISS_DEC" -eq 1 ]     && echo "   [missing] routing decider   - GLiNER2 model + gliner2[local]/PyTorch (~2.5 GB)"
 [ "$MISS_BROWSER" -eq 1 ] && echo "   [missing] browser tool      - Playwright Chromium"
 echo ""
-echo "   Tip: refresh llama.cpp anytime with ./update_llama.sh"
+check_engine
 echo ""
 
 if [ "$DRY_RUN" -eq 1 ]; then

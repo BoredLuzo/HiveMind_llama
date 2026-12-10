@@ -160,13 +160,17 @@ def llama_cpp_problem(model: str, path: Path | str | None,
     """Problem that stops llama.cpp (not a custom engine) from reading *path*."""
     if path and (problem := shard_problem(model, path)):
         return problem
-    from backend.gguf_meta import read_gguf_metadata
-    arch = str((read_gguf_metadata(Path(path) if path else model) or {})
-               .get("architecture") or "").strip()
     engine = Path(llama_bin or _llama_bin())
-    if arch and (_engine_knows(engine, arch) is False or _below_min_build(engine, arch)):
-        return unsupported_problem(model, engine)
-    return None
+    return unsupported_problem(model, engine) if engine_too_old(path or model, engine) else None
+
+
+def engine_too_old(source: Path | str, llama_bin: Path | str | None = None) -> bool:
+    """True when llama.cpp does not know the architecture of this GGUF. When in
+    doubt False: the server log still names the problem then."""
+    from backend.gguf_meta import read_gguf_metadata
+    arch = str((read_gguf_metadata(source) or {}).get("architecture") or "").strip()
+    engine = Path(llama_bin or _llama_bin())
+    return bool(arch) and (_engine_knows(engine, arch) is False or _below_min_build(engine, arch))
 
 
 def _below_min_build(llama_bin: Path, arch: str) -> bool:

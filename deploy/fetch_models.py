@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -1142,6 +1143,15 @@ def _resolve_only(args_only: str) -> list[dict] | None:
     return [s for s in SPECS if s["key"] in chosen]
 
 
+def _check_engine(ask: bool) -> None:
+    """A new model can need a newer llama.cpp. Never fails the download."""
+    script = ROOT / "deploy" / "check_engine.py"
+    if script.is_file():
+        print()
+        sys.stdout.flush()
+        subprocess.run([sys.executable, str(script), *([] if ask else ["--dry-run"])], check=False)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--models-dir", default="")
@@ -1604,6 +1614,7 @@ def main() -> int:
     n = write_models_json(mdir)
     print()
     print(f"[OK] models.json written: {n} entries -> {ROOT / 'models.json'}")
+    _check_engine(ask=not args.yes)
     if incomplete:
         print(f"[ERROR] Not complete, will not load: {', '.join(incomplete)}")
         print("        Run the same download again - it resumes where it stopped.")
