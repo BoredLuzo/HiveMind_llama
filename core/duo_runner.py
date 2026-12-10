@@ -84,7 +84,8 @@ from hive_functions.planner import (
     make_planner_analysis_sys,
 )
 from hive_functions.chunking import ChunkState, ChunkAction
-from core.run_context import is_ctx_aborted
+from backend.model_ready import LOAD_ERRORS, short_load_error
+from core.run_context import is_ctx_aborted, stop_detail_extra
 from hive_functions.loop_machine import AgentState, StopReason, ExecutionController
 from hive_functions.memory import ToolContextLRU
 from hive_functions.test_runner import (
@@ -623,7 +624,7 @@ async def _duo_planner_phase(
                 _img_plan = resolve_image_plan(_planner_model, exec_mdl, ctx.settings, ctx)
             except Exception as _pre_load_err:
                 logger.warning("Planner pre-load failed: %s", _pre_load_err, exc_info=True)
-                _err_short = str(_pre_load_err)[:120]
+                _err_short = short_load_error(_pre_load_err, max_lines=1)
                 # FALLBACK-RESOLVE (2026-09-07): the configured fallback
                 # model may be missing (e.g. qwen3.5:4b-ud not installed) —
                 # then fall back deterministically to an installed, loadable one.
@@ -640,7 +641,7 @@ async def _duo_planner_phase(
                     yield await ctx.emit({
                         "type": "status",
                         "content": (
-                            f"⚠ Planner model could not be loaded: {_err_short[:60]} — "
+                            f"⚠ Planner model could not be loaded: {_err_short} — "
                             f"fallback to {_planner_fb.split(':')[0]}"
                         ),
                     })
@@ -652,7 +653,7 @@ async def _duo_planner_phase(
                     yield await ctx.emit({
                         "type": "status",
                         "content": (
-                            f"⚠ Planner model could not be loaded: {_err_short[:80]} — "
+                            f"⚠ Planner model could not be loaded: {_err_short} — "
                             f"fallback to {coder_mdl.split(':')[0]}"
                         ),
                     })
@@ -2950,6 +2951,9 @@ async def _duo_plain_coder_round(
                     yield await ctx.emit({"type": "token", "content": _tok})
             _parts.extend(_parts_attempt)
             break
+        except LOAD_ERRORS as _ce:
+            ctx.stop_detail = short_load_error(_ce)
+            break
         except Exception as _ce:
             if _coder_attempt == 0 and _is_retryable_ollama_err(_ce):
                 yield await ctx.emit({
@@ -3735,12 +3739,12 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         # done event, so the UI just showed nothing happening ("nothing happens", translated).
         # The vram guard already emitted the reason as a status event; close
         # the stream properly now.
-        logger.warning(
-            "[VRAM-GUARD] run aborted before any model load (coder ctx/VRAM "
-            "vs budget) — sending done (stop_reason=vram_guard)")
+        _detail = stop_detail_extra(ctx)
+        _reason = "model_load_failed" if _detail else "vram_guard"
+        logger.warning("[RUN-STOP] before any model load: %s", _reason)
         yield await ctx.emit(ctx.done_event(
-            round(time.time() - ctx.t_total, 1), "vram_guard",
-            **ctx.collect_done_metrics()))
+            round(time.time() - ctx.t_total, 1), _reason,
+            **_detail, **ctx.collect_done_metrics()))
         return
 
     # Unpack state to locals for Phase B+ backward compatibility
@@ -4650,10 +4654,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         # loop_detected mislabeled it and the AUTO-STOP
                         # diagnose printed misleading counters.
                         _model_load_failed = True
-                        yield await ctx.emit({"type": "status",
-                            "content": f"⛔ Coder model {exec_mdl} could not be loaded "
-                                       f"(VRAM/ctx). Lower the coder context in the agent "
-                                       f"tab, pick a smaller model, or free VRAM - run stopped."})
+                        ctx.stop_detail = _port_ps.load_error
                         break
                     _slotctx_ps = _DuoSlotCtxState(
                         dtool_ctx=_dtool_ctx,
@@ -5816,6 +5817,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _parts=_parts,
                 ):
                     yield _plain_ev
+                if stop_detail_extra(ctx):
+                    _model_load_failed = True
+                    break
 
             _parts_raw = "".join(_parts)
             coder_out = _parts_raw.strip()  # REMOVED: implicit _re.sub() — Thinking now explicitly controlled

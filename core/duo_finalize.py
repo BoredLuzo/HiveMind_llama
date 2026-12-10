@@ -17,7 +17,7 @@ import logging
 import time
 from datetime import datetime
 
-from core.run_context import is_ctx_aborted
+from core.run_context import is_ctx_aborted, stop_detail_extra
 from hive_functions.loop_machine import AgentState
 
 if TYPE_CHECKING:
@@ -215,7 +215,7 @@ async def _duo_run_finalize(ctx, ps):
                 "path": _sfp,
                 "workspace": ps._ws_str,
             })
-    yield await ctx.emit(ctx.done_event(round(time.time() - ctx.t_total, 1), ctx.duo_stop_reason, **ctx.collect_done_metrics()))
+    yield await ctx.emit(ctx.done_event(round(time.time() - ctx.t_total, 1), ctx.duo_stop_reason, **stop_detail_extra(ctx), **ctx.collect_done_metrics()))
     try:
         from tools.runner import _files_written_by_run as _fw_cleanup
         _fw_cleanup.pop(str(ctx.run_id), None)

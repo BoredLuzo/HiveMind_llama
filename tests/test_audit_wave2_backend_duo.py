@@ -522,7 +522,7 @@ def test_vram_preflight_cascade_hard_stop():
               and ps.duo_hard_stop is False
               and ps.stop is False
               and ps.coder_port == 18200
-              and not any("No fallback loaded" in str(e.get("content", "")) for e in events_ok if isinstance(e, dict)),
+              and not ctx.stop_detail,
               f"(ctx_tries={ctx_tries}, hard_stop={ps.duo_hard_stop}, stop={ps.stop}, port={ps.coder_port})")
 
         # Case B: exhausted at floor 8192 -> sets duo_hard_stop=True and calls _pre_loop_resume
@@ -587,7 +587,7 @@ def test_vram_preflight_cascade_hard_stop():
               ps2.duo_hard_stop is True
               and ps2.stop is True
               and resume_calls[0] == 1
-              and any("No fallback loaded" in str(e.get("content", "")) for e in events_fail if isinstance(e, dict)),
+              and "qwen3.5:4b" in ctx2.stop_detail,
               f"(hard_stop={ps2.duo_hard_stop}, resume_calls={resume_calls[0]})")
     finally:
         if orig_mgr is not None:

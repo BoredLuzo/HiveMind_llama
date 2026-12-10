@@ -10,9 +10,11 @@ import dataclasses
 import logging
 import time
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 
+from backend.model_ready import LOAD_ERRORS, short_load_error
 from core import state as _state
 from core.state import _get_num_ctx, registry_get, settings
 from context.chat_util import _make_messages
@@ -77,6 +79,7 @@ class _ChatToolsRouteState:
     done_event: Callable = lambda *a, **kw: {}
     collect_done_metrics: Callable = lambda: {}
     run_settings: dict | None = None
+    model_problem: Any = None                   # async (models) -> error | None
     stop: bool = False
 
 
@@ -146,10 +149,13 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
     _tool_calls: bool = False
     _tool_round = 0
     _tool_stop_reason = "completed"
+    _tool_stop_extra: dict = {}
     # Timeout strategy:
     _tool_read_timeout_s = float(_eff_cfg.get("duo_llm_slow_timeout_s", settings.get("duo_llm_slow_timeout_s", 300)))
     _tool_http_timeout = _make_httpx_timeout(read_s=_tool_read_timeout_s)
     try:
+        if ps.model_problem is not None and (_problem := await ps.model_problem([_tool_model])):
+            raise _problem
         from backend.llama_server_manager import manager as _lsm
         _tool_port = await _lsm.ensure_loaded(
             _tool_model, num_ctx=_tool_opts.get("num_ctx", 4096),
@@ -214,6 +220,9 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
         yield await emit({"type": "token", "content": _err})
         _tool_out_parts.append(_err)
         _tool_stop_reason = "timeout"
+    except LOAD_ERRORS as _te:
+        _tool_stop_reason = "model_load_failed"
+        _tool_stop_extra = {"detail": short_load_error(_te)}
     except Exception as _te:
         _err = f"[Tool error: {type(_te).__name__}: {str(_te)[:200]}]"
         yield await emit({"type": "token", "content": _err})
@@ -230,7 +239,7 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
     yield await emit({"type": "agent_done", "elapsed": round(time.time() - _tool_t, 1)})
     _state.memory.add_to_session("user", user_input)
     _state.memory.add_to_session("assistant", _tool_out)
-    yield await emit(_done_event(round(time.time() - t_total, 1), _tool_stop_reason, **_collect_done_metrics()))
+    yield await emit(_done_event(round(time.time() - t_total, 1), _tool_stop_reason, **_tool_stop_extra, **_collect_done_metrics()))
     _unregister_abort(run_id)
     ps.stop = True
     return

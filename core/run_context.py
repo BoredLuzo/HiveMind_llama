@@ -69,6 +69,8 @@ class RunContext:
     exec_ctrl: Any = None
     pipeline_soul: dict = field(default_factory=dict)
     duo_stop_reason: str = ""
+    # Why the run could not go on and what to do, shown with the stop reason.
+    stop_detail: str = ""
     duo_timed_out: bool = False
     chunks_total: int = 0
     chunks_done: int = 0
@@ -95,6 +97,8 @@ class RunContext:
     aborted: Callable[[], bool] = lambda: False
     step_skipped: Callable[[], bool] = lambda: False
     maybe_preload: Any = None
+    # async (models) -> ModelNotReadyError | None, see backend/model_ready.py
+    model_problem: Any = None
     maybe_trigger_soul_evolution: Callable = lambda *a: None
     auto_memory_from_input: Callable = lambda *a: None
 
@@ -159,3 +163,15 @@ def is_ctx_aborted(ctx: Any) -> bool:
         (callable(aborted) and aborted())
         or (chat_id and callable(is_aborted_chat) and is_aborted_chat(chat_id))
     )
+
+
+async def run_model_problem(ctx, models):
+    """Permanent problem with a model this run cannot do without, or None."""
+    check = getattr(ctx, "model_problem", None)
+    return await check(models) if check is not None else None
+
+
+def stop_detail_extra(ctx) -> dict:
+    """Extra done-event fields: the reason of the stop, if there is one."""
+    detail = getattr(ctx, "stop_detail", "")
+    return {"detail": detail} if isinstance(detail, str) and detail else {}

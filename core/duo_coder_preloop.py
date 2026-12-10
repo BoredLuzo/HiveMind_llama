@@ -17,6 +17,7 @@ import logging
 import time
 from pathlib import Path
 
+from backend.model_ready import ModelNotReadyError, short_load_error
 from context.pause_state import clear_pause_state as _clear_pause_state
 from infra.ask_user_governor import cleanup_governor as _cleanup_governor
 from infra.run_control import (
@@ -25,7 +26,7 @@ from infra.run_control import (
 )
 from core.duo.preflight import write_pre_loop_resume as _pre_loop_resume
 from core.duo_helpers import CODER_VISION_NOTE, effective_image_plan
-from core.run_context import is_ctx_aborted
+from core.run_context import is_ctx_aborted, stop_detail_extra
 from hive_functions.num_ctx_config import resolve_ctx
 
 logger = logging.getLogger("hivemind.duo")
@@ -75,8 +76,11 @@ async def _abort_preloop(
     written_files: list,
     *,
     hard_stop: bool = False,
+    resume: bool = True,
 ):
     """Shared teardown + done_event emitter for early exits in _duo_coder_preloop."""
+    if stop_reason == "aborted":
+        ctx.stop_detail = ""  # stopped by the user, not by the last failed attempt
     for _msg in status_msgs:
         yield await ctx.emit({"type": "status", "content": _msg})
     ctx.phase_timer.skip("coder_loop")
@@ -87,7 +91,9 @@ async def _abort_preloop(
     _cleanup_governor(ctx.run_id or ctx.chat_id)
     if ctx.chat_id and ctx.chat_id != ctx.run_id:
         _cleanup_governor(ctx.chat_id)
-    if hard_stop:
+    if not resume:
+        pass
+    elif hard_stop:
         _pre_loop_resume(ctx, ws_str, explore_ctx, done_tasks, written_files)
     else:
         _pre_loop_resume(ctx, ws_str, explore_ctx, done_tasks, written_files, stop_reason)
@@ -95,6 +101,7 @@ async def _abort_preloop(
     yield await ctx.emit(ctx.done_event(
         round(time.time() - ctx.t_total, 1),
         ctx.duo_stop_reason,
+        **stop_detail_extra(ctx),
         **ctx.collect_done_metrics(),
     ))
 
@@ -531,6 +538,7 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                                 timeout=_coder_load_timeout,
                             )
                             _coder_load_ok = True
+                            ctx.stop_detail = ""
                             if _coder_ctx_try < _coder_ctx_post:
                                 _coder_ctx_override = _coder_ctx_try
                             _coder_ctx_post = _coder_ctx_try
@@ -587,19 +595,32 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                                 _coder_ctx_try = _next_ctx
                                 continue
                             _duo_hard_stop = True
+                            ctx.stop_detail = (
+                                f"Loading {exec_mdl} took longer than {int(_coder_load_timeout)}s "
+                                f"at context {_coder_ctx_try}.\n"
+                                "Lower the context in the Agents tab or pick a smaller model.")
                             async for _ev in _abort_preloop(
-                                ctx, "hard_stop",
-                                [
-                                    f"⛔ Coder load timeout at ctx={_coder_ctx_try} — "
-                                    "ctx too large for model/VRAM. Please reduce ctx."
-                                ],
+                                ctx, "model_load_failed", [],
                                 _ws_str, _explore_ctx, _done_tasks, _written_files,
                                 hard_stop=True,
                             ):
                                 yield _ev
                             ps.stop = True
                             return
+                        except ModelNotReadyError as _not_ready:
+                            # Trying again cannot help, and neither can a resume.
+                            ctx.stop_detail = str(_not_ready)
+                            _duo_hard_stop = True
+                            async for _ev in _abort_preloop(
+                                ctx, "model_load_failed", [],
+                                _ws_str, _explore_ctx, _done_tasks, _written_files,
+                                resume=False,
+                            ):
+                                yield _ev
+                            ps.stop = True
+                            return
                         except _VRAMPreFlightError as _vpf:
+                            ctx.stop_detail = short_load_error(_vpf)
                             # NO-SILENT-FALLBACK (2026-09-15, user decision): a
                             # different (smaller) model must NEVER take over the
                             # coder role — a fallback model edits files it does
@@ -642,17 +663,10 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                                 exec_mdl, _vpf.free_mib, _vpf.external_usage_est_mib, _coder_ctx_try,
                             )
                             _duo_hard_stop = True
-                            yield await ctx.emit({"type": "status",
-                                "content": (
-                                    f"⛔ Coder ({exec_mdl}) does not fit into VRAM: "
-                                    f"needed at ctx {_coder_ctx_try}, only {_vpf.free_mib} MiB free "
-                                    f"(~{_vpf.external_usage_est_mib} MiB used by other apps). "
-                                    "No fallback loaded — reduce the ctx slider, close GPU-heavy "
-                                    "apps, or pick a model that fits. Run ended with a resume block."
-                                )})
                             _pre_loop_resume(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files)
                             break
                         except Exception as _cl_err:
+                            ctx.stop_detail = short_load_error(_cl_err)
                             if is_ctx_aborted(ctx):
                                 async for _ev in _abort_preloop(
                                     ctx, "aborted", ["⏹ Coder load aborted (run was stopped)"],
@@ -682,11 +696,7 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                     if not _coder_load_ok:
                         _duo_hard_stop = True
                         async for _ev in _abort_preloop(
-                            ctx, "hard_stop",
-                            [
-                                f"⛔ Coder ({exec_mdl.split(':')[0]}) could not be loaded — run aborted.",
-                                "Coder-Load final failure: process aborted.",
-                            ],
+                            ctx, "model_load_failed", [],
                             _ws_str, _explore_ctx, _done_tasks, _written_files,
                             hard_stop=True,
                         ):

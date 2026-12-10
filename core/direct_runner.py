@@ -25,7 +25,8 @@ from infra.run_control import (
     steer_queue_view as _steer_queue_view,
     wait_manual_pause as _wait_manual_pause,
 )
-from core.run_context import is_ctx_aborted
+from backend.model_ready import LOAD_ERRORS
+from core.run_context import is_ctx_aborted, run_model_problem
 from learning.peer_ratings import run_peer_ratings
 from vram.loader import _refresh_judge_keepalive
 from routing.model_picker import _pick_direct_model
@@ -614,6 +615,8 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                    "prompt_ms": round(_dt_prompt_ms, 1),
                    "decode_tps": round(_dt_tps, 2),
                    "requests": _dt_reqs}
+    except LOAD_ERRORS:
+        raise  # answering without tools needs the same model
     except Exception as _e:
         _direct_log.warning("[Direct-Tools] tool loop failed: %s", _e)
         yield {"type": "status", "content": f"⚠ Tool loop error: {str(_e)[:120]}"}
@@ -902,17 +905,9 @@ async def _run_direct_inner(ctx):
                 "[Direct] model override from run body: %s", _user_direct)
             _direct_model = _user_direct
 
-        # no-hardcoded-models fail-fast: an empty selection means nothing
-        # is downloaded/configured — say so instead of a cryptic loader
-        # error (2026-10-05).
-        if not str(_direct_model or "").strip():
-            _direct_log.error("[Direct] no model available/downloaded")
-            yield await ctx.emit({"type": "error",
-                                  "content": "No model is downloaded or "
-                                             "configured. Download a GGUF "
-                                             f"({'setup_models.bat' if os.name == 'nt' else './setup_models.sh'}) or pick "
-                                             "one in the UI."})
-            return
+        # Nothing selected, file missing, llama.cpp too old: say so and stop.
+        if _problem := await run_model_problem(ctx, [_direct_model]):
+            raise _problem
 
         # DIRECT-PIN-HANDOFF (2026-11-20): release any previously auto-pinned
         # Direct model before loading a different Direct model; otherwise its
@@ -1433,6 +1428,8 @@ async def _run_direct_inner(ctx):
                     if _round_text:
                         # the model must see its own answer before the steer
                         _stream_msgs.append({"role": "assistant", "content": _round_text})
+            except LOAD_ERRORS:
+                raise
             except Exception as _direct_err:
                 _direct_had_err = True
                 _err_tok = f"[Direct error: {str(_direct_err)[:300]}]"

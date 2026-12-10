@@ -269,33 +269,6 @@ check(
     f"(full_mib={_full_mib}, cal_mib={_cal_mib})",
 )
 
-# ── 7. Binary min-build guard for qwen4 / qwen4exp (>= 12969) ────────────────
-class _FlagMgr:
-    _binary_build_number = 12676
-
-
-async def _check_phase_flags(model_name: str, build_num: int, meta: dict) -> str:
-    _FlagMgr._binary_build_number = build_num
-    mgr = _FlagMgr()
-    with mock.patch.object(GM, "read_gguf_metadata", return_value=meta), \
-         mock.patch.object(LSP, "_resolve_spec_config", new=mock.AsyncMock(return_value=None)), \
-         mock.patch.object(ML, "_help_supports", new=mock.AsyncMock(return_value=False)):
-        try:
-            await LSP._phase_flags(mgr, model_name, None)
-            return "ok"
-        except RuntimeError as exc:
-            return str(exc)
-
-
-_old_q4 = asyncio.run(_check_phase_flags("qwen4:35b-a3b-ud", 12676, _fake_q4_meta))
-_old_arch = asyncio.run(_check_phase_flags("custom-renamed:1", 12676, _fake_q4_meta))
-_new_q4 = asyncio.run(_check_phase_flags("qwen4:35b-a3b-ud", 12969, _fake_q4_meta))
-check(
-    "7a _phase_flags blocks build 12676 (<12969) for qwen4 and qwen4exp arch, allows 12969+",
-    "12969" in _old_q4 and "12969" in _old_arch and _new_q4 == "ok",
-    repr((_old_q4[:80], _old_arch[:80], _new_q4)),
-)
-
 # ── 8. Engram GGUF forces --load-mode mmap and --lazy-mode auto ──────────────
 _pin_text = (_ROOT / "deploy" / "llama_build_pin.txt").read_text(encoding="utf-8")
 check(

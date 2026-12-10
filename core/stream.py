@@ -1,5 +1,8 @@
 """Orchestrator — refactored run_stream() delegating to extracted runners."""
 
+import time
+
+from backend.model_ready import LOAD_ERRORS, short_load_error
 from utils.bg_tasks import spawn
 
 
@@ -19,12 +22,14 @@ async def run_stream_orchestrated(ctx):
     if ctx.auto_memory_from_input:
         spawn(ctx.auto_memory_from_input(ctx.user_input), name="auto_memory")
 
-    if ctx.complexity in ("trivial", "simple"):
-        async for event in run_direct(ctx):
+    runner = run_direct if ctx.complexity in ("trivial", "simple") else run_pipeline
+    try:
+        async for event in runner(ctx):
             yield event
-    else:
-        async for event in run_pipeline(ctx):
-            yield event
+    except LOAD_ERRORS as exc:
+        yield await ctx.emit(ctx.done_event(
+            round(time.time() - ctx.t_total, 1), "model_load_failed",
+            detail=short_load_error(exc), **ctx.collect_done_metrics()))
 
 
 # Late imports to avoid circular dependencies at module level

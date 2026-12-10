@@ -28,6 +28,7 @@ import backend.llama_start_phases as P4  # noqa: E402
 import backend.llama_config as LC  # noqa: E402
 import backend.manager_load as ML  # noqa: E402
 import model_configs.models_registry as MR  # noqa: E402
+from backend.model_ready import ModelNotReadyError  # noqa: E402
 from tests._harness import Harness  # noqa: E402
 
 h = Harness()
@@ -90,14 +91,12 @@ caps_nodev, _cls2 = asyncio.run(_caps_run(_mgr(), uncached=False))
 try:
     asyncio.run(_caps_run(_mgr(_backend_dlls_ok=False,
                                _device_flag_supported=True)))
-    _dll_raised = ""
-except RuntimeError as e:
-    _dll_raised = str(e)
+    _dll_refused = False
+except ModelNotReadyError:
+    _dll_refused = True
 check("capabilities: unsupported --device is omitted, missing DLLs refuse",
       "--device" not in caps_nodev.cmd
-      and "DLL check failed" in _dll_raised
-      and "fetch_llamacpp" in _dll_raised,
-      f" ({caps_nodev.cmd}/{_dll_raised[:60]!r})")
+      and _dll_refused, f" ({caps_nodev.cmd})")
 
 # ── _phase_model_flags ─────────────────────────────────────────────────────
 def _flags_run(self, model, model_base, *, env=None, help_ok=True):

@@ -17,6 +17,7 @@ import time
 import uuid
 
 
+from backend.model_ready import first_model_problem
 from core import state as _state
 from core.chat_history_seed import _ChatHistorySeedState, _chat_history_seed
 from core.chat_route import _ChatRoutePreState, _chat_route_pre
@@ -1182,6 +1183,7 @@ async def _run_stream_locked(
             emit=emit, done_event=_done_event,
             collect_done_metrics=_collect_done_metrics,
             run_settings=_run_settings,
+            model_problem=first_model_problem,
         )
         async with contextlib.aclosing(_chat_tools_route(_tool_ps)) as _tools_stream:
             async for _ev in _tools_stream:
@@ -1257,6 +1259,7 @@ async def _run_stream_locked(
             aborted=_aborted,
             step_skipped=_step_skipped,
             maybe_preload=_maybe_preload,
+            model_problem=first_model_problem,
             maybe_trigger_soul_evolution=_maybe_trigger_soul_evolution,
             auto_memory_from_input=_auto_memory_from_input,
             pick_direct_model=_pick_direct_model,

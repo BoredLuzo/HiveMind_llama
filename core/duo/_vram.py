@@ -8,6 +8,7 @@ from vram.loader import _bk_evict, _bk_load, _get_loaded_models_set
 from tools.definitions import _get_inline_tools
 from core.model_sampling import update_model_capability_overrides
 from core.duo_helpers import DEFAULT_VRAM_BUDGET_GB
+from core.run_context import run_model_problem
 from hive_functions.num_ctx_config import resolve_ctx
 
 
@@ -41,6 +42,11 @@ async def _phase_vram(ctx, state: dict):
                   or _free_mdl)
     exec_mdl   = _free_mdl
     _is_solo   = critic_mdl == _free_mdl
+    if _problem := await run_model_problem(
+            ctx, [coder_mdl] if ctx.duo_config.agentic_mode else [coder_mdl, critic_mdl]):
+        ctx.stop_detail = str(_problem)
+        state["_duo_aborted"] = True
+        return
     _duo_runtime_profile = ctx.resolve_duo_runtime_profile(
         ctx.duo_config.runtime_profile,
         important_task=ctx.duo_config.important_task,

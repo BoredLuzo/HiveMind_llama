@@ -1695,7 +1695,7 @@ class LlamaLoadMixin:
                 vision=vision,
             )
             return
-        # OUTSOURCED (split 4.2): build check + flags/threads config → _phase_flags().
+        # OUTSOURCED (split 4.2): flags/threads config → _phase_flags().
         _flags = await _phase_flags(self, model, gpu_layers_override)
         _gpu_layers = _flags.gpu_layers
         _fit_supported = _flags.fit_supported

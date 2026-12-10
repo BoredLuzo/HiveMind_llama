@@ -662,6 +662,8 @@ CONTEXT_SIZE_DEFAULT = 4096
 DEFAULT_IDLE_TIMEOUT_SECONDS = 600   # 10 minutes
 
 
+# Exceptions only, by GGUF architecture: builds that know the architecture but
+# run it wrong. New models need no entry, see backend/model_ready.py.
 BINARY_MIN_BUILD: dict[str, int] = {}
 
 # ── Windows-Vulkan mlock/mmap-Regression (b10300+) ───────────────────────────
@@ -724,11 +726,6 @@ def reload_compat_views() -> None:
                 pass
         if prof.get("mtp") is True:
             mtp_models.add(lk)
-        if prof.get("binary_min_build") is not None:
-            try:
-                min_builds[lk] = int(prof["binary_min_build"])
-            except (TypeError, ValueError):
-                pass
 
     _MOE_EXPERT_COUNTS.clear()
     _MOE_EXPERT_COUNTS.update(moe_counts)

@@ -23,7 +23,6 @@ from pathlib import Path
 from . import llama_config as _llama_cfg
 from . import llama_manager_utils as _llama_utils
 from .llama_config import (
-    BINARY_MIN_BUILD,
     DFLASH_DRAFT_N_MAX, DFLASH_DRAFT_N_MIN, DFLASH_DRAFT_P_MIN,
     DFLASH_MIN_BUILD, DFLASH_SPEC_TYPE,
     DSPARK_DRAFT_N_MAX, DSPARK_DRAFT_N_MIN, DSPARK_MIN_BUILD, DSPARK_SPEC_TYPE,
@@ -51,6 +50,11 @@ from .llama_vram_table import (
     slot_mmproj_vram_mib, vram_of_moe, wait_for_vram_reclaim,
 )
 from .manager_process import _slot_in_flight
+from .custom_engine import custom_engine_profile
+from .model_ready import (
+    ModelLoadError, engine_missing_problem, file_problem, gpu_files_problem,
+    llama_cpp_problem, no_gpu_problem, problem_from_log,
+)
 
 logger = logging.getLogger("llama_manager")
 
@@ -134,6 +138,15 @@ async def _phase_claim(self, slot, model: str, num_ctx: int) -> _ClaimPhase:
     slot._moe_cache_mib = 0
     slot._moe_all_gpu_vram_gb = 0.0
     slot._reported_vram_mib = 0.0
+    # Before anything is unloaded: a model that cannot start must not cost the
+    # user the one that is running.
+    gguf_path = resolve_model_path(model)
+    _problem = file_problem(model, gguf_path)
+    if not _problem and not custom_engine_profile(model).get("server_bin"):
+        _problem = await asyncio.to_thread(llama_cpp_problem, model, gguf_path)
+    if _problem:
+        raise _problem
+
     if slot.is_running:
         await _kill_slot_async(slot)
         _evicted_here = True
@@ -142,29 +155,6 @@ async def _phase_claim(self, slot, model: str, num_ctx: int) -> _ClaimPhase:
     # slot's stale last_used let the idle monitor kill a SLOW LOAD
     # mid-start once the kill moved off the manager lock (A5).
     slot.last_used = time.monotonic()
-
-    gguf_path = resolve_model_path(model)
-    if not gguf_path:
-        from .llama_config import MODELS_DIR as _MDIR
-        if not Path(_MDIR).exists():
-            _setup_hint = "setup_models.bat" if os.name == "nt" else "./setup_models.sh"
-            raise FileNotFoundError(
-                f"GGUF for '{model}' not found.\n"
-                f"  → Models folder missing: {_MDIR}\n"
-                f"  → Set HIVEMIND_MODELS_DIR (environment variable) to your models folder\n"
-                f"    or run {_setup_hint} to download the recommended models."
-            )
-        raise FileNotFoundError(
-            f"GGUF for '{model}' not found.\n"
-            f"  → Check models.json and run hive_functions/scan_models.py.\n"
-            f"  → The path must point to a .gguf file."
-        )
-    if not Path(gguf_path).exists():
-        raise FileNotFoundError(
-            f"GGUF file does not exist on disk: {gguf_path}\n"
-            f"  → The model was moved or deleted.\n"
-            f"  → Update models.json or run hive_functions/scan_models.py again."
-        )
 
     _resolved_str = str(gguf_path).replace("\\", "/")
     _is_ollama_blob = ".ollama/models/blobs/sha256-" in _resolved_str
@@ -903,38 +893,6 @@ async def _phase_flags(self, model: str, gpu_layers_override) -> _FlagsPhase:
 
     _build = type(self)._binary_build_number
     _model_base = _strip_alias(model).split(":")[0].lower()
-    _min_build = BINARY_MIN_BUILD.get(_model_base, 0)
-    if _min_build == 0:
-        if "qwen4" in _model_base:
-            _min_build = BINARY_MIN_BUILD.get("qwen4", 12969)
-        else:
-            try:
-                from backend.gguf_meta import read_gguf_metadata as _read_gguf_meta_mb
-                if str((_read_gguf_meta_mb(model) or {}).get("architecture") or "").lower() == "qwen4exp":
-                    _min_build = BINARY_MIN_BUILD.get("qwen4", 12969)
-            except (ImportError, OSError, ValueError, TypeError):
-                pass
-    if _build > 0 and _min_build > 0 and _build < _min_build:
-        _arc_hint = (
-            f"llama-bXXXX-bin-win-{GPU_BACKEND}-x64.zip"
-            if platform.system() == "Windows"
-            else f"llama-bXXXX-bin-ubuntu-{GPU_BACKEND}-x64.tar.gz"
-        )
-        raise RuntimeError(
-            f"Binary too old for '{model}':\n"
-            f"  Installed: build {_build}\n"
-            f"  Required:  build {_min_build}+\n\n"
-            f"  → Download a new binary:\n"
-            f"    https://github.com/ggml-org/llama.cpp/releases\n"
-            f"    File: {_arc_hint}\n"
-            f"  → Then update llama_config.py → LLAMA_BIN"
-        )
-    elif _build == 0 and _min_build > 0:
-        logger.warning(
-            f"Build number of {LLAMA_BIN.name} could not be determined. "
-            f"Build {_min_build}+ is recommended for '{model}'. "
-            f"If the server crashes: update the binary to b{_min_build}+."
-        )
 
     # ── Build the command line ─────────────────────────────────────────────
     # B3 (audit): resolve_gpu_layers returns None in auto mode = omit the
@@ -1070,29 +1028,7 @@ async def _phase_capabilities(self, cmd, _all_flags_uncached: bool) -> _CapsPhas
             type(self)._backend_dlls_ok = True
             logger.info("Backend DLL check: skipped (non-Windows host)")
     if type(self)._backend_dlls_ok is False:
-        _be_upper = GPU_BACKEND.upper()
-        _posix_dll = platform.system() != "Windows"
-        raise RuntimeError(
-            f"{_be_upper} DLL check failed: the runtime DLLs for "
-            f"'{GPU_BACKEND}' are missing under {LLAMA_BIN.parent}.\n\n"
-            f"  Required ({GPU_BACKEND}): "
-            + ("*ggml-cuda.{dll,so} (+ Windows: cudart64_*.dll, cublas64_*.dll, cublasLt64_*.dll)"
-               if GPU_BACKEND == "cuda" else
-               "*ggml-rocm.{dll,so} or *ggml-hip.{dll,so}"
-               if GPU_BACKEND == "rocm" else
-               "*ggml-vulkan.dll"
-               if not _posix_dll else "lib/libggml-vulkan.so (or flat ggml-vulkan.so)")
-            + "\n"
-            f"  Binary folder: {LLAMA_BIN.parent}\n\n"
-            f"  Fix A: re-download llama.cpp — the official archives bundle "
-            f"the matching runtime libraries:\n"
-            f"    {'python deploy\\fetch_llamacpp.py' if not _posix_dll else 'python3 deploy/fetch_llamacpp.py'} --backend {GPU_BACKEND} --force\n"
-            f"    (fetches the CUDA version matching the driver via nvidia-smi)\n"
-            f"  Fix B: check folder {LLAMA_BIN.parent} — is it a "
-            f"{_be_upper} build (name contains '{GPU_BACKEND}')?\n"
-            f"  Fix C: antivirus/Defender quarantined DLLs — "
-            f"restore the affected files."
-        )
+        raise gpu_files_problem(GPU_BACKEND)
 
     # ── Backend device check (CUDA/Vulkan) ─────────────────────────────
     #      cuda-12.4 build on 13.x driver → cudaGetDeviceCount=0 →
@@ -1117,22 +1053,7 @@ async def _phase_capabilities(self, cmd, _all_flags_uncached: bool) -> _CapsPhas
             type(self)._backend_devices_ok = True
             logger.info("Backend device check: skipped (non-Windows host)")
     if GPU_BACKEND != "cpu" and type(self)._backend_devices_ok is False and type(self)._device_flag_supported:
-        _be_upper = GPU_BACKEND.upper()
-        raise RuntimeError(
-            f"{_be_upper} device check failed: {LLAMA_BIN.name} "
-            f"lists NO {_be_upper} devices (--list-devices empty).\n\n"
-            f"  Binary: {LLAMA_BIN}\n"
-            f"  Backend: {GPU_BACKEND} (settings.json → 'gpu_backend' / env HIVEMIND_GPU_BACKEND)\n\n"
-            f"  Most common cause: the build's CUDA runtime doesn't match the driver "
-            f"(e.g. cuda-12.4 build on 13.x driver → GPU not detected).\n"
-            f"  Fix A: re-download llama.cpp — it fetches the CUDA version "
-            f"matching the driver automatically (nvidia-smi):\n"
-            f"    {'python deploy\\fetch_llamacpp.py' if platform.system() == 'Windows' else 'python3 deploy/fetch_llamacpp.py'} --backend {GPU_BACKEND} --force\n"
-            f"  Fix B: chose a different binary? check the llama\\ folder — it must be a\n"
-            f"    {_be_upper} build (folder contains '{GPU_BACKEND}').\n"
-            f"  Fix C: point the backend in settings.json at the actually installed "
-            f"binary (\"gpu_backend\": \"vulkan\" or \"cuda\")."
-        )
+        raise no_gpu_problem(GPU_BACKEND)
 
     # A9a (audit 2026-11-03): the capability branch below is optional, but
     # the [LOAD-DIAG] log after Popen reads _load_mode unconditionally.
@@ -2656,6 +2577,8 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
             _spawn_task = asyncio.create_task(asyncio.to_thread(_spawn_proc))
             try:
                 slot.process = await _spawn_task
+            except FileNotFoundError as _spawn_err:
+                raise (engine_missing_problem(LLAMA_BIN) or _spawn_err) from _spawn_err
             except asyncio.CancelledError:
                 def _kill_orphan_spawn(t: asyncio.Task) -> None:
                     if not t.cancelled() and t.exception() is None:
@@ -2779,94 +2702,26 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
             )[-8000:]
             await _kill_slot_async(slot)
             if _exit is not None:
-                # ── Specific error diagnosis ────────────────────────────
-                if "key not found in model: qwen3vl.rope" in _log_content:
-                    _extra = (
-                        "\n\n→ qwen3-vl Ollama GGUF incompatible with the current binary:\n"
-                        "  The key 'qwen3vl.rope.dimension_sections' is missing from the Ollama blob.\n"
-                        "  Fix A: download the Unsloth GGUF and register it in models.json:\n"
-                        "    (place the GGUF in the configured models folder,\n"
-                        "     e.g. Qwen3-VL-2B-Instruct-Q4_K_M.gguf)\n"
-                        "  Fix B: newer binary (b8300+) from\n"
-                        "  https://github.com/ggerganov/llama.cpp/releases"
-                    )
-                elif "rope.dimension_sections has wrong array length" in _log_content:
-                    _build_hint = (
-                        f" (binary: b{type(self)._binary_build_number})"
-                        if type(self)._binary_build_number
-                        else ""
-                    )
-                    _extra = (
-                        f"\n\n→ GGUF FORMAT INCOMPATIBLE: the Ollama blob for this model\n"
-                        f"  uses rope.dimension_sections with 3 elements, but llama.cpp{_build_hint}\n"
-                        f"  expects 4 elements (qwen3.5 VL blob vs. text-only GGUF).\n"
-                        f"  Cause: models.json override path doesn't exist → fallback to the broken Ollama blob.\n"
-                        f"  Fix A: download a compatible Unsloth UD-GGUF ({'setup_models.bat' if os.name == 'nt' else './setup_models.sh'})\n"
-                        f"    or: python -c \"from huggingface_hub import snapshot_download; "
-                        f"snapshot_download('unsloth/Qwen3.5-2B-GGUF', "
-                        f"local_dir=r'<models-dir>', "
-                        f"allow_patterns=['*UD-Q4_K_XL*'])\"\n"
-                        f"  Fix B: check models.json — the path must point to a GGUF in the\n"
-                        f"    configured models folder,\n"
-                        f"    NOT to .ollama/models/blobs/ (that's the broken VL blob).\n"
-                        f"  Fix C: use a different model (e.g. granite4:3b instead of qwen3.5:2b)."
-                    )
-                elif "cannot open model file" in _log_content or "failed to open" in _log_content.lower():
-                    _extra = (
-                        "\n\n→ GGUF FILE NOT FOUND: check whether the file still exists.\n"
-                        "  Fix: run hive_functions/scan_models.py again → models.json gets updated."
-                    )
-                elif "exceed_context_size" in _log_content or "exceeds the available context size" in _log_content:
-                    _extra = (
-                        "\n\n→ CONTEXT TOO SMALL: the model was started with a too small --ctx-size.\n"
-                        "  For vision models processing images: ctx at least 8192.\n"
-                        "  Fix: num_ctx_config.py → raise the value for this model."
-                    )
+                # The server log names files it cannot read. Trying again
+                # would fail the same way, so this ends the load for good.
+                if _problem := problem_from_log(model, _log_content, LLAMA_BIN):
+                    logger.error("[MODEL-READY] %s Log: %s\n%s",
+                                 _problem.reason, _log_path, _log_content)
+                    raise _problem
+                _hint = ""
+                if "exceed_context_size" in _log_content or "exceeds the available context size" in _log_content:
+                    _hint = "The context is too small for this model. Raise it in the Agents tab."
                 elif "CUDA error" in _log_content or "Vulkan error" in _log_content:
-                    _extra = (
-                        "\n\n→ GPU ERROR: driver problem or VRAM overflow.\n"
-                        "  Check whether another process occupies the VRAM (GPU-Z or task manager)."
-                    )
-                elif (
-                    "load_tensors" in _log_content
-                    and _exit == -1
-                    and not any(e in _log_content for e in ("Vulkan error", "CUDA error", "rope.dimension"))
-                    and _model_base in ("qwen3.5", "qwen3-vl", "qwen3")
-                ):
-                    # SSM/Mamba architecture (qwen3.5) crashes on Vulkan during tensor upload
-                    _build_hint = (
-                        f" (current: build {type(self)._binary_build_number})"
-                        if type(self)._binary_build_number
-                        else ""
-                    )
-                    _extra = (
-                        f"\n\n→ VULKAN SSM CRASH: {model} uses Mamba-SSM layers that are only stable on "
-                        f"Vulkan from llama.cpp b8300+{_build_hint}.\n"
-                        f"  Fix A (recommended): download a newer binary:\n"
-                        f"    https://github.com/ggerganov/llama.cpp/releases\n"
-                        f"    File: llama-b8300+-bin-win-vulkan-x64.zip\n"
-                        f"    → Then update llama_config.py → LLAMA_BIN\n"
-                        f"  Fix B: CPU fallback (slower, but stable):\n"
-                        f"    llama_config.py → GPU_LAYERS = 0"
-                    )
-                else:
-                    _extra = ""
-                _msg = (
-                    f"llama-server for '{model}' crashed (exit={_exit}).\n"
-                    f"Log ({_log_path}):\n{_log_content}"
-                    f"{_extra}\n\n"
-                    f"Common causes:\n"
-                    f"  1. Binary version incompatible with the GGUF (e.g. new qwen3.5 → b8300+ needed)\n"
-                    f"  2. GGUF file damaged, moved, or wrong format\n"
-                    f"  3. Port {slot.port} already in use ({'taskkill /F /IM llama-server.exe' if os.name == 'nt' else 'pkill -9 llama-server'})\n"
-                    f"  4. Insufficient VRAM/RAM (vision models + image: at least 8192 ctx)"
-                )
+                    _hint = "The GPU reported an error. Close other programs that use it, or update the driver."
+                _short = f"llama-server for '{model}' crashed (exit={_exit})."
+                _msg = f"{_short}\nLog ({_log_path}):\n{_log_content}"
             else:
-                _msg = (
-                    f"llama-server for '{model}' timeout ({int(LLAMA_STARTUP_READY_TIMEOUT_SECONDS)}s, process still running).\n"
-                    f"Log ({_log_path}):\n{_log_content}"
-                )
-            raise RuntimeError(_msg)
+                _hint = ""
+                _short = (f"llama-server for '{model}' was not ready after "
+                          f"{int(LLAMA_STARTUP_READY_TIMEOUT_SECONDS)}s.")
+                _msg = f"{_short}\nLog ({_log_path}):\n{_log_content}"
+            raise ModelLoadError(_msg, short="\n".join(
+                x for x in (_short, _hint, f"Log: {_log_path}") if x))
 
         # VRAM-HEADROOM (2026-10-27, live): a load that only just fits is
         # the slow case - the driver pages VRAM once the KV cache grows, and

@@ -196,6 +196,7 @@ async def start_custom_engine_process(
         SlotAbortedError,
         _kill_slot_async,
     )
+    from backend.model_ready import ModelLoadError, ModelNotReadyError
     from backend.manager_load import (
         _archive_old_slot_logs,
         _get_reasoning_override,
@@ -205,9 +206,9 @@ async def start_custom_engine_process(
     bin_raw = str(ce_prof.get("server_bin") or "").strip()
     bin_path = Path(bin_raw)
     if not await asyncio.to_thread(bin_path.is_file):
-        raise FileNotFoundError(
-            f"Custom engine binary for '{model}' not found: {bin_path}"
-        )
+        raise ModelNotReadyError(
+            f"The custom engine for {model} does not exist: {bin_path}.",
+            "Correct server_bin in the model profile (model_configs/user).")
     engine_label = str(ce_prof.get("engine_label") or bin_path.stem).strip() or "CustomEngine"
     extra_raw = ce_prof.get("server_extra_args")
     extra_args: list[str] = []
@@ -442,16 +443,14 @@ async def start_custom_engine_process(
                 await asyncio.to_thread(log_path.read_text, encoding="utf-8", errors="replace")
             )[-8000:]
             await _kill_slot_async(slot)
-            if exit_code is not None:
-                raise RuntimeError(
-                    f"{engine_label} for '{model}' crashed (exit={exit_code}).\n"
-                    f"Log ({log_path}):\n{log_content}"
-                )
-            raise RuntimeError(
-                f"{engine_label} for '{model}' timeout "
-                f"({int(LLAMA_STARTUP_READY_TIMEOUT_SECONDS)}s, process still running).\n"
-                f"Log ({log_path}):\n{log_content}"
+            short = (
+                f"{engine_label} for '{model}' crashed (exit={exit_code})."
+                if exit_code is not None else
+                f"{engine_label} for '{model}' was not ready after "
+                f"{int(LLAMA_STARTUP_READY_TIMEOUT_SECONDS)}s."
             )
+            raise ModelLoadError(f"{short}\nLog ({log_path}):\n{log_content}",
+                                 short=f"{short}\nLog: {log_path}")
 
         slot.last_warning = ""
         props_timeout = httpx.Timeout(connect=2.0, read=10.0, write=2.0, pool=2.0)

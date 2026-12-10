@@ -278,7 +278,6 @@ import routing.model_picker as mp  # noqa: E402
 compat_json = ROOT / "model_configs" / "arch_compat.json"
 check("3a arch_compat.json exists & compatibility views populated dynamically",
       compat_json.is_file()
-      and lc.BINARY_MIN_BUILD.get("lfm3", 0) >= 12001
       and lc._MOE_EXPERT_COUNTS.get("qwen3.6:35b-a3b") == 35
       and lvt._MOE_TABLE.get("qwen3.6:35b-a3b", {}).get("calibrated_n_cpu_moe") == 35
       and ma.MODEL_PROFILES.get("lfm3", {}).get("tool_call") is True

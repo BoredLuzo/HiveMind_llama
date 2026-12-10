@@ -14,7 +14,9 @@ from vram.loader import _bk_evict
 from vram.loader import _bk_load
 from vram.loader import _get_loaded_models_set
 from vram.loader import _refresh_judge_keepalive
+from backend.model_ready import LOAD_ERRORS
 from core.model_sampling import resolve_agent_sampling
+from core.run_context import run_model_problem
 from core.duo_helpers import _apply_thinking_fields
 
 
@@ -96,6 +98,8 @@ async def _stream_stage_once(
                             yield await ctx.emit({"type": "token", "content": tok})
                     else:
                         yield await ctx.emit({"type": "token", "content": tok})
+    except LOAD_ERRORS:
+        raise  # no later stage can work without this model
     except Exception as e:
         if error_label:
             err = f"[{error_label} error: {str(e)[:100]}]"
@@ -108,6 +112,11 @@ async def run_pipeline(ctx):
     Extracted from server.py run_stream() closure; all closure variables
     are accessed through ``ctx``."""
     vision_agent_images = list(ctx.images) if ctx.images else []
+
+    if _problem := await run_model_problem(ctx, [
+            ctx.registry_get(k) for k in ("analyst", "refiner", "critic", "synthesizer")
+            if k not in ctx.skip_agents]):
+        raise _problem
 
     # Full pipeline
     yield await ctx.emit({"type": "pipeline_start", "content": ctx.user_input})

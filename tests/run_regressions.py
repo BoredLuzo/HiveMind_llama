@@ -507,6 +507,7 @@ SUITES = [
     ("qwen4_vram_and_engram", "tests/test_qwen4_vram_and_engram.py", 30),
     ("qwen4_hip_integration", "tests/test_qwen4_hip_integration.py", 30),
     ("fetch_required_sidecar", "tests/test_fetch_required_sidecar.py", 30),
+    ("model_ready",            "tests/test_model_ready.py",            60),
     # polish & technical-debt sweep (2026-12-08): behavior suites for edges the
     # earlier suites left unpinned (see the module docstrings).
     ("backfill_speeds", "tests/test_backfill_speeds.py", 30),

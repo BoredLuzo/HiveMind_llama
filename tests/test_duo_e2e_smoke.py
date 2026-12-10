@@ -19,6 +19,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+from backend.model_ready import ModelNotReadyError  # noqa: E402
 from tests._harness import Harness  # noqa: E402
 
 h = Harness(style="summary", pad=True)
@@ -203,10 +204,11 @@ def _build(monkey_events: list):
     return ctx
 
 
-async def _drive():
+async def _drive(model_problem=None):
     events: list = []
     from core.duo_runner import run_code_duo
     ctx = _build(events)
+    ctx.model_problem = model_problem
     async for _ev in run_code_duo(ctx):
         events.append(_ev)
     return events
@@ -228,8 +230,14 @@ _install_shim()
 # this checkout must not inherit it — restore the pre-suite state.
 from utils.workspace_resolve import _LAST_WS_FILE as _LWSF  # noqa: E402
 _lwsf_existed = _LWSF.exists()
+async def _cannot_start(_models):
+    return ModelNotReadyError("reason", "fix")
+
+
 try:
     _events = asyncio.run(_drive())
+    _posts_before = len(_post_bodies)
+    _refused = asyncio.run(_drive(_cannot_start))
 finally:
     import core.duo_runner as DR
     DR.httpx = httpx
@@ -262,5 +270,11 @@ check("no loop_detected / abort in the stop reason",
       f"(last={[_types[-3:]]})")
 check("a coder token/tool event stream existed (status relay)",
       any(t in ("status", "token", "tool_call", "agent") for t in _types))
+
+_done = [e for e in _refused if isinstance(e, dict) and e.get("type") == "done"]
+check("a model that cannot start ends the run at once, with the reason",
+      len(_done) == 1 and _done[0].get("stop_reason") == "model_load_failed"
+      and _done[0].get("detail") == "reason\nfix"
+      and len(_post_bodies) == _posts_before, f"({_done})")
 
 sys.exit(h.finish("duo_e2e_smoke"))

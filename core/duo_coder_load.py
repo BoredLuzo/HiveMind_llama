@@ -16,6 +16,7 @@ import httpx
 import json
 import logging
 
+from backend.model_ready import ModelNotReadyError, short_load_error
 from tools.definitions import _get_inline_tools
 from core.duo_helpers import _resolve_tool_budget
 
@@ -28,6 +29,7 @@ class _DuoCoderPortCacheState:
     dport: int | None = None
     cached_coder_port: int | None = None
     cached_coder_port_ctx: int | None = None
+    load_error: str = ""
 async def _duo_resolve_coder_port_cache(
     ctx, ps: _DuoCoderPortCacheState, *,
     exec_mdl, _dtool_opts, _img_plan, _always_vision, _lsm3,
@@ -111,14 +113,16 @@ async def _duo_resolve_coder_port_cache(
                                                         vision=(_img_plan.get("coder") == "raw" or _always_vision))
                     break
                 except Exception as _ce:
-                    if _connect_attempt < 2:
+                    ps.load_error = short_load_error(_ce)
+                    if _connect_attempt < 2 and not isinstance(_ce, ModelNotReadyError):
                         yield await ctx.emit({"type": "status",
                             "content": f"⟳ Model unreachable, attempt {_connect_attempt+2}/3 in 3s…"})
                         await asyncio.sleep(3.0)
                     else:
                         _dport = None
-                        logger.warning("[DUO] ensure_loaded for %s failed after 3 attempts: %s",
-                                       exec_mdl, _ce)
+                        logger.warning("[DUO] ensure_loaded for %s failed after %d attempt(s): %s",
+                                       exec_mdl, _connect_attempt + 1, _ce)
+                        break
             _cached_coder_port = _dport
             _cached_coder_port_ctx = _dtool_opts.get("num_ctx", 4096)
     finally:

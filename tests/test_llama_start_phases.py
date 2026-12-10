@@ -2,7 +2,7 @@
 """Behavior test: backend/llama_start_phases._phase_flags (2026-11-07).
 
 The 1,534-line split module had zero behavior coverage. This pins the flag
-resolution: build gate, gpu-layer override precedence, CPU fallback, --fit
+resolution: gpu-layer override precedence, CPU fallback, --fit
 support and the thread defaults. The process seam is mocked.
 """
 import asyncio
@@ -17,6 +17,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 import backend.llama_config as LC  # noqa: E402
 import backend.llama_start_phases as P  # noqa: E402
+from backend.model_ready import ModelNotReadyError  # noqa: E402
 from tests._harness import Harness  # noqa: E402
 
 h = Harness()
@@ -24,7 +25,6 @@ check = h.check
 
 
 class _Mgr:
-    # far above every BINARY_MIN_BUILD entry -> no gate
     _binary_build_number = 99999
 
 
@@ -48,18 +48,6 @@ check("fit off by default", ph.fit_supported is False and ph.fit_target == 0)
 check("threads default (Windows 16/8 or POSIX cpu-count)",
       ph.def_threads >= 2 and ph.def_threads_batch >= 2,
       f" ({ph.def_threads}/{ph.def_threads_batch})")
-
-# ── 2. binary too old -> RuntimeError before spawning ──────────────────────
-class _OldMgr:
-    _binary_build_number = 8300 - 1
-
-
-try:
-    _run("qwen3.5:4b", None, mgr=_OldMgr)
-    _raised = False
-except RuntimeError as exc:
-    _raised = "Binary too old" in str(exc)
-check("outdated binary is refused", _raised)
 
 # ── 3. CPU backend forces zero GPU layers ──────────────────────────────────
 ph_cpu = _run("testmodel:1b", None, gpu_layers=33, backend="cpu")
@@ -117,7 +105,7 @@ def _missing(slot, *, resolved, models_dir):
          mock.patch.object(LC, "MODELS_DIR", models_dir):
         try:
             asyncio.run(P._phase_claim(_MgrClaim(), slot, "m:1b", 4096))
-        except FileNotFoundError as exc:
+        except ModelNotReadyError as exc:
             return str(exc)
     return ""
 
@@ -141,17 +129,13 @@ with tempfile.TemporaryDirectory() as td:
     check("claim: a running slot is killed", kill.await_count == 1)
     check("claim: the kill is reported as eviction", ph_r.evicted is True)
 
-    msg_dir = _missing(_Slot(), resolved=None, models_dir=str(Path(td) / "nope"))
-    check("claim: missing models dir names HIVEMIND_MODELS_DIR",
-          "Models folder missing" in msg_dir and "HIVEMIND_MODELS_DIR" in msg_dir,
-          f" ({msg_dir.splitlines()[0] if msg_dir else ''})")
-    msg_ptr = _missing(_Slot(), resolved=None, models_dir=td)
-    check("claim: unknown model points at scan_models",
-          "Check models.json" in msg_ptr, f" ({msg_ptr.splitlines()[0] if msg_ptr else ''})")
-    msg_gone = _missing(_Slot(), resolved=str(Path(td) / "gone.gguf"), models_dir=td)
-    check("claim: missing gguf file is refused",
-          "does not exist on disk" in msg_gone,
-          f" ({msg_gone.splitlines()[0] if msg_gone else ''})")
+    running = _Slot(running=True)
+    with mock.patch.object(P, "_kill_slot_async", new=mock.AsyncMock()) as kill:
+        refused = [_missing(running, resolved=r, models_dir=td)
+                   for r in (None, str(Path(td) / "gone.gguf"))]
+    check("claim: unknown model and missing file are refused, naming the model",
+          all("m:1b" in msg for msg in refused), f" ({refused})")
+    check("claim: the running model survives a refused load", kill.await_count == 0)
 
     # over-budget peer: pinned => keep it, unpinned => kill it
     vram_patches = [
