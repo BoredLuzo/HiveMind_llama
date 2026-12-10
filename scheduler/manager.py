@@ -414,10 +414,11 @@ class SchedulerManager:
         answer_parts: list[str] = []
         run_id = ""
         stop_reason = ""
+        detail = ""
         client = self._http()
 
         async def _consume() -> None:
-            nonlocal run_id, stop_reason
+            nonlocal run_id, stop_reason, detail
             async with client.stream("POST", "/stream", json=body) as r:
                 r.raise_for_status()
                 async for line in r.aiter_lines():
@@ -459,6 +460,7 @@ class SchedulerManager:
                                 pass
                     elif etype == "done":
                         stop_reason = str(ev.get("stop_reason") or "completed")
+                        detail = str(ev.get("detail") or "")
                         return
 
         try:
@@ -474,7 +476,8 @@ class SchedulerManager:
         except (httpx.HTTPError, OSError) as exc:
             logger.warning("[AUTOMATION] stream failed: %s", exc)
             stop_reason = "engine_error"
-        return "".join(answer_parts).strip(), stop_reason or "engine_error", run_id
+        # Without an answer the reason is what the user needs to read.
+        return "".join(answer_parts).strip() or detail, stop_reason or "engine_error", run_id
 
     async def _deliver_telegram(
         self,

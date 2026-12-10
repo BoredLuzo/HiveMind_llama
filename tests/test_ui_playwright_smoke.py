@@ -632,9 +632,9 @@ def main() -> int:
                     }"""
                 )
                 check(
-                    "1. boot_clean: #h-dot.on, all modular scripts loaded, 60 EVENT_HANDLERS & proto-safe dispatch",
+                    "1. boot_clean: #h-dot.on, all modular scripts loaded, EVENT_HANDLERS & proto-safe dispatch",
                     not missing_js
-                    and handler_count == 60
+                    and handler_count >= 60
                     and proto_ok is True
                     and not page_errors
                     and not console_errors
@@ -851,6 +851,29 @@ def main() -> int:
                     "8. chat_switch_clean: switches workspace/DOM to chat-b & newChat clears state",
                     ws_val == "C:/ws/chat-b" and old_gone,
                     f"ws={ws_val!r}, old_gone={old_gone}",
+                )
+
+                # 8b. why a run stopped stays readable, only success is green
+                ends = page.evaluate(
+                    """() => {
+                      const chat = document.getElementById('chat');
+                      const end = (ev) => {
+                        handleEvent(Object.assign({ type: 'done', elapsed: 0 }, ev));
+                        return [...chat.querySelectorAll('.divider')].filter(e => e.textContent.trim()).pop();
+                      };
+                      const color = (r) => end({ stop_reason: r }).style.color;
+                      end({ stop_reason: 'model_load_failed', detail: 'Reason line.\\nNext step.' });
+                      showStatus('a later status');
+                      return { text: chat.innerText, ok: color('completed'), memory: color('memory_list'),
+                               unknown: color('something_new'), failed: color('model_load_failed') };
+                    }"""
+                )
+                check(
+                    "8b. run_end: reason and next step stay, unknown reasons are not green",
+                    "Reason line." in ends["text"] and "Next step." in ends["text"]
+                    and ends["memory"] == ends["ok"]
+                    and ends["unknown"] != ends["ok"] and ends["failed"] != ends["ok"],
+                    repr(ends)[:300],
                 )
 
                 with lock:

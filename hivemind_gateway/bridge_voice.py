@@ -12,8 +12,7 @@ from .telegram_api import TelegramApiError
 
 STOP_REASON_TEXT = {
     "model_load_failed":
-        "❌ Model could not be loaded (VRAM blocked? "
-        "Stop other model runs on the PC and send again).",
+        "❌ Model could not be loaded.",
     "vram_preflight_block":
         "❌ VRAM block: another model run is active on the PC. "
         "End it and send again.",
@@ -147,22 +146,27 @@ class _BridgeVoiceMixin:
             self._log_note(f"voice answer send failed: {exc}")
 
     async def _finish(self, chat_id, q, parts, stop_reason, error_text,
-                      denied, status_id, truncated: bool = False) -> str:
+                      denied, status_id, truncated: bool = False,
+                      detail: str = "") -> str:
         from . import bridge as _b
         answer = "".join(parts).strip()
         answer = render.filter_secrets(answer)
         if truncated:
             answer = (answer + "\n\n[⚠️ Answer incomplete: tokens were dropped "
                       "by the Telegram rate limit.]").strip()
+        stop_line = ""
+        if (stop_reason or "completed") != "completed":
+            stop_line = _b.STOP_REASON_TEXT.get(
+                stop_reason, f"⏹ Run finished ({stop_reason}).")
+            if detail:
+                stop_line += "\n" + detail
         notes = []
         if denied:
             notes.append(f"🔒 {denied} approval(s) auto-denied.")
         if stop_reason == "error":
             text = f"❌ Run error: {error_text or 'unknown'}"
-        elif stop_reason and stop_reason != "completed":
-            base = _b.STOP_REASON_TEXT.get(
-                stop_reason, f"⏹ Run finished ({stop_reason}).")
-            text = base + (f"\n\n{answer}" if answer else "")
+        elif stop_line:
+            text = stop_line + (f"\n\n{answer}" if answer else "")
         elif answer:
             text = answer
         else:
@@ -177,7 +181,7 @@ class _BridgeVoiceMixin:
         # a voice-only channel must still carry the SAFETY lines: auto-denied
         # approvals and a stop reason that is not "completed" are information the
         # owner cannot get anywhere else.
-        _safety_note = bool(notes) or (stop_reason or "completed") != "completed"
+        _safety_note = bool(notes or stop_line)
         if _mode == "voice":
             if stop_reason != "error" and answer:
                 await self._maybe_voice_answer(answer)
@@ -189,10 +193,7 @@ class _BridgeVoiceMixin:
                         for chunk in chunks:
                             await self._send_chunk(chunk)
                 elif _safety_note:
-                    _tail = "\n".join([n for n in notes] +
-                                       ([] if (stop_reason or "completed") == "completed"
-                                        else [_b.STOP_REASON_TEXT.get(
-                                            stop_reason, f"⏹ Run finished ({stop_reason}).")]))
+                    _tail = "\n".join([*notes, stop_line])
                     if _tail.strip():
                         await self._send_chunk(_tail.strip())
             else:

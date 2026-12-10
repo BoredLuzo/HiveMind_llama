@@ -1955,6 +1955,10 @@ var EVENT_HANDLERS = {
     loadMemory();
   },
 
+  'error': function(d) {
+    if (d.content) _journalNote(d.content);
+  },
+
   'stream_gap': function(d) {
     // STREAM-GAP (audit 2026-11-03): the server dropped frames because the
     // consumer fell behind. Say so instead of showing a silently truncated
@@ -2014,18 +2018,31 @@ var EVENT_HANDLERS = {
       'halted':            { icon: '\u23F9', color: '#d0a020', border: 'rgba(208,160,32,.35)',  label: 'Run halted', hint: 'A guard halted the run — the reason is in the status lines above.' },
       'timeout_guard':     { icon: '\u23F1', color: '#e09030', border: 'rgba(224,144,48,.3)',  label: 'Run timeout (guard)', hint: 'Continue with a follow-up message to resume.' },
       'vram_guard':        { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'VRAM too small for coder ctx — reduce the ctx slider', hint: 'Lower the coder context (Agents tab) or free VRAM, then retry.' },
+      'model_load_failed': { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Model could not be loaded', hint: 'Check logs/llama-server-*.log, then retry.' },
+      'runtime_error':     { icon: '\u2716', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Run error', hint: 'Check logs/hivemind.log, then retry.' },
+      'wedge_escalated':   { icon: '\u21BA', color: '#d0a020', border: 'rgba(208,160,32,.35)',  label: 'An edit kept failing - run stopped', hint: 'Retry with a smaller change, or use a stronger model.' },
+      'length':            { icon: '\u26A0', color: '#f0ad4e', border: 'rgba(240,173,78,.35)',  label: 'Answer cut off at the length limit', hint: 'Send a follow-up message to continue.' },
+      'callback_abort':    { icon: '\u25A0', color: '#808080', border: 'rgba(128,128,128,.35)', label: 'Run aborted' },
+      'disconnect':        { icon: '\u26A0', color: '#e09030', border: 'rgba(224,144,48,.35)',  label: 'Connection to the model lost', hint: 'Retry. If it happens again, check logs/llama-server-*.log.' },
     };
-    var _sr = _stopMap[d.stop_reason] || _stopMap['completed'];
+    _stopMap['verification_required_after_write'] = _stopMap['verification_required'];
+    ['memory_list', 'memory_forget', 'memory_write', 'self_query_completed'].forEach(function(r) {
+      _stopMap[r] = _stopMap['completed'];
+    });
+    // Unknown reason: neutral, never the green check.
+    var _sr = _stopMap[d.stop_reason]
+      || { icon: '\u23F9', color: '#808080', border: 'rgba(128,128,128,.35)', label: 'Run ended (' + d.stop_reason + ')' };
     if (_sr && d.stop_reason) {
       var _endDiv = document.createElement('div');
       _endDiv.className = 'msg divider';
       _endDiv.style.cssText = 'color:' + _sr.color + ';border-color:' + _sr.border + ';font-size:10px;letter-spacing:.05em;font-weight:600';
       _endDiv.textContent = _sr.icon + ' ' + _sr.label;
-      var _hintTxt = (d.stop_reason === 'blocked' && d.summary) ? d.summary : _sr.hint;
+      var _hintTxt = d.detail || ((d.stop_reason === 'blocked' && d.summary) ? d.summary : _sr.hint);
       if (_hintTxt) {
         var _hintEl = document.createElement('div');
         _hintEl.className = 'hint-line';
         _hintEl.textContent = _hintTxt;
+        if (d.detail) _hintEl.style.cssText = 'white-space:pre-line;font-size:12px;line-height:1.6;font-weight:500;user-select:text';
         _endDiv.appendChild(_hintEl);
       }
       document.getElementById('chat').appendChild(_endDiv);
@@ -2043,7 +2060,7 @@ var EVENT_HANDLERS = {
     }
     // RETRY-BUTTON (2026-08-31): offer a "Retry" on error/abort runs,
     // which resends the last prompt (help with coder-load failures etc.).
-    var _retryReasons = { error: 1, aborted: 1, hard_stop: 1, tool_round_error: 1, timeout: 1, timeout_guard: 1, stuck_in_loop: 1, loop_detected: 1, blocked: 1, max_tool_rounds: 1, verification_required: 1, halted: 1, vram_guard: 1 };
+    var _retryReasons = { error: 1, aborted: 1, hard_stop: 1, tool_round_error: 1, timeout: 1, timeout_guard: 1, stuck_in_loop: 1, loop_detected: 1, blocked: 1, max_tool_rounds: 1, verification_required: 1, halted: 1, vram_guard: 1, model_load_failed: 1, runtime_error: 1, disconnect: 1 };
     if (d.stop_reason && _retryReasons[d.stop_reason] && S.lastPrompt) {
       var _rtWrap = document.createElement('div');
       _rtWrap.className = 'msg divider';

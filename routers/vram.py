@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, Response
 from settings import load_settings, save_settings
 from vram.loader import _bk_load, _bk_evict
 import vram.loader as _vldr
+from backend.model_ready import short_load_error
 from core.duo_helpers import DEFAULT_VRAM_BUDGET_GB
 import core.state as _state
 from core.state import settings, registry_get, _get_num_ctx, _get_num_ctx_with_source
@@ -408,7 +409,7 @@ async def ollama_load(req: Request):
                 "num_ctx": _load_ctx, "ctx_source": _ctx_src}
     except Exception as e:
         logger.exception("[VRAM-LOAD-ERROR] Failed to load %s (ctx=%s): %s", model, _load_ctx, e)
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        return JSONResponse({"ok": False, "error": short_load_error(e)}, status_code=500)
 
 
 @router.post("/unload")

@@ -1064,6 +1064,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
         self._handed_over: dict[str, str] = {}
         error_text = ""
         stop_reason = ""
+        stop_detail = ""
         last_status = ""
         # prebound: every path that reaches the return below assigns it in
         # the finally block; the prebind keeps that statically checkable
@@ -1297,6 +1298,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                     last_status = str(ev.get("content") or "")[:120]
                 elif etype == "done":
                     stop_reason = str(ev.get("stop_reason") or "completed")
+                    stop_detail = str(ev.get("detail") or "")
                 if (_now() - last_edit) >= self.cfg.status_min_interval_s:
                     if last_status and last_status != last_edited_text:
                         await self._edit_status(
@@ -1360,7 +1362,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                 try:
                     final_note = await self._finish(
                         chat_id, q, parts, stop_reason, error_text, denied,
-                        status_id, truncated=truncated)
+                        status_id, truncated=truncated, detail=stop_detail)
                 except (TelegramApiError, HTTPError, HiveUnreachable, OSError,
                         ValueError, TypeError, KeyError, AttributeError) as exc:
                     self._log_note(

@@ -234,10 +234,11 @@ async def t_busy():
 # ── 4. error mapping ────────────────────────────────────────────────────
 async def t_errors():
     ev = [{"type": "run_id", "run_id": "r1"},
-          {"type": "done", "stop_reason": "model_load_failed"}]
+          {"type": "done", "stop_reason": "model_load_failed",
+           "detail": "Why it failed.\nWhat to do."}]
     br, st, ms = _mk("gwbr_err1_", FakeHive(ev))
     note = await br.start_text_run("q")
-    check("model_load_failed readable", "VRAM" in note and "❌" in note)
+    check("model_load_failed carries the reason", "Why it failed.\nWhat to do." in note)
 
     ev2 = [{"type": "run_id", "run_id": "r2"},
            {"type": "error", "content": "ValueError: boom"},

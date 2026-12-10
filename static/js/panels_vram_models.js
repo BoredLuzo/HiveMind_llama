@@ -1336,7 +1336,10 @@ async function toggleAvailModel(name, btn) {
       // start the load request (returns immediately, llama-server loads in the background)
       var r = await fetch('/vram/load', {method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({model: name, keep_alive: ka})});
-      if (!r.ok) throw new Error('Load failed: ' + r.status);
+      if (!r.ok) {
+        var _loadErr = await r.json().catch(function() { return {}; });
+        throw new Error(_loadErr.error || ('HTTP ' + r.status));
+      }
       // polling: wait up to 120s until the model really appears in VRAM
       var loaded = false;
       var shortName = name.split(':')[0];
@@ -1374,7 +1377,7 @@ async function toggleAvailModel(name, btn) {
     btn.classList.toggle('loaded', isLoaded);
     btn.innerHTML = isLoaded ? '&#215; Unload' : '&#9654; Load';
     var msg = e && e.message ? e.message : String(e);
-    showStatus((isLoaded ? 'Unload' : 'Load') + ' failed: ' + msg.slice(0, 80));
+    showStatus((isLoaded ? 'Unload' : 'Load') + ' failed: ' + msg);
     console.warn('toggleAvailModel:', e);
   }
 }
