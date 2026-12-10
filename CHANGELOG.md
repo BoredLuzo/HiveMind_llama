@@ -1,16 +1,20 @@
 ## [Unreleased]
 
 Runs that cannot start say why and what to do, new model generations need no
-version entry, and starting a server no longer blocks a run.
+version entry, starting a server no longer blocks a run, and a conversation
+from the phone stays in one chat.
 
 ### Added
 - **Models:** one check before every run names the problem and the next step: no model selected, file or part missing, llama.cpp missing or too old, no usable GPU build. The reason stays in the chat and also reaches Telegram and automations.
 - **llama.cpp:** HiveMind compares the architecture of a model file with the ones the installed llama.cpp knows. The list of minimum builds per model family is gone, except for one Qwen4 entry.
+- **Telegram:** text sent during a run goes into that run. What it does not read in time starts as the next run in the same chat.
+- **Telegram:** a run that did not finish has a Continue button, and the chat keeps the changed files and last steps. `/effort` has buttons.
 - **Updater and download:** `deploy/check_engine.py` offers a llama.cpp update when an installed model needs one.
 
 ### Changed
 - **`run_bash`:** commands that end with `&` and server starts like `node serve.mjs` or `npm run dev` run in the background. The model gets the first output and a handle. The same command again returns the running server instead of a second one.
 - **UI:** the wait line names the running tool. "Processing context" appears only while the model works.
+- **Telegram:** the phone stays in its chat until `/new` or `/chat`. It used to jump to the newest browser chat and back after an hour. A button now offers the browser chat.
 - **Load errors:** permanent problems are tried once instead of five times. The last real error is shown instead of "(VRAM/ctx)".
 
 ### Fixed

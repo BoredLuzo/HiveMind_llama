@@ -35,6 +35,7 @@ from . import render as gw_render
 from . import send as gw_send
 from . import state as gw_state
 from .bridge import RunBridge
+from .bridge_followup import CONTINUE_PROMPT
 from .config import GatewayConfig, load_gateway_config, resolve_config_path
 from .hive_client import HiveClient, HiveUnreachable
 from .redaction import attach_redaction_to_root
@@ -360,9 +361,11 @@ class Gateway:
                                   text=text, parse_mode=parse_mode,
                                   reply_markup=reply_markup)
 
-    async def edit_message(self, message_id: int, text: str) -> None:
+    async def edit_message(self, message_id: int, text: str,
+                           reply_markup: dict | None = None) -> None:
         await gw_send.send(self.api, self.owner_id, self.owner_id,
-                           new_text=text, message_id=message_id)
+                           new_text=text, message_id=message_id,
+                           reply_markup=reply_markup)
 
     async def send_document(self, data: bytes, filename: str) -> None:
         await gw_send.send(self.api, self.owner_id, self.owner_id,
@@ -726,7 +729,13 @@ class Gateway:
                              await self.bridge.planner_text(arg),
                              reply_to_message_id=p.message_id)
         elif name == "effort":
-            await self._owner_bridge_call(p, self.bridge.effort_text(arg))
+            _target = {"": "coder", "planner": "planner", "plan": "planner"}.get(arg.lower())
+            if _target:
+                _txt, _kb = await self.bridge.effort_card(_target)
+                await self.reply(p.chat_id, _txt, reply_to_message_id=p.message_id,
+                                 reply_markup=_kb)
+            else:
+                await self._owner_bridge_call(p, self.bridge.effort_text(arg))
         elif name == "status":
             await self.reply(p.chat_id, await self.bridge.status_text(),
                              reply_to_message_id=p.message_id)
@@ -750,10 +759,10 @@ class Gateway:
                      else " (unchanged)")
             await self.reply(
                 p.chat_id,
-                f"Follow UI chat: {state}{extra}\n\n"
-                "on = a phone message continues the chat the browser used last "
-                "(while it is fresh).\noff = the phone writes into its own "
-                "[TG] chat.\nSwitch with /follow on|off.",
+                f"Offer the PC chat: {state}{extra}\n\n"
+                "on = when the browser used another chat in the last hour, a "
+                "button lets you switch to it.\noff = no button.\n"
+                "The phone never changes chats by itself.",
                 reply_to_message_id=p.message_id)
         elif name == "models":
             await self._owner_bridge_call(p, self.bridge.models_text())
@@ -834,6 +843,40 @@ class Gateway:
             await self.api.answer_callback_query(p.callback_id, text=note)
         except TelegramApiError as exc:
             log.warning("[APPR] toast failed: %s", exc)
+
+    async def _toast(self, p: gw_auth.ParsedUpdate, text: str) -> None:
+        try:
+            await self.api.answer_callback_query(str(p.callback_id), text=text[:190])
+        except TelegramApiError as exc:
+            log.warning("[BUTTON] toast failed: %s", exc)
+
+    async def handle_continue_callback(self, p: gw_auth.ParsedUpdate) -> None:
+        """"Continue" below a run that did not finish: the next run in that chat."""
+        refused = await self.bridge.continue_refused(str(p.text).split(":", 1)[1])
+        await self._toast(p, refused or "Continuing")
+        if not refused:
+            await self._start_run(str(p.chat_id or ""), CONTINUE_PROMPT,
+                                  reply_to=p.message_id)
+
+    async def handle_effort_callback(self, p: gw_auth.ParsedUpdate) -> None:
+        """A tap on an /effort button; without a level it only changes the view."""
+        _, target, level = (str(p.text) + "::").split(":")[:3]
+        target = "planner" if target == "planner" else "coder"
+        done = ""
+        if level:
+            done = await self.bridge.effort_text(
+                f"planner {level}" if target == "planner" else level)
+        await self._toast(p, done or f"{target.capitalize()} effort")
+        text, keyboard = await self.bridge.effort_card(target)
+        try:
+            await self.edit_message(int(p.message_id or 0), text, reply_markup=keyboard)
+        except (TelegramApiError, OSError) as exc:  # e.g. "message is not modified"
+            log.debug("[EFFORT] card edit failed: %s", exc)
+
+    async def handle_usechat_callback(self, p: gw_auth.ParsedUpdate) -> None:
+        await self._toast(p, "Switching")
+        await self._owner_bridge_call(
+            p, self.bridge.switch_chat(str(p.text).split(":", 1)[1]))
 
     async def handle_newchat_callback(self, p: gw_auth.ParsedUpdate) -> None:
         """Handle confirmation buttons for /new when default_workspace has files."""
@@ -1199,13 +1242,18 @@ class Gateway:
         # tap were unreachable while an own run streamed (ask-mode cards
         # then always resolved via the fail-closed timeout, never the
         # owner). Commands/intercepts above stay synchronous on purpose.
+        await self._start_run(
+            str(_chat_id), q, reply_to=p.message_id,
+            from_voice=bool(getattr(p, "from_voice", False)),
+            images=list(getattr(p, "images", ()) or ()) or None)
+
+    async def _start_run(self, chat_id: str, q: str, *, reply_to: int | None,
+                         from_voice: bool = False, images: list | None = None) -> None:
         async def _own_run_task() -> None:
             note = await self.bridge.start_text_run(
-                q, from_voice=bool(getattr(p, "from_voice", False)),
-                images=list(getattr(p, "images", ()) or ()) or None)
-            if note and note.startswith(("⏳", "🔌", "❌")):
-                await self.reply(_chat_id, note,
-                                 reply_to_message_id=p.message_id)
+                q, from_voice=from_voice, images=images)
+            if note and note.startswith(("⏳", "🔌", "❌", "🧭")):
+                await self.reply(chat_id, note, reply_to_message_id=reply_to)
         _t = asyncio.create_task(_own_run_task())
         self._bg_tasks.add(_t)
 
@@ -1390,6 +1438,9 @@ async def _dispatch_owner_callback(gw: Gateway, p: gw_auth.ParsedUpdate) -> None
         ("newchat:", gw.handle_newchat_callback),
         ("appr:", gw.handle_approval_callback),
         ("ask:", gw.handle_approval_callback),
+        ("cont:", gw.handle_continue_callback),
+        ("usechat:", gw.handle_usechat_callback),
+        ("effort:", gw.handle_effort_callback),
     )
     for prefix, handler in prefix_handlers:
         if data.startswith(prefix):

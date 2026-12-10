@@ -75,6 +75,9 @@ class _BridgeRelayMixin:
         async def _preload_voice(self) -> None: ...
         async def _result_mode(self) -> str: ...
         async def _maybe_voice_answer(self, answer: str) -> None: ...
+        def _mirror_note(self, rid: str, text: str) -> None: ...
+        async def _mirror_note_read(self, rid: str, ev: dict) -> None: ...
+        async def _mirror_notes_left(self, rid: str) -> None: ...
 
     # -- P10: run takeover - mirror a UI/engine run to the phone ---------
 
@@ -165,9 +168,11 @@ class _BridgeRelayMixin:
                                                   True))
         if not self._mirror_enabled(s):
             if m["run_id"]:
+                _off_rid = str(m["run_id"])
                 self._mirror_reset(m)
                 await self.ms.send_message(
                     "📴 Mirror ended (setting off in the UI).")
+                await self._mirror_notes_left(_off_rid)
             return
         # audit G7: once a session is active, fetch THAT run's journal -
         # the unscoped endpoint answers with the most recently ACTIVE run,
@@ -187,6 +192,13 @@ class _BridgeRelayMixin:
                 rid, frames = m["run_id"], j.get("frames") \
                     if isinstance(j, dict) else None
                 reason = self._parse_done(frames) or "finished"
+                for _f in frames or []:  # read since the last tick
+                    if isinstance(_f, str) and '"type": "steer"' in _f:
+                        try:
+                            await self._mirror_note_read(
+                                str(rid), json.loads(_f.removeprefix("data: ")))
+                        except ValueError:
+                            continue
                 # R6 FAZIT ON EARLY DONE (owner report, live 10:2x): a
                 # run that finished between two ticks landed HERE and
                 # the phone got a bare "finished" line - the produced
@@ -432,6 +444,7 @@ class _BridgeRelayMixin:
                     await self.ms.send_message(f"→ {_ph}")
                     last_phase = _ph
             elif ev.get("type") == "steer":
+                await self._mirror_note_read(rid, ev)
                 _note = self._format_steer_note(ev)
                 if _note:
                     await self.ms.send_message(_note)
@@ -697,6 +710,7 @@ class _BridgeRelayMixin:
             except (HiveUnreachable, OSError, HTTPError) as _tw:
                 self._log_note(f"handover transcript write failed: {_tw}")
         self._late_relayed.add(rid)
+        await self._mirror_notes_left(rid)
 
     @staticmethod
     def _accumulate_frames(frames: list) -> tuple[str, str]:
@@ -965,6 +979,8 @@ class _BridgeRelayMixin:
         # runs before the run-start length check) - cap at the same limit.
         text = (text or "").strip()[: self.cfg.max_text_chars]
         resp = await self.hive.steer(rid, text)
+        if getattr(resp, "status_code", 500) < 300:
+            self._mirror_note(str(rid), text)
         if getattr(resp, "status_code", 500) == 404:
             return (f"❌ Run {rid} is no longer active - the mirror "
                     "ends on the next tick.")

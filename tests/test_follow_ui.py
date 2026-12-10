@@ -3,9 +3,8 @@
 Deckt die zwei Owner-Wuensche vom 21.10. ab:
   1. Der Frontend-Modus ist der Default; ein /mode-Override verfaellt, sobald
      die UI den Modus aendert.
-  2. Ein Telefon-Text setzt den zuletzt benutzten UI-Chat fort (follow_ui),
-     solange er frisch ist - so laesst sich ein im Browser gestarteter
-     Agentic-Run mit "go" weiterfuehren.
+  2. Der zuletzt benutzte UI-Chat wird gefunden, solange er frisch ist
+     (follow_ui). Wann das Telefon ihn benutzt: tests/test_gateway_followup.py.
 """
 from __future__ import annotations
 
@@ -85,14 +84,17 @@ br, _ = _bridge([_chat("new", "Agentic run", 5)])
 br.set_follow_ui(False)
 check("follow off disables the lookup", asyncio.run(br._ui_chat_target()) == "")
 
-# ── 3. _ensure_chat nutzt das Ziel, sonst den [TG]-Chat ────────────────
+# ── 3. Nur ein Telefon ohne eigenen Chat startet im UI-Chat ─────────────
 br, st = _bridge([_chat("ui-chat", "Agentic run", 3)])
+mapping = asyncio.run(br._ensure_chat())
+check("a phone that has a chat stays in it", mapping.get("hive_chat_id") == "tg-chat",
+      f"({mapping})")
+st.data.pop("tg_chat")
 mapping = asyncio.run(br._ensure_chat())
 check("followed chat is used for the run", mapping.get("hive_chat_id") == "ui-chat",
       f"({mapping})")
 check("followed chat is marked", mapping.get("followed") is True)
-check("tg_chat stays untouched",
-      (st.data.get("tg_chat") or {}).get("hive_chat_id") == "tg-chat")
+check("no [TG] chat is created for it", "tg_chat" not in st.data)
 
 br, _ = _bridge([])
 mapping = asyncio.run(br._ensure_chat())

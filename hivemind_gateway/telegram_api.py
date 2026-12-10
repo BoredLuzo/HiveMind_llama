@@ -131,12 +131,14 @@ class TelegramApi:
         return await self._call("sendMessage", **params)
 
     async def edit_message_text(self, chat_id: str | int, message_id: int,
-                                text: str) -> dict:
-        return await self._call(
-            "editMessageText",
-            chat_id=chat_id, message_id=message_id, text=text,
-            link_preview_options={"is_disabled": True},
-        )
+                                text: str, reply_markup: dict | None = None) -> dict:
+        params: dict[str, Any] = {
+            "chat_id": chat_id, "message_id": message_id, "text": text,
+            "link_preview_options": {"is_disabled": True},
+        }
+        if reply_markup:
+            params["reply_markup"] = reply_markup
+        return await self._call("editMessageText", **params)
 
     async def answer_callback_query(self, callback_query_id: str,
                                     text: str | None = None) -> dict:

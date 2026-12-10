@@ -95,10 +95,17 @@ token; stop that other instance and start again.
 - Sending a **plain message** starts a run on your PC.
 - You get status updates while it works, then the result. Anything
   longer than three messages arrives as a `.txt` file.
-- **Chat & control:** `/new` (fresh chat), `/chat` (switch/list chats), `/follow <on|off>` (default `on`: follows active PC browser chat for up to 1h; `off` isolates `[TG]`), `/stop`, `/status`, `/verbose`, `/workspace <path>`, `/send <path>`, `/cron` (automations), `/purge`, `/shutdown`.
-- **Mode & models:** `/mode <auto|agentic|chat|pipeline|automap|off>`, `/effort <auto|none|on|minimal|low|medium|high|max>`, `/models`, `/setModel <nr>` (applies immediately), `/preset <nr>`, `/ctx <nr|off>`, `/cancel` (clears phone model/ctx overrides), `/planner`, `/decider`.
+- **Text during a run** goes into that run. What it does not read in time
+  starts as the next run in the same chat. Photos always wait for the next run.
+  After `/stop` nothing starts by itself, you get the unread text back.
+- **The phone stays in its chat** until you send `/new` or `/chat`. If the
+  browser used another chat in the last hour, a button lets you switch to it.
+- **A run that did not finish** shows a **Continue** button. The chat keeps the
+  files it changed and its last steps, so the next run knows where to go on.
+- **Chat & control:** `/new` (fresh chat), `/chat` (switch/list chats), `/follow <on|off>` (button for the last PC chat, default `on`), `/stop`, `/status`, `/verbose`, `/workspace <path>`, `/send <path>`, `/cron` (automations), `/purge`, `/shutdown`.
+- **Mode & models:** `/mode <auto|agentic|chat|pipeline|automap|off>`, `/effort` (buttons from auto to max, applies from the next run), `/models`, `/setModel <nr>` (applies immediately), `/preset <nr>`, `/ctx <nr|off>`, `/cancel` (clears phone model/ctx overrides), `/planner`, `/decider`.
 - **Security & approvals:** `/restrict <on|off>`, `/gate <on|ask|deny|off>`, `/tools`, `/lock`, `/help`.
-- **Single run queue:** If a browser or phone run is already active, the bot tells you instead of queueing.
+- **Single run queue:** HiveMind runs one thing at a time. While a browser run works and mirroring is off, the bot asks you to wait.
 
 ## Stopping and emergencies
 

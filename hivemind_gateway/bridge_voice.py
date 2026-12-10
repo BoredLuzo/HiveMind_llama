@@ -43,7 +43,10 @@ class _BridgeVoiceMixin:
         async def _write_turn(self, chat_id: str, turn: dict) -> int: ...
         async def _edit_status(self, message_id: Any, text: Any) -> None: ...
         def _log_note(self, text: str) -> None: ...
-        async def _send_chunk(self, plain: str) -> None: ...
+        async def _send_chunk(self, plain: str, reply_markup: dict | None = None) -> None: ...
+        def _work_note(self) -> str: ...
+        @staticmethod
+        def _continue_button(chat_id: str, stop_reason: str) -> dict | None: ...
 
     async def _progress_ok(self) -> bool:
         """telegram_progress_msgs=false silences the info channel.
@@ -145,6 +148,21 @@ class _BridgeVoiceMixin:
         except (PolicyViolation, HiveUnreachable, HTTPError, OSError, TelegramApiError) as exc:
             self._log_note(f"voice answer send failed: {exc}")
 
+    async def _send_result(self, text: str, markup: dict | None) -> None:
+        """The result in up to three messages, or as a document."""
+        from . import bridge as _b
+        chunks = render.split_message(text)
+        if len(chunks) > _b.FINAL_CHUNK_LIMIT:
+            await self.ms.send_document(text.encode("utf-8"), "result.txt")
+            if markup:
+                await self._send_chunk("⏹ The run is not finished.", markup)
+            return
+        for i, chunk in enumerate(chunks, 1):
+            if markup and i == len(chunks):
+                await self._send_chunk(chunk, markup)
+            else:
+                await self._send_chunk(chunk)
+
     async def _finish(self, chat_id, q, parts, stop_reason, error_text,
                       denied, status_id, truncated: bool = False,
                       detail: str = "") -> str:
@@ -181,43 +199,26 @@ class _BridgeVoiceMixin:
         # a voice-only channel must still carry the SAFETY lines: auto-denied
         # approvals and a stop reason that is not "completed" are information the
         # owner cannot get anywhere else.
-        _safety_note = bool(notes or stop_line)
-        if _mode == "voice":
-            if stop_reason != "error" and answer:
-                await self._maybe_voice_answer(answer)
-                if not self._voice_sent:
-                    chunks = render.split_message(text)
-                    if len(chunks) > _b.FINAL_CHUNK_LIMIT:
-                        await self.ms.send_document(text.encode("utf-8"), "result.txt")
-                    else:
-                        for chunk in chunks:
-                            await self._send_chunk(chunk)
-                elif _safety_note:
-                    _tail = "\n".join([*notes, stop_line])
-                    if _tail.strip():
-                        await self._send_chunk(_tail.strip())
-            else:
-                chunks = render.split_message(text)
-                if len(chunks) > _b.FINAL_CHUNK_LIMIT:
-                    await self.ms.send_document(text.encode("utf-8"), "result.txt")
-                else:
-                    for c in chunks:
-                        await self._send_chunk(c)
+        _markup = self._continue_button(chat_id, stop_reason)
+        if _mode == "voice":  # only set when there is an answer to speak
+            await self._maybe_voice_answer(answer)
+            if not self._voice_sent:
+                await self._send_result(text, _markup)
+            elif _tail := "\n".join([*notes, stop_line]).strip():
+                await self._send_result(_tail, _markup)
         else:
-            chunks = render.split_message(text)
-            if len(chunks) > _b.FINAL_CHUNK_LIMIT:
-                await self.ms.send_document(
-                    text.encode("utf-8"), "result.txt")
-            else:
-                for c in chunks:
-                    await self._send_chunk(c)
+            await self._send_result(text, _markup)
             # VOICE OUT: the clean answer (no ❌/⏹ decorations) as a voice note,
             # only when the mode includes voice and the run produced text.
             if stop_reason != "error" and answer and _mode == "both":
                 await self._maybe_voice_answer(answer)
         try:
+            if stop_line or not answer:
+                text_kept = text + self._work_note()
+            else:
+                text_kept = text
             await self._write_turn(
-                chat_id, {"role": "assistant", "content": text})
+                chat_id, {"role": "assistant", "content": text_kept})
         except (HiveUnreachable, OSError) as exc:
             self._log_note(f"assistant turn write failed: {exc}")
         if status_id is not None:

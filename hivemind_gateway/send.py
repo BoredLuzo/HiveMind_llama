@@ -84,7 +84,8 @@ async def send(api, owner_chat_id: str | int | None,
     if new_text is not None:
         if message_id is None:
             raise ValueError("edit requires message_id")
-        return await api.edit_message_text(chat_id, message_id, new_text)
+        extra = {"reply_markup": reply_markup} if reply_markup else {}
+        return await api.edit_message_text(chat_id, message_id, new_text, **extra)
     if voice_bytes is not None:
         # a voice note is audio, nothing to redact - but the chat stays the
         # owner's (checked above) and the bytes must already be Ogg/Opus.

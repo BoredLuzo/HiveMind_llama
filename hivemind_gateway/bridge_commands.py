@@ -39,12 +39,17 @@ class _BridgeCommandsMixin:
         ms: Any
         _run_lock: asyncio.Lock
         _stop_requested: bool
+        _ended_by_stop: bool
         verbose: bool
 
         def _tg_chat(self) -> dict | None: ...
         def follow_ui_enabled(self) -> bool: ...
         def _pinned_chat(self) -> dict | None: ...
-        async def _ui_chat_target_info(self) -> tuple[str, str]: ...
+        async def _ui_chat_target_info(self, after_phone: bool = True) -> tuple[str, str]: ...
+        async def _auto_chat(self) -> tuple[str, str]: ...
+        def use_browser_chat(self, chat_id: str) -> None: ...
+        def leave_browser_chat(self) -> None: ...
+        async def _mirror_notes_left(self, rid: str) -> None: ...
         async def _ensure_chat(self) -> dict: ...
         async def _placeholder_info(self) -> dict: ...
         async def resolve_chat_workspace(self, chat_id: str) -> tuple[str, bool]: ...
@@ -83,6 +88,8 @@ class _BridgeCommandsMixin:
     async def stop(self) -> str:
         run = self.state.data.get("active_run") or {}
         rid = run.get("run_id")
+        if run:
+            self._ended_by_stop = True
         if not rid:
             if run:
                 # P0 (edge audit 2026-11-03): the engine may still be starting.
@@ -301,7 +308,7 @@ class _BridgeCommandsMixin:
         _pin = self._pinned_chat()
         _ui_cid, _ui_title = ("", "")
         if _pin is None and hasattr(self.hive, "get_chats"):
-            _ui_cid, _ui_title = await self._ui_chat_target_info()
+            _ui_cid, _ui_title = await self._auto_chat()
         if _pin:
             _active_cid = str(_pin["hive_chat_id"])
             _active_title = str(_pin.get("title") or "").strip()
@@ -310,9 +317,9 @@ class _BridgeCommandsMixin:
                           else f"{_active_cid} [pinned]")
         elif _ui_cid:
             _active_cid = _ui_cid
-            _chat_line = (f"{_ui_title[:42]} ({_ui_cid}) [follow-UI]"
+            _chat_line = (f"{_ui_title[:42]} ({_ui_cid}) [PC chat]"
                           if _ui_title and _ui_title != _ui_cid
-                          else f"{_ui_cid} [follow-UI]")
+                          else f"{_ui_cid} [PC chat]")
         else:
             _active_cid = str(mapping.get("hive_chat_id") or "")
             _chat_line = (_active_cid + " [TG]") if _active_cid else "- none yet"
@@ -655,9 +662,14 @@ class _BridgeCommandsMixin:
             had = self.state.data.pop("pinned_chat", None) is not None
             if had:
                 self.state.save()
-            follow_s = "follow-UI" if self.follow_ui_enabled() else "[TG] default"
-            return (f"🔓 Chat unpinned — back to automatic ({follow_s})."
-                    if had else f"Chat is already automatic ({follow_s}).")
+            # "auto" = the chat the browser used last, else the phone's own one
+            cid, title = await self._ui_chat_target_info(after_phone=False)
+            if cid:
+                self.use_browser_chat(cid)
+            else:
+                self.leave_browser_chat()
+            where = (f"PC chat: {title[:48] or cid}" if cid else "the phone's own [TG] chat")
+            return ("🔓 Chat unpinned. " if had else "") + f"Now in {where}."
         if a:
             cached = list(self.state.data.get("last_chat_list") or [])
             if a.isdigit() and not cached:
@@ -696,7 +708,7 @@ class _BridgeCommandsMixin:
         chats = await self.hive.get_chats()
         pin = self._pinned_chat()
         tg = self._tg_chat() or {}
-        ui_cid, _ = await self._ui_chat_target_info()
+        ui_cid, _ = await self._auto_chat()
         active_cid = (str(pin["hive_chat_id"]) if pin
                       else (ui_cid or str(tg.get("hive_chat_id") or "")))
         items = [c for c in (chats or []) if isinstance(c, dict) and c.get("id")][:10]
@@ -708,9 +720,9 @@ class _BridgeCommandsMixin:
         if pin:
             hdr = f"📌 Pinned: {str(pin.get('title') or pin['hive_chat_id'])[:42]} ({pin['hive_chat_id']})"
         elif ui_cid:
-            hdr = f"🔗 Auto (follow-UI): {ui_cid}"
+            hdr = f"🔗 PC chat: {ui_cid}"
         elif active_cid:
-            hdr = f"💬 Auto (TG chat): {active_cid}"
+            hdr = f"💬 Phone chat: {active_cid}"
         else:
             hdr = "💬 No active chat yet"
         lines = [hdr, ""]
@@ -725,8 +737,30 @@ class _BridgeCommandsMixin:
                 mark = " ◀ active" if cid == active_cid else ""
                 lines.append(f"{i}. {title} ({cid}, {cnt}m){mark}")
         lines.append("")
-        lines.append("Pin: /chat <number> · Unpin: /chat auto · Fresh: /new")
+        lines.append("Switch: /chat <number> · Last PC chat: /chat auto · Fresh: /new")
         return "\n".join(lines)
+
+    async def effort_card(self, target: str) -> tuple[str, dict]:
+        """Current thinking effort and the buttons to change it."""
+        from .commands import effort_keyboard
+        try:
+            engine = await self.hive.settings() or {}
+        except (HiveUnreachable, OSError, ValueError):
+            engine = {}
+        phone = self.state.data.get("run_overrides") or {}
+
+        def _now(key: str) -> str:
+            own = str(phone.get(key) or "")
+            return (f"{own} (phone)" if own
+                    else f"{engine.get(key) or 'auto'} (engine)").replace("none", "off")
+
+        key = "planner_reasoning_effort" if target == "planner" else "reasoning_effort"
+        return ("🧠 Thinking effort for phone runs:\n"
+                f"  Direct / Coder: {_now('reasoning_effort')}\n"
+                f"  Planner: {_now('planner_reasoning_effort')}\n\n"
+                f"Buttons set: {'Planner' if target == 'planner' else 'Direct / Coder'}. "
+                "Applies from the next run. auto follows the engine.",
+                effort_keyboard(target, str(phone.get(key) or "")))
 
     async def effort_text(self, arg: str) -> str:
         """/effort [planner] [level|auto] - thinking effort override for phone runs."""
@@ -740,22 +774,8 @@ class _BridgeCommandsMixin:
         }
         tokens = [t.strip().lower() for t in (arg or "").split() if t.strip()]
         ov = self.state.data.setdefault("run_overrides", {})
-        if not tokens or (tokens == ["planner"]):
-            try:
-                _s = await self.hive.settings()
-            except (HiveUnreachable, OSError, ValueError):
-                _s = {}
-            _pm = str(ov.get("reasoning_effort") or "")
-            _pp = str(ov.get("planner_reasoning_effort") or "")
-            _em = str((_s or {}).get("reasoning_effort") or "auto")
-            _ep = str((_s or {}).get("planner_reasoning_effort") or "auto")
-            return (
-                "🧠 Thinking effort (Telegram):\n"
-                f"  Direct / Coder: {_pm + ' (phone)' if _pm else _em + ' (engine)'}\n"
-                f"  Planner: {_pp + ' (phone)' if _pp else _ep + ' (engine)'}\n\n"
-                "Set: /effort <auto|off|minimal|low|medium|high|max>\n"
-                "Planner: /effort planner <auto|off|low|medium|high|max>"
-            )
+        if not tokens or tokens == ["planner"]:
+            return (await self.effort_card("planner" if tokens else "coder"))[0]
         target_key = "reasoning_effort"
         target_lbl = "Direct / Coder"
         if tokens[0] in ("planner", "plan"):
@@ -1003,6 +1023,7 @@ class _BridgeCommandsMixin:
             return (f"❌ /stop for mirror run {rid} failed "
                     f"({exc}) - may still be running, check the PC!")
         self._mirror_reset(m)
+        await self._mirror_notes_left(str(rid))
         if code == 404:
             return (f"⏹ Mirror run {rid} was unknown to the server - "
                     "mirror ended.")

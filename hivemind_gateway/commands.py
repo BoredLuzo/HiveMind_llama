@@ -38,12 +38,12 @@ COMMAND_SPEC: dict[str, dict] = {
                  "desc": "start a fresh HiveMind chat (clears default_workspace)"},
     "chat":     {"usage": "/chat [number|id|auto]", "group": "steer",
                  "desc": "show/pin active chat (bare = list recent chats)",
-                 "extra": ("/chat <number> - pin that chat (stays there until /new or /chat auto)",
-                           "/chat auto - unpin (follow UI / [TG] default)")},
+                 "extra": ("/chat <number> - use that chat (stays there until /new or /chat auto)",
+                           "/chat auto - use the chat the browser used last")},
     "follow":   {"usage": "/follow <on|off>", "group": "steer",
-                 "desc": "continue the chat the browser used last (default on)",
-                 "extra": ("on = a phone message continues the UI chat while it is fresh",
-                           "off = the phone keeps its own [TG] chat")},
+                 "desc": "offer the chat the browser used last (default on)",
+                 "extra": ("on = a button appears when the PC used another chat",
+                           "off = no button; the phone never changes chats by itself")},
     "stop":     {"usage": "/stop", "group": "steer",
                  "desc": "abort the active run (ALWAYS works)"},
     "status":   {"usage": "/status", "group": "steer",
@@ -69,7 +69,7 @@ COMMAND_SPEC: dict[str, dict] = {
                  "desc": "separate planner model for duo runs",
                  "requires_arg": True},
     "effort":   {"usage": "/effort [auto|off|low|medium|high|max]", "group": "model",
-                 "desc": "thinking effort for phone runs (bare = show current)",
+                 "desc": "thinking effort for phone runs (bare = buttons)",
                  "extra": ("/effort <level> - Direct/Coder thinking effort",
                            "/effort planner <level> - Planner thinking effort",
                            "/effort auto - follow engine/UI defaults")},
@@ -134,6 +134,8 @@ def _build_help() -> str:
         "📖 HiveMind - quick guide",
         "",
         "Send any text = start a run.",
+        "Text during a run goes into that run. What it does not",
+        "read in time starts as the next run in the same chat.",
         "Tap a command below to run it; commands that need a",
         "value ask first (just send the value as the next message,",
         "or 'stop' to cancel).",
@@ -166,6 +168,19 @@ def help_keyboard() -> dict:
                for name, spec in COMMAND_SPEC.items()]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
     return {"inline_keyboard": rows}
+
+
+EFFORT_LEVELS = ("auto", "off", "low", "medium", "high", "max")
+
+
+def effort_keyboard(target: str, current: str) -> dict:
+    """Buttons for /effort. target: "coder" or "planner", current is marked."""
+    current = {"none": "off", "": "auto"}.get(current, current)
+    buttons = [{"text": ("✓ " if lvl == current else "") + lvl,
+                "callback_data": f"effort:{target}:{lvl}"} for lvl in EFFORT_LEVELS]
+    other = ("planner", "Planner effort …") if target == "coder" else ("coder", "Coder effort …")
+    return {"inline_keyboard": [buttons[:3], buttons[3:], [
+        {"text": other[1], "callback_data": f"effort:{other[0]}:"}]]}
 
 
 def param_hint(name: str) -> str:

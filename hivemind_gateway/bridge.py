@@ -36,6 +36,7 @@ from .bridge_commands import (  # noqa: F401
     _MODE_DESCRIPTIONS,
     _BridgeCommandsMixin,
 )
+from .bridge_followup import _BridgeFollowupMixin
 from .bridge_relay import (  # noqa: F401
     JOURNAL_META_ONLY_AFTER,
     _BridgeRelayMixin,
@@ -97,7 +98,7 @@ def _card_cb_data(prefix: str, rid: str, choice: str, did_tok: str = "") -> str:
 
 
 
-class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
+class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _BridgeCommandsMixin):
     def __init__(self, hive, state, cfg, messenger):
         """messenger must provide:
         async send_message(text) -> dict (telegram result, has message_id)
@@ -143,6 +144,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
         # not produce a second, unanswerable card.
         self._answered_own_approvals: set[str] = set()
         self._proc_start: float = time.time()
+        self._init_followup()
 
     # -- small helpers ----------------------------------------------------
 
@@ -150,10 +152,9 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
         return self.state.data.get("tg_chat")
 
 # ── FOLLOW-UI (2026-10-21) ────────────────────────────────────────────
-    # Telegram used to write into its own "[TG]" chat forever, so an agentic
-    # run started in the browser could not be continued from the phone. With
-    # follow_ui (default on) a phone message continues the chat the UI used
-    # last, as long as that chat is fresh.
+    # An agentic run started in the browser can be continued from the phone.
+    # With follow_ui (default on) the phone offers the chat the browser used
+    # last, as long as that chat is fresh. It never changes chats by itself.
     FOLLOW_UI_MAX_AGE_S = 3600.0
 
     def follow_ui_enabled(self) -> bool:
@@ -167,8 +168,9 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
         pin = self.state.data.get("pinned_chat")
         return pin if isinstance(pin, dict) and pin.get("hive_chat_id") else None
 
-    async def _ui_chat_target_info(self) -> tuple[str, str]:
-        """(chat_id, title) of the newest non-[TG] chat that is still fresh, else ('', '')."""
+    async def _ui_chat_target_info(self, after_phone: bool = True) -> tuple[str, str]:
+        """(chat_id, title) of the newest non-[TG] chat that is still fresh, else ('', '').
+        after_phone: only if the browser used it after the phone's own chat."""
         if not self.follow_ui_enabled() or self._pinned_chat():
             return "", ""
         try:
@@ -203,7 +205,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                 continue
             if when_ts > best[0]:
                 best = (when_ts, cid, title)
-        if best[1] and tg_ts is not None and tg_ts >= best[0]:
+        if after_phone and best[1] and tg_ts is not None and tg_ts >= best[0]:
             return "", ""
         return best[1], best[2]
 
@@ -234,16 +236,13 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                 }
             self.state.data.pop("pinned_chat", None)
             self.state.save()
-        # FOLLOW-UI: continue the chat the browser used last
-        _ui, _ui_title = await self._ui_chat_target_info()
+        _ui, _ui_title = await self._auto_chat()
         if _ui:
             mapping = {"hive_chat_id": _ui, "title": _ui_title, "created_at": "", "followed": True}
             if self.state.data.get("followed_chat") != _ui:
                 self.state.data["followed_chat"] = _ui
                 self.state.save()
             return mapping
-        if self.state.data.pop("followed_chat", None) is not None:
-            self.state.save()
         mapping = self._tg_chat()
         if mapping and mapping.get("hive_chat_id"):
             return mapping
@@ -380,22 +379,35 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
         # R3 (audit r3): the busy check and the latch sit several awaits
         # apart inside _start_text_run_inner - two rapid texts (double-send)
         # both passed the check and ran concurrently. The lock serializes
-        # run tasks; the non-blocking peek turns the loser into the busy
-        # note instead of queueing it behind the winner.
+        # run tasks; the loser of the peek goes into the run of the winner.
         if self._run_lock.locked():
-            return ("⏳ A run is already active - /stop aborts it.")
+            return await self.add_note(q, images)
         async with self._run_lock:
-            try:
-                return await self._start_text_run_inner(
-                    q, from_voice=from_voice, images=images)
-            except (HiveUnreachable, HTTPError, OSError) as exc:
-                self._clear_run()
-                return await self._fail(f"🔌 HiveMind unreachable "
-                                        f"(offline?): {exc}")
-            except TelegramApiError as exc:
-                self._clear_run()
-                self._log_note(f"Telegram delivery error during run: {exc}")
-                return f"❌ Telegram delivery error: {exc}"
+            following = None
+            while True:
+                note = await self._guarded_run(q, from_voice, images)
+                if following and note.startswith("⏳"):
+                    await self._tell_unread(q)  # a browser run was faster
+                if getattr(self, "_skip_finish", False):
+                    return note  # still working, the mirror has it now
+                following = await self._next_from_notes(note)
+                if following is None:
+                    return note
+                (q, images), from_voice = following, False
+
+    async def _guarded_run(self, q: str, from_voice: bool, images: list | None) -> str:
+        self._skip_finish = self._ended_by_stop = False
+        try:
+            return await self._start_text_run_inner(
+                q, from_voice=from_voice, images=images)
+        except (HiveUnreachable, HTTPError, OSError) as exc:
+            self._clear_run()
+            return await self._fail(f"🔌 HiveMind unreachable "
+                                    f"(offline?): {exc}")
+        except TelegramApiError as exc:
+            self._clear_run()
+            self._log_note(f"Telegram delivery error during run: {exc}")
+            return f"❌ Telegram delivery error: {exc}"
 
     @staticmethod
     def _short_path(path: str) -> str:
@@ -437,13 +449,14 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
         prefix = f"💭 {label}: " if label else "💭 "
         await self.ms.send_message(prefix + clean)
 
-    async def _send_chunk(self, plain: str) -> None:
+    async def _send_chunk(self, plain: str, reply_markup: dict | None = None) -> None:
         """Send one answer chunk as Telegram HTML (code fences render as
         <pre>, 2026-10-05 UX round). A parse rejection falls back to the
         plain text - formatting must never cost the answer itself."""
+        extra = {"reply_markup": reply_markup} if reply_markup else {}
         try:
             await self.ms.send_message(
-                render.md_to_telegram_html(plain), parse_mode="HTML")
+                render.md_to_telegram_html(plain), parse_mode="HTML", **extra)
         except TelegramApiError as exc:
             # G5 (audit r2): on 429 the immediate plain resend double-hit
             # the limit and the whole result was lost - honor retry_after.
@@ -451,7 +464,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
             if _ra:
                 await asyncio.sleep(int(_ra) + 1)
             self._log_note(f"HTML send rejected ({exc}) - resending plain")
-            await self.ms.send_message(plain)
+            await self.ms.send_message(plain, **extra)
 
     def _clear_run(self) -> None:
         # G6 (audit r2): a relayed-but-unanswered approval survived the
@@ -918,6 +931,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
 
         mapping = await self._ensure_chat()
         chat_id = mapping["hive_chat_id"]
+        # before the stamp below makes the phone's chat the newest one
+        _switch = await self._switch_button(chat_id)
         if not mapping.get("followed") and not mapping.get("pinned"):
             tg_map = self._tg_chat()
             if isinstance(tg_map, dict) and str(tg_map.get("hive_chat_id") or "") == chat_id:
@@ -1020,7 +1035,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                            # (start-note transport failure) and wedge the
                            # latch - NameError is not in the finally tuple.
         _chat_src = ("pinned" if mapping.get("pinned")
-                     else ("follow-UI" if mapping.get("followed") else "TG"))
+                     else ("PC chat" if mapping.get("followed") else "TG"))
         _chat_title = str(mapping.get("title") or "").strip()
         _chat_line = (f"{_chat_title[:42]} ({chat_id}) [{_chat_src}]"
                       if _chat_title and _chat_title != chat_id
@@ -1037,7 +1052,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                 f"{_effort_line}"
                 f"{_model_line}\n"
                 f"approvals: {_appr_mode}\n"
-                f"workspace: {_ws_short}")
+                f"workspace: {_ws_short}",
+                **({"reply_markup": _switch} if _switch else {}))
             status = await self.ms.send_message("⏳ working …")
             status_id = status.get("message_id")
         except (TelegramApiError, OSError) as exc:
@@ -1046,6 +1062,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
         parts: list[str] = []
         truncated = False
         self._last_tool_line = ""  # Tool-Relay dedupe reset per run
+        self._work_reset()
         self._own_ctx_marks = set()
         self._own_ctx_compression_noted = False
         self._tool_relay_seen = {}  # R6: repeat-counter reset per run
@@ -1128,6 +1145,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                                              overrides=ov,
                                              workspace=_run_ws):
                 etype = ev.get("type")
+                self._work_seen(ev)
                 if etype == "run_id" and ev.get("run_id"):
                     _new_rid = str(ev["run_id"])
                     _ar = self.state.data.get("active_run")
@@ -1152,6 +1170,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                                 await self.hive.abort_run(_new_rid)
                             except (HiveUnreachable, OSError, ValueError):
                                 pass
+                        else:
+                            await self._pass_notes_on()
                 elif etype == "token":
                     if planner_think.strip():
                         await self._flush_thinking(planner_think, label="Planning")
@@ -1291,6 +1311,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                     elif _cnt % 5 == 0:
                         await self.ms.send_message(f"{line} (repeat #{_cnt})")
                 elif etype == "steer":
+                    await self._keep_read_note(chat_id, ev)
                     _note = self._format_steer_note(ev)
                     if _note:
                         await self.ms.send_message(_note)
@@ -1299,6 +1320,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                 elif etype == "done":
                     stop_reason = str(ev.get("stop_reason") or "completed")
                     stop_detail = str(ev.get("detail") or "")
+                    if stop_reason == "aborted":  # also by the browser's stop button
+                        self._ended_by_stop = True
                 if (_now() - last_edit) >= self.cfg.status_min_interval_s:
                     if last_status and last_status != last_edited_text:
                         await self._edit_status(
@@ -1326,6 +1349,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeCommandsMixin):
                 self._skip_finish = True
                 if _rid:
                     self._handed_over[_rid] = str(chat_id)
+                self._notes_to_mirror()
                 try:
                     await self.ms.send_message(
                         "⚠️ The live stream broke - the run continues on the "

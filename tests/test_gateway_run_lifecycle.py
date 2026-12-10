@@ -362,13 +362,13 @@ check("11d pinned chat: pin record is not extended with a workspace key",
       _st.data["pinned_chat"] == {"hive_chat_id": "pin-1", "title": "UI chat"})
 
 # followed UI chat: only followed_chat is remembered, never written into tg_chat
-_st = _State({"tg_chat": {"hive_chat_id": "tg-1", "last_active_ts": 0}})
+_st = _State({"tg_chat": {"hive_chat_id": "tg-1", "last_active_ts": 0}, "followed_chat": "ui-1"})
 _hv = _HiveFake(chats=[{"id": "ui-1", "title": "UI chat", "msg_count": 3, "updated_at": time.time()}])
 _out = asyncio.run(_bridge(_st, _hv).workspace_text(_ws))
 check("12a followed chat: PUT targets the fresh UI chat",
       _hv.meta_puts == [("ui-1", {"workspace": _ws, "base_rev": 7})])
-check("12b followed chat: the follow pointer is the only persisted change",
-      _st.data.get("followed_chat") == "ui-1" and _st.saves == 1)
+check("12b followed chat: nothing else is persisted",
+      _st.data.get("followed_chat") == "ui-1" and _st.saves == 0)
 check("12c followed chat: [TG] mapping keeps its id and gains no workspace/pin keys",
       _st.data["tg_chat"] == {"hive_chat_id": "tg-1", "last_active_ts": 0})
 
