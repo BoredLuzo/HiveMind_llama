@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""A model made of two files: one question, both files in a row, OK only if complete.
+
+Run: python tests/test_fetch_required_sidecar.py
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import sys
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "deploy")]
+
+import fetch_models as fm  # noqa: E402
+from tests._harness import Harness  # noqa: E402
+
+h = Harness(pad=True, style="summary")
+check = h.check
+
+MAIN, PART2 = "demo-00001-of-00002.gguf", "demo-00002-of-00002.gguf"
+SIZES = {MAIN: 30, "table.gguf": 50}
+SPEC = {"key": "demo:1b", "desc": "demo", "repo": "demo/demo",
+        "file_regex": [r"(?i)^demo-00001-of-00002\.gguf$"], "mmproj_regex": [],
+        "sidecar": [{"repo": "demo/demo", "path": "table.gguf", "dest_name": PART2,
+                     "size": 50, "required": True}]}
+
+
+def run(on_disk: dict[str, int], failing: str = "", *flags: str,
+        free_gb: float = 100.0) -> tuple[int, dict[str, int], str]:
+    """Run the downloader; *failing* is the repo file whose download fails."""
+    with tempfile.TemporaryDirectory() as td:
+        root, models = Path(td) / "root", Path(td) / "models"
+        root.mkdir()
+        models.mkdir()
+        for name, size in on_disk.items():
+            (models / name).write_bytes(b"x" * size)
+
+        def _download(_repo, f, dest_dir, auto_yes, dest_name=None):
+            if f["path"] == failing:
+                return False
+            (dest_dir / (dest_name or f.get("dest_name") or f["path"])).write_bytes(b"x" * SIZES[f["path"]])
+            return True
+
+        out = io.StringIO()
+        with mock.patch.multiple(
+                fm, ROOT=root, SPECS=[SPEC], download_file=_download,
+                disk_space_free_gb=lambda _p: free_gb, _persist_models_dir=lambda _p: None,
+                _seed_spec_default_profile=lambda _s: None, write_models_json=lambda _p: 0,
+                list_repo_files=lambda _r: [{"type": "file", "path": MAIN, "size": 30}]), \
+                mock.patch.object(sys, "argv", ["x", "--models-dir", str(models), "--yes", *flags]), \
+                contextlib.redirect_stdout(out):
+            rc = fm.main()
+        return rc, {p.name: p.stat().st_size for p in models.iterdir()}, out.getvalue()
+
+
+BOTH = {MAIN: 30, PART2: 50}
+rc, files, _ = run({})
+check("fresh download gets both files", rc == 0 and files == BOTH, str(files))
+rc, files, out = run({}, "table.gguf")
+check("part 2 fails: reported as an error", rc == 1 and "demo:1b" in out, out[-300:])
+rc, files, out = run({MAIN: 30}, "table.gguf", "--only-missing")
+check("part 1 alone is reported as an error", rc == 1 and "demo:1b" in out, out[-300:])
+rc, files, _ = run({MAIN: 30, PART2: 20}, "", "--only-missing")
+check("half finished part 2 is completed", rc == 0 and files == BOTH, str(files))
+rc, files, _ = run(BOTH, "table.gguf", "--only-missing")
+check("complete model is left alone", rc == 0 and files == BOTH, str(files))
+
+
+# One question for the whole model, never one per file.
+BIG = {MAIN: 15 * 1024 ** 3, "table.gguf": 21 * 1024 ** 3}
+
+
+def ask(answer: str, free_gb: float = 100.0) -> tuple[int, list[str], list[str]]:
+    """(exit code, questions asked, files fetched) for a 36 GB model without --yes."""
+    questions: list[str] = []
+    fetched: list[str] = []
+
+    def _input(text=""):
+        questions.append(text)
+        return answer
+
+    def _download(_repo, f, _dir, auto_yes, **_kw):
+        if not auto_yes:
+            _input(f["path"])
+        fetched.append(f["path"])
+        return True
+
+    big = {**SPEC, "sidecar": [{**SPEC["sidecar"][0], "size": BIG["table.gguf"]}]}
+    with tempfile.TemporaryDirectory() as td, mock.patch.multiple(
+            fm, ROOT=Path(td), SPECS=[big], download_file=_download,
+            disk_space_free_gb=lambda _p: free_gb, _persist_models_dir=lambda _p: None,
+            _record_known_filename=lambda *_a: None,
+            _seed_spec_default_profile=lambda _s: None, write_models_json=lambda _p: 0,
+            list_repo_files=lambda _r: [{"type": "file", "path": MAIN, "size": BIG[MAIN]}]), \
+            mock.patch.object(sys, "argv", ["x", "--models-dir", str(Path(td) / "m")]), \
+            mock.patch("builtins.input", _input), contextlib.redirect_stdout(io.StringIO()):
+        return fm.main(), questions, fetched
+
+
+rc, asked, got = ask("y")
+check("yes: one question with the total size", len(asked) == 1 and "36.0 GB" in asked[0], str(asked))
+check("yes: both files back to back", rc == 0 and got == [MAIN, "table.gguf"], str(got))
+rc, asked, got = ask("n")
+check("no: nothing is fetched, no error", rc == 0 and len(asked) == 1 and not got, str((rc, asked, got)))
+rc, asked, got = ask("y", free_gb=25.0)
+check("room for one file only: nothing is fetched", rc == 1 and not got, str((rc, asked, got)))
+
+sys.exit(h.finish("fetch_required_sidecar"))

@@ -403,9 +403,9 @@ SPECS: list[dict] = [
         # (2026-12-07) MTP layer inside the model file. The repo has ONE model
         # file plus the n-gram table in ngram/ - llama.cpp wants that table next
         # to the model as its second split file (...-00002-of-00002.gguf), so it
-        # is downloaded as a renamed sidecar. The old unsloth UD-IQ4_XS layout
-        # (32 GB, 2 real shards) is replaced; MTP auto-enables from the GGUF
-        # header (nextn_predict_layers=1).
+        # is downloaded right after the model file, as its second shard. The old
+        # unsloth UD-IQ4_XS layout (32 GB, 2 real shards) is replaced; MTP
+        # auto-enables from the GGUF header (nextn_predict_layers=1).
         "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
         "file_regex": [
             r"(?i)^qwen4-35b-a3b-gsq-rco-iq3_xxs-00001-of-00002\.gguf$",
@@ -1309,6 +1309,7 @@ def main() -> int:
             print("         Free up space or pick a different models folder.")
             return 1
 
+    incomplete: list[str] = []
     for spec in specs:
         print()
         print(f"== {spec['key']} — {spec['desc']}")
@@ -1333,13 +1334,14 @@ def main() -> int:
         # existed, so a drafter added later (DSpark) never reached existing
         # installs. Same self-healing rule as extra_files: idempotent, keyed on
         # the sidecar filename.
+        # A "required" one is part of the model and downloads with its shards.
         for _sc in (spec.get("sidecar") or []):
+            if _sc.get("required"):
+                continue
             _sc_src_name = Path(_sc["path"]).name
-            # SIDECAR-DEST (2026-12-09): the Qwen4 n-gram table must land under
-            # the model's second-split name, not under its repo basename.
             _sc_dest_name = str(_sc.get("dest_name") or _sc_src_name)
             _sc_name = _sc_dest_name.lower()
-            if SKIP_DRAFTERS and not _sc.get("required"):
+            if SKIP_DRAFTERS:
                 print(f"    Drafter skipped (--no-drafters): {_sc_src_name}"
                       f" [{_sc.get('note', '')}]")
                 continue
@@ -1425,15 +1427,18 @@ def main() -> int:
                 _mm_plan_dest = spec.get("mmproj_dest") or Path(_mm_plan["path"]).name
                 print(f"    Projector (Vision): {_mm_plan['path']} -> {_mm_plan_dest}")
 
-        shards = collect_split_shards(files, main_file)
+        shards = collect_split_shards(files, main_file) + [
+            _sc for _sc in (spec.get("sidecar") or []) if _sc.get("required")]
         if len(shards) > 1:
             if args.list_only:
                 for _si, _sh in enumerate(shards, 1):
-                    print(f"    Would download (shard {_si}/{len(shards)}): {_sh['path']}")
+                    _sh_to = f" -> {_sh['dest_name']}" if _sh.get("dest_name") else ""
+                    print(f"    Would download (shard {_si}/{len(shards)}): {_sh['path']}{_sh_to}")
             else:
                 _pending_shards: list[dict] = []
+                _needed = 0
                 for _sh in shards:
-                    _sh_name = Path(_sh["path"]).name
+                    _sh_name = _sh.get("dest_name") or Path(_sh["path"]).name
                     _sh_key = _sh_name.lower()
                     _sh_exp = int(_sh.get("size") or 0)
                     _sh_path = local_files.get(_sh_key)
@@ -1444,9 +1449,16 @@ def main() -> int:
                         if _sh_on_disk > 0 and _sh_exp and _sh_on_disk < _sh_exp:
                             print(f"    Partial shard found ({_sh_name}: {_sh_on_disk}/{_sh_exp} bytes) — resuming...")
                         _pending_shards.append(_sh)
+                        _needed += max(0, _sh_exp - _sh_on_disk)
                 _shards_ok = True
-                if _pending_shards:
-                    _pending_gb = sum(int(s.get("size") or 0) for s in _pending_shards) / (1024 ** 3)
+                _declined = False
+                _free_gb = disk_space_free_gb(mdir)
+                _pending_gb = _needed / (1024 ** 3)
+                if _needed and 0 <= _free_gb < _pending_gb + 1.0:
+                    print(f"    [ERROR] Not enough disk space: {_pending_gb:.1f} GB needed "
+                          f"for all parts, only {_free_gb:.1f} GB free on {mdir}.")
+                    _shards_ok = False
+                elif _pending_shards:
                     if _pending_gb > 8.0 and not args.yes:
                         try:
                             _ans = input(
@@ -1458,6 +1470,7 @@ def main() -> int:
                             _ans = "n"
                         if _ans in ("n", "no"):
                             _shards_ok = False
+                            _declined = True
                     if _shards_ok:
                         for _si, _sh in enumerate(_pending_shards, 1):
                             print(f"    Shard {_si}/{len(_pending_shards)}: {Path(_sh['path']).name}")
@@ -1469,12 +1482,14 @@ def main() -> int:
                             if not _ok:
                                 _shards_ok = False
                                 break
-                            _sh_name = Path(_sh["path"]).name
+                            _sh_name = _sh.get("dest_name") or Path(_sh["path"]).name
                             local_files[_sh["path"].lower()] = mdir / _sh_name
                             local_files[_sh_name.lower()] = mdir / _sh_name
                 if not _shards_ok:
                     print("    Skipped - split model incomplete "
                           "(projector/drafter/registration skipped too)")
+                    if not _declined:
+                        incomplete.append(spec["key"])
                     continue
                 _first_shard_name = Path(shards[0]["path"]).name
                 if spec.get("tag"):
@@ -1589,6 +1604,10 @@ def main() -> int:
     n = write_models_json(mdir)
     print()
     print(f"[OK] models.json written: {n} entries -> {ROOT / 'models.json'}")
+    if incomplete:
+        print(f"[ERROR] Not complete, will not load: {', '.join(incomplete)}")
+        print("        Run the same download again - it resumes where it stopped.")
+        return 1
     return 0
 
 
