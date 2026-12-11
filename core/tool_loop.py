@@ -16,6 +16,7 @@ from infra.run_control import drain_steer_messages
 from tools.errors import tool_call_failed, tool_error_response as _tool_error_response
 from tools.definitions import get_tools_for_phase, _tool_names_for_mode
 from tools.runner import _run_inline_tool, _current_run_id, _tool_loop_emit
+from tools.workspace import strip_ui_diff
 from sse.events import make_tool_call_event as _make_tool_call_event, make_tool_result_event as _make_tool_result_event
 from core.duo_helpers import (
     RE_THINK_CLEANUP as _RE_THINK_CLEANUP,
@@ -794,11 +795,7 @@ class ToolLoop:
                             _result = _modified
 
                     yield await self._emit(_make_tool_result_event(_name, _result))
-                    if "\n\n[Diff — what changed]\n" in _result:
-                        _result = _re_tc.sub(
-                            r"\n\n\[Diff — what changed\]\n```diff\n[\s\S]*?\n```",
-                            "", _result, count=1,
-                        )
+                    _result = strip_ui_diff(_result)
 
                     # ── Error tracking ──
                     _failed = tool_call_failed(_result, _name)

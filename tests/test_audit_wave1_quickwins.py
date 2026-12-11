@@ -147,6 +147,26 @@ def test_runner_workspace_diff_for() -> None:
               and "[Diff" in res_patch and "+val = 3" in res_patch,
               f"edit={res_edit[-120:]!r} patch={res_patch[-120:]!r}")
 
+        # A big edit reaches the UI whole, and the model never gets the diff.
+        from sse.events import make_tool_result_event
+        from tools.workspace import UI_DIFF_MAX_CHARS, strip_ui_diff
+        target.write_text("".join(f"old_{i} = {i}\n" for i in range(150)), encoding="utf-8")
+        tx3 = new_transaction()
+        tx3.begin()
+        tx3.capture_before(target)
+        target.write_text("".join(f"new_{i} = {i}\n" for i in range(150)), encoding="utf-8")
+        diff = tx3.diff_for(target)
+        cut = tx3.diff_for(target, max_chars=500)
+        tx3.commit()
+        result = "ok\n\n[Diff — what changed]\n```diff\n" + diff + "\n```"
+        full = make_tool_result_event("edit_file", result)["full"]
+        check("a big edit reaches the UI whole, not the model",
+              4000 < len(diff) < UI_DIFF_MAX_CHARS and "+new_149 = 149" in full
+              and strip_ui_diff(result) == "ok", f"{len(diff)} {full[-80:]!r}")
+        shown = cut.splitlines()[1:-1]
+        check("a cut diff ends with a whole line", "truncated=1" in cut
+              and all(line in diff.splitlines() for line in shown) and "truncated]" in cut, cut[-80:])
+
 
 # ── 4. fit_tools_to_budget keeps all 5 Tier-0 core tools ─────────────────────
 

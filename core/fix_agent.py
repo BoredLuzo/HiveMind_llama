@@ -194,6 +194,7 @@ async def _run_fix_loop(*, path: str, handover: str, model: str,
                         pinned_out: list[str] | None = None) -> dict:
     from tools import runner as _tr
     from tools.runner import _run_inline_tool
+    from tools.workspace import strip_ui_diff
 
     target = Path(path)
     if not target.is_absolute():
@@ -240,7 +241,7 @@ async def _run_fix_loop(*, path: str, handover: str, model: str,
                     result = await _run_inline_tool(
                         name, dict(args), workspace_lock=workspace_lock,
                         tool_mode="fix_agent", include_websearch=False)
-                    result = str(result)[:8000]
+                    result = strip_ui_diff(str(result))[:8000]
                 messages.append({"role": "tool", "tool_call_id": tc.get("id") or f"fix_{rnd}",
                                  "content": result})
         changed = before is not None and _stat_sig(target) != before

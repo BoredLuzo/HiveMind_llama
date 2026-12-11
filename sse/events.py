@@ -3,6 +3,8 @@
 import json
 import re
 
+from tools.workspace import UI_DIFF_HEAD
+
 
 def make_tool_call_event(name: str, args: dict) -> dict:
     """Build a structured tool_call SSE event — shown as a chip in the UI."""
@@ -216,12 +218,12 @@ def make_tool_call_event(name: str, args: dict) -> dict:
 
 
 def make_tool_result_event(name: str, result: str) -> dict:
-    """Build a tool_result SSE event shown as collapsible output under the chip."""
     """Build a tool_result SSE event shown as collapsible output under the chip.
     ok=True  → green tint   (success / content returned)
     ok=False → red tint     (error / TOOL_ERROR prefix)
     text     → smart-trimmed preview of the result
-    full     → full result for the expandable section (capped at 4000 chars)
+    full     → full result for the expandable section (capped at 4000 chars;
+               the diff of an edit has its own limit, see UI_DIFF_MAX_CHARS)
     """
     ok = not (
         result.startswith("[TOOL_ERROR")
@@ -267,7 +269,9 @@ def make_tool_result_event(name: str, result: str) -> dict:
     # BUG-3 FIX: full must also be stripped so frontend _trShort check
     # (text === full) works correctly for short status strings like
     # "✅ Written: src/main.py". Unstripped full never equals stripped text.
-    _full = result.strip()[:4000]
+    _full = result.strip()
+    if UI_DIFF_HEAD not in _full:
+        _full = _full[:4000]
 
     return {
         "type": "tool_result",

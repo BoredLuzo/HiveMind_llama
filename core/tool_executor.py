@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Callable, Awaitable, cast
 
 from tools.runner import _run_inline_tool
 from tools.limits import LOOP_RECOVERIES_MAX, READ_SAME_FILE_LIMIT
+from tools.workspace import strip_ui_diff
 from utils.tool import (
     parse_tool_args as _parse_tool_args,
     run_bash_confirmed_exit_zero as _run_bash_confirmed_exit_zero,
@@ -1481,11 +1482,7 @@ async def _execute_tool_round_impl(
         if _dname == "task_complete" and trs.last_test_outcome[0]:
             _dresult = _apply_test_truth_to_tc(_dresult, trs.last_test_outcome[0])
         await hooks.emit(_make_tool_result_event(_dname, _dresult))
-        if "\n\n[Diff — what changed]\n" in _dresult:
-            _dresult = re.sub(
-                r"\n\n\[Diff — what changed\]\n```diff\n[\s\S]*?\n```",
-                "", _dresult, count=1,
-            )
+        _dresult = strip_ui_diff(_dresult)
         if _dname == "ask_user":
             # ASK-USER-GATE-FIX (2026-09-02): agent_resumed only when the run
             # actually paused (gate == "open"). In throttled/autonomous mode

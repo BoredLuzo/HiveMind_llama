@@ -16,7 +16,7 @@ logger = logging.getLogger("hivemind.tools")
 
 from tools.errors import tool_error_response as _tool_error_response
 from tools.definitions import _tool_names_for_mode
-from tools.workspace import get_transaction
+from tools.workspace import UI_DIFF_HEAD, get_transaction
 from utils.file import fuzzy_resolve_path as _fuzzy_resolve_path, _inline_resolve_path, normalize_tool_path as _normalize_tool_path
 from tools.handlers import (
     _inline_tool_read_file,
@@ -2433,7 +2433,7 @@ async def _post_dispatch_inline_hooks(
                     call_chars=_call_chars,
                 )
                 if _diff:
-                    _result += "\n\n[Diff — what changed]\n```diff\n" + _diff + "\n```"
+                    _result += UI_DIFF_HEAD + "```diff\n" + _diff + "\n```"
             except Exception as _e:
                 logger.debug("[TOOLS] post-write diff skipped: %s", _e)
             # POST-WRITE-LSP (2026-10-31): attach compact diagnostics
@@ -2487,7 +2487,7 @@ async def _post_dispatch_inline_hooks(
                 if _d
             ]
             if _ap_diffs:
-                _result += "\n\n[Diff — what changed]\n```diff\n" + "\n".join(_ap_diffs) + "\n```"
+                _result += UI_DIFF_HEAD + "```diff\n" + "\n".join(_ap_diffs) + "\n```"
         except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
             _ap_diffs = []
         if _ap_live_targets:

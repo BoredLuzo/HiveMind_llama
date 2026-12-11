@@ -1,7 +1,14 @@
 """Workspace snapshot system for fail->restore loops (ContextVar-isolated)."""
 from __future__ import annotations
+import re
 from contextvars import ContextVar
 from pathlib import Path
+
+# A write or edit result ends with this block. Only the UI reads it: every
+# agent loop passes the result through strip_ui_diff() before the model sees it.
+UI_DIFF_HEAD = "\n\n[Diff — what changed]\n"
+UI_DIFF_MAX_CHARS = 20_000
+_UI_DIFF_RE = re.compile(re.escape(UI_DIFF_HEAD) + r"```diff\n[\s\S]*?\n```")
 
 
 class WorkspaceTransaction:
@@ -151,7 +158,7 @@ class WorkspaceTransaction:
     def has_changes(self) -> bool:
         return len(self._snapshots) > 0
 
-    def diff_for(self, filepath: str | Path, max_chars: int = 3000,
+    def diff_for(self, filepath: str | Path, max_chars: int = UI_DIFF_MAX_CHARS,
                  call_chars: int | None = None) -> str:
 
 
@@ -193,8 +200,14 @@ class WorkspaceTransaction:
                  f"tokens={_tokens} truncated={_truncated}")
         _diff = "\n".join(_diff_lines)
         if len(_diff) > max_chars:
-            _diff = _diff[:max_chars] + "\n... [diff truncated]"
+            # whole lines only: half a line of code reads like a broken edit
+            _diff = _diff[:max_chars].rpartition("\n")[0] + "\n... [diff truncated]"
         return _head + "\n" + _diff
+
+
+def strip_ui_diff(result: str) -> str:
+    """The tool result as the model gets it: without the diff for the UI."""
+    return _UI_DIFF_RE.sub("", result, count=1) if UI_DIFF_HEAD in result else result
 
 
 _tx_context: ContextVar[WorkspaceTransaction] = ContextVar("workspace_tx")
