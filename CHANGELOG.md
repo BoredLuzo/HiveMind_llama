@@ -10,6 +10,7 @@ from the phone stays in one chat.
 - **Telegram:** text sent during a run goes into that run. What it does not read in time starts as the next run in the same chat.
 - **Telegram:** a run that did not finish has a Continue button, and the chat keeps the changed files and last steps. `/effort` has buttons.
 - **Telegram:** what the agent says while it works arrives right away. It used to wait for the end of the run.
+- **Thinking effort:** a Custom field takes any value from 0.01 to 0.99, on the phone with `/effort 0.85`. The share of the context for thinking follows it exactly. Models and engines that work with numbers get the value itself, all others the nearest level they know.
 - **Updater and download:** `deploy/check_engine.py` offers a llama.cpp update when an installed model needs one.
 
 ### Changed

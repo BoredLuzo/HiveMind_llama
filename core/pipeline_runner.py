@@ -700,7 +700,7 @@ async def run_pipeline(ctx):
             _synth_mdl = ctx.registry_get("synthesizer") or a.model
             _ag_temp, _ag_think, _ag_budget, _ag_max, _ag_smp = _resolve_stage_call(ctx, a, _synth_mdl)
             from core.model_sampling import (
-                POSITIVE_REASONING_EFFORTS as _PIPE_POS_RE,
+                is_positive_effort as _pipe_is_pos_re,
                 format_reasoning_effort_status as _fmt_pipe_re,
                 model_supports_thinking as _pipe_mst,
                 normalize_reasoning_effort as _norm_pipe_re,
@@ -710,7 +710,7 @@ async def run_pipeline(ctx):
             if _pipe_st:
                 yield await ctx.emit({"type": "status", "content": _pipe_st})
             _pipe_ro_set = False
-            if _ag_think and _pipe_user_eff in _PIPE_POS_RE and _pipe_mst(_synth_mdl):
+            if _ag_think and _pipe_is_pos_re(_pipe_user_eff) and _pipe_mst(_synth_mdl):
                 try:
                     from backend.llama_client import manager as _pipe_mgr
                     from backend.manager_load import set_reasoning_override as _set_pipe_ro

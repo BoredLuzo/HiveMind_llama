@@ -84,12 +84,12 @@ async def _duo_loop_guards(ctx, ps: _DuoLoopGuardsState):
                     from backend.llama_server_manager import manager as _lsm_hc
                     await _lsm_hc.evict(exec_mdl)
                     from core.model_sampling import (
-                        POSITIVE_REASONING_EFFORTS as _HC_POS_RE,
+                        is_positive_effort as _hc_is_pos_re,
                         model_supports_thinking as _hc_mst,
                         normalize_reasoning_effort as _hc_norm_re,
                     )
                     _hc_eff = _hc_norm_re((ctx.settings or {}).get("reasoning_effort"))
-                    if (_hc_eff in _HC_POS_RE or (_hc_eff == "auto" and bool(getattr(ctx.duo_config, "coder_tool_thinking", False)))) and _hc_mst(exec_mdl):
+                    if (_hc_is_pos_re(_hc_eff) or (_hc_eff == "auto" and bool(getattr(ctx.duo_config, "coder_tool_thinking", False)))) and _hc_mst(exec_mdl):
                         from backend.manager_load import set_reasoning_override as _set_hc_ro
                         _set_hc_ro(_lsm_hc, exec_mdl, True)
                     _dport = await _lsm_hc.ensure_loaded(

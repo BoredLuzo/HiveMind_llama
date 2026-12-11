@@ -281,13 +281,13 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
         )
         _need_raw_vision = (_img_plan.get("coder") == "raw")
         from core.model_sampling import (
-            POSITIVE_REASONING_EFFORTS as _CP_REUSE_POS_RE,
+            is_positive_effort as _cp_reuse_is_pos_re,
             model_supports_thinking as _cp_reuse_mst,
             normalize_reasoning_effort as _cp_reuse_norm_re,
         )
         _cp_reuse_eff = _cp_reuse_norm_re((ctx.settings or {}).get("reasoning_effort"))
         _coder_wants_reasoning_on = bool(
-            (_cp_reuse_eff in _CP_REUSE_POS_RE or (_cp_reuse_eff == "auto" and bool(getattr(ctx.duo_config, "coder_tool_thinking", False))))
+            (_cp_reuse_is_pos_re(_cp_reuse_eff) or (_cp_reuse_eff == "auto" and bool(getattr(ctx.duo_config, "coder_tool_thinking", False))))
             and _cp_reuse_mst(exec_mdl)
         )
         _plan_port_reasoning_ok = True
@@ -516,13 +516,13 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                             yield await ctx.emit({"type": "status",
                                 "content": f"⏳ Loading coder ({exec_mdl.split(':')[0]}, ctx={_coder_ctx_try})…"})
                             from core.model_sampling import (
-                                POSITIVE_REASONING_EFFORTS as _CP_POS_RE,
+                                is_positive_effort as _cp_is_pos_re,
                                 model_supports_thinking as _cp_mst,
                                 normalize_reasoning_effort as _cp_norm_re,
                             )
                             _cp_eff = _cp_norm_re((ctx.settings or {}).get("reasoning_effort"))
                             _cp_wants_think = (
-                                _cp_eff in _CP_POS_RE
+                                _cp_is_pos_re(_cp_eff)
                                 or (_cp_eff == "auto" and bool(ctx.duo_config.coder_tool_thinking))
                             )
                             if _cp_wants_think and _cp_mst(exec_mdl):

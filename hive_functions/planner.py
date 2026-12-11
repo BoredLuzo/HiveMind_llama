@@ -1430,7 +1430,7 @@ async def run_planner(
 
     settings = settings or {}
     from core.model_sampling import (
-        POSITIVE_REASONING_EFFORTS as _PLAN_POS_RE,
+        is_positive_effort as _plan_is_pos_re,
         model_supports_thinking as _plan_mst,
         normalize_reasoning_effort as _norm_plan_re,
         resolve_planner_effort_settings as _res_plan_cfg,
@@ -1440,7 +1440,7 @@ async def run_planner(
     _p_supports = _plan_mst(planner_model)
     if not _p_supports or _p_user_eff == "none":
         use_thinking = False
-    elif _p_user_eff in _PLAN_POS_RE:
+    elif _plan_is_pos_re(_p_user_eff):
         use_thinking = True
     result = PlannerResult(
         planner_model=planner_model,
@@ -1775,7 +1775,7 @@ async def run_inloop_planner(
     """
     settings = settings or {}
     from core.model_sampling import (
-        POSITIVE_REASONING_EFFORTS as _INLOOP_POS_RE,
+        is_positive_effort as _inloop_is_pos_re,
         model_supports_thinking as _inloop_mst,
         normalize_reasoning_effort as _norm_inloop_re,
         resolve_planner_effort_settings as _res_inloop_cfg,
@@ -1786,7 +1786,7 @@ async def run_inloop_planner(
     _inloop_supports = _inloop_mst(planner_model)
     if not _inloop_supports or _inloop_user_eff == "none":
         use_thinking = False
-    elif _inloop_user_eff in _INLOOP_POS_RE:
+    elif _inloop_is_pos_re(_inloop_user_eff):
         use_thinking = True
 
     _plan_user_msg = build_planner_user_prompt(

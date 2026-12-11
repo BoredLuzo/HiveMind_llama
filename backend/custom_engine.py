@@ -104,6 +104,16 @@ def custom_engine_profile(model: str) -> dict:
     return {}
 
 
+def engine_reads_effort_itself(model: str) -> bool:
+    """True for an own engine without Jinja: it gets the exact effort number.
+
+    A llama.cpp fork renders the model's template, which may reject numbers.
+    """
+    server_bin = str(custom_engine_profile(model).get("server_bin") or "").strip()
+    flags = _probe_custom_bin_flags(Path(server_bin)) if server_bin else None
+    return bool(flags) and not flags & {"--jinja", "--chat-template", "--chat-template-file"}
+
+
 def is_custom_engine_model(model: str) -> bool:
     """Return True when *model* uses a user-configured custom server binary or external port."""
     return bool(custom_engine_profile(model))

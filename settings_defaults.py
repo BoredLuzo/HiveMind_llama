@@ -353,7 +353,8 @@ DEFAULT_SETTINGS = {
     "duo_coder_tool_thinking_auto_mode": "off",
     # REASONING-EFFORT (2026-11-22): template-driven composer reasoning effort /
     # thinking toggle ("auto" inherits per-agent sidebar/card settings + model
-    # profile defaults; independent of Think-Budget sliders).
+    # profile defaults; independent of Think-Budget sliders). A number between
+    # 0 and 1 such as "0.85" works as well.
     "reasoning_effort": "auto",
     # PLANNER-REASONING-EFFORT (2026-11-23): independent sidebar reasoning effort
     # for the Code Duo Planner ("auto" follows Planner Thinking + planner model default).

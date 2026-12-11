@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import datetime as _dt
+import re
 from typing import Any, TYPE_CHECKING
 
 from httpx import HTTPError
@@ -764,7 +765,8 @@ class _BridgeCommandsMixin:
                 f"  Direct / Coder: {_now('reasoning_effort')}\n"
                 f"  Planner: {_now('planner_reasoning_effort')}\n\n"
                 f"Buttons set: {'Planner' if target == 'planner' else 'Direct / Coder'}. "
-                "Applies from the next run. auto follows the engine.",
+                "Applies from the next run. auto follows the engine. "
+                "Own value: /effort 0.85",
                 effort_keyboard(target, str(phone.get(key) or "")))
 
     async def effort_text(self, arg: str) -> str:
@@ -787,9 +789,13 @@ class _BridgeCommandsMixin:
             target_key = "planner_reasoning_effort"
             target_lbl = "Planner"
             tokens = tokens[1:]
-        if len(tokens) != 1 or tokens[0] not in aliases:
-            return "❌ Use /effort [planner] <auto|off|on|minimal|low|medium|high|max>."
-        level = aliases[tokens[0]]
+        level = aliases.get(tokens[0], "") if len(tokens) == 1 else ""
+        if len(tokens) == 1 and re.fullmatch(r"0?[.,]\d+", tokens[0]):
+            number = round(float(tokens[0].replace(",", ".")), 2)
+            level = f"{min(0.99, number):g}" if number else ""
+        if not level:
+            return ("❌ Use /effort [planner] <auto|off|on|minimal|low|medium|high|max> "
+                    "or a number from 0.01 to 0.99.")
         if level == "auto":
             ov.pop(target_key, None)
             msg = f"🧠 Effort ({target_lbl}): auto (follows engine/UI defaults)."

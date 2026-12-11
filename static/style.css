@@ -403,6 +403,12 @@ header{grid-column:1/-1;background:var(--bg2);border-bottom:1px solid #222a38;
 .effort-opt:disabled:hover,.effort-opt.disabled:hover{background:transparent}
 .effort-menu-empty{padding:8px 9px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);text-align:center}
 .effort-menu-empty[hidden]{display:none}
+.effort-custom{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 9px;border-top:1px solid var(--b2)}
+.effort-custom[hidden]{display:none}
+.effort-custom.active .effort-opt-name{color:var(--amber);font-weight:600}
+.effort-custom input{width:54px;padding:4px 6px;border:1px solid var(--b2);border-radius:6px;background:transparent;color:var(--txh);
+  font-family:'IBM Plex Mono',monospace;font-size:11px;text-align:right}
+.effort-custom.active input{border-color:var(--amber)}
 .effort-menu-ovr{margin-top:5px;padding:4px 6px;border-radius:5px;display:flex;align-items:center;justify-content:space-between;gap:6px;
   font-family:'IBM Plex Mono',monospace;font-size:9.5px;background:rgba(240,168,64,.12);
   border:1px solid rgba(240,168,64,.35);color:var(--amber)}

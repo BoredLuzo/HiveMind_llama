@@ -217,7 +217,7 @@ async def _duo_session_epilogue(ctx, ps):
             try:
                 import contextlib as _ctxlib_ep
                 from core.model_sampling import (
-                    POSITIVE_REASONING_EFFORTS as _EP_POS_RE,
+                    is_positive_effort as _ep_is_pos_re,
                     model_supports_thinking as _ep_mst,
                     normalize_reasoning_effort as _ep_norm_re,
                     resolve_agent_sampling as _resolve_ep_smp,
@@ -227,7 +227,7 @@ async def _duo_session_epilogue(ctx, ps):
                     settings=ctx.settings, role="synthesizer",
                 )
                 _ep_user_eff = _ep_norm_re((ctx.settings or {}).get("reasoning_effort"))
-                if _ep_think and _ep_user_eff in _EP_POS_RE and _ep_mst(_pipe_synth.model):
+                if _ep_think and _ep_is_pos_re(_ep_user_eff) and _ep_mst(_pipe_synth.model):
                     from backend.llama_client import manager as _ep_mgr
                     from backend.manager_load import set_reasoning_override as _set_ep_ro
                     _set_ep_ro(_ep_mgr, _pipe_synth.model, True)

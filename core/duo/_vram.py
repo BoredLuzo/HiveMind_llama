@@ -237,14 +237,14 @@ async def _phase_vram(ctx, state: dict):
             else:
                 _pc_ctx = resolve_ctx(ctx.settings.get("duo_critic_ctx") or ctx.settings.get("duo_coder_ctx_normal"), _pm, "critic")
             from core.model_sampling import (
-                POSITIVE_REASONING_EFFORTS as _PIN_POS_RE,
+                is_positive_effort as _pin_is_pos_re,
                 model_supports_thinking as _pin_mst,
                 normalize_reasoning_effort as _pin_norm_re,
             )
             _pin_eff = _pin_norm_re((ctx.settings or {}).get("reasoning_effort"))
             if (
                 _pm in (coder_mdl, exec_mdl)
-                and (_pin_eff in _PIN_POS_RE or (_pin_eff == "auto" and bool(getattr(ctx.duo_config, "coder_tool_thinking", False))))
+                and (_pin_is_pos_re(_pin_eff) or (_pin_eff == "auto" and bool(getattr(ctx.duo_config, "coder_tool_thinking", False))))
                 and _pin_mst(_pm)
             ):
                 try:
@@ -291,7 +291,7 @@ async def _phase_vram(ctx, state: dict):
     if _tool_think_auto_mode not in {"off", "balanced", "on_fail", "always"}:
         _tool_think_auto_mode = "off"
     from core.model_sampling import (
-        POSITIVE_REASONING_EFFORTS as _VRAM_POS_RE,
+        is_positive_effort as _vram_is_pos_re,
         format_reasoning_effort_status as _vram_fmt_re,
         model_supports_thinking as _mst_vram,
         normalize_reasoning_effort as _norm_re_vram,
@@ -312,7 +312,7 @@ async def _phase_vram(ctx, state: dict):
         _effective_tool_think_toggle = False
         _tool_think_auto_mode = "off"
         _coder_tool_think = False
-    elif _user_eff in _VRAM_POS_RE and _exec_native_think:
+    elif _vram_is_pos_re(_user_eff) and _exec_native_think:
         _effective_tool_think_toggle = True
         _exec_supports_thinking = True
         _exec_has_thinking = True
@@ -402,7 +402,7 @@ async def _phase_vram(ctx, state: dict):
     )
     if _exec_native_think and (
         ctx.duo_config.coder_tool_thinking_explicit
-        or _user_eff in _VRAM_POS_RE
+        or _vram_is_pos_re(_user_eff)
         or (_user_eff == "auto" and _coder_tool_think)
     ):
         _set_ro_vram(_lsm_ro, exec_mdl, _coder_tool_think)

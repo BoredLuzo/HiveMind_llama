@@ -118,6 +118,14 @@
               </span>
               <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
             </button>
+            <label class="effort-custom" title="Any level between the named ones. low is 0.2, medium 0.7, high 0.9, max 0.99.">
+              <span class="effort-opt-main">
+                <span class="effort-opt-name">Custom</span>
+                <span class="effort-opt-desc"></span>
+              </span>
+              <input type="text" inputmode="decimal" maxlength="5" placeholder="0.85" aria-label="Custom thinking effort from 0.01 to 0.99"
+                onkeydown="if(event.key==='Enter')this.blur()" onchange="var n=_readEffortNumber(this);if(n)setReasoningEffort(n)">
+            </label>
             <div id="effort-menu-empty" class="effort-menu-empty" hidden></div>
           </div>
         </div>
@@ -297,6 +305,14 @@
                 </span>
                 <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
               </button>
+              <label class="effort-custom" title="Any level between the named ones. low is 0.2, medium 0.7, high 0.9, max 0.99.">
+                <span class="effort-opt-main">
+                  <span class="effort-opt-name">Custom</span>
+                  <span class="effort-opt-desc"></span>
+                </span>
+                <input type="text" inputmode="decimal" maxlength="5" placeholder="0.85" aria-label="Custom thinking effort from 0.01 to 0.99"
+                  onkeydown="if(event.key==='Enter')this.blur()" onchange="var n=_readEffortNumber(this);if(n)setReasoningEffort(n)">
+              </label>
               <div id="sidebar-main-effort-menu-empty" class="effort-menu-empty" hidden></div>
             </div>
           </div>
@@ -380,6 +396,14 @@
                 </span>
                 <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
               </button>
+              <label class="effort-custom" title="Any level between the named ones. low is 0.2, medium 0.7, high 0.9, max 0.99.">
+                <span class="effort-opt-main">
+                  <span class="effort-opt-name">Custom</span>
+                  <span class="effort-opt-desc"></span>
+                </span>
+                <input type="text" inputmode="decimal" maxlength="5" placeholder="0.85" aria-label="Custom thinking effort from 0.01 to 0.99"
+                  onkeydown="if(event.key==='Enter')this.blur()" onchange="var n=_readEffortNumber(this);if(n)setPlannerReasoningEffort(n)">
+              </label>
               <div id="planner-effort-menu-empty" class="effort-menu-empty" hidden></div>
             </div>
           </div>

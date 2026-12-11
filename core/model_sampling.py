@@ -43,15 +43,63 @@ _FLAT_SAMPLING_KEYS = (
 )
 
 VALID_REASONING_EFFORTS = ("auto", "none", "on", "minimal", "low", "medium", "high", "max")
-POSITIVE_REASONING_EFFORTS = frozenset({"on", "minimal", "low", "medium", "high", "max"})
+# A level can also be a number between 0 and 1, kept as text like "0.85". The
+# names sit on the same scale, as in the chat templates that work with numbers.
+EFFORT_SCALE = {"minimal": 0.1, "low": 0.2, "medium": 0.7, "high": 0.9, "max": 0.99}
 _EFFORT_USER_ROLES = frozenset({"direct", "duo_coder", "duo_planner", "synthesizer"})
 _EFFORT_NONE_ROLES = frozenset({"direct", "duo_coder", "duo_planner", "synthesizer", "analyst", "refiner", "critic", "vision"})
 
 
+def effort_number(effort: object) -> float | None:
+    """0.85 for "0.85" or "0,85", None for a name."""
+    text = str(effort or "").strip().replace(",", ".", 1)
+    if "." not in text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return min(0.99, max(0.01, round(value, 2))) if 0.0 < value <= 1.0 else None
+
+
+def is_positive_effort(effort: str) -> bool:
+    """True for every level that asks the model to think."""
+    return effort == "on" or effort in EFFORT_SCALE or effort_number(effort) is not None
+
+
+def effort_ratio(effort: str) -> float | None:
+    """Share of the free context a level may use for thinking, None if it sets none."""
+    number = effort_number(effort)
+    return OPENROUTER_EFFORT_RATIOS.get(effort) if number is None else number
+
+
+def set_effort(payload: dict, effort: str) -> None:
+    """Write a level into a request, in the form the engine reads.
+
+    llama.cpp hands a number to the chat template only inside
+    chat_template_kwargs. As reasoning_effort it ignores a number and fails on
+    the same number as text.
+    """
+    number = effort_number(effort)
+    kwargs = dict(payload.get("chat_template_kwargs") or {})
+    kwargs.pop("reasoning_effort", None)
+    payload.pop("reasoning_effort", None)
+    if number is not None:
+        kwargs["reasoning_effort"] = number
+    elif effort:
+        payload["reasoning_effort"] = effort
+    if kwargs or "chat_template_kwargs" in payload:
+        payload["chat_template_kwargs"] = kwargs
+
+
 def normalize_reasoning_effort(raw: object) -> str:
-    """Normalize user or profile reasoning_effort strings to VALID_REASONING_EFFORTS."""
+    """Normalize user or profile reasoning_effort strings to VALID_REASONING_EFFORTS
+    or a number like "0.85"."""
     val = str(raw or "").strip().lower()
-    if val in ("off", "disabled", "false", "0"):
+    number = effort_number(val)
+    if number is not None:
+        return f"{number:g}"
+    if val in ("off", "disabled", "false", "0", "0.0"):
         return "none"
     if val in ("true", "1", "enabled"):
         return "on"
@@ -88,7 +136,7 @@ def format_reasoning_effort_status(
     """Format the UI/log status line for an explicit reasoning_effort override."""
     if user_eff == "none":
         return f"🧠 {scope_label}: none ({source_label} override — {disable_target} disabled)"
-    if user_eff in POSITIVE_REASONING_EFFORTS:
+    if is_positive_effort(user_eff):
         is_sup = model_supports_thinking(model_name) if supported is None else bool(supported)
         if is_sup:
             mapped = clamp_reasoning_effort_for_model(model_name, user_eff)
@@ -103,17 +151,11 @@ def set_disabled_reasoning_effort(
 ) -> bool:
     """Apply 'none' or strip payload['reasoning_effort'] safely for model_name."""
     if model_name:
-        _clamped_off = clamp_reasoning_effort_for_model(model_name, "none")
-        if _clamped_off:
-            payload["reasoning_effort"] = _clamped_off
-            return True
-        payload.pop("reasoning_effort", None)
-        return False
-    if empty_keeps_none:
-        payload["reasoning_effort"] = "none"
-        return True
-    payload.pop("reasoning_effort", None)
-    return False
+        off = clamp_reasoning_effort_for_model(model_name, "none")
+    else:
+        off = "none" if empty_keeps_none else ""
+    set_effort(payload, off)
+    return bool(off)
 
 
 def clamp_reasoning_effort_for_model(model_name: str, effort: str) -> str:
@@ -136,11 +178,17 @@ def clamp_reasoning_effort_for_model(model_name: str, effort: str) -> str:
         return ""
     if eff == "on":
         return ""
+    number = effort_number(eff)
+    if number is not None and info.get("takes_numbers"):
+        return eff
     if eff in levels:
         return str(wire_map.get(eff, eff))
     pos = [lvl for lvl in ("minimal", "low", "medium", "high", "max") if lvl in levels]
     if not pos:
         return ""
+    if number is not None:
+        best = min(pos, key=lambda cand: (abs(EFFORT_SCALE[cand] - number), -EFFORT_SCALE[cand]))
+        return str(wire_map.get(best, best))
     scale = {"minimal": 0, "low": 1, "medium": 2, "high": 3, "max": 4}
     target_rank = scale.get(eff, 2)
     best = min(pos, key=lambda cand: (abs(scale[cand] - target_rank), -scale[cand]))
@@ -163,7 +211,7 @@ def resolve_reasoning_effort(
                 return ""
             if user_eff == "on":
                 prof_eff = normalize_reasoning_effort((profile or {}).get("reasoning_effort"))
-                if prof_eff in ("minimal", "low", "medium", "high", "max"):
+                if prof_eff != "on" and is_positive_effort(prof_eff):
                     return clamp_reasoning_effort_for_model(model_name, prof_eff)
                 return ""
             return clamp_reasoning_effort_for_model(model_name, user_eff)
@@ -198,7 +246,7 @@ def resolve_effort_thinking_budget(
 ) -> int:
     """Compute thinking token budget from OpenRouter effort_ratio over free context."""
     eff = normalize_reasoning_effort(effort)
-    ratio = OPENROUTER_EFFORT_RATIOS.get(eff)
+    ratio = effort_ratio(eff)
     if ratio is None:
         return 0
     pool = max(0, int(free_ctx_tokens or 0) - max(0, int(answer_reserve_tokens or 0)))
@@ -222,7 +270,7 @@ def resolve_effort_max_tokens(
     and llama.cpp free-context semantics.
 
     Leaves `auto`, `none`, and `on` untouched (`base_max_tokens`). For explicit
-    graduated efforts (`minimal`/`low`/`medium`/`high`/`max`), reserves `answer_budget`
+    graduated efforts (`minimal`/`low`/`medium`/`high`/`max` or a number), reserves `answer_budget`
     for visible output/tool-calls and adds `effort_ratio * remaining_free_ctx` on top,
     bounded by `ctx_tokens - input_tokens - reserve_tokens`.
     """
@@ -230,7 +278,7 @@ def resolve_effort_max_tokens(
     if not thinking:
         return base
     eff = normalize_reasoning_effort(effort)
-    ratio = OPENROUTER_EFFORT_RATIOS.get(eff)
+    ratio = effort_ratio(eff)
     if ratio is None:
         return base
     ctx = int(ctx_tokens or 0)
@@ -242,7 +290,7 @@ def resolve_effort_max_tokens(
     free_ctx = max(0, ctx - max(0, int(input_tokens or 0)) - max(256, int(reserve_tokens or 0)))
     if free_ctx <= base:
         return base
-    ans_floor = 2048 if eff in ("medium", "high", "max") else base
+    ans_floor = 2048 if ratio >= OPENROUTER_EFFORT_RATIOS["medium"] else base
     answer_budget = min(free_ctx, max(base, min(ans_floor, free_ctx // 4)))
     if explicit_thinking_budget > 0:
         think_add = min(max(0, free_ctx - answer_budget), int(explicit_thinking_budget))
@@ -534,7 +582,7 @@ def resolve_agent_sampling(
     elif _user_eff == "none":
         eff_think = False
         eff_budget = 0
-    elif _user_eff in POSITIVE_REASONING_EFFORTS and _supports_think:
+    elif is_positive_effort(_user_eff) and _supports_think:
         eff_think = True
 
     smp = get_sampling_profile(model_name, thinking=eff_think, settings=settings, mode=mode)

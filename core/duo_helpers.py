@@ -455,8 +455,8 @@ def _calculate_thinking_tokens(
 ) -> int:
     _s = settings_dict or {}
     from core.model_sampling import (
-        OPENROUTER_EFFORT_RATIOS as _OR_RATIOS,
-        POSITIVE_REASONING_EFFORTS as _POS_RE,
+        effort_ratio as _eff_ratio,
+        is_positive_effort as _is_pos_re,
         model_supports_thinking as _mst_dh,
         normalize_reasoning_effort as _norm_re,
         resolve_effort_thinking_budget as _res_or_tb,
@@ -492,7 +492,7 @@ def _calculate_thinking_tokens(
                     pass
 
     if base_budget is None:
-        if _user_eff in _OR_RATIOS:
+        if _eff_ratio(_user_eff) is not None:
             available = max(0, available_ctx - input_tokens)
             if available < 64:
                 return 0
@@ -504,7 +504,7 @@ def _calculate_thinking_tokens(
                 answer_reserve_tokens=ans_res,
                 min_budget=1024,
             )
-        if _user_eff in _POS_RE:
+        if _is_pos_re(_user_eff):
             prof_tb = profile.get("thinking_budget", 2500)
             base_budget = prof_tb if prof_tb > 0 else 2500
         else:
@@ -514,7 +514,7 @@ def _calculate_thinking_tokens(
             if base_budget <= 0:
                 base_budget = 2500
 
-    if not _has_explicit_budget and _user_eff not in _POS_RE and input_tokens > 0 and input_tokens < base_budget * 0.2:
+    if not _has_explicit_budget and not _is_pos_re(_user_eff) and input_tokens > 0 and input_tokens < base_budget * 0.2:
         adaptive_budget = max(200, int(base_budget * 0.3))
     else:
         adaptive_budget = base_budget
@@ -580,20 +580,15 @@ def _apply_thinking_fields(
         payload.setdefault("chat_template_kwargs", {})["enable_thinking"] = True
         if thinking_budget > 0:
             payload["thinking_budget"] = max(64, thinking_budget)
-        if reasoning_effort and reasoning_effort not in ("auto", "on", "none"):
-            if _mdl:
-                from core.model_sampling import clamp_reasoning_effort_for_model
-                _clamped = clamp_reasoning_effort_for_model(_mdl, reasoning_effort)
-                if _clamped and _clamped != "none":
-                    payload["reasoning_effort"] = _clamped
-                else:
-                    payload.pop("reasoning_effort", None)
-            elif reasoning_effort in ("minimal", "low", "medium", "high", "max", "xhigh"):
-                payload["reasoning_effort"] = reasoning_effort
-            else:
-                payload.pop("reasoning_effort", None)
-        else:
-            payload.pop("reasoning_effort", None)
+        from core.model_sampling import (
+            clamp_reasoning_effort_for_model, normalize_reasoning_effort, set_effort,
+        )
+        _eff = normalize_reasoning_effort(reasoning_effort)
+        if _eff in ("auto", "on", "none"):
+            _eff = ""
+        elif _mdl:
+            _eff = clamp_reasoning_effort_for_model(_mdl, _eff)
+        set_effort(payload, "" if _eff == "none" else _eff)
     else:
         payload["thinking"] = False
         payload["thinking_budget"] = 0

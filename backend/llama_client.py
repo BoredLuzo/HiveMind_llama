@@ -775,12 +775,9 @@ def _build_payload(messages: list, temperature: float, max_tokens: int,
         elif str(payload.get("reasoning_effort") or "").strip().lower() in ("none", "off", "disabled", "false", "0"):
             payload.pop("reasoning_effort", None)
     if model and "reasoning_effort" in payload and not _re_clamped_none:
-        from core.model_sampling import clamp_reasoning_effort_for_model as _clamp_re_lc2
+        from core.model_sampling import clamp_reasoning_effort_for_model as _clamp_re_lc2, set_effort as _set_re_lc
         _clamped_re = _clamp_re_lc2(model, str(payload.get("reasoning_effort") or ""))
-        if _clamped_re and not (thinking is True and _clamped_re == "none"):
-            payload["reasoning_effort"] = _clamped_re
-        else:
-            payload.pop("reasoning_effort", None)
+        _set_re_lc(payload, "" if thinking is True and _clamped_re == "none" else _clamped_re)
     if thinking_budget is not None:
         payload["thinking_budget"] = thinking_budget
     return payload

@@ -393,7 +393,7 @@ async def _duo_planner_phase(
     _plan_tracker = ps.plan_tracker
     try:
         from core.model_sampling import (
-            POSITIVE_REASONING_EFFORTS as _PLAN_POS_RE,
+            is_positive_effort as _plan_is_pos_re,
             clamp_reasoning_effort_for_model as _clamp_plan_re,
             model_supports_thinking as _mst_plan,
             normalize_reasoning_effort as _norm_re_plan,
@@ -435,7 +435,7 @@ async def _duo_planner_phase(
         )
         _planner_effective_thinking = (
             True
-            if (_plan_user_eff in _PLAN_POS_RE and _planner_supports_thinking)
+            if (_plan_is_pos_re(_plan_user_eff) and _planner_supports_thinking)
             else (
                 False
                 if _plan_user_eff == "none"
@@ -447,7 +447,7 @@ async def _duo_planner_phase(
                 "type": "status",
                 "content": "🧠 Planner reasoning effort: none (sidebar override — planner thinking disabled)",
             })
-        elif _plan_user_eff in _PLAN_POS_RE:
+        elif _plan_is_pos_re(_plan_user_eff):
             if _planner_supports_thinking:
                 _pm_map = _clamp_plan_re(_planner_model, _plan_user_eff)
                 _pm_sfx = f" → {_pm_map}" if (_pm_map and _pm_map != _plan_user_eff) else ""
@@ -1258,7 +1258,7 @@ def _build_critic_payload(
     )
     payload = _apply_thinking_fields(
         payload, critic_thinking, critic_thinking_budget,
-        reasoning_effort=str(payload.get("reasoning_effort") or ""),
+        reasoning_effort=str(critic_profile.get("reasoning_effort") or ""),
         model_name=critic_mdl,
     )
     return payload
@@ -2701,7 +2701,7 @@ async def _duo_prepare_coder_round_payload(
 ) -> AsyncIterator[dict]:
     """Resolve thinking budget, clamp max_tokens, run budget gate, sanitize history, and build payload."""
     from core.model_sampling import (
-        OPENROUTER_EFFORT_RATIOS as _OR_EFF_RATIOS,
+        effort_ratio as _eff_ratio,
         normalize_reasoning_effort as _norm_re_cap,
         resolve_effort_max_tokens as _resolve_eff_max_tok,
     )
@@ -2767,7 +2767,7 @@ async def _duo_prepare_coder_round_payload(
         input_tokens=int(_est_now),
         explicit_thinking_budget=(
             _tool_thinking_budget
-            if (_thinking and (_coder_slider_tb > 0 or _coder_user_eff not in _OR_EFF_RATIOS))
+            if (_thinking and (_coder_slider_tb > 0 or _eff_ratio(_coder_user_eff) is None))
             else 0
         ),
         reserve_tokens=_round_reserve,
@@ -2820,7 +2820,7 @@ async def _duo_prepare_coder_round_payload(
     except Exception as _san_err:
         logger.debug("[TOOLCALL-REPAIR] skipped: %s", _san_err)
     if _tool_thinking_budget > 0 and _max_tokens_round > 0:
-        if _coder_user_eff in _OR_EFF_RATIOS:
+        if _eff_ratio(_coder_user_eff) is not None:
             _ans_floor = min(_round_base_output, max(1024, int(_max_tokens_round * 0.15)))
             _budget_70_cap = max(1, int(_max_tokens_round) - _ans_floor)
         else:

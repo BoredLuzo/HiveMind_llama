@@ -562,6 +562,7 @@ def _apply_thinking_kwargs(payload, profile, thinking, coder_tool_think, setting
         normalize_reasoning_effort,
         resolve_reasoning_effort,
         set_disabled_reasoning_effort,
+        set_effort,
     )
     _mdl = str(payload.get("model") or "")
     _user_eff = normalize_reasoning_effort((settings or {}).get("reasoning_effort"))
@@ -578,10 +579,7 @@ def _apply_thinking_kwargs(payload, profile, thinking, coder_tool_think, setting
     _eff = resolve_reasoning_effort(
         settings, profile, thinking=True, model_name=_mdl,
     )
-    if _eff and _eff != "none":
-        payload["reasoning_effort"] = _eff
-    else:
-        payload.pop("reasoning_effort", None)
+    set_effort(payload, "" if _eff == "none" else _eff)
     ctk = payload.setdefault("chat_template_kwargs", {})
     ctk["enable_thinking"] = True
     if (profile or {}).get("preserve_thinking") and thinking:

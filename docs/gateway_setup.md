@@ -108,7 +108,7 @@ token; stop that other instance and start again.
 - **A run that did not finish** shows a **Continue** button. The chat keeps the
   files it changed and its last steps, so the next run knows where to go on.
 - **Chat & control:** `/new` (fresh chat), `/chat` (switch/list chats), `/follow <on|off>` (button for the last PC chat, default `on`), `/stop`, `/status`, `/verbose`, `/workspace <path>`, `/send <path>`, `/cron` (automations), `/purge`, `/shutdown`.
-- **Mode & models:** `/mode <auto|agentic|chat|pipeline|automap|off>`, `/effort` (buttons from auto to max, applies from the next run), `/models`, `/setModel <nr>` (applies immediately), `/preset <nr>`, `/ctx <nr|off>`, `/cancel` (clears phone model/ctx overrides), `/planner`, `/decider`.
+- **Mode & models:** `/mode <auto|agentic|chat|pipeline|automap|off>`, `/effort` (buttons from auto to max or an own value like `/effort 0.85`, applies from the next run), `/models`, `/setModel <nr>` (applies immediately), `/preset <nr>`, `/ctx <nr|off>`, `/cancel` (clears phone model/ctx overrides), `/planner`, `/decider`.
 - **Security & approvals:** `/restrict <on|off>`, `/gate <on|ask|deny|off>`, `/tools`, `/lock`, `/help`.
 - **Single run queue:** HiveMind runs one thing at a time. While a browser run works and mirroring is off, the bot asks you to wait.
 

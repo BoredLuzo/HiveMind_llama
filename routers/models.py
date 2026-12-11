@@ -304,6 +304,7 @@ def _build_models_profiles(models: list[str]) -> list[dict]:
                 p["thinking"] = True
             p["reasoning_mode"] = _r_mode
             p["reasoning_levels"] = _r_levels
+            p["reasoning_numbers"] = bool(_ri.get("takes_numbers"))
             p["reasoning_template_source"] = str(_ri.get("template_source") or "none")
             _samp = _reg_prof.get("sampling")
             _samp = _samp if isinstance(_samp, dict) else {}

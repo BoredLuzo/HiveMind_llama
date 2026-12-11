@@ -394,7 +394,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         # for the P9-override model → projector-less slot → POST 500.
         _agent = ctx.pipeline.agents["direct"]
         from core.model_sampling import (
-            POSITIVE_REASONING_EFFORTS as _DT_POS_RE,
+            is_positive_effort as _dt_is_pos_re,
             model_supports_thinking as _dt_mst,
             normalize_reasoning_effort as _dt_norm_re,
             resolve_agent_sampling as _resolve_dt_smp,
@@ -407,7 +407,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         _dt_st = _fmt_dt_re_st(model, _dt_user_eff, supported=_dt_mst(model))
         if _dt_st:
             yield {"type": "status", "content": _dt_st}
-        if _think and _dt_user_eff in _DT_POS_RE and _dt_mst(model):
+        if _think and _dt_is_pos_re(_dt_user_eff) and _dt_mst(model):
             from backend.manager_load import set_reasoning_override as _set_dt_ro
             _set_dt_ro(_mgr, model, True)
         try:
@@ -1229,7 +1229,7 @@ async def _run_direct_inner(ctx):
             parts = [_tool_content] if _tool_content else []
         else:
             from core.model_sampling import (
-                POSITIVE_REASONING_EFFORTS as _DIR_POS_RE,
+                is_positive_effort as _dir_is_pos_re,
                 model_supports_thinking as _dir_mst,
                 normalize_reasoning_effort as _dir_norm_re,
             )
@@ -1240,7 +1240,7 @@ async def _run_direct_inner(ctx):
                 if _dir_st:
                     yield await ctx.emit({"type": "status", "content": _dir_st})
             _dir_ro_set = False
-            if _direct_think and _dir_user_eff in _DIR_POS_RE and _dir_mst(_direct_model):
+            if _direct_think and _dir_is_pos_re(_dir_user_eff) and _dir_mst(_direct_model):
                 try:
                     from backend.llama_client import manager as _dir_mgr
                     from backend.manager_load import set_reasoning_override as _set_dir_ro

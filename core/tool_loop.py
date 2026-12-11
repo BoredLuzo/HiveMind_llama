@@ -429,16 +429,17 @@ class ToolLoop:
                     else:
                         _tools_payload = _phase_tools
             from core.model_sampling import (
-                POSITIVE_REASONING_EFFORTS as _TL_POS_RE,
+                is_positive_effort as _tl_is_pos_re,
                 clamp_reasoning_effort_for_model as _tl_clamp_re,
                 normalize_reasoning_effort as _tl_norm_re,
+                set_effort as _tl_set_effort,
             )
             _err_disabled = bool(getattr(self.cfg, "_thinking_disabled_by_error", False))
             _tl_user_eff = _tl_norm_re((self.cfg.settings or {}).get("reasoning_effort"))
             _tl_supports = model_supports_thinking(self.cfg.model)
             if _err_disabled or _tl_user_eff == "none":
                 _want_think = False
-            elif _tl_user_eff in _TL_POS_RE:
+            elif _tl_is_pos_re(_tl_user_eff):
                 _want_think = _tl_supports
             else:
                 _want_think = bool(self.cfg.thinking)
@@ -509,10 +510,7 @@ class ToolLoop:
                 _payload.setdefault("chat_template_kwargs", {})["enable_thinking"] = True
                 if _smp.get("preserve_thinking"):
                     _payload["chat_template_kwargs"]["preserve_thinking"] = True
-                if _eff and _eff != "none":
-                    _payload["reasoning_effort"] = _eff
-                else:
-                    _payload.pop("reasoning_effort", None)
+                _tl_set_effort(_payload, "" if _eff == "none" else _eff)
             if _overrides:
                 _payload.update(_overrides)
 

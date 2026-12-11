@@ -83,7 +83,7 @@ async def _duo_inloop_planner(ctx, ps):
     )
     if _run_thinking_now:
         from core.model_sampling import (
-            POSITIVE_REASONING_EFFORTS as _ILP_POS_RE,
+            is_positive_effort as _ilp_is_pos_re,
             format_reasoning_effort_status as _ilp_fmt_re,
             model_supports_thinking as _ilp_mst,
             normalize_reasoning_effort as _ilp_norm_re,
@@ -94,7 +94,7 @@ async def _duo_inloop_planner(ctx, ps):
         _ilp_supports = bool(_exec_has_thinking or _ilp_mst(exec_mdl))
         if not _ilp_supports or _ilp_user_eff == "none":
             _ilp_eff_thinking = False
-        elif _ilp_user_eff in _ILP_POS_RE:
+        elif _ilp_is_pos_re(_ilp_user_eff):
             _ilp_eff_thinking = True
         else:
             _ilp_eff_thinking = bool(_exec_has_thinking)

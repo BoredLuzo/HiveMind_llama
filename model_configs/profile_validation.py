@@ -39,8 +39,10 @@ def validate_sampling_block(block: dict, prefix: str = "sampling") -> str | None
             if float(v) < lo or float(v) > hi:
                 return f"{prefix}.{k} must be between {lo:g} and {hi:g}"
         elif k == "reasoning_effort":
-            if not isinstance(v, str) or v.strip().lower() not in VALID_REASONING_EFFORT_KEYS:
-                return f"{prefix}.{k} must be one of auto/none/on/minimal/low/medium/high/xhigh/max or null"
+            from core.model_sampling import effort_number
+            if str(v).strip().lower() not in VALID_REASONING_EFFORT_KEYS and effort_number(v) is None:
+                return (f"{prefix}.{k} must be one of auto/none/on/minimal/low/medium/high/xhigh/max, "
+                        "a number between 0 and 1, or null")
         elif isinstance(v, dict):
             err = validate_sampling_block(v, f"{prefix}.{k}")
             if err:

@@ -168,6 +168,7 @@ def strip_payload_extras(payload: dict) -> dict:
     ctk = dict(out.get("chat_template_kwargs") or {})
     ctk["enable_thinking"] = False
     ctk.pop("preserve_thinking", None)
+    ctk.pop("reasoning_effort", None)
     out["chat_template_kwargs"] = ctk
     return out
 

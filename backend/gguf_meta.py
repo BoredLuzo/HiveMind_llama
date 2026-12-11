@@ -75,6 +75,8 @@ _TPL_DEFAULT_PATS = tuple(
 )
 _TPL_ELSE_NUM_RE = re.compile(r"\breasoning_effort[^\n]*\belse\s+([0-9]+(?:\.[0-9]+)?)")
 _TPL_EFFORT_MAP_RE = re.compile(r"\beffort_map\s*=\s*\{([^}]+)\}")
+# A template that maps the names to numbers and also takes a number directly.
+_TPL_NUMBER_RE = re.compile(r"\beffort_map\s*=\s*\{[^}]*:\s*[0-9.]+[^}]*\}[\s\S]*\|\s*float\b")
 _TPL_MAP_KEY_RE = re.compile(r"['\"]([a-zA-Z0-9_]+)['\"]\s*:")
 _TPL_GUARD_RE = re.compile(r"reasoning_effort[^\n]*\bnot\s+in\s*[\(\[]([^\)\]]+)[\)\]]")
 _TPL_QUOTED_STR_RE = re.compile(r"['\"]([a-zA-Z0-9_]+)['\"]")
@@ -906,6 +908,7 @@ def inspect_template_reasoning(template_text: str, *, has_thinking: bool = False
         "accepts_none_effort": accepts_none_effort,
         "supports_enable_thinking": supports_enable_thinking,
         "template_default": tpl_default,
+        "takes_numbers": bool(_TPL_NUMBER_RE.search(tpl)),
     }
     if wire_map:
         out["wire_map"] = wire_map
@@ -1046,6 +1049,9 @@ def get_effective_reasoning_info(model_name: str) -> dict[str, Any]:
     else:
         info = inspect_template_reasoning(tpl_text, has_thinking=has_thinking)
         info["template_source"] = tpl_source
+        if info["mode"] == "effort" and not info.get("takes_numbers"):
+            from backend.custom_engine import engine_reads_effort_itself
+            info["takes_numbers"] = engine_reads_effort_itself(name)
 
     _REASONING_INFO_CACHE[cache_key] = (
         ext_key, ext_mtime, gguf_key, gguf_mtime, gguf_size, explicit_think, dict(info),

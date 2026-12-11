@@ -94,13 +94,13 @@ async def _duo_resolve_coder_port_cache(
             for _connect_attempt in range(3):
                 try:
                     from core.model_sampling import (
-                        POSITIVE_REASONING_EFFORTS as _CL_POS_RE,
+                        is_positive_effort as _cl_is_pos_re,
                         model_supports_thinking as _cl_mst,
                         normalize_reasoning_effort as _cl_norm_re,
                     )
                     _cl_eff = _cl_norm_re((ctx.settings or {}).get("reasoning_effort"))
                     _cl_wants_think = (
-                        _cl_eff in _CL_POS_RE
+                        _cl_is_pos_re(_cl_eff)
                         or (_cl_eff == "auto" and bool(ctx.duo_config.coder_tool_thinking))
                     )
                     if _cl_wants_think and _cl_mst(exec_mdl):

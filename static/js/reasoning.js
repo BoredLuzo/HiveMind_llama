@@ -21,8 +21,32 @@ var _REASONING_EFFORT_SHORT = {
   max: 'Max',
 };
 
+// The names on the number scale, same values as EFFORT_SCALE in core/model_sampling.py.
+var _EFFORT_SCALE = { minimal: 0.1, low: 0.2, medium: 0.7, high: 0.9, max: 0.99 };
+
+// 0.85 for "0.85" or "0,85", null for a name.
+function _effortNumber(v) {
+  var m = /^0?[.,]\d+$/.exec(String(v == null ? '' : v).trim());
+  var n = m ? Math.round(parseFloat(m[0].replace(',', '.')) * 100) / 100 : 0;
+  return n > 0 ? Math.min(0.99, n) : null;
+}
+
+function _nearestEffortName(num, names) {
+  return names.slice().sort(function(a, b) {
+    return Math.abs(_EFFORT_SCALE[a] - num) - Math.abs(_EFFORT_SCALE[b] - num) || _EFFORT_SCALE[b] - _EFFORT_SCALE[a];
+  })[0] || '';
+}
+
+// Named level that gives a number its color.
+function _effortColorKey(eff) {
+  var num = _effortNumber(eff);
+  return num === null ? eff : _nearestEffortName(num, Object.keys(_EFFORT_SCALE));
+}
+
 function _normalizeReasoningEffort(v) {
   var eff = String(v || 'auto').trim().toLowerCase();
+  var num = _effortNumber(eff);
+  if (num !== null) return String(num);
   if (eff === 'off' || eff === 'disabled' || eff === 'false' || eff === '0') return 'none';
   if (eff === 'true' || eff === '1' || eff === 'enabled') return 'on';
   if (eff === 'med') return 'medium';
@@ -62,6 +86,7 @@ function _getModelReasoningMetaUI(modelName) {
     known: true,
     mode: rMode,
     levels: rLevels,
+    numbers: Boolean(prof.reasoning_numbers),
     source: prof.reasoning_template_source || '',
     profEff: profEff ? _normalizeReasoningEffort(profEff) : '',
   };
@@ -71,7 +96,7 @@ function _modelSupportsThinkingUI(modelName) {
   return _getModelReasoningMetaUI(modelName).mode !== 'none';
 }
 
-function _resolveMappedEffortUI(rawEff, rMode, availLevels, profEff) {
+function _resolveMappedEffortUI(rawEff, rMode, availLevels, profEff, takesNumbers) {
   if (rawEff === 'auto') return 'auto';
   if (rMode === 'none') return '';
   if (rMode === 'binary') return rawEff === 'none' ? 'none' : 'on';
@@ -88,7 +113,10 @@ function _resolveMappedEffortUI(rawEff, rMode, availLevels, profEff) {
     return pos.length ? pos[Math.floor(pos.length / 2)] : 'on';
   }
   if (availLevels.indexOf(rawEff) >= 0) return rawEff;
+  var num = _effortNumber(rawEff);
+  if (num !== null && takesNumbers) return rawEff;
   if (!pos.length) return '';
+  if (num !== null) return _nearestEffortName(num, pos);
   var targetRank = scale[rawEff] !== undefined ? scale[rawEff] : 2;
   var best = pos[0];
   var bestDist = Math.abs(scale[best] - targetRank);
@@ -142,7 +170,7 @@ function _getActiveEffortState(v) {
   var supportsThinking = (rMode !== 'none');
   var availLevels = meta.levels;
   var eff = _normalizeReasoningEffort(v !== undefined ? v : S.reasoningEffort);
-  var mappedEff = _resolveMappedEffortUI(eff, rMode, availLevels, meta.profEff);
+  var mappedEff = _resolveMappedEffortUI(eff, rMode, availLevels, meta.profEff, meta.numbers);
   var isSkippedOnModel = (!supportsThinking && eff !== 'auto');
   var isOverriding = (supportsThinking && eff !== 'auto');
   var toggleOff = false;
@@ -162,7 +190,7 @@ function _getActiveEffortState(v) {
   } else if (rMode === 'binary') {
     effectiveAutoLabel = 'Auto \u00b7 On';
   } else if (meta.profEff && meta.profEff !== 'auto' && meta.profEff !== 'on') {
-    var autoMapped = _resolveMappedEffortUI(meta.profEff, rMode, availLevels) || meta.profEff;
+    var autoMapped = _resolveMappedEffortUI(meta.profEff, rMode, availLevels, '', meta.numbers) || meta.profEff;
     effectiveAutoLabel = 'Auto \u00b7 ' + (_REASONING_EFFORT_SHORT[autoMapped] || autoMapped);
   }
 
@@ -185,7 +213,7 @@ function _getActiveEffortState(v) {
   } else if (mappedEff && mappedEff !== eff) {
     trigLabel = (_REASONING_EFFORT_LABELS[mappedEff] || mappedEff) + ' (from ' + (_REASONING_EFFORT_SHORT[eff] || eff) + ')';
   } else {
-    trigLabel = _REASONING_EFFORT_LABELS[eff] || 'Auto';
+    trigLabel = _REASONING_EFFORT_LABELS[eff] || eff;
   }
 
   var srcLabel = '';
@@ -252,6 +280,7 @@ function _getActiveEffortState(v) {
     effectiveAutoLabel: effectiveAutoLabel,
     trigLabel: trigLabel,
     ctxText: ctxText,
+    numbers: meta.numbers,
     ovrKind: ovrKind,
     ovrText: ovrText,
     showReset: showReset,
@@ -277,7 +306,7 @@ function _syncReasoningOverrideBadges() {
     var tModel = _targetModelForEffortKey(key);
     var tMeta = _getModelReasoningMetaUI(tModel);
     var sup = tMeta.mode !== 'none';
-    var tMapped = _resolveMappedEffortUI(eff, tMeta.mode, tMeta.levels, tMeta.profEff);
+    var tMapped = _resolveMappedEffortUI(eff, tMeta.mode, tMeta.levels, tMeta.profEff, tMeta.numbers);
     var lbl;
     if (!sup && eff !== 'auto') {
       lbl = baseLbl + ' (n/a) \u00d7';
@@ -429,7 +458,7 @@ function _getPlannerEffortState(v) {
   var supportsThinking = (rMode !== 'none');
   var availLevels = meta.levels;
   var eff = _normalizeReasoningEffort(v !== undefined ? v : S.plannerReasoningEffort);
-  var mappedEff = _resolveMappedEffortUI(eff, rMode, availLevels, meta.profEff);
+  var mappedEff = _resolveMappedEffortUI(eff, rMode, availLevels, meta.profEff, meta.numbers);
   var isSkippedOnModel = (!supportsThinking && eff !== 'auto');
   var isOverriding = (supportsThinking && eff !== 'auto');
   var toggleOff = !S.duoAgenticThinking;
@@ -442,7 +471,7 @@ function _getPlannerEffortState(v) {
   } else if (rMode === 'binary') {
     effectiveAutoLabel = 'Auto \u00b7 On';
   } else if (meta.profEff && meta.profEff !== 'auto' && meta.profEff !== 'on') {
-    var autoMapped = _resolveMappedEffortUI(meta.profEff, rMode, availLevels) || meta.profEff;
+    var autoMapped = _resolveMappedEffortUI(meta.profEff, rMode, availLevels, '', meta.numbers) || meta.profEff;
     effectiveAutoLabel = 'Auto \u00b7 ' + (_REASONING_EFFORT_SHORT[autoMapped] || autoMapped);
   }
 
@@ -455,7 +484,7 @@ function _getPlannerEffortState(v) {
   } else if (mappedEff && mappedEff !== eff) {
     trigLabel = (_REASONING_EFFORT_LABELS[mappedEff] || mappedEff) + ' (from ' + (_REASONING_EFFORT_SHORT[eff] || eff) + ')';
   } else {
-    trigLabel = _REASONING_EFFORT_LABELS[eff] || 'Auto';
+    trigLabel = _REASONING_EFFORT_LABELS[eff] || eff;
   }
 
   var srcLabel = '';
@@ -497,7 +526,7 @@ function _getPlannerEffortState(v) {
     shortModel: shortM || 'planner model', rMode: rMode, availLevels: availLevels,
     supportsThinking: supportsThinking, isSkippedOnModel: isSkippedOnModel,
     isOverriding: isOverriding, effectiveAutoLabel: effectiveAutoLabel,
-    trigLabel: trigLabel, ctxText: ctxText,
+    trigLabel: trigLabel, ctxText: ctxText, numbers: meta.numbers,
     ovrKind: ovrKind, ovrText: ovrText, showReset: showReset,
   };
 }
@@ -542,7 +571,7 @@ function _renderPlannerReasoningEffortUI(v) {
   var eff = st.eff;
   var trig = document.getElementById('planner-effort-trigger');
   if (trig) {
-    trig.setAttribute('data-effort', st.trigEff);
+    trig.setAttribute('data-effort', _effortColorKey(st.trigEff));
     trig.setAttribute('data-override', st.isOverriding ? '1' : '0');
     if (!st.supportsThinking) trig.setAttribute('data-no-reasoning', '1');
     else if (typeof trig.removeAttribute === 'function') trig.removeAttribute('data-no-reasoning');
@@ -582,6 +611,7 @@ function _renderPlannerReasoningEffortUI(v) {
     if (!st.supportsThinking) emptyEl.textContent = st.shortModel + ' does not support native reasoning';
   }
   var menu = document.getElementById('planner-effort-menu');
+  _renderEffortNumber(menu, st);
   if (menu && menu.querySelectorAll) {
     var opts = menu.querySelectorAll('.effort-opt');
     for (var i = 0; i < opts.length; i++) {
@@ -630,7 +660,7 @@ function _renderSidebarMainEffortUI(st) {
   }
   var trig = document.getElementById('sidebar-main-effort-trigger');
   if (trig) {
-    trig.setAttribute('data-effort', st.trigEff);
+    trig.setAttribute('data-effort', _effortColorKey(st.trigEff));
     trig.setAttribute('data-override', st.isOverriding ? '1' : '0');
     if (!st.supportsThinking) trig.setAttribute('data-no-reasoning', '1');
     else if (typeof trig.removeAttribute === 'function') trig.removeAttribute('data-no-reasoning');
@@ -660,6 +690,7 @@ function _renderSidebarMainEffortUI(st) {
     if (!st.supportsThinking) emptyEl.textContent = st.shortModel + ' does not support native reasoning';
   }
   var menu = document.getElementById('sidebar-main-effort-menu');
+  _renderEffortNumber(menu, st);
   if (menu && menu.querySelectorAll) {
     var opts = menu.querySelectorAll('.effort-opt');
     for (var i = 0; i < opts.length; i++) {
@@ -682,6 +713,28 @@ function _renderSidebarMainEffortUI(st) {
       b.setAttribute('aria-selected', activeOpt ? 'true' : 'false');
     }
   }
+}
+
+// The number field below the levels of one menu.
+function _renderEffortNumber(menu, st) {
+  var box = menu && typeof menu.querySelector === 'function' ? menu.querySelector('.effort-custom') : null;
+  if (!box) return;
+  var num = _effortNumber(st.eff);
+  box.hidden = !st.supportsThinking || st.rMode === 'binary';
+  box.classList.toggle('active', num !== null);
+  box.querySelector('input').value = num === null ? '' : st.eff;
+  box.querySelector('.effort-opt-desc').textContent = st.numbers
+    ? 'Sent to the engine as it is'
+    : 'Nearest level, thinking budget as set';
+}
+
+// Enter or leaving the field. Returns the number to set, or '' after a wrong input.
+function _readEffortNumber(input) {
+  var raw = String(input.value || '').trim();
+  if (_effortNumber(raw) !== null) return raw;
+  input.value = '';
+  if (raw) input.placeholder = '0.01-0.99';
+  return '';
 }
 
 function _renderReasoningCardChrome(mainSt, planSt) {
@@ -741,7 +794,7 @@ function _renderReasoningEffortUI(v) {
   if (typeof document !== 'undefined') {
     var trig = document.getElementById('effort-trigger');
     if (trig) {
-      trig.setAttribute('data-effort', st.trigEff);
+      trig.setAttribute('data-effort', _effortColorKey(st.trigEff));
       trig.setAttribute('data-override', st.isOverriding ? '1' : '0');
       if (!st.supportsThinking) {
         trig.setAttribute('data-no-reasoning', '1');
@@ -780,6 +833,7 @@ function _renderReasoningEffortUI(v) {
       }
     }
     var menu = document.getElementById('effort-menu');
+    _renderEffortNumber(menu, st);
     if (menu && menu.querySelectorAll) {
       var opts = menu.querySelectorAll('.effort-opt');
       for (var i = 0; i < opts.length; i++) {
