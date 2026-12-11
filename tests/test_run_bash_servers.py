@@ -60,6 +60,16 @@ def _answers(port: int, wait_s: float = 5.0) -> bool:
             time.sleep(0.2)
 
 
+def _gone(port: int) -> bool:
+    """Windows ends a process tree shortly after the call that stops it."""
+    end = time.monotonic() + 5
+    while _answers(port, 0):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def _run(cmd: str, ws: Path) -> tuple[str, float]:
     t0 = time.monotonic()
     out = asyncio.run(et._inline_tool_run_bash({"cmd": cmd}, ws, str(ws)))
@@ -86,7 +96,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
                   m is not None and f"handle={m.group(1)}" in again and "already running" in again
                   and len(bg.list_background()) == 1, f"({again[:200]!r})")
             check(f"{name}: can be stopped",
-                  m is not None and bg.stop_background(m.group(1)) and not _answers(port, 0))
+                  m is not None and bg.stop_background(m.group(1)) and _gone(port))
 
         if sys.platform != "win32" or et._run_bash_shell_mode() == "bash":
             port = _free_port()
