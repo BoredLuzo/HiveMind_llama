@@ -11,6 +11,7 @@ from the phone stays in one chat.
 - **Telegram:** a run that did not finish has a Continue button, and the chat keeps the changed files and last steps. `/effort` has buttons.
 - **Telegram:** what the agent says while it works arrives right away. It used to wait for the end of the run.
 - **Thinking effort:** a Custom field takes any value from 0.01 to 0.99, on the phone with `/effort 0.85`. The share of the context for thinking follows it exactly. Models and engines that work with numbers get the value itself, all others the nearest level they know. The menu says which of the two applies to the selected model.
+- **New models without an update:** after loading a model, HiveMind asks llama.cpp which thinking levels its template takes instead of relying on known wordings. A MoE model that does not fit on the card keeps its experts in RAM even if its name says nothing about its size.
 - **Updater and download:** `deploy/check_engine.py` offers a llama.cpp update when an installed model needs one.
 
 ### Changed

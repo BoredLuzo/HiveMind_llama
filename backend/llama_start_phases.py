@@ -2778,6 +2778,8 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
         except (OSError, RuntimeError, ValueError, TypeError, KeyError,
                 AttributeError, IndexError, httpx.HTTPError):
             slot.swa_window = 0
+        from backend.effort_probe import learn_effort_levels
+        await learn_effort_levels(slot.port, model)
         if (
             _entry_slot_gen is not None
             and getattr(slot, "_lifecycle_gen", _entry_slot_gen) != _entry_slot_gen

@@ -742,6 +742,8 @@ def read_gguf_metadata(path_or_model: str | Path) -> dict[str, Any]:
 
 
 _REASONING_CANONICAL_ORDER = ("none", "minimal", "low", "medium", "high", "max")
+# Levels as the running server answered them, per template and model file.
+_SERVER_REASONING_INFO: dict[tuple, dict[str, Any]] = {}
 _REASONING_INFO_CACHE: dict[str, tuple[str, int, str, int, int, bool | None, dict[str, Any]]] = {}
 
 
@@ -941,6 +943,15 @@ def _gguf_stat_key(model_name: str) -> tuple[str, int, int]:
         return ("", 0, 0)
 
 
+def replace_reasoning_info(model_name: str, info: dict[str, Any]) -> None:
+    """Keep what the running server said until the model file or template changes."""
+    key = str(model_name or "").strip().lower()
+    cached = _REASONING_INFO_CACHE.get(key)
+    if cached and (cached[0] or cached[2]):
+        _SERVER_REASONING_INFO[cached[:5]] = dict(info)
+        _REASONING_INFO_CACHE[key] = (*cached[:6], dict(info))
+
+
 def get_effective_reasoning_info(model_name: str) -> dict[str, Any]:
     """Return effective reasoning capability/levels from external .jinja or GGUF metadata."""
     name = str(model_name or "").strip()
@@ -1048,7 +1059,8 @@ def get_effective_reasoning_info(model_name: str) -> dict[str, Any]:
             "template_source": tpl_source,
         }
     else:
-        info = inspect_template_reasoning(tpl_text, has_thinking=has_thinking)
+        info = dict(_SERVER_REASONING_INFO.get((ext_key, ext_mtime, gguf_key, gguf_mtime, gguf_size))
+                    or inspect_template_reasoning(tpl_text, has_thinking=has_thinking))
         info["template_source"] = tpl_source
         if info["mode"] == "effort" and not info.get("takes_numbers"):
             from backend.custom_engine import engine_reads_effort_itself

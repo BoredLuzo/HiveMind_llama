@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from . import llama_config as _llama_cfg
+from .effort_probe import learn_effort_levels
 from .llama_config import (
     LLAMA_BIN, GPU_LAYERS, CONTEXT_SIZE_DEFAULT,
     GPU_BACKEND,
@@ -564,6 +565,7 @@ class LlamaLoadMixin:
                 self._apply_slot_props(slot, model_name, _props_cache)
                 self._metric_inc("startup_orphan_rehabilitations")
             logger.info(f"[ADOPT] Slot {slot.slot_id} rehabilitated - {model_name} on port {slot.port}")
+            await learn_effort_levels(slot.port, model_name)
             return "rehabilitated"
 
         async with self._lock_or_null():
@@ -692,6 +694,7 @@ class LlamaLoadMixin:
                 rehabilitated.append(f"{model_name}@{slot.port}")
                 self._metric_inc("startup_orphan_rehabilitations")
                 logger.info(f"startup_cleanup: Slot {slot.slot_id} rehabilitated - {model_name} on port {slot.port}")
+                await learn_effort_levels(slot.port, model_name)
             else:
                 logger.warning(f"startup_cleanup: Port {slot.port} is alive but no model identifiable - killing process")
                 await self._kill_port(slot.port)

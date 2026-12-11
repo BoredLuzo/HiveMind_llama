@@ -474,6 +474,14 @@ def _try_registry_flash_attn_off(model_key: str) -> bool:
     ))
 
 
+def _too_big_for_gpu(weights_gb: float) -> bool:
+    """True if the weights leave less than 1.5 GB of the card for context and buffers."""
+    if GPU_BACKEND == "cpu":
+        return False
+    from backend.llama_vram_table import _effective_total_vram_mib
+    return weights_gb + 1.5 > _effective_total_vram_mib() / 1024
+
+
 def detect_moe_count(model_key: str) -> int:
     import re as _re_moe2
     _key = _re_moe2.sub(r"#\d+$", "", str(model_key or "").strip().lower()).removesuffix(":latest")
@@ -498,7 +506,9 @@ def detect_moe_count(model_key: str) -> int:
     try:
         from backend.gguf_meta import read_gguf_metadata as _gguf_meta
         meta = _gguf_meta(model_key)
-        if meta.get("is_moe") and float(meta.get("file_size_gb") or 0) >= 12.0:
+        size_gb = float(meta.get("file_size_gb") or 0)
+        if meta.get("is_moe") and (size_gb >= 12.0 or _too_big_for_gpu(
+                size_gb - float(meta.get("engram_gb") or 0))):
             blocks = int(meta.get("block_count") or 0)
             if blocks > 0:
                 return blocks
