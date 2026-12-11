@@ -86,7 +86,7 @@ function _getModelReasoningMetaUI(modelName) {
     known: true,
     mode: rMode,
     levels: rLevels,
-    numbers: Boolean(prof.reasoning_numbers),
+    numbers: String(prof.reasoning_numbers || ''),
     source: prof.reasoning_template_source || '',
     profEff: profEff ? _normalizeReasoningEffort(profEff) : '',
   };
@@ -715,6 +715,18 @@ function _renderSidebarMainEffortUI(st) {
   }
 }
 
+// What a number does with the selected model, shown next to the field.
+function _effortNumberNote(st, num) {
+  if (st.numbers === 'model') return 'This model reads the exact value';
+  var names = st.availLevels.filter(function(l) { return _EFFORT_SCALE[l]; });
+  if (!names.length) return 'No exact values with this model';
+  var known = 'This model only knows ' + names.map(function(l) { return _REASONING_EFFORT_LABELS[l]; }).join(', ') + '. ';
+  if (st.numbers === 'engine') return known + 'Your engine decides what it makes of the number.';
+  return known + (num === null
+    ? 'A number runs as the nearest one.'
+    : num + ' runs as ' + _REASONING_EFFORT_LABELS[_nearestEffortName(num, names)] + '.');
+}
+
 // The number field below the levels of one menu.
 function _renderEffortNumber(menu, st) {
   var box = menu && typeof menu.querySelector === 'function' ? menu.querySelector('.effort-custom') : null;
@@ -723,9 +735,8 @@ function _renderEffortNumber(menu, st) {
   box.hidden = !st.supportsThinking || st.rMode === 'binary';
   box.classList.toggle('active', num !== null);
   box.querySelector('input').value = num === null ? '' : st.eff;
-  box.querySelector('.effort-opt-desc').textContent = st.numbers
-    ? 'Sent to the engine as it is'
-    : 'Nearest level, thinking budget as set';
+  box.classList.toggle('inexact', st.numbers !== 'model');
+  box.querySelector('.effort-opt-desc').textContent = _effortNumberNote(st, num);
 }
 
 // Enter or leaving the field. Returns the number to set, or '' after a wrong input.

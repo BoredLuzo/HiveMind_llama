@@ -908,7 +908,8 @@ def inspect_template_reasoning(template_text: str, *, has_thinking: bool = False
         "accepts_none_effort": accepts_none_effort,
         "supports_enable_thinking": supports_enable_thinking,
         "template_default": tpl_default,
-        "takes_numbers": bool(_TPL_NUMBER_RE.search(tpl)),
+        # Who reads a number as effort: "model", "engine" or "" for nobody.
+        "takes_numbers": "model" if _TPL_NUMBER_RE.search(tpl) else "",
     }
     if wire_map:
         out["wire_map"] = wire_map
@@ -1051,7 +1052,7 @@ def get_effective_reasoning_info(model_name: str) -> dict[str, Any]:
         info["template_source"] = tpl_source
         if info["mode"] == "effort" and not info.get("takes_numbers"):
             from backend.custom_engine import engine_reads_effort_itself
-            info["takes_numbers"] = engine_reads_effort_itself(name)
+            info["takes_numbers"] = "engine" if engine_reads_effort_itself(name) else ""
 
     _REASONING_INFO_CACHE[cache_key] = (
         ext_key, ext_mtime, gguf_key, gguf_mtime, gguf_size, explicit_think, dict(info),

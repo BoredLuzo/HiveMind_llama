@@ -766,7 +766,7 @@ class _BridgeCommandsMixin:
                 f"  Planner: {_now('planner_reasoning_effort')}\n\n"
                 f"Buttons set: {'Planner' if target == 'planner' else 'Direct / Coder'}. "
                 "Applies from the next run. auto follows the engine. "
-                "Own value: /effort 0.85",
+                "Own value: /effort 0.85 (a model with fixed levels runs the nearest one)",
                 effort_keyboard(target, str(phone.get(key) or "")))
 
     async def effort_text(self, arg: str) -> str:

@@ -118,12 +118,21 @@ const src = readAllUiJs({ normalizeNewlines: true });
 const a = src.indexOf('var _REASONING_EFFORT_LABELS ='), b = src.indexOf('\n// removed: updateToolThinkingModeVis', a);
 const levels = ['none', 'low', 'high', 'max'];
 const ctx = { S: { mode: 'code_duo', reasoningEffort: 'auto', plannerReasoningEffort: 'auto', agentsCfg: {}, modelProfiles: {
-  words: { thinking: true, reasoning_mode: 'effort', reasoning_levels: levels, reasoning_numbers: false },
-  numbers: { thinking: true, reasoning_mode: 'effort', reasoning_levels: levels, reasoning_numbers: true } } } };
+  words: { thinking: true, reasoning_mode: 'effort', reasoning_levels: levels, reasoning_numbers: '' },
+  engine: { thinking: true, reasoning_mode: 'effort', reasoning_levels: levels, reasoning_numbers: 'engine' },
+  numbers: { thinking: true, reasoning_mode: 'effort', reasoning_levels: levels, reasoning_numbers: 'model' } } } };
 vm.createContext(ctx); vm.runInContext(src.slice(a, b), ctx);
 const label = (m, v) => { ctx.S.duoCoderModel = m; return ctx._getActiveEffortState(v).trigLabel; };
+const note = (m, v) => {
+  const parts = { input: { value: '' }, '.effort-opt-desc': {} }, cls = {};
+  const box = { classList: { toggle: (c, on) => { cls[c] = on; } }, querySelector: q => parts[q] };
+  ctx.S.duoCoderModel = m;
+  ctx._renderEffortNumber({ querySelector: () => box }, ctx._getActiveEffortState(v));
+  return [parts['.effort-opt-desc'].textContent, cls.inexact];
+};
 const read = v => { const i = { value: v, placeholder: '' }; return ctx._readEffortNumber(i); };
 console.log(JSON.stringify({ scale: ctx._EFFORT_SCALE, norm: ['0,9', '.5', '1.5', 'high', '0'].map(ctx._normalizeReasoningEffort),
+  notes: { numbers: note('numbers', '0.9'), engine: note('engine', '0.9'), words: note('words', '0.3'), empty: note('words', 'auto') },
   exact: label('numbers', '0.85'), mapped: label('words', '0.9'), read: [read('0,85'), read('abc'), read('')] }));
 """
     run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
@@ -132,6 +141,12 @@ console.log(JSON.stringify({ scale: ctx._EFFORT_SCALE, norm: ['0,9', '.5', '1.5'
     check("the browser reads numbers like the server", got.get("norm") == ["0.9", "0.5", "auto", "high", "none"], str(got))
     check("the button shows the number, and the level when the model gets one",
           got.get("exact") == "0.85" and got.get("mapped") == "High (from 0.9)", str(got))
+    notes = got.get("notes") or {}
+    check("the menu marks every model that does not read the exact number",
+          {k: v[1] for k, v in notes.items()} == {"numbers": False, "engine": True, "words": True, "empty": True}, str(notes))
+    check("it names the levels the model knows and the one a number becomes",
+          all("Low, High, Max" in notes[k][0] for k in ("engine", "words", "empty"))
+          and "0.3 runs as Low" in notes["words"][0] and "runs as" not in notes["engine"][0], str(notes))
     check("a wrong input is not sent", got.get("read") == ["0,85", "", ""], str(got))
 
 
