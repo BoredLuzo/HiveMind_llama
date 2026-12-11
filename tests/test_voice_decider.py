@@ -48,7 +48,7 @@ class _Messenger:
     async def send_voice(self, data, *args, **kwargs):
         return {"message_id": self._id}
 
-    async def edit_message(self, message_id, text):
+    async def edit_message(self, message_id, text, **_kw):
         self.edits.append((message_id, text))
 
     async def send_document(self, data, filename):

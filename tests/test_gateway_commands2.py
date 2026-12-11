@@ -421,10 +421,10 @@ async def t_help():
     text = next((t for _, t in api.sent if "quick guide" in t), "")
     check("/help: instruction list title", bool(text))
     # help rewrite: restrict wording + new commands (/purge /shutdown,
-    # /gate on|off, free-text ask answers)
+    # /gate, free-text ask answers)
     for needle in ("/stop", "/mode auto", "/setModel", "/workspace",
                    "restricted by default", "1 (allow once)",
-                   "/purge", "/shutdown", "/gate on|off", "free text"):
+                   "/purge", "/shutdown", "/gate off", "free text"):
         check(f"/help: mentions {needle[:24]!r}", needle in text)
 
 

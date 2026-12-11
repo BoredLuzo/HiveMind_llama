@@ -8,6 +8,7 @@ from typing import Any, TYPE_CHECKING
 from httpx import HTTPError
 
 from . import render
+from .bridge_show import new_view
 from .hive_client import HiveUnreachable
 from .telegram_api import TelegramApiError
 
@@ -45,15 +46,16 @@ class _BridgeRelayMixin:
         async def _write_turn(self, chat_id: str, turn: dict) -> int: ...
         async def _edit_status(self, message_id: Any, text: Any) -> None: ...
         def _log_note(self, text: str) -> None: ...
-        async def _flush_thinking(self, text: str, *, label: str = "") -> None: ...
-        async def _flush_thinking_pair(
-            self, pair: list[str], *, swallow_errors: bool = False
-        ) -> None: ...
+        async def _show_event(self, view: dict, ev: dict) -> None: ...
+        async def _show_thinking(self, view: dict) -> None: ...
+        async def _update_block(self, view: dict, now: bool = False) -> None: ...
+        async def _end_block(self, view: dict) -> None: ...
+        def _final_text(self, view: dict) -> str: ...
+        @staticmethod
+        def _plan_text(ev: dict) -> str: ...
         async def _deliver_send_file(self, ev: dict, fallback_ws: str = "") -> None: ...
         @staticmethod
         def _format_steer_note(ev: dict) -> str: ...
-        @staticmethod
-        def _format_file_change_line(ev: dict) -> str: ...
         @staticmethod
         def _compute_card_did(
             rid: str, decision_id: str, preview: str, *, kind: str, ui_mirror: bool = False
@@ -81,13 +83,6 @@ class _BridgeRelayMixin:
 
     # -- P10: run takeover - mirror a UI/engine run to the phone ---------
 
-    async def _flush_mirror_thinking_pair(self, m: dict) -> None:
-        _tp = [m.get("planner_think") or "", m.get("tick_think") or ""]
-        try:
-            await self._flush_thinking_pair(_tp)
-        finally:
-            m["planner_think"], m["tick_think"] = _tp
-
     def _mirror(self) -> dict:
         if not hasattr(self, "_mirror_state"):
             self._mirror_state = {"run_id": None, "after": 0,
@@ -96,11 +91,7 @@ class _BridgeRelayMixin:
                                   "approval_decision_id": "",
                                   "approval_card_did": "",
                                   "approval_tool": "",
-                                  "other_run_noted": "", "last_phase": "",
-                                  "tool_relay_seen": {},
-                                  "answer_parts": [],
-                                  "tick_think": "",
-                                  "planner_think": "",
+                                  "other_run_noted": "", **new_view(),
                                   "last_tick": 0.0}
         return self._mirror_state
 
@@ -111,11 +102,8 @@ class _BridgeRelayMixin:
                   "last_status": "", "approval_sig": None,
                   "approval_decision_id": "", "approval_card_did": "",
                   "approval_tool": "",
-                  "other_run_noted": "", "last_phase": "",
-                  "tool_relay_seen": {}, "answer_parts": [],
-                  "tick_think": "", "planner_think": "",
-                  "ctx_marks": set(), "ctx_compression_noted": False,
-                  "answer_sent_upto": 0, "catchup_tool_lines": []})
+                  "other_run_noted": "", **new_view(),
+                  "catchup_tool_lines": []})
         # A new mirror run may legitimately send the same filename again.
         self._sent_files.clear()
 
@@ -191,24 +179,10 @@ class _BridgeRelayMixin:
             if m["run_id"]:
                 rid, frames = m["run_id"], j.get("frames") \
                     if isinstance(j, dict) else None
-                reason = self._parse_done(frames) or "finished"
-                for _f in frames or []:  # read since the last tick
-                    if isinstance(_f, str) and '"type": "steer"' in _f:
-                        try:
-                            await self._mirror_note_read(
-                                str(rid), json.loads(_f.removeprefix("data: ")))
-                        except ValueError:
-                            continue
-                # R6 FAZIT ON EARLY DONE (owner report, live 10:2x): a
-                # run that finished between two ticks landed HERE and
-                # the phone got a bare "finished" line - the produced
-                # answer was discarded. Drain accumulated tokens; fall
-                # back to the full journal frames when empty.
-                _acc = (self._accumulate_frames(frames or [])[0]
-                        if isinstance(j, dict) else "")
-                _ans = "".join(m.get("answer_parts") or []).strip() or _acc
-                self._mirror_reset(m)
-                await self._mirror_fazit(rid, _ans, reason)
+                # a run that finished between two ticks still has its last
+                # frames here: show them before the result
+                await self._mirror_show(m, str(rid), frames or [])
+                await self._mirror_end(m, str(rid), self._parse_done(frames) or "finished")
             elif isinstance(j, dict) and j.get("done") and not j.get("aborted"):
                 # R6 LATE RESULT (user feedback: messages must arrive): a run
                 # that started AND finished while the mirror was not
@@ -257,10 +231,7 @@ class _BridgeRelayMixin:
                       "approval_sig": None, "approval_decision_id": "",
                       "approval_card_did": "",
                       "approval_tool": "", "other_run_noted": "",
-                      "last_phase": "", "answer_parts": [],
-                      "tick_think": "", "planner_think": "",
-                      "ctx_marks": set(), "ctx_compression_noted": False,
-                      "answer_sent_upto": 0})
+                      **new_view()})
             # R6 CATCH-UP (user feedback: messages must arrive): process the
             # pre-adoption frames SILENTLY - the answer accumulates so
             # the fazit relay at done carries the FULL result, and tool
@@ -281,8 +252,11 @@ class _BridgeRelayMixin:
                 if _cev.get("type") == "token":
                     m["answer_parts"].append(str(_cev.get("content") or ""))
                 elif _cev.get("type") == "agent" and m["answer_parts"]:
-                    m["answer_parts"] = []  # phase switch: last phase wins
+                    m["answer_parts"], m["answer_sent_upto"] = [], 0  # last phase wins
                 elif _cev.get("type") == "tool_call":
+                    # text before a past step is history, the phone gets
+                    # what comes after it
+                    m["answer_sent_upto"] = len(m["answer_parts"])
                     # pre-count so a repeat loop already running before
                     # the adoption dedupes instead of re-flooding
                     _tl = self._tool_line(_cev)
@@ -317,18 +291,7 @@ class _BridgeRelayMixin:
                 elif _cev.get("type") == "planner_result":
                     # late adoption: the plan finished before the takeover -
                     # summarize it into the note instead of dropping it
-                    _pch = _cev.get("chunks") or []
-                    if isinstance(_pch, list) and _pch:
-                        _titles = [str((c.get("title") or c.get("raw") or "")).strip()
-                                   for c in _pch if isinstance(c, dict)]
-                        _titles = [t for t in _titles if t]
-                        if _titles:
-                            _plan_catchup = ("Plan (" + str(len(_titles))
-                                             + " steps): " + " | ".join(_titles))
-                    if not _plan_catchup:
-                        _pth = str(_cev.get("thinking") or "").strip()
-                        if _pth:
-                            _plan_catchup = "Plan: " + _pth
+                    _plan_catchup = self._plan_text(_cev)
             if _catchup_pct:
                 m["ctx_marks"] = {t for t in (50, 75, 90)
                                   if _catchup_pct >= t}
@@ -345,13 +308,11 @@ class _BridgeRelayMixin:
             if _duo_label:
                 _note += "\n🤖 " + _duo_label[:200]
             if _plan_catchup:
-                _note += "\n🧠 " + _plan_catchup[:600]
+                _note += "\n🧠 Plan: " + _plan_catchup[:600]
             _catchup_tools = (m.get("catchup_tool_lines") or [])[-6:]
             if _catchup_tools:
                 _nlc = "\n"
-                _note += (_nlc + "🔧" + _nlc.join(
-                    "🔧" + " " + _ct for _ct in _catchup_tools)
-                    + _nlc + "(earlier tool activity, newest last)")
+                _note += _nlc + "Last steps:" + _nlc + _nlc.join(_catchup_tools)
             await self.ms.send_message(_note)
             if _catchup_comp and _catchup_lim:
                 await self.ms.send_message(
@@ -412,163 +373,7 @@ class _BridgeRelayMixin:
             new_frames = list(frames)
         m["after"] = _n_total
         done_reason = self._parse_done(new_frames)
-        last_status = ""
-        tool_lines: list[str] = []
-        # R4 relay: phase/plan/thinking visibility on the phone (persisted in m across ticks)
-        last_phase = m.get("last_phase", "")
-        for raw in new_frames:
-            if not isinstance(raw, str):
-                continue
-            try:
-                ev = json.loads(raw[6:]) if raw.startswith("data: ") else {}
-            except ValueError:
-                continue
-            if ev.get("type") == "status":
-                last_status = str(ev.get("content") or "")[:120]
-            elif ev.get("type") == "token":
-                await self._flush_mirror_thinking_pair(m)
-                # FAZIT RELAY (2026-10-06, owner report): the takeover never
-                # delivered the run's RESULT - the phone watched status lines
-                # and then got a bare "🏁 completed". Accumulate the answer
-                # tokens; an agent event starts a new phase, so only the LAST
-                # phase's tokens survive (planner/critic tokens use their own
-                # event types and never land here).
-                m["answer_parts"].append(str(ev.get("content") or ""))
-            elif ev.get("type") == "agent":
-                await self._flush_mirror_thinking_pair(m)
-                if m["answer_parts"]:
-                    m["answer_parts"] = []
-                # R4: phase switches (Planner / Code / Answer) as own lines
-                _ph = str(ev.get("content") or "").strip()
-                if _ph and _ph != last_phase:
-                    await self.ms.send_message(f"→ {_ph}")
-                    last_phase = _ph
-            elif ev.get("type") == "steer":
-                await self._mirror_note_read(rid, ev)
-                _note = self._format_steer_note(ev)
-                if _note:
-                    await self.ms.send_message(_note)
-            elif ev.get("type") == "planner_result":
-                if (m.get("planner_think") or "").strip():
-                    await self._flush_thinking(m["planner_think"], label="Planning")
-                    m["planner_think"] = ""
-                # Combine structured chunks preview with content/thinking fallbacks
-                _pch = ev.get("chunks") or []
-                _plan = ""
-                if isinstance(_pch, list) and _pch:
-                    _titles = [
-                        str((c.get("title") or c.get("raw") or "")).strip()
-                        for c in _pch if isinstance(c, dict)
-                    ]
-                    _titles = [t for t in _titles if t]
-                    if _titles:
-                        _plan = "Plan (" + str(len(_titles)) + " steps): " + " | ".join(_titles)
-                if not _plan:
-                    _plan = str(ev.get("content") or "")
-                    if not _plan and isinstance(_pch, list):
-                        _plan = "".join(str(c) for c in _pch)
-                if not _plan:
-                    _plan = str(ev.get("thinking") or "").strip()
-                _plan = " ".join(_plan.split())
-                if _plan:
-                    await self.ms.send_message(
-                        "🧠 " + _plan[:600] + ("…" if len(_plan) > 600 else ""))
-            elif ev.get("type") == "duo_round":
-                _rn = ev.get("n")
-                _rt = ev.get("total")
-                _st = str(ev.get("subtask") or "").strip()
-                _msg = f"⚙️ Coder round {_rn}/{_rt}"
-                if _st:
-                    _msg += f": {_st[:110]}"
-                await self.ms.send_message(_msg)
-            elif ev.get("type") == "duo_start":
-                # MODEL VISIBILITY (2026-10-07, owner): WHICH model with
-                # which settings runs - the label carries model, VRAM, ctx.
-                _lbl = str(ev.get("label") or "").strip()
-                if _lbl:
-                    await self.ms.send_message("🤖 " + _lbl[:200])
-            elif ev.get("type") == "ctx_meter":
-                # CONTEXT/COMPRESSION VISIBILITY (user feedback: the plan did not reach the phone again): milestone lines at 50/75/90 % (once each) and
-                # a one-shot note while the engine compresses context.
-                try:
-                    _est = int(ev.get("est_tokens") or 0)
-                    _lim = int(ev.get("ctx_limit") or 0)
-                except (TypeError, ValueError):
-                    _est = _lim = 0
-                if _est > 0 and _lim > 0:
-                    _pct = _est * 100 // _lim
-                    _marks = m.setdefault("ctx_marks", set())
-                    for _th in (50, 75, 90):
-                        if _pct >= _th and _th not in _marks:
-                            _marks.add(_th)
-                            await self.ms.send_message(
-                                f"🧮 Context {_pct}% "
-                                f"({_est // 1024}k/{_lim // 1024}k tokens)")
-                    _comp = bool(ev.get("compressing"))
-                    if _comp and not m.get("ctx_compression_noted"):
-                        # once per RUN (the flag can flip every frame while
-                        # the engine hovers at the limit - no re-notes)
-                        m["ctx_compression_noted"] = True
-                        await self.ms.send_message(
-                            "🗜 Context compressing (older turns are being "
-                            "summarized to stay under the limit)…")
-            elif ev.get("type") == "file_change":
-                # FILE ACTIVITY (owner): what the coder actually writes.
-                _fc = self._format_file_change_line(ev)
-                if not tool_lines or tool_lines[-1] != _fc:
-                    tool_lines.append(_fc)
-            elif ev.get("type") == "send_file":
-                # MIRROR-SEND (2026-11-04): a UI-started run that calls
-                # send_file must reach the owner's phone too; the engine
-                # already validated the path, the gateway gates it again.
-                await self._deliver_send_file(ev)
-            elif ev.get("type") == "usage_meta":
-                # CODER OUTPUT (user feedback: relay real coder text instead of a bare
-                # "round finished"): when a coder LLM call ends, relay the
-                # free text it produced since the last relay (token events
-                # only - tool-call payloads are separate events).
-                if str(ev.get("phase") or "") == "coder":
-                    _parts = m.get("answer_parts") or []
-                    _upto = int(m.get("answer_sent_upto") or 0)
-                    _delta = "".join(str(x) for x in _parts[_upto:]).strip()
-                    if len(_delta) >= 40:  # short coder remarks too
-                        m["answer_sent_upto"] = len(_parts)
-                        # AUDIT FIX (1.3.3 release audit): the fazit path
-                        # filters secrets BEFORE sending - the mid-run
-                        # coder relay must not leak past that guard.
-                        _txt = " ".join(
-                            render.filter_secrets(_delta).split())
-                        await self.ms.send_message(
-                            "💬 " + _txt[:700] + ("…" if len(_txt) > 700 else ""))
-            elif ev.get("type") == "planner_thinking_token":
-                m["planner_think"] = (m.get("planner_think") or "") + str(ev.get("content") or "")
-            elif ev.get("type") == "thinking_token":
-                # R4: coder/direct reasoning - buffered across ticks in mirror state
-                m["tick_think"] = (m.get("tick_think") or "") + str(ev.get("content") or "")
-            elif ev.get("type") == "tool_call":
-                if (m.get("tick_think") or "").strip():
-                    await self._flush_thinking(m["tick_think"], label="Reasoning")
-                    m["tick_think"] = ""
-                # Tool-Call-Relay (2026-10-05) + REPEAT-DEDUPE (R6, live
-                # flood 10:21): identical lines (same tool, same args -
-                # model retry loops) relay once, then a compact counter
-                # every 5th repeat. Cross-tick via the mirror state.
-                line = self._tool_line(ev)
-                if not line:
-                    continue
-                _seen = m.setdefault("tool_relay_seen", {})
-                if len(_seen) > 40:
-                    _seen.clear()
-                _cnt = _seen.get(line, 0) + 1
-                _seen[line] = _cnt
-                if _cnt == 1:
-                    tool_lines.append(line)
-                elif _cnt % 5 == 0:
-                    tool_lines.append(f"{line} (repeat #{_cnt})")
-        for tl in tool_lines[-20:]:  # cap per tick, newest win
-            # (user feedback: the plan did not reach the phone again - 6 was too tight once the
-            # file-change lines share the budget with the tool lines)
-            await self.ms.send_message(tl)
+        last_status = await self._mirror_show(m, rid, new_frames)
         from . import bridge as _b
         if last_status and last_status != m["last_status"] \
                 and (_b._now() - m["last_tick"]) >= self.cfg.status_min_interval_s:
@@ -580,18 +385,8 @@ class _BridgeRelayMixin:
                                         f"⏳ {last_status} …")
             m["last_status"] = last_status
             m["last_tick"] = _b._now()
-        m["last_phase"] = last_phase  # F5: cross-tick dedupe state
         if done_reason:
-            await self._flush_mirror_thinking_pair(m)
-            # FAZIT RELAY (2026-10-06, R6-hardened): deliver what the run
-            # PRODUCED, not just the fact that it ended. Empty accumulator
-            # falls back to the full journal frames (late adoption, phase
-            # switches) so the phone always gets the final answer.
-            _ans = "".join(m.get("answer_parts") or []).strip()
-            if not _ans:
-                _ans, _ = self._accumulate_frames(frames)
-            self._mirror_reset(m)
-            await self._mirror_fazit(rid, _ans, done_reason)
+            await self._mirror_end(m, rid, done_reason)
             return
 
         # approval relay (the point of the takeover)
@@ -661,11 +456,45 @@ class _BridgeRelayMixin:
             m["approval_decision_id"] = ""
             m["approval_card_did"] = ""
 
-    async def _mirror_fazit(self, rid: str, answer: str, reason: str) -> None:
+    async def _mirror_show(self, m: dict, rid: str, frames: list) -> str:
+        """Show the new frames of the mirrored run, returns the last status."""
+        status = ""
+        for raw in frames:
+            if not isinstance(raw, str) or not raw.startswith("data: "):
+                continue
+            try:
+                ev = json.loads(raw[6:])
+            except ValueError:
+                continue
+            if ev.get("type") == "status":
+                status = str(ev.get("content") or "")[:120]
+            elif ev.get("type") == "steer":
+                await self._mirror_note_read(rid, ev)
+                if note := self._format_steer_note(ev):
+                    await self.ms.send_message(note)
+            elif ev.get("type") == "send_file":
+                # the engine validated the path, the gateway gates it again
+                await self._deliver_send_file(ev)
+            else:
+                await self._show_event(m, ev)
+        await self._update_block(m)
+        return status
+
+    async def _mirror_end(self, m: dict, rid: str, reason: str) -> None:
+        await self._show_thinking(m)
+        await self._end_block(m)
+        rest, full, last = self._final_text(m), "".join(m["answer_parts"]).strip(), m["last_text"]
+        self._mirror_reset(m)
+        await self._mirror_fazit(rid, rest, reason, full=full, spoken=rest or last)
+
+    async def _mirror_fazit(self, rid: str, answer: str, reason: str,
+                            full: str = "", spoken: str = "") -> None:
         """FAZIT RELAY (2026-10-06): deliver what the run PRODUCED, not
         just the fact that it ended. Chunked messages, .txt document past
         the chunk cap, transcript persistence for handed-over chats;
-        marks the run relayed so the late-result path never re-sends."""
+        marks the run relayed so the late-result path never re-sends.
+        answer: what the phone has not seen yet, full: the whole answer for
+        the transcript, spoken: what a voice note says."""
         from . import bridge as _b
         _ans = render.filter_secrets((answer or "").strip())  # R3: filter
         # BEFORE split - per-chunk filtering missed secrets straddling
@@ -679,9 +508,10 @@ class _BridgeRelayMixin:
         # voice notes" never fired for a desktop run (owner report: paired, no
         # audio). Same contract as _finish: both = text + voice, text = text only,
         # voice = voice only (with a text fallback if the synthesis failed).
-        _mode = (await self._result_mode()) if _ans else "text"
+        _voice = render.filter_secrets((spoken or answer or "").strip())
+        _mode = (await self._result_mode()) if _voice else "text"
         if _mode == "voice":
-            await self._maybe_voice_answer(_ans)
+            await self._maybe_voice_answer(_voice)
             if not self._voice_sent:
                 _mode = "both"          # no audio -> the text MUST still arrive
             elif reason not in ("completed", ""):
@@ -698,15 +528,16 @@ class _BridgeRelayMixin:
             else:
                 for _c in _chunks:
                     await self.ms.send_message(_c)
-            if _mode == "both" and _ans:
-                await self._maybe_voice_answer(_ans)
+            if _mode == "both" and _voice:
+                await self._maybe_voice_answer(_voice)
         # PHONE-RUNS-IN-UI: persist the answer into the chat transcript
         # so the run exists in the UI, not only on the phone.
         _ho_chat = self._handed_over.pop(rid, None)
-        if _ho_chat and _ans:
+        _kept = render.filter_secrets(full.strip()) or _ans
+        if _ho_chat and _kept:
             try:
                 await self._write_turn(_ho_chat, {
-                    "role": "assistant", "content": _ans})
+                    "role": "assistant", "content": _kept})
             except (HiveUnreachable, OSError, HTTPError) as _tw:
                 self._log_note(f"handover transcript write failed: {_tw}")
         self._late_relayed.add(rid)

@@ -362,10 +362,11 @@ class Gateway:
                                   reply_markup=reply_markup)
 
     async def edit_message(self, message_id: int, text: str,
-                           reply_markup: dict | None = None) -> None:
+                           reply_markup: dict | None = None,
+                           parse_mode: str | None = None) -> None:
         await gw_send.send(self.api, self.owner_id, self.owner_id,
                            new_text=text, message_id=message_id,
-                           reply_markup=reply_markup)
+                           reply_markup=reply_markup, parse_mode=parse_mode)
 
     async def send_document(self, data: bytes, filename: str) -> None:
         await gw_send.send(self.api, self.owner_id, self.owner_id,
@@ -872,6 +873,11 @@ class Gateway:
             await self.edit_message(int(p.message_id or 0), text, reply_markup=keyboard)
         except (TelegramApiError, OSError) as exc:  # e.g. "message is not modified"
             log.debug("[EFFORT] card edit failed: %s", exc)
+
+    async def handle_gate_callback(self, p: gw_auth.ParsedUpdate) -> None:
+        """"Stop asking" below an approval card: the same as /gate off."""
+        await self._toast(p, "Approvals off")
+        await self._owner_bridge_call(p, self.bridge.gate_text("off"))
 
     async def handle_usechat_callback(self, p: gw_auth.ParsedUpdate) -> None:
         await self._toast(p, "Switching")
@@ -1441,6 +1447,7 @@ async def _dispatch_owner_callback(gw: Gateway, p: gw_auth.ParsedUpdate) -> None
         ("cont:", gw.handle_continue_callback),
         ("usechat:", gw.handle_usechat_callback),
         ("effort:", gw.handle_effort_callback),
+        ("gate:", gw.handle_gate_callback),
     )
     for prefix, handler in prefix_handlers:
         if data.startswith(prefix):

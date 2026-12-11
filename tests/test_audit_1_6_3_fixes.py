@@ -443,15 +443,6 @@ async def _test_remaining_fixes():
         check("partition_tree prunes .git via os.walk instead of rglob('*')",
               ".git" not in walk_visited, f" visited={walk_visited}")
 
-    bridge_src = "\n".join(
-        (ROOT / "hivemind_gateway" / n).read_text(encoding="utf-8")
-        for n in ("bridge.py", "bridge_voice.py", "bridge_commands.py", "bridge_relay.py")
-    )
-    check("bridge allows /tools mcp and deduplicates agent & planner_result branches",
-          '"mcp"' in bridge_src
-          and bridge_src.count('elif ev.get("type") == "agent":') == 1
-          and bridge_src.count('elif ev.get("type") == "planner_result":') == 1)
-
     chats_src = (ROOT / "routers" / "chats.py").read_text(encoding="utf-8")
     check("routers/chats.py _disk_bytes counts _blob_dir(cid)",
           "_blob_dir(cid)" in chats_src)

@@ -334,26 +334,10 @@ async def _test_gateway_fixes():
         GWB.STALE_JOURNAL_S = orig_stale
         GWB.time = orig_time_mod
 
-    # Partial _flush_thinking_pair clears planner_think even if Reasoning raises TelegramApiError
-    flushed_labels: list[str] = []
-
-    async def _partial_fail_flush(buf: str, *, label: str = ""):
-        flushed_labels.append(label)
-        if label == "Reasoning":
-            raise GWB.TelegramApiError("sendMessage", "rate limit")
-
-    br._flush_thinking = _partial_fail_flush  # type: ignore[method-assign]
-    tp = ["plan_buf", "reason_buf"]
-    raised_tg = False
-    try:
-        await br._flush_thinking_pair(tp)
-    except GWB.TelegramApiError:
-        raised_tg = True
-    partial_cleared = raised_tg and flushed_labels == ["Planning", "Reasoning"] and tp[0] == "" and tp[1] == "reason_buf"
-    return no_dup_card and mixin_patched and partial_cleared
+    return no_dup_card and mixin_patched
 
 
-check("RunBridge latches approval before send_message, respects bridge globals in mixins, clears sent planning think",
+check("RunBridge latches approval before send_message and respects bridge globals in mixins",
       asyncio.run(_test_gateway_fixes()))
 
 

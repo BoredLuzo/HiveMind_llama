@@ -71,7 +71,7 @@ class _FakeMessenger:
         self.markups.append(reply_markup)
         return {"message_id": self._next_id}
 
-    async def edit_message(self, message_id, text):
+    async def edit_message(self, message_id, text, **_kw):
         self.edits.append((message_id, text))
 
     async def send_document(self, data, filename):
@@ -399,7 +399,7 @@ async def t_bridge_checks():
     }
     await br4.mirror_tick()
     appr_btns = [b for row in (ms4.markups[-1] or {}).get("inline_keyboard", []) for b in row]
-    appr_cbs = [b["callback_data"] for b in appr_btns]
+    appr_cbs = [b["callback_data"] for b in appr_btns if b["callback_data"].startswith("appr:")]
     check("mirrored appr buttons carry decision_id token <= 64 bytes",
           len(appr_cbs) == 3
           and all(len(cb.split(":")) == 4 and len(cb.encode("utf-8")) <= 64 for cb in appr_cbs))

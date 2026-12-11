@@ -46,7 +46,7 @@ class _FakeMs:
         self.messages.append(text)
         return {"message_id": len(self.messages)}
 
-    async def edit_message(self, _mid: int, _text: str):
+    async def edit_message(self, _mid: int, _text: str, **_kw):
         return None
 
     async def send_document(self, _data: bytes, _filename: str):
@@ -128,11 +128,11 @@ hive_dir = _FakeHive(events=[
     {"type": "token", "content": "42 is the answer."},
     {"type": "done", "stop_reason": "completed"},
 ])
-br_dir, _, ms_dir = _mk_bridge(hive_dir)
+br_dir, _, ms_dir = _mk_bridge(hive_dir, verbose=True)
 asyncio.run(br_dir.start_text_run("What is the answer?"))
-_reason_msgs = [m for m in ms_dir.messages if "💭 Reasoning:" in m]
+_reason_msgs = [m for m in ms_dir.messages if "💭 <b>Thinking</b>" in m]
 check(
-    "Direct own-run flushes 💭 Reasoning before final answer and scrubs secrets",
+    "Direct own-run shows 💭 Thinking before final answer and scrubs secrets",
     len(_reason_msgs) == 1
     and "sk-proj" not in _reason_msgs[0]
     and "***" in _reason_msgs[0]
@@ -140,7 +140,7 @@ check(
     repr(ms_dir.messages),
 )
 
-# Disabled progress messages must suppress 💭 Reasoning
+# Disabled progress messages must suppress 💭 Thinking
 hive_quiet = _FakeHive(
     events=[
         {"type": "run_id", "run_id": "r-dir-q"},
@@ -150,7 +150,7 @@ hive_quiet = _FakeHive(
     ],
     settings={"telegram_phone_restricted": False, "telegram_approval_mode": "off", "telegram_progress_msgs": False},
 )
-br_q, _, ms_q = _mk_bridge(hive_quiet)
+br_q, _, ms_q = _mk_bridge(hive_quiet, verbose=True)
 asyncio.run(br_q.start_text_run("hi"))
 check(
     "telegram_progress_msgs=false suppresses 💭 messages while delivering answer",
@@ -168,14 +168,14 @@ hive_ag = _FakeHive(events=[
     {"type": "token", "content": "Done inspecting."},
     {"type": "done", "stop_reason": "completed"},
 ])
-br_ag, _, ms_ag = _mk_bridge(hive_ag)
+br_ag, _, ms_ag = _mk_bridge(hive_ag, verbose=True)
 asyncio.run(br_ag.start_text_run("check app"))
-_plan_thk_i = next((i for i, m in enumerate(ms_ag.messages) if "💭 Planning: Plan step reasoning" in m), -1)
+_plan_thk_i = next((i for i, m in enumerate(ms_ag.messages) if "💭 <b>Thinking (plan)</b>\n<blockquote expandable>Plan step reasoning" in m), -1)
 _plan_res_i = next((i for i, m in enumerate(ms_ag.messages) if "🧠 Plan: 1. Read app.py" in m), -1)
-_tool_thk_i = next((i for i, m in enumerate(ms_ag.messages) if "💭 Reasoning: Need to inspect file first" in m), -1)
-_final_thk_i = next((i for i, m in enumerate(ms_ag.messages) if "💭 Reasoning: Now summarize findings" in m), -1)
+_tool_thk_i = next((i for i, m in enumerate(ms_ag.messages) if "💭 <b>Thinking</b>\n<blockquote expandable>Need to inspect file first" in m), -1)
+_final_thk_i = next((i for i, m in enumerate(ms_ag.messages) if "💭 <b>Thinking</b>\n<blockquote expandable>Now summarize findings" in m), -1)
 check(
-    "Agentic own-run flushes Planning before Plan, tool Reasoning, and final Reasoning before answer",
+    "Agentic own-run shows the thinking of plan, step and answer in order",
     0 <= _plan_thk_i < _plan_res_i and _tool_thk_i > _plan_res_i and _final_thk_i > _tool_thk_i
     and _final_thk_i < ms_ag.messages.index("Done inspecting."),
     repr(ms_ag.messages),
@@ -210,14 +210,14 @@ hive_mir = _FakeHive(
          ]},
     ],
 )
-br_mir, _, ms_mir = _mk_bridge(hive_mir)
+br_mir, _, ms_mir = _mk_bridge(hive_mir, verbose=True)
 br_mir._proc_start = 0.0
 for _ in range(5):
     asyncio.run(br_mir.mirror_tick())
 check(
     "Mirror run buffers planner_thinking_token & thinking_token across ticks without losing them",
-    any("💭 Planning: Chunk A Chunk B" in m for m in ms_mir.messages)
-    and any("💭 Reasoning: Cross-tick thought 1 Cross-tick thought 2" in m for m in ms_mir.messages)
+    any("💭 <b>Thinking (plan)</b>\n<blockquote expandable>Chunk A Chunk B" in m for m in ms_mir.messages)
+    and any("💭 <b>Thinking</b>\n<blockquote expandable>Cross-tick thought 1 Cross-tick thought 2" in m for m in ms_mir.messages)
     and any("Mirror answer" in m for m in ms_mir.messages),
     repr(ms_mir.messages),
 )

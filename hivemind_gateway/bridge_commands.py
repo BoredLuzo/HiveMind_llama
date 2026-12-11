@@ -50,6 +50,9 @@ class _BridgeCommandsMixin:
         def use_browser_chat(self, chat_id: str) -> None: ...
         def leave_browser_chat(self) -> None: ...
         async def _mirror_notes_left(self, rid: str) -> None: ...
+        _open_own_approval: dict | None
+        async def own_answer(self, text: str) -> str: ...
+        async def mirror_send(self, text: str) -> str: ...
         async def _ensure_chat(self) -> dict: ...
         async def _placeholder_info(self) -> dict: ...
         async def resolve_chat_workspace(self, chat_id: str) -> tuple[str, bool]: ...
@@ -349,7 +352,7 @@ class _BridgeCommandsMixin:
             f"{ov.get('coder_ctx') or '-'}\n"
             f"tools (simple runs): {tools_txt}\n"
             f"phone restrict: {restr_txt}\n"
-            f"verbose: {'on' if self.verbose else 'off'}\n"
+            f"thinking (/verbose): {'on' if self.verbose else 'off'}\n"
             f"{_routing}\n"
             "\n"
             f"{gate_line}\n"
@@ -361,7 +364,9 @@ class _BridgeCommandsMixin:
         self.verbose = not self.verbose
         self.state.data["verbose"] = self.verbose
         self.state.save()
-        return f"Verbose: {'on' if self.verbose else 'off'}"
+        return ("💭 Thinking: on - the model's private thinking is shown, folded up."
+                if self.verbose else
+                "💭 Thinking: off - you still see what the agent tells you and its steps.")
 
     # -- /mode: telegram-side run mode (stream BODY field, never settings)
 
@@ -841,12 +846,14 @@ class _BridgeCommandsMixin:
                 self.state.save()
             except (OSError, AttributeError, TypeError):
                 pass  # runtime override still active for this process
+            if not _on:
+                await self._allow_waiting_call()
             return ("🛡 Approvals " + ("ON - approval cards for gated calls, "
                     "everywhere (UI + phone); phone runs gated again."
                     if _on else
-                    "OFF - gated calls run without asking, UI runs included "
-                    "(live, mid-run). Careful. Phone-STARTED runs are "
-                    "ungated too (the safety force is lifted)."))
+                    "OFF - gated calls run without asking, in browser and "
+                    "phone runs, also in the one that is working now. "
+                    "Careful. /gate ask brings the questions back."))
         arg = (arg or "").strip().lower()
         if arg in ("ask", "deny", "off"):
             try:
@@ -864,8 +871,9 @@ class _BridgeCommandsMixin:
             }[arg]
             return (f"🛡 Approval mode (phone runs): {arg}\n\n"
                     f"  • {why}\n\n"
-                    "Applies from the very next run. The UI select shows "
-                    "the same setting.")
+                    "A running phone run that asks or denies follows from its "
+                    "next call, others from the next run. The browser shows "
+                    "the same setting under Telegram.")
         cur = getattr(self.ms, "telegram_approval_mode", None)
         cur_txt = cur if cur in ("ask", "deny", "off") else "deny (default)"
         _floor = ("safety force ON" if self.cfg.force_approval_gate
@@ -876,6 +884,14 @@ class _BridgeCommandsMixin:
                 "  • deny - gated calls are auto-denied (safe default)\n"
                 "  • off - no gate force (engine global toggle decides)\n\n"
                 "Set with /gate ask|deny|off; /gate on|off is the master.")
+
+    async def _allow_waiting_call(self) -> None:
+        """Approvals were just switched off: the call that waits for a tap
+        right now goes ahead as well."""
+        if self._open_own_approval and self._open_own_approval.get("kind") != "ask":
+            await self.own_answer("1")
+        elif self._mirror().get("approval_sig") and self._mirror().get("approval_kind") != "ask":
+            await self.mirror_send("1")
 
     async def workspace_text(self, arg: str) -> str:
         """/workspace <path|default> - set the workspace of the [TG] chat so

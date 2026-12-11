@@ -54,7 +54,7 @@ COMMAND_SPEC: dict[str, dict] = {
                            "off = keyword rules decide, encoder RAM freed",
                            "shadow = encoder runs and logs, does not decide")},
     "verbose":  {"usage": "/verbose", "group": "steer",
-                 "desc": "toggle detailed status updates"},
+                 "desc": "show or hide the model's private thinking"},
     "models":   {"usage": "/models", "group": "model",
                  "desc": "list available models (numbered)"},
     "setmodel": {"usage": "/setModel <number>", "group": "model",
@@ -90,9 +90,9 @@ COMMAND_SPEC: dict[str, dict] = {
                  "desc": "phone runs restricted to web+reading+chat"},
     "gate":     {"usage": "/gate <on|off|ask|deny>", "group": "env",
                  "desc": "approvals (bare = show the current policy)",
-                 "extra": ("/gate on|off - approvals ON/OFF (live, mid-run;",
-                           "off lifts the phone-run force too)",
-                           "/gate ask|deny - phone-run policy nuance")},
+                 "extra": ("/gate off - never ask, also in the run that is working now",
+                           "/gate on - ask in phone and browser runs",
+                           "/gate ask|deny - only phone runs: ask, or refuse at once")},
     "cron":     {"usage": "/cron <add|list|del|run> ...", "group": "sched",
                  "desc": "scheduled agent runs"},
     "purge":    {"usage": "/purge", "group": "power",
@@ -116,7 +116,8 @@ _EXTRA = (
     "\n"
     "- APPROVALS & QUESTIONS -\n"
     "🛡 Approval card: the full command is shown.\n"
-    "Reply 1 (allow once) / 2 (always this chat) / 3 (deny).\n"
+    "Reply 1 (allow once) / 2 (always this file or\n"
+    "exact call) / 3 (deny), or tap Stop asking.\n"
     "\n"
     "❓ Agent question: reply with free text -\n"
     "your answer goes straight back into the agent.\n"

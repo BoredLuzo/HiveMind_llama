@@ -9,15 +9,19 @@ from the phone stays in one chat.
 - **llama.cpp:** HiveMind compares the architecture of a model file with the ones the installed llama.cpp knows. The list of minimum builds per model family is gone, except for one Qwen4 entry.
 - **Telegram:** text sent during a run goes into that run. What it does not read in time starts as the next run in the same chat.
 - **Telegram:** a run that did not finish has a Continue button, and the chat keeps the changed files and last steps. `/effort` has buttons.
+- **Telegram:** what the agent says while it works arrives right away. It used to wait for the end of the run.
 - **Updater and download:** `deploy/check_engine.py` offers a llama.cpp update when an installed model needs one.
 
 ### Changed
 - **`run_bash`:** commands that end with `&` and server starts like `node serve.mjs` or `npm run dev` run in the background. The model gets the first output and a handle. The same command again returns the running server instead of a second one.
 - **UI:** the wait line names the running tool. "Processing context" appears only while the model works.
 - **Telegram:** the phone stays in its chat until `/new` or `/chat`. It used to jump to the newest browser chat and back after an hour. A button now offers the browser chat.
+- **Telegram:** tool calls have clear names, share one message and show why a step failed. The model's private thinking is called Thinking, folded up and only shown with `/verbose`.
+- **Telegram:** approval cards say what "always" remembers and have a "Stop asking" button.
 - **Load errors:** permanent problems are tried once instead of five times. The last real error is shown instead of "(VRAM/ctx)".
 
 ### Fixed
+- **Telegram:** `/gate off` and the switch in the browser now work for a phone run that has already started. It kept the setting from its start and went on asking.
 - The download fetches both Qwen4 files in one go and reports a half-finished model.
 - A running model is no longer unloaded for one that cannot start.
 - `server & other command` returns when the command is done, not after 90 seconds.

@@ -215,6 +215,7 @@ SUITES = [
     ("shell_env",           "tests/test_shell_env.py",               20),
     ("follow_ui",           "tests/test_follow_ui.py",               30),
     ("gateway_followup",    "tests/test_gateway_followup.py",        60),
+    ("gateway_show",        "tests/test_gateway_show.py",            60),
     ("post_run_model",      "tests/test_post_run_model.py",          20),
     ("tts_broken_engine",    "tests/test_tts_broken_engine.py",       30),
     ("feature_search_coverage", "tests/test_feature_search_coverage.py",    40),

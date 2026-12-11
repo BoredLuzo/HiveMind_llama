@@ -45,6 +45,7 @@ class _BridgeVoiceMixin:
         def _log_note(self, text: str) -> None: ...
         async def _send_chunk(self, plain: str, reply_markup: dict | None = None) -> None: ...
         def _work_note(self) -> str: ...
+        def _final_text(self, view: dict) -> str: ...
         @staticmethod
         def _continue_button(chat_id: str, stop_reason: str) -> dict | None: ...
 
@@ -165,13 +166,19 @@ class _BridgeVoiceMixin:
 
     async def _finish(self, chat_id, q, parts, stop_reason, error_text,
                       denied, status_id, truncated: bool = False,
-                      detail: str = "") -> str:
+                      detail: str = "", view: dict | None = None) -> str:
+        """view: what the phone has seen of the run. It gets the rest of the
+        answer, the chat in HiveMind keeps all of it."""
         from . import bridge as _b
-        answer = "".join(parts).strip()
-        answer = render.filter_secrets(answer)
-        if truncated:
-            answer = (answer + "\n\n[⚠️ Answer incomplete: tokens were dropped "
-                      "by the Telegram rate limit.]").strip()
+
+        def _clean(raw: str) -> str:
+            lost = ("\n\n[⚠️ Answer incomplete: tokens were dropped "
+                    "by the Telegram rate limit.]") if truncated else ""
+            return (render.filter_secrets(raw.strip()) + lost).strip()
+
+        full = _clean("".join(parts))
+        answer = _clean(self._final_text(view)) if view else full
+        spoken = answer or _clean((view or {}).get("last_text") or "")
         stop_line = ""
         if (stop_reason or "completed") != "completed":
             stop_line = _b.STOP_REASON_TEXT.get(
@@ -181,27 +188,28 @@ class _BridgeVoiceMixin:
         notes = []
         if denied:
             notes.append(f"🔒 {denied} approval(s) auto-denied.")
-        if stop_reason == "error":
-            text = f"❌ Run error: {error_text or 'unknown'}"
-        elif stop_line:
-            text = stop_line + (f"\n\n{answer}" if answer else "")
-        elif answer:
-            text = answer
-        else:
-            text = "⏹ Run finished without any text output."
-        for n in notes:
-            text += "\n" + n
+
+        def _compose(body: str) -> str:
+            if stop_reason == "error":
+                out = f"❌ Run error: {error_text or 'unknown'}"
+            elif stop_line:
+                out = stop_line + (f"\n\n{body}" if body else "")
+            else:
+                out = body or ("✅ Done." if full else "⏹ Run finished without any text output.")
+            return "\n".join([out, *notes])
+
+        text = _compose(answer)
 
         # RESULT-MODE (1.4.2): text | voice | both. "voice" only makes sense for
         # a real answer - an error or an empty result stays text, otherwise the
         # owner would get silence with no explanation.
-        _mode = await self._result_mode() if stop_reason != "error" and answer else "both"
+        _mode = await self._result_mode() if stop_reason != "error" and spoken else "both"
         # a voice-only channel must still carry the SAFETY lines: auto-denied
         # approvals and a stop reason that is not "completed" are information the
         # owner cannot get anywhere else.
         _markup = self._continue_button(chat_id, stop_reason)
         if _mode == "voice":  # only set when there is an answer to speak
-            await self._maybe_voice_answer(answer)
+            await self._maybe_voice_answer(spoken)
             if not self._voice_sent:
                 await self._send_result(text, _markup)
             elif _tail := "\n".join([*notes, stop_line]).strip():
@@ -210,13 +218,10 @@ class _BridgeVoiceMixin:
             await self._send_result(text, _markup)
             # VOICE OUT: the clean answer (no ❌/⏹ decorations) as a voice note,
             # only when the mode includes voice and the run produced text.
-            if stop_reason != "error" and answer and _mode == "both":
-                await self._maybe_voice_answer(answer)
+            if stop_reason != "error" and spoken and _mode == "both":
+                await self._maybe_voice_answer(spoken)
         try:
-            if stop_line or not answer:
-                text_kept = text + self._work_note()
-            else:
-                text_kept = text
+            text_kept = _compose(full) + (self._work_note() if stop_line or not full else "")
             await self._write_turn(
                 chat_id, {"role": "assistant", "content": text_kept})
         except (HiveUnreachable, OSError) as exc:

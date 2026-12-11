@@ -100,6 +100,11 @@ token; stop that other instance and start again.
   After `/stop` nothing starts by itself, you get the unread text back.
 - **The phone stays in its chat** until you send `/new` or `/chat`. If the
   browser used another chat in the last hour, a button lets you switch to it.
+- **What you see:** 💬 is what the agent tells you while it works. Its steps share
+  one message that grows (📖 Read, ✏️ Edit, ⚡ Run), a failed step shows why.
+  `/verbose` also shows 💭 the model's private thinking, folded up.
+- **Approvals** are read for every call, so `/gate off`, **Stop asking** on a card
+  and the switch in the browser also work for a run that has already started.
 - **A run that did not finish** shows a **Continue** button. The chat keeps the
   files it changed and its last steps, so the next run knows where to go on.
 - **Chat & control:** `/new` (fresh chat), `/chat` (switch/list chats), `/follow <on|off>` (button for the last PC chat, default `on`), `/stop`, `/status`, `/verbose`, `/workspace <path>`, `/send <path>`, `/cron` (automations), `/purge`, `/shutdown`.
@@ -153,9 +158,9 @@ fighting.
 (escapes/traversal are blocked by the engine). By default (`telegram_phone_restricted: true`,
 toggle via `/restrict`), phone runs stay restricted to read-only safe tools (`read_file`,
 `search_code`, `web_search`, etc.). When you lift restriction (`/restrict off`),
-tappable inline approval cards (`✅ Once` / `📁 Always (chat)` / `⛔ Deny`) govern
-writes and execution per `/gate <ask|deny|off>` / **Phone approvals** in UI (default
-`deny`; mirrored PC runs allow `Once` or `Deny`, never `Always`).
+tappable approval cards (`✅ Once` / `⛔ Deny` / `Always this file` or `Always this
+exact call` / `🔓 Stop asking`) govern writes and execution per
+`/gate <ask|deny|off>` / **Phone approvals** in UI (default `deny`).
 
 **Manipulated content.** Untrusted repos/web pages stay bounded by workspace
 confinement, `/restrict`, and the approval gate.

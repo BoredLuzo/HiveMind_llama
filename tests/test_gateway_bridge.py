@@ -151,7 +151,7 @@ class FakeMessenger:
         self.markups.append(reply_markup)
         return {"message_id": self._next_id}
 
-    async def edit_message(self, message_id, text):
+    async def edit_message(self, message_id, text, **_kw):
         self.edits.append((message_id, text))
 
     async def send_document(self, data, filename):
@@ -655,7 +655,7 @@ async def t_takeover():
                          "preview": "cmd /c del", "decision_id": "d1"}
     await br.mirror_tick()
     check("approval card relayed",
-          any("run_bash" in m for m in ms.messages))
+          any("Approval needed" in m and "cmd /c del" in m for m in ms.messages))
     note = await br.mirror_send("2")
     check("phone '2' (always) rejected", "deliberately does not" in note)
     check("rejected '2' did not reach engine", hive.decided == [])
@@ -804,6 +804,8 @@ async def t_takeover():
     check("tools full rides the run body",
           _ov_full.get("direct_tools_enabled") is True
           and _ov_full.get("direct_tools_tier") == "full")
+    br2.tools_text("mcp")
+    check("/tools mcp is accepted", br2._stream_overrides().get("direct_tools_tier") == "mcp")
     br2.tools_text("websearch")
     await br2.start_text_run("q")
     _ov_web = hive2.stream_bodies[-1]["overrides"]
@@ -886,9 +888,9 @@ async def t_ux_round():
     br_cb, st_cb, ms_cb = _mk("gwbr_cb_", hive_cb)
     await br_cb.mirror_tick()
     await br_cb.mirror_tick()
-    check("F4: card sent with 3-button keyboard",
-          bool(ms_cb.markups) and
-          len(ms_cb.markups[-1]["inline_keyboard"][0]) == 3)
+    check("F4: card can be answered and switched off",
+          [b["callback_data"].split(":")[0] for row in ms_cb.markups[-1]["inline_keyboard"] for b in row]
+          == ["appr", "appr", "appr", "gate"])
     toast = await br_cb.approval_callback("cbid", "appr:ui-cb:2:d-cb")
     check("F4: '2' (always, chat) rides decision path",
           hive_cb.decided == [("ui-cb", "2", "d-cb", "run_bash")])
@@ -1025,7 +1027,7 @@ async def t_audit_fixes():
     br_g2, st_g2, ms_g2 = _mk("gwbr_g2_", hive_g2)
     await br_g2.mirror_tick()   # tick 1: takeover announced
     await br_g2.mirror_tick()   # tick 2: approval card relayed
-    check("G2: card relayed", any("run_bash" in m for m in ms_g2.messages))
+    check("G2: card relayed", any("Approval needed" in m for m in ms_g2.messages))
     note = await br_g2.mirror_send("1")
     check("G2: decision carries card decision_id+tool",
           hive_g2.decided == [("ui-g2", "1", "d-g2", "run_bash")])
@@ -1319,12 +1321,10 @@ async def t_audit_fixes():
             {"type": "done", "stop_reason": "completed"}]
     br_t, st_t, ms_t = _mk("gwbr_tool_", FakeHive(ev_t))
     await br_t.start_text_run("q")
-    tools = [m for m in ms_t.messages if m.startswith("🔧")]
-    check("tool relay: compact lines on the phone",
-          any("run_bash: echo eins" in m for m in tools)
-          and any("write_file" in m for m in tools))
-    check("tool relay: consecutive duplicate suppressed",
-          len([m for m in tools if "echo eins" in m]) == 1)
+    check("tool relay: the first call is shown at once",
+          sum("⚡ Run <code>echo eins</code>" == m for m in ms_t.messages) == 1, str(ms_t.messages))
+    check("tool relay: repeats and later calls join the same message",
+          any("echo eins</code> ×2\n📝 Write <code>x.txt</code>" in t for _, t in ms_t.edits), str(ms_t.edits))
 
     # mirror side: journal tool_call frames relayed the same way
     hive_tm = FakeHive()
@@ -1341,7 +1341,7 @@ async def t_audit_fixes():
         '"extra": {"path": "spiel.txt", "cmd": "schreibe spiel"}}']}
     await br_tm.mirror_tick()
     check("tool relay mirror: journal frames become lines",
-          any("write_file" in m and "spiel" in m
+          any("📝 Write" in m and "spiel" in m
               for m in ms_tm.messages))
 
     # G8: steering cannot bypass the max_text_chars cap
@@ -1561,6 +1561,7 @@ async def t_tg_visibility():
         ' 42, "prompt_tokens": 12000}',
         'data: {"type": "usage_meta", "phase": "planner", "completion_tokens":'
         ' 42, "prompt_tokens": 12000}',
+        'data: {"type": "tool_call", "name": "read_file", "label": "a.ts"}',
         'data: {"type": "ctx_meter", "est_tokens": 65000, "ctx_limit": 80896,'
         ' "compressing": false}',
     ]
@@ -1573,9 +1574,9 @@ async def t_tg_visibility():
     check("VIS: ctx milestone 79% fired",
           any("Context 79%" in m for m in ms.messages))
     check("VIS: compression note fired once",
-          sum(1 for m in ms.messages if "compressing" in m) == 1)
+          sum(1 for m in ms.messages if "being summarized" in m) == 1)
     check("VIS: file change relayed",
-          any("vite.config.ts (write, 13 lines)" in m for m in ms.messages))
+          any("vite.config.ts</code> (13 lines)" in m for m in ms.messages))
     check("VIS: coder output delta relayed",
           any(m.startswith("💬") and "Physik-Schleife" in m
               for m in ms.messages))
@@ -1588,7 +1589,7 @@ async def t_tg_visibility():
     hive.journal_body["n"] = len(hive.journal_body["frames"])
     await br.mirror_tick()
     check("VIS: compression note not repeated",
-          sum(1 for m in ms.messages if "compressing" in m) == 1)
+          sum(1 for m in ms.messages if "being summarized" in m) == 1)
 
     # ASK card states it is not the gate
     hive.pending_body = {"active": True, "tool": "ask_user",
@@ -1630,7 +1631,7 @@ async def t_gate_force_owner():
           br.cfg.force_approval_gate is False
           and st.data.get("gate_force") is False)
     check("GF: off reply states phone runs ungated",
-          "ungated too" in out)
+          "phone runs" in out and "working now" in out)
     check("GF: effective mode is really off now",
           br._effective_approval_mode({"telegram_approval_mode": "off"})
           == "off")
@@ -1749,7 +1750,7 @@ async def t_tg_audit():
     check("AUDIT: own run duo_start label", "spark solo" in j3)
     check("AUDIT: own run ctx milestone",
           any("Context 51%" in m for m in ms3.messages))
-    check("AUDIT: own run file change", "main.ts (write, 40 lines)" in j3)
+    check("AUDIT: own run file change", "main.ts</code> (40 lines)" in j3)
 
     # 4) ASK YES/NO BUTTONS (user feedback: no typing yes): a yes/no-shaped
     #    ask card carries tappable buttons riding the decide path.

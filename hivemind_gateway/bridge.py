@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as _dt
 import logging
 import time
+from html import escape
 
 from httpx import HTTPError
 
@@ -37,6 +38,7 @@ from .bridge_commands import (  # noqa: F401
     _BridgeCommandsMixin,
 )
 from .bridge_followup import _BridgeFollowupMixin
+from .bridge_show import WRITE_TOOLS, _BridgeShowMixin, new_view, tool_title
 from .bridge_relay import (  # noqa: F401
     JOURNAL_META_ONLY_AFTER,
     _BridgeRelayMixin,
@@ -98,7 +100,8 @@ def _card_cb_data(prefix: str, rid: str, choice: str, did_tok: str = "") -> str:
 
 
 
-class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _BridgeCommandsMixin):
+class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
+                _BridgeShowMixin, _BridgeCommandsMixin):
     def __init__(self, hive, state, cfg, messenger):
         """messenger must provide:
         async send_message(text) -> dict (telegram result, has message_id)
@@ -123,15 +126,13 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
         import asyncio as _aio_init
         self._run_lock = _aio_init.Lock()
         # Tool-Call-Relay: suppress consecutive identical activity lines
-        self._last_tool_line = ""
+        self._own_view: dict = new_view()  # what the phone sees of its own run
         # R6 late-result relay: run ids whose result already reached the
         # phone (never double-send), and this process's start time (late
         # relay only for runs finished after the gateway came up).
         # _handed_over also up front: the fazit path pops it on bridges
         # that never ran a text run.
         # TG-AUDIT: own-run visibility state (ctx milestones etc.)
-        self._own_ctx_marks: set = set()
-        self._own_ctx_compression_noted: bool = False
         self._handed_over: dict[str, str] = {}
         self._late_relayed: set[str] = set()
         # SEND-FILE dedupe: own runs reset this, mirror runs need it from
@@ -409,45 +410,12 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
             self._log_note(f"Telegram delivery error during run: {exc}")
             return f"❌ Telegram delivery error: {exc}"
 
-    @staticmethod
-    def _short_path(path: str) -> str:
-        """Collapse the user-profile segment out of a path before it
-        travels to Telegram (cloud chats are not E2E; the Windows
-        username must not ride along). C:/Users/name/x -> ~/x."""
-        try:
-            from pathlib import Path as _P
-            _home = str(_P.home())
-            if path and path.startswith(_home):
-                return "~" + path[len(_home):]
-        except (OSError, ValueError):
-            pass
-        return path
-
     async def _fail(self, text: str) -> str:
         try:
             await self.ms.send_message(text)
         except TelegramApiError as exc:
             self._log_note(f"failure notice could not be sent: {exc}")
         return text
-
-    async def _flush_thinking(self, text: str, *, label: str = "") -> None:
-        """Send buffered model/planner reasoning to Telegram if progress msgs are on."""
-        raw = (text or "").strip()
-        if not raw:
-            return
-        try:
-            if not await self._progress_ok():
-                return
-        except (HiveUnreachable, HTTPError, OSError):
-            pass
-        clean = " ".join(render.filter_secrets(raw).split())
-        if not clean:
-            return
-        cap = 1200 if self.verbose else 450
-        if len(clean) > cap:
-            clean = "…" + clean[-(cap - 1):]
-        prefix = f"💭 {label}: " if label else "💭 "
-        await self.ms.send_message(prefix + clean)
 
     async def _send_chunk(self, plain: str, reply_markup: dict | None = None) -> None:
         """Send one answer chunk as Telegram HTML (code fences render as
@@ -540,29 +508,6 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
         return note
 
     @staticmethod
-    def _format_file_change_line(ev: dict) -> str:
-        fp = str(ev.get("path") or "").replace("\\", "/").split("/")[-1]
-        op = str(ev.get("op") or "write")
-        ln = ev.get("lines")
-        return f"📝 {fp} ({op}" + (f", {ln} lines)" if ln else ")")
-
-    async def _flush_thinking_pair(
-        self, pair: list[str], *, swallow_errors: bool = False
-    ) -> None:
-        for idx, label in ((0, "Planning"), (1, "Reasoning")):
-            buf = pair[idx]
-            if str(buf or "").strip():
-                if swallow_errors:
-                    try:
-                        await self._flush_thinking(buf, label=label)
-                        pair[idx] = ""
-                    except (TelegramApiError, OSError):
-                        pass
-                else:
-                    await self._flush_thinking(buf, label=label)
-                    pair[idx] = ""
-
-    @staticmethod
     def _compute_card_did(
         rid: str,
         decision_id: str,
@@ -641,56 +586,26 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                 "(This is the agent's own question - NOT the approval gate.)",
             )
             return ""
-        if ui_mirror:
-            body_txt = (
-                f"🛡 Approval needed (UI run {rid})\n\n"
-                f"tool: {tool}\n\n"
-                f"{preview}\n\n"
-                "Buttons below; or reply 1 (once) / 3 (deny) as text.\n"
-                "'2' remembers EXACTLY this call for this chat."
-            )
-        else:
-            body_txt = (
-                f"🛡 Approval needed (run {rid})\n\n"
-                f"tool: {tool}\n\n"
-                f"{preview[:2500]}\n\n"
-                "Buttons below; or reply 1 (once) / 2 (always, this chat) / "
-                "3 (deny)."
-            )
-        await self.ms.send_message(
-            body_txt,
-            reply_markup={"inline_keyboard": [[
-                {"text": "✅ Once",
-                 "callback_data": _card_cb_data("appr", rid, "1", did_tok)},
-                {"text": "📁 Always (chat)",
-                 "callback_data": _card_cb_data("appr", rid, "2", did_tok)},
-                {"text": "⛔ Deny",
-                 "callback_data": _card_cb_data("appr", rid, "3", did_tok)},
-            ]]},
+        keep = ("📄 Always this file" if tool in WRITE_TOOLS else "🔁 Always this exact call")
+        title = tool_title(tool)
+        preview = preview[:2500]
+        head = "🛡 Approval needed" + (" (browser run)" if ui_mirror else "")
+        foot = ("Tap a button, or reply 1 (once) / 3 (deny)." if ui_mirror else
+                "Tap a button, or reply 1 (once) / 2 (always this) / 3 (deny).")
+        await self._send_html(
+            f"<b>{head}</b>\n{escape(title)}\n<pre>{escape(preview, quote=False)}</pre>\n{foot}",
+            f"{head}\n{title}\n\n{preview}\n\n{foot}",
+            reply_markup={"inline_keyboard": [
+                [{"text": "✅ Once",
+                  "callback_data": _card_cb_data("appr", rid, "1", did_tok)},
+                 {"text": "⛔ Deny",
+                  "callback_data": _card_cb_data("appr", rid, "3", did_tok)}],
+                [{"text": keep,
+                  "callback_data": _card_cb_data("appr", rid, "2", did_tok)}],
+                [{"text": "🔓 Stop asking", "callback_data": "gate:off"}],
+            ]},
         )
         return did_tok
-
-    @staticmethod
-    def _tool_line(ev: dict) -> str | None:
-        """Compact one-line tool activity for the phone (Tool-Call-Relay,
-        2026-10-05): '🔧 name: first-line-of-detail'. None when there is
-        nothing concise to show."""
-        name = str(ev.get("name") or ev.get("tool") or "tool")
-        _extra_raw = ev.get("extra")
-        extra = _extra_raw if isinstance(_extra_raw, dict) else {}
-        detail = ""
-        for key in ("cmd", "path", "url", "query", "code", "package"):
-            v = str(extra.get(key) or "").strip()
-            if v:
-                detail = v.splitlines()[0]
-                break
-        if not detail:
-            detail = str(ev.get("label") or ev.get("detail") or "").strip()
-        if not detail:
-            return None
-        if len(detail) > 160:
-            detail = detail[:160] + "…"
-        return f"🔧 {name}: {detail}"
 
     def _effective_approval_mode(self, engine_settings: dict) -> str:
         """ask | deny | off for PHONE runs (2026-10-05 owner decision).
@@ -766,6 +681,35 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                 "continues." if t == "2" else
                 "🛡 denied - pick a different approach.")
 
+    async def _settle_approval(self, ev: dict, start_mode: str) -> str:
+        """A call of the phone's run waits for approval: "denied", "allowed"
+        or "asked".
+
+        The policy is read for every call. /gate and the switch in the
+        browser therefore also work for a run that already started, which
+        used to keep the policy of its first second."""
+        if str(ev.get("kind") or "approval") == "ask":
+            await self._relay_own_approval(ev)  # a question, never auto-answered
+            return "asked"
+        mode = start_mode
+        try:
+            s = await self.hive.settings()
+            mode = self._effective_approval_mode(s)
+            if mode == "off" and s.get("duo_action_approval_enabled"):
+                mode = "ask"  # the engine-wide gate asks for every run
+        except (HiveUnreachable, HTTPError, OSError, ValueError, AttributeError) as exc:
+            self._log_note(f"approval policy not readable, keeping {mode}: {exc}")
+        if mode not in ("deny", "off"):
+            await self._relay_own_approval(ev)
+            return "asked"
+        resp = await self.hive.decide_approval(
+            str(ev.get("run_id") or ""), "1" if mode == "off" else "3",
+            decision_id=str(ev.get("decision_id") or ""),
+            tool=str(ev.get("tool") or ""))
+        if getattr(resp, "status_code", 200) >= 300:
+            return ""
+        return "allowed" if mode == "off" else "denied"
+
     async def _relay_own_approval(self, ev: dict) -> None:
         """ask/off mode: a gated call in an OWN phone run is relayed as a
         tappable card; the engine holds the run (pause) until the
@@ -809,6 +753,9 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                                    "base_sig": _base_sig, "kind": kind}
         _sent_card = False
         try:
+            # first what the agent said about this step, then the question
+            await self._show_text(self._own_view)
+            await self._end_block(self._own_view)
             await self._send_approval_or_ask_card(
                 rid, decision_id, tool, preview,
                 kind=kind, question=question, ui_mirror=False, did_tok=did_tok,
@@ -842,29 +789,17 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                     "decision_id", "tool", "preview", "kind"))
                 if sig != last_sig:
                     last_sig = sig
-                    # The approval mode governs TOOL approval. An ask_user
-                    # question is answered by the owner, never auto-denied
-                    # with "3" (that would arrive as the literal answer).
-                    if appr_mode == "deny" and _kind != "ask":
-                        try:
-                            await self.hive.decide_approval(
-                                run_id, "3",
-                                decision_id=str(body.get("decision_id") or ""),
-                                tool=str(body.get("tool") or ""))
-                        except (HiveUnreachable, HTTPError, OSError):
-                            pass
-                    else:
-                        try:
-                            await self._relay_own_approval({
-                                "run_id": run_id,
-                                "decision_id": str(body.get("decision_id") or ""),
-                                "tool": str(body.get("tool") or ""),
-                                "preview": str(body.get("preview") or ""),
-                                "kind": _kind,
-                                "question": str(body.get("question") or ""),
-                            })
-                        except (TelegramApiError, HTTPError, OSError):
-                            last_sig = ""
+                    try:
+                        await self._settle_approval({
+                            "run_id": run_id,
+                            "decision_id": str(body.get("decision_id") or ""),
+                            "tool": str(body.get("tool") or ""),
+                            "preview": str(body.get("preview") or ""),
+                            "kind": _kind,
+                            "question": str(body.get("question") or ""),
+                        }, appr_mode)
+                    except (HiveUnreachable, TelegramApiError, HTTPError, OSError):
+                        last_sig = ""
             elif last_sig:
                 # The engine-side pause vanished (ask timeout or fail-closed
                 # deny). Drop the stale latch; otherwise the next owner text
@@ -1059,22 +994,16 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
         except (TelegramApiError, OSError) as exc:
             self._log_note(f"start note failed ({exc}) - run continues")
 
-        parts: list[str] = []
         truncated = False
-        self._last_tool_line = ""  # Tool-Relay dedupe reset per run
+        view = self._own_view = new_view()
+        parts = view["answer_parts"]
         self._work_reset()
-        self._own_ctx_marks = set()
-        self._own_ctx_compression_noted = False
-        self._tool_relay_seen = {}  # R6: repeat-counter reset per run
         self._sent_files: set[str] = set()  # SEND-FILE dedupe per run
         self._answered_own_approvals = set()  # approval dedupe per run
         _approval_poll_stop = asyncio.Event()
         _approval_poll_task: asyncio.Task | None = None
         self._skip_finish = False  # R4: stream-broke handover skips _finish
         # R4 relay: phase/plan/thinking visibility on the phone
-        last_phase = ""
-        planner_think = ""
-        tick_think = ""
         # PHONE-RUNS-IN-UI (2026-10-06): rid -> chat_id of runs handed
         # over to the mirror after a stream break - their answers must
         # land in the chat transcript or the UI never sees them.
@@ -1146,6 +1075,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                                              workspace=_run_ws):
                 etype = ev.get("type")
                 self._work_seen(ev)
+                await self._show_event(view, ev)
                 if etype == "run_id" and ev.get("run_id"):
                     _new_rid = str(ev["run_id"])
                     _ar = self.state.data.get("active_run")
@@ -1172,14 +1102,6 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                                 pass
                         else:
                             await self._pass_notes_on()
-                elif etype == "token":
-                    if planner_think.strip():
-                        await self._flush_thinking(planner_think, label="Planning")
-                        planner_think = ""
-                    if tick_think.strip():
-                        await self._flush_thinking(tick_think, label="Reasoning")
-                        tick_think = ""
-                    parts.append(str(ev.get("content") or ""))
                 elif etype == "stream_gap":
                     # P0 (edge audit 2026-11-03): the server dropped frames
                     # under backpressure; never persist the truncation as a
@@ -1188,128 +1110,15 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                 elif etype == "error":
                     error_text = str(ev.get("content") or "unknown")
                 elif etype == "approval_request":
-                    run_id = str(ev.get("run_id") or "")
-                    if self._stop_requested:
+                    if self._stop_requested or not ev.get("run_id"):
                         continue
-                    if (
-                        run_id
-                        and _appr_mode == "deny"
-                        and str(ev.get("kind") or "approval") != "ask"
-                    ):
-                        resp = await self.hive.decide_approval(
-                            run_id, "3",
-                            decision_id=str(ev.get("decision_id") or ""),
-                            tool=str(ev.get("tool") or ""))
-                        if getattr(resp, "status_code", 200) < 300:
-                            denied += 1
-                            await self._edit_status(
-                                status_id,
-                                "🔒 Approval request auto-denied "
-                                "(deny mode).")
-                    elif run_id:
-                        # ask / off: the gated call waits engine-side; the
-                        # owner decides via tappable card or 1/2/3 text.
-                        await self._relay_own_approval(ev)
-                elif etype == "agent":
-                    # R4: phase switches as own lines (Planner / Code / …)
-                    _tp = [planner_think, tick_think]
-                    try:
-                        await self._flush_thinking_pair(_tp)
-                    finally:
-                        planner_think, tick_think = _tp
-                    _ph = str(ev.get("content") or "").strip()
-                    if _ph and _ph != last_phase:
-                        await self.ms.send_message(f"→ {_ph}")
-                        last_phase = _ph
-                elif etype == "planner_result":
-                    if planner_think.strip():
-                        await self._flush_thinking(planner_think, label="Planning")
-                        planner_think = ""
-                    _plan = str(ev.get("content") or "")
-                    if not _plan and isinstance(ev.get("chunks"), list):
-                        _plan = "".join(str(c) for c in ev["chunks"])
-                    _plan = " ".join(_plan.split())[:350]
-                    if _plan:
-                        await self.ms.send_message(f"🧠 Plan: {_plan}")
-                elif ev.get("type") == "duo_round":
-                    _msg = f"⚙️ Coder round {ev.get('n')}/{ev.get('total')}"
-                    _st = str(ev.get("subtask") or "").strip()
-                    if _st:
-                        _msg += f": {_st[:110]}"
-                    await self.ms.send_message(_msg)
-                elif etype == "duo_start":
-                    # TG-AUDIT: model visibility parity with the takeover
-                    # path - phone runs announce their model/ctx/VRAM too.
-                    _ol = str(ev.get("label") or "").strip()
-                    if _ol:
-                        await self.ms.send_message("🤖 " + _ol[:200])
-                elif etype == "ctx_meter":
-                    try:
-                        _oe = int(ev.get("est_tokens") or 0)
-                        _olim = int(ev.get("ctx_limit") or 0)
-                    except (TypeError, ValueError):
-                        _oe = _olim = 0
-                    if _oe > 0 and _olim > 0:
-                        _opct = _oe * 100 // _olim
-                        for _th in (50, 75, 90):
-                            if _opct >= _th and _th not in self._own_ctx_marks:
-                                self._own_ctx_marks.add(_th)
-                                await self.ms.send_message(
-                                    f"🧮 Context {_opct}% "
-                                    f"({_oe // 1024}k/{_olim // 1024}k tokens)")
-                        if ev.get("compressing") \
-                                and not self._own_ctx_compression_noted:
-                            self._own_ctx_compression_noted = True
-                            await self.ms.send_message(
-                                "🗜 Context compressing (older turns are "
-                                "being summarized to stay under the "
-                                "limit)…")
-                elif etype == "file_change":
-                    _ofc = self._format_file_change_line(ev)
-                    if _ofc != self._last_tool_line:
-                        await self.ms.send_message(_ofc)
-                        self._last_tool_line = _ofc
+                    if await self._settle_approval(ev, _appr_mode) == "denied":
+                        denied += 1
+                        await self._edit_status(
+                            status_id,
+                            "🔒 Approval request auto-denied (deny mode).")
                 elif etype == "send_file":
                     await self._deliver_send_file(ev, _run_ws)
-                elif etype == "planner_thinking_token":
-                    # PLANNER VISIBILITY (2026-10-11): the planning-phase tail - same
-                    # treatment as the coder thinking tail, flushed with a prefix.
-                    planner_think += str(ev.get("content") or "")
-                elif etype == "thinking_token":
-                    # R4: coder reasoning between tool calls - tail per tick
-                    tick_think += str(ev.get("content") or "")
-                elif etype == "partition_done":
-                    # PRE-EXPLORE VISIBILITY (2026-10-11): the pre-explore workers
-                    # emit partition_done once per partition - show it so early
-                    # read/search work is not invisible on the phone.
-                    _pdl = str(ev.get("label") or "").strip()
-                    if _pdl:
-                        await self.ms.send_message(f"🔍 pre-explore: {_pdl[:160]}")
-                elif etype == "tool_call":
-                    if tick_think.strip():
-                        await self._flush_thinking(tick_think, label="Reasoning")
-                        tick_think = ""
-                    # Tool-Call-Relay (2026-10-05) + REPEAT-DEDUPE (R6,
-                    # live flood): identical lines relay once, counter
-                    # note every 5th repeat.
-                    line = self._tool_line(ev)
-                    if not line:
-                        continue
-                    try:
-                        if not await self._progress_ok():
-                            continue
-                    except (HiveUnreachable, HTTPError, OSError):
-                        pass
-                    _seen = self._tool_relay_seen
-                    if len(_seen) > 40:
-                        _seen.clear()
-                    _cnt = _seen.get(line, 0) + 1
-                    _seen[line] = _cnt
-                    if _cnt == 1:
-                        await self.ms.send_message(line)
-                        self._last_tool_line = line
-                    elif _cnt % 5 == 0:
-                        await self.ms.send_message(f"{line} (repeat #{_cnt})")
                 elif etype == "steer":
                     await self._keep_read_note(chat_id, ev)
                     _note = self._format_steer_note(ev)
@@ -1362,11 +1171,11 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                         "and is mirrored here.")
             raise  # engine truly unreachable: keep the honest failure path
         finally:
-            _tp_fin = [planner_think, tick_think]
             try:
-                await self._flush_thinking_pair(_tp_fin, swallow_errors=True)
-            finally:
-                planner_think, tick_think = _tp_fin
+                await self._show_thinking(view)
+                await self._end_block(view)
+            except (TelegramApiError, OSError) as exc:
+                self._log_note(f"last progress message not sent: {exc}")
             _approval_poll_stop.set()
             if _approval_poll_task is not None:
                 try:
@@ -1386,7 +1195,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin, _Bri
                 try:
                     final_note = await self._finish(
                         chat_id, q, parts, stop_reason, error_text, denied,
-                        status_id, truncated=truncated, detail=stop_detail)
+                        status_id, truncated=truncated, detail=stop_detail, view=view)
                 except (TelegramApiError, HTTPError, HiveUnreachable, OSError,
                         ValueError, TypeError, KeyError, AttributeError) as exc:
                     self._log_note(
