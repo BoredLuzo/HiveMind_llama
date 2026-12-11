@@ -191,7 +191,7 @@ class _BridgeVoiceMixin:
 
         def _compose(body: str) -> str:
             if stop_reason == "error":
-                out = f"❌ Run error: {error_text or 'unknown'}"
+                out = f"❌ Run error: {detail or error_text or 'unknown'}" + (f"\n\n{body}" if body else "")
             elif stop_line:
                 out = stop_line + (f"\n\n{body}" if body else "")
             else:

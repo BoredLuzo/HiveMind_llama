@@ -23,6 +23,14 @@ from utils.bg_tasks import spawn
 logger = logging.getLogger("hivemind.duo")
 
 
+_WHY = {
+    "timeout_guard": "the time limit was reached",
+    "tool_round_error": "the model or its server failed",
+    "aborted": "it was stopped",
+    "loop_detected": "the model made no more progress",
+}
+
+
 async def _duo_session_epilogue(ctx, ps):
     from backend.llama_client import LlamaError  # plain-Exception base; retry exhaustion re-raises it
     coder_out = ps.coder_out
@@ -47,7 +55,7 @@ async def _duo_session_epilogue(ctx, ps):
     if _loop_detected:
         _written_list = sorted(ps._written_files or [])
         _auto_summary = (
-            f"[AUTO-STOP] Run terminated ({_eff_stop}).\n"
+            f"[AUTO-STOP] The run ended early: {_WHY.get(_eff_stop, _eff_stop)}.\n"
             f"Files written ({len(_written_list)}): "
             + (", ".join(_written_list[:12]) + ("..." if len(_written_list) > 12 else "")
                if _written_list else "none")

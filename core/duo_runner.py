@@ -85,6 +85,7 @@ from hive_functions.planner import (
 )
 from hive_functions.chunking import ChunkState, ChunkAction
 from backend.model_ready import LOAD_ERRORS, short_load_error
+from backend.run_error import explain_error
 from core.run_context import is_ctx_aborted, stop_detail_extra
 from hive_functions.loop_machine import AgentState, StopReason, ExecutionController
 from hive_functions.memory import ToolContextLRU
@@ -2298,6 +2299,7 @@ async def _duo_coder_post_wait(
                 yield await ctx.emit(ctx.done_event(
                     round(time.time() - ctx.t_total, 1),
                     ctx.duo_stop_reason,
+                    detail=explain_error(_pt_exc),
                     **ctx.collect_done_metrics(),
                 ))
                 # (F13 carve) the old bare `return` from run_code_duo ended the
@@ -2330,6 +2332,7 @@ async def _duo_coder_post_wait(
         if not _dr_stream_ok:
             raise RuntimeError("Tool-POST: stream not received — no error detail")
         _duo_state.http_404_retries = 0
+        _duo_state.ctx_overflows = 0
         _dr_content = _dr_msg.get("content") or ""
         if _dr_content and "<think" in _dr_content:
             _dr_content = _preprocess_think_blocks(_dr_content)
@@ -5286,6 +5289,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                     _cached_coder_port_ctx = _rec_out["cached_port_ctx"]
                             if _rec_out.get("break_loop"):
                                 _loop_detected = True
+                                _tool_round_runtime_error = True
+                                _tool_round_error_text = f"connection lost: {_dce_in!r}"
                                 break
                             _dport = _rec_out["dport"]
                             ctx.exec_ctrl.sync_tool_rounds(_total_tool_rounds)
@@ -5407,6 +5412,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _coder_no_think = _txt.coder_no_think
                             _zero_activity_nudged = _txt.zero_activity_nudged
                             _loop_detected = _txt.loop_detected
+                            if _txt.stop_error:
+                                _tool_round_runtime_error = True
+                                _tool_round_error_text = _txt.stop_error
                             for _ev in _txt.events:
                                 yield await ctx.emit(_ev)
                             if _txt.action == "continue":
@@ -5784,10 +5792,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _parts.append(_err)
                     for _sse in _drain_thinking_rescue(_duo_loop):
                         yield _sse
-                    yield await ctx.emit({"type": "token", "content": _err})
                     _tool_round_runtime_error = True
-                    _tool_round_error_text = _err
-                    logger.warning("[RUN-STOP] tool round raised an error")
+                    _tool_round_error_text = f"{_dce_type}: {_dce_msg}"
+                    logger.warning("[RUN-STOP] tool round raised an error: %s: %s", _dce_type, _dce_msg)
                     _loop_detected = True
                 finally:
                     if _dtc_owned and _dtc is not None:
@@ -5860,6 +5867,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     "type": "status",
                     "content": "⛔ Tool round error detected — stopping the run immediately.",
                 })
+                ctx.stop_detail = explain_error(_tool_round_error_text)
                 if not coder_out and _tool_round_error_text:
                     coder_out = _tool_round_error_text
                 _remaining_items_hs = [

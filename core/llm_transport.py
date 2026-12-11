@@ -412,13 +412,22 @@ def drop_failed_images(messages: list, *, newest_only: bool) -> int:
     return dropped
 
 
+class StreamError(RuntimeError):
+    """The model server failed or stopped in the middle of an answer."""
+
+
 async def iter_sse_json(resp: httpx.Response) -> AsyncGenerator[dict, None]:
-    """Yield parsed JSON chunk dicts from an OpenAI/llama-server SSE response."""
+    """Yield parsed JSON chunk dicts from an OpenAI/llama-server SSE response.
+
+    Raises StreamError for an error chunk and for a stream that just stops:
+    half an answer must not look like a finished one."""
+    finished = False
     async for line in resp.aiter_lines():
         if not line.startswith("data:"):
             continue
         raw = line[5:].strip()
         if raw == "[DONE]":
+            finished = True
             break
         if not raw:
             continue
@@ -427,8 +436,17 @@ async def iter_sse_json(resp: httpx.Response) -> AsyncGenerator[dict, None]:
         except (json.JSONDecodeError, ValueError) as exc:
             _log.debug("Skipping malformed SSE JSON chunk: %s", exc)
             continue
-        if isinstance(chunk, dict):
-            yield chunk
+        if not isinstance(chunk, dict):
+            continue
+        if chunk.get("error"):
+            err = chunk["error"]
+            code = err.get("code") if isinstance(err, dict) else None
+            raise StreamError(f"HTTP {code or 500} from llama-server: {raw[:400]}")
+        finished = finished or any(
+            isinstance(c, dict) and c.get("finish_reason") for c in chunk.get("choices") or [])
+        yield chunk
+    if not finished:
+        raise StreamError("connection to the model server closed before the answer was complete")
 
 
 async def probe_and_evict_slot(

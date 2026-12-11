@@ -36,6 +36,7 @@ check = h.check
 import httpx  # noqa: E402
 
 from core.agentic_tool_loop import AgenticToolLoop, _f3_should_retry_status  # noqa: E402
+from core.llm_transport import StreamError  # noqa: E402
 from core.tool_loop import ToolLoopConfig  # noqa: E402
 from core.agentic_duo_state import DuoRoundState  # noqa: E402
 
@@ -115,7 +116,10 @@ class _FakeServer:
         self.calls += 1
         if self.calls > len(self._responses):
             raise AssertionError("fake server ran out of canned responses")
-        return self._responses[self.calls - 1]
+        resp = self._responses[self.calls - 1]
+        if isinstance(resp, Exception):
+            raise resp
+        return resp
 
 
 def _sse_200(content="hi"):
@@ -148,7 +152,7 @@ def _drive(responses, *, max_post_attempts=20):
         with mock.patch("asyncio.sleep", new=_no_sleep):
             result = asyncio.run(loop.post_with_retry(
                 dict(_PAYLOAD), dtool_msgs=list(_MSGS), ctx=_Ctx(), _parts=[]))
-    except RuntimeError as exc:
+    except (RuntimeError, httpx.HTTPError) as exc:
         error = exc
     finally:
         asyncio.run(loop._client.aclose())
@@ -208,6 +212,18 @@ def _run_behavior():
     check("assistant content parsed from SSE",
           res is not None and (res.get("dr_msg") or {}).get("content") == "hi",
           f" msg={res.get('dr_msg') if res else None}")
+
+    # (h) a server that is gone: the runner takes over after 3 tries, not 20
+    _, err, calls = _drive([httpx.RemoteProtocolError("server disconnected")] * 20)
+    check("a lost server is reported after 3 tries",
+          calls == 3 and isinstance(err, httpx.RemoteProtocolError), f" calls={calls} err={err!r}")
+
+    # (i) half an answer is an error, not a result
+    for name, tail in (("stops", ""), ("reports an error", 'data: {"error":{"message":"out of memory"}}\n\n')):
+        half = _resp(200, 'data: {"choices":[{"delta":{"content":"half an"}}]}\n\n' + tail)
+        res, err, _ = _drive([half])
+        check(f"an answer whose stream {name} halfway is an error", res is None and isinstance(err, StreamError),
+              f" res={res} err={err!r}")
 
 
 _run_behavior()

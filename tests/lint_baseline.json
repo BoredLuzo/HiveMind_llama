@@ -644,7 +644,7 @@
   "except_pass": 0
  },
  "core/stream.py": {
-  "broad_except": 0,
+  "broad_except": 1,
   "except_pass": 0
  },
  "core/stt_audio.py": {

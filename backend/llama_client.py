@@ -577,7 +577,9 @@ class LlamaClient:
                         )
                         if _do_retry:
                             continue
-                        r.raise_for_status()
+                        raise LlamaError(
+                            f"[{req_id}] HTTP {r.status_code} from llama-server: "
+                            f"{body.decode(errors='replace')[:400]}")
                     self._log.debug(
                         "req=%s stream success model=%s port=%s elapsed=%.2fs attempts=%d",
                         req_id,

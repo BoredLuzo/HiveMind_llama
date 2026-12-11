@@ -14,7 +14,6 @@ from vram.loader import _bk_evict
 from vram.loader import _bk_load
 from vram.loader import _get_loaded_models_set
 from vram.loader import _refresh_judge_keepalive
-from backend.model_ready import LOAD_ERRORS
 from core.model_sampling import resolve_agent_sampling
 from core.run_context import run_model_problem
 from core.duo_helpers import _apply_thinking_fields
@@ -98,13 +97,11 @@ async def _stream_stage_once(
                             yield await ctx.emit({"type": "token", "content": tok})
                     else:
                         yield await ctx.emit({"type": "token", "content": tok})
-    except LOAD_ERRORS:
-        raise  # no later stage can work without this model
     except Exception as e:
-        if error_label:
-            err = f"[{error_label} error: {str(e)[:100]}]"
-            parts_out.append(err)
-            yield await ctx.emit({"type": "token", "content": err})
+        # The run ends here (core/stream.py shows the reason): later stages
+        # would only work on a missing result and still report "completed".
+        _pipe_log.warning("[RUN-STOP] pipeline stage %s failed: %s", error_label or agent_role, e)
+        raise
 
 async def run_pipeline(ctx):
     """Full Hivemind Pipeline mode — multi-agent analysis → synthesis.
@@ -745,8 +742,7 @@ async def run_pipeline(ctx):
                 "elapsed": _elapsed_synth
             })
 
-            _synth_is_error = synth_out.startswith("[Synthesizer error:")
-            if not _synth_is_error and synth_out.strip() and not ctx.aborted():
+            if synth_out.strip() and not ctx.aborted():
                 ctx.memory.add_to_session("user", ctx.user_input)
                 ctx.memory.add_to_session("assistant", synth_out)
                 _persist_pipeline_ctx_session(ctx)

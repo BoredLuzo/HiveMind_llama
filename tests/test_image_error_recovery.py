@@ -198,11 +198,10 @@ def _auto_stop_text(*, timed_out=False, server_error=False, aborted=False):
     return events[0]["content"]
 
 
-check("a server error is reported as tool_round_error",
-      "(tool_round_error)" in _auto_stop_text(server_error=True))
-check("a timeout is reported as timeout_guard", "(timeout_guard)" in _auto_stop_text(timed_out=True))
-check("a user abort is reported as aborted", "(aborted)" in _auto_stop_text(aborted=True))
-check("a real loop is still reported as loop_detected", "(loop_detected)" in _auto_stop_text())
+_stops = [_auto_stop_text(**kw) for kw in (
+    {"server_error": True}, {"timed_out": True}, {"aborted": True}, {})]
+check("server error, timeout, abort and loop each get their own plain reason",
+      len(set(_stops)) == 4 and not any("_" in s for s in _stops), repr(_stops))
 
 if __name__ == "__main__":
     sys.exit(h.finish("image_error_recovery"))

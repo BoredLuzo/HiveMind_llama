@@ -1088,6 +1088,7 @@ def _flush_prefetch_settings(run_prefetch_state: dict | None = None):
 
 
 # ─── run_stream (extracted from server.py, M2b) ───
+from backend.run_error import explain_error
 from core.chat_run import run_stream
 
 
@@ -1199,6 +1200,7 @@ async def stream(req: Request):
     # detached run belongs to - attaching the newest journal regardless of
     # the open chat folded foreign frames into the wrong transcript.
     _journal_chat_id = str(body.get("chat_id") or "")
+    _journal_source = str(body.get("source") or "")[:40]
     # IMAGE INTAKE CAP (2026-10-06 audit): /stream used to take ANY image
     # list unbounded — a huge body flowed straight into the run and every
     # downstream model POST. Same per-image ceiling as the steer route
@@ -1527,6 +1529,7 @@ async def stream(req: Request):
                                 if _state["jr_id"]:
                                     _state["jr_reg"] = _run_journal_touch(_state["jr_id"])
                                     _state["jr_reg"]["chat_id"] = _journal_chat_id
+                                    _state["jr_reg"]["source"] = _journal_source
                                     if _state["jr_pending"]:
                                         _pend = _state["jr_pending"]
                                         _state["jr_reg"]["frames"].extend(_pend)
@@ -1676,10 +1679,7 @@ async def stream(req: Request):
                     logger.error("/stream unhandled error: mode=%s duo_agentic=%s pre_explore=%s\n%s",
                                  mode, duo_agentic_mode, duo_pre_explore,
                                  _state.get("error_tb") or "(no traceback captured)")
-                    _err = f"{type(_se).__name__}: {str(_se)[:160]}"
-                    yield f"data: {json.dumps({'type': 'status', 'content': '⚠️ Internal stream error — fallback answer sent.'}, ensure_ascii=False)}\n\n"
-                    yield f"data: {json.dumps({'type': 'error', 'content': _err}, ensure_ascii=False)}\n\n"
-                    yield f"data: {json.dumps({'type': 'done', 'elapsed': 0, 'stop_reason': 'error'}, ensure_ascii=False)}\n\n"
+                    yield f"data: {json.dumps({'type': 'done', 'elapsed': 0, 'stop_reason': 'error', 'detail': explain_error(_se)}, ensure_ascii=False)}\n\n"
                     # TERMINAL (audit 2026-11-03): without this break the
                     # consumer waited on an empty queue forever, so the SSE
                     # response never closed after a producer error.
@@ -1762,6 +1762,7 @@ async def run_journal(run_id: str = "", after: int = 0):
             "aborted": bool(reg["aborted"]),
             "ts": float(reg["ts"]),
             "chat_id": str(reg.get("chat_id") or ""),
+            "source": str(reg.get("source") or ""),
             "frames": list(itertools.islice(_frames, max(0, int(after) - _base), None)),
         }
     except Exception as e:

@@ -26,7 +26,8 @@ from infra.run_control import (
     wait_manual_pause as _wait_manual_pause,
 )
 from backend.model_ready import LOAD_ERRORS
-from core.run_context import is_ctx_aborted, run_model_problem
+from backend.run_error import explain_error
+from core.run_context import is_ctx_aborted, run_model_problem, stop_detail_extra
 from learning.peer_ratings import run_peer_ratings
 from vram.loader import _refresh_judge_keepalive
 from routing.model_picker import _pick_direct_model
@@ -349,6 +350,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
     After the generator is exhausted, result.content / result.final_msgs hold
     the loop outcome (for persistence and the abort/round-cap fallback).
     """
+    _said = False
     try:
         from tools.definitions import _get_inline_tools as _tools_fn
         from backend.llama_client import manager as _mgr
@@ -579,8 +581,11 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         try:
             async with contextlib.aclosing(_loop.run(msgs)) as _loop_stream:
                 async for _ev in _loop_stream:
-                    if isinstance(_ev, dict) and _ev.get("type") == "usage_meta":
+                    _ev_type = _ev.get("type") if isinstance(_ev, dict) else None
+                    if _ev_type == "usage_meta":
                         _saw_loop_usage = True
+                    elif _ev_type == "token" and _ev.get("content"):
+                        _said = True
                     yield _ev
         finally:
             try:
@@ -619,7 +624,10 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         raise  # answering without tools needs the same model
     except Exception as _e:
         _direct_log.warning("[Direct-Tools] tool loop failed: %s", _e)
-        yield {"type": "status", "content": f"⚠ Tool loop error: {str(_e)[:120]}"}
+        if _said:
+            raise  # half an answer is on screen: starting over would print it twice
+        yield {"type": "status", "content":
+               f"⚠ Tools failed, answering without them. {explain_error(_e).splitlines()[0]}"}
 
 
 async def _direct_websearch_tool_round(ctx, model: str, msgs: list, num_ctx: int,
@@ -1432,9 +1440,8 @@ async def _run_direct_inner(ctx):
                 raise
             except Exception as _direct_err:
                 _direct_had_err = True
-                _err_tok = f"[Direct error: {str(_direct_err)[:300]}]"
-                parts.append(_err_tok)
-                yield await ctx.emit({"type": "token", "content": _err_tok})
+                _direct_log.warning("[RUN-STOP] direct answer failed: %s", _direct_err)
+                ctx.stop_detail = explain_error(_direct_err)
             finally:
                 if _dir_ro_set:
                     try:
@@ -1461,16 +1468,20 @@ async def _run_direct_inner(ctx):
                                 "decode_tps": round(_d_tps_emit, 2)})
         content = "".join(parts).strip()  # REMOVED: implicit _re.sub() — Thinking now explicitly controlled
         # Content (e.g. max_tokens/thinking_budget consumed by reasoning),
-        if _direct_think and not content and not _aborted():
+        if _direct_think and not content and not _direct_had_err and not _aborted():
             _hint = ("[Note: The model only thought (🧠) but did not deliver an answer — "
                      "the thinking budget or max_tokens were consumed by reasoning. "
                      "Increase think-budget/max_tokens or disable thinking.]")
             yield await ctx.emit({"type": "token", "content": _hint})
             parts.append(_hint)
             content = _hint
+        if not content and not _direct_had_err and not _aborted() and not _pause_aborted:
+            _direct_had_err = True
+            ctx.stop_detail = explain_error("empty answer")
         yield await ctx.emit({"type": "agent_done", "elapsed": round(time.time() - t, 1)})
-        ctx.memory.add_to_session("user", ctx.user_input)
-        ctx.memory.add_to_session("assistant", content)
+        if content or not _direct_had_err:
+            ctx.memory.add_to_session("user", ctx.user_input)
+            ctx.memory.add_to_session("assistant", content)
         if getattr(ctx, "chat_id", None):
             try:
                 from context.chat import _mutate_chat_context
@@ -1491,7 +1502,7 @@ async def _run_direct_inner(ctx):
         # run abort event — the run still ends as "aborted".
         _direct_stop_reason = (
             "aborted" if (_aborted() or _pause_aborted)
-            else ("error" if (_direct_had_err and _d_ct_sum == 0 and _d_pt_sum == 0) else "completed")
+            else ("error" if _direct_had_err else "completed")
         )
         if getattr(ctx, "phase_timer", None) is not None and not ctx.phase_timer.is_ended("direct_chat"):
             ctx.phase_timer.end("direct_chat", status=_direct_stop_reason)
@@ -1516,7 +1527,7 @@ async def _run_direct_inner(ctx):
                     "path": _sfp,
                     "workspace": str(getattr(ctx, "workspace", "") or ""),
                 })
-        yield await ctx.emit(ctx.done_event(round(time.time() - ctx.t_total, 1), _direct_stop_reason, **ctx.collect_done_metrics()))
+        yield await ctx.emit(ctx.done_event(round(time.time() - ctx.t_total, 1), _direct_stop_reason, **stop_detail_extra(ctx), **ctx.collect_done_metrics()))
         spawn(_refresh_judge_keepalive())
         if (ctx.settings.get("pin_direct_after_response", False)
                 and _direct_stop_reason == "completed"

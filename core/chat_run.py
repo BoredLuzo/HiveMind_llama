@@ -401,8 +401,7 @@ async def _run_stream_locked(
             _record_ctx_meter(data)
         # Track generated output tokens from content events (all token types)
         _tok_types = {"token", "thinking_token", "planner_token", "planner_thinking_token", "planner_plan_token"}
-        if (data.get("type") in _tok_types and data.get("content")
-                and not str(data["content"]).startswith("[Direct error:")):
+        if data.get("type") in _tok_types and data.get("content"):
             n = _estimate_tokens_from_content(str(data["content"]))
             _ledger.token_estimate += n
             _phase_timer.add_tokens(n)

@@ -17,6 +17,7 @@ class DuoRoundState:
     request_dump_done: bool = False
     inject_no_think: bool = False
     http_404_retries: int = 0
+    ctx_overflows: int = 0  # context overflows in a row, without an answer between
     parse_errors: int = 0
     no_extras_fallback: bool = False
     first_err_body: str = ""

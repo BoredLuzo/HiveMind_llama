@@ -13,6 +13,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 import core.state as _state
+from backend.run_error import explain_error
 from core.duo_helpers import _bucket_stop_reason
 from tools.definitions import _get_inline_tools
 from tools.errors import tool_error_response as _tool_error_response
@@ -260,13 +261,17 @@ async def _v1_direct_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_s
                     _parts.append(_txt)
                     yield _txt
                 elif _d.get("type") == "done":
+                    if _d.get("detail"):
+                        _txt = f"[error: {' '.join(str(_d['detail']).split())}]"
+                        _parts.append(_txt)
+                        yield _txt
                     if _d.get("prompt_tokens_total"):
                         _v1_usage["prompt_tokens"] = int(_d["prompt_tokens_total"])
                     if _d.get("tokens_generated"):
                         _v1_usage["completion_tokens"] = int(_d["tokens_generated"])
                     return
         except (httpx.HTTPError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError) as _e:
-            _err = f"[direct error: {type(_e).__name__}: {str(_e)[:200]}]"
+            _err = f"[error: {' '.join(explain_error(_e).split())}]"
             _parts.append(_err)
             yield _err
 

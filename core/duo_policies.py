@@ -210,6 +210,7 @@ class _TextOnlyRoundResult:
     coder_no_think: bool = False
     zero_activity_nudged: bool = False
     loop_detected: bool = False
+    stop_error: str = ""              # the run ends with this error
     events: list = dataclasses.field(default_factory=list)
 
 
@@ -304,17 +305,11 @@ def _plan_text_only_round(
     if res.think_only_retries > 2:
         logger.warning("[RUN-STOP] only thinking, no answer or tool call")
         res.loop_detected = True
-        res.events.append({
-            "type": "status",
-            "content": (f"⚠ Coder returns empty answers "
-                        f"({res.think_only_retries}x) — loop aborted."),
-        })
+        res.stop_error = f"empty answer from {coder_mdl} ({res.think_only_retries}x)"
         res.action = "break"
         return res
     if dr < max_tool_rounds - 1:
-        if not parts:
-            res.events.append({"type": "token", "content":
-                f"[Tool loop: empty answer from {coder_mdl} — retrying with a nudge]"})
+        res.events.append({"type": "status", "content": "⚠ Empty answer from the model — asking again."})
         messages.append({
             "role": "user",
             "content": "You returned an empty response. Call a tool now — edit_file or run_bash.",
@@ -322,7 +317,7 @@ def _plan_text_only_round(
         res.action = "continue"
         return res
     if not parts:
-        parts.append(f"[Tool loop: empty answer from {coder_mdl} — check llama-server log]")
+        res.stop_error = f"empty answer from {coder_mdl}"
     res.action = "break"
     return res
 

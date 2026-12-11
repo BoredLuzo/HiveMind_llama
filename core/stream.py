@@ -1,8 +1,10 @@
 """Orchestrator — refactored run_stream() delegating to extracted runners."""
 
+import logging
 import time
 
 from backend.model_ready import LOAD_ERRORS, short_load_error
+from backend.run_error import explain_error
 from utils.bg_tasks import spawn
 
 
@@ -30,6 +32,11 @@ async def run_stream_orchestrated(ctx):
         yield await ctx.emit(ctx.done_event(
             round(time.time() - ctx.t_total, 1), "model_load_failed",
             detail=short_load_error(exc), **ctx.collect_done_metrics()))
+    except Exception as exc:
+        logging.getLogger("hivemind.server").exception("[RUN-STOP] %s run failed", ctx.complexity)
+        yield await ctx.emit(ctx.done_event(
+            round(time.time() - ctx.t_total, 1), "error",
+            detail=explain_error(exc), **ctx.collect_done_metrics()))
 
 
 # Late imports to avoid circular dependencies at module level

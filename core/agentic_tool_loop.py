@@ -35,6 +35,7 @@ _CODER_VISION_REPLACEMENT = (
     "out of the window after earlier rounds). Work from the plan and the "
     "task text - do NOT invent visual details you cannot currently see.")
 
+_MAX_LOST = 3  # lost connections in one round before the runner takes over
 _DIAG_SLOT_LOG = (0.0, None)  # (checked_at, newest slot log | None)
 
 
@@ -296,7 +297,6 @@ class AgenticToolLoop(ToolLoop):
                     return "continue", payload
                 if self.round_state.parse_errors >= 3:
                     _parts.append(f"[JSON parse error {self.round_state.parse_errors}x: too large patches]")
-                    await self._emit({"type": "token", "content": _parts[-1]})
                     # A5 (audit 2026-11-03): a loop-detected stop
                     # is a handled end, not a missing stream.
                     result["dr_stream_ok"] = True
@@ -371,7 +371,6 @@ class AgenticToolLoop(ToolLoop):
                 self.round_state.cached_port = result["dport"]
                 return "continue", payload
             _parts.append("[Tool loop HTTP 404: endpoint still unavailable after recovery.]")
-            await self._emit({"type": "token", "content": _parts[-1]})
             result["dr_stream_ok"] = True   # A5: handled stop
             result["loop_detected"] = True
             result["stop_error"] = _parts[-1]
@@ -379,6 +378,13 @@ class AgenticToolLoop(ToolLoop):
 
         if _resp.status_code == 400 and any(k in _err_body.lower() for k in ("exceed", "context", "token", "prompt")):
             _dr_post_errors["400-context-overflow"] = _dr_post_errors.get("400-context-overflow", 0) + 1
+            self.round_state.ctx_overflows += 1
+            if self.round_state.ctx_overflows > 3:
+                # Compressing did not help: the same request would fail forever.
+                result["dr_stream_ok"] = True
+                result["loop_detected"] = True
+                result["stop_error"] = f"HTTP 400 (context overflow): {_err_body}"
+                return "break", payload
             await self._emit({"type": "status", "content": "? Context overflow (HTTP 400) — forcing compression"})
             result["force_compress"] = True
             result["dr_stream_ok"] = True  # Signal: no crash, just needs compress
@@ -397,8 +403,7 @@ class AgenticToolLoop(ToolLoop):
 
         if _resp.status_code == 400:
             _dr_post_errors["400-other"] = _dr_post_errors.get("400-other", 0) + 1
-            _parts.append(f"[Tool round error HTTP 400: {_err_body[:200]}]")
-            await self._emit({"type": "token", "content": _parts[-1]})
+            _parts.append(f"[Tool round error HTTP 400: {_err_body}]")
             result["dr_stream_ok"] = True   # A5: handled stop
             # STOP-TRUTH (2026-12-09): loop_detected only ends the round loop;
             # stop_error makes the runner report tool_round_error, not a loop.
@@ -818,6 +823,7 @@ class AgenticToolLoop(ToolLoop):
                     pass
 
         _post_attempt = 0
+        _lost = 0  # connections; the runner reloads the model after _MAX_LOST
         for _post_attempt in range(self.cfg.max_post_attempts):
             _dr_stream_partial = False
             try:
@@ -872,6 +878,7 @@ class AgenticToolLoop(ToolLoop):
                     from utils.tool import (
                         arguments_repetition_drift as _arg_drift,
                         text_repetition_drift as _text_drift,
+                        thinking_drift as _think_drift,
                     )
                     _drift_args_buf = ""
                     _drift_args_chk = 256
@@ -1065,8 +1072,8 @@ class AgenticToolLoop(ToolLoop):
                                 break
                         if not _drift_cut:
                             _drift_cut, _drift_think_chk = await self._check_drift_cut(
-                                _drift_think_buf, _drift_think_chk, _text_drift,
-                                status_msg="⚠ repetition drift in thinking — cutting generation early",
+                                _drift_think_buf, _drift_think_chk, _think_drift,
+                                status_msg="⚠ The model only repeats itself while thinking — stopping that and letting it act.",
                                 appr_scope=_appr_scope, tr_stage=_tr_stage,
                             )
                             if _drift_cut:
@@ -1181,7 +1188,8 @@ class AgenticToolLoop(ToolLoop):
                     break
 
             except httpx.ConnectError:
-                if _post_attempt < self.cfg.max_post_attempts - 1:
+                _lost += 1
+                if _lost < _MAX_LOST and _post_attempt < self.cfg.max_post_attempts - 1:
                     _dr_post_errors["ConnectError"] = _dr_post_errors.get("ConnectError", 0) + 1
                     _srv_alive = await _t_probe_evict(
                         self.round_state.exec_model,
@@ -1192,7 +1200,7 @@ class AgenticToolLoop(ToolLoop):
                     )
                     if not _srv_alive:
                         await self._emit({"type": "status",
-                            "content": f"? llama-server for {self.round_state.exec_model} crashed — restarting (attempt {_post_attempt+2}/{self.cfg.max_post_attempts})"})
+                            "content": f"? llama-server for {self.round_state.exec_model} crashed — restarting (attempt {_lost+1}/{_MAX_LOST})"})
                     else:
                         await self._emit({"type": "status",
                             "content": f"? Port {result['dport']} unreachable, retrying in 5s"})
@@ -1209,9 +1217,10 @@ class AgenticToolLoop(ToolLoop):
                     raise RuntimeError(
                         "stream interrupted after partial output; no retry to avoid duplicated tokens"
                     ) from _dr_rt_err
-                if _post_attempt < self.cfg.max_post_attempts - 1:
+                _lost += 1
+                if _lost < _MAX_LOST and _post_attempt < self.cfg.max_post_attempts - 1:
                     await asyncio.sleep(3.0)
-                    await self._emit({"type": "status", "content": f"? Stream interrupted, retry ({_post_attempt+1}/{self.cfg.max_post_attempts})"})
+                    await self._emit({"type": "status", "content": f"? Stream interrupted, retry ({_lost}/{_MAX_LOST})"})
                     continue
                 raise
 

@@ -242,6 +242,15 @@ check("text_repetition_drift catches zero/phrase/line collapse without false-pos
       and _trd("const arr = [" + ("0, " * 50) + "0];\n") is False
       and _trd("normal reasoning with varied sentences and code\n" * 10) is False)
 
+from utils.tool import thinking_drift as _thd  # noqa: E402
+_stall = ["Writing it.", "Go.", "Now.", "Done.", "OK.", "Let me start.", "Here it comes.", "Starting."]
+_tiny = "\n\n".join(_stall[(i * i + i // 3) % len(_stall)] for i in range(90)) + "\npart"
+check("thinking that only announces in tiny lines is a drift, real short lines are not",
+      _trd(_tiny) is False and _thd(_tiny) is True
+      and _thd("\n".join(_stall * 4)) is False
+      and _thd("\n".join(f"handler_{i}" for i in range(120)) + "\n") is False
+      and _thd("\n".join("|" + "." * (i * i % 11) + "#|" for i in range(120)) + "\n") is False)
+
 # ── text-only / empty-answer policy ──────────────────────────────────────
 def _txt(**over):
     _kw = dict(
@@ -288,11 +297,11 @@ check("empty answer retries with a nudge",
       and "empty response" in _me[0].get("content", "")
       and len(_te.events) == 1)
 
-_parts_e: list = []
-_tf = _txt(final="", dr=9, max_tool_rounds=10, parts=_parts_e)
-check("empty answer on the last round records the fallback text",
-      _tf.action == "break" and len(_parts_e) == 1
-      and "empty answer" in _parts_e[0])
+_tf = _txt(final="", dr=9, max_tool_rounds=10)
+_tg = _txt(final="", think_only_retries=2)
+check("a model that stays empty ends the run with that error",
+      _tf.action == _tg.action == "break" and bool(_tf.stop_error) and bool(_tg.stop_error)
+      and not _te.stop_error)
 
 # ── DEBUG message-signature diagnostics ─────────────────────────────────
 _sig_log = logging.getLogger("hivemind.duo")

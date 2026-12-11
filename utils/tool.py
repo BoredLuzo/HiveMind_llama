@@ -306,6 +306,29 @@ def text_repetition_drift(buf: str, *, min_chars: int = 320) -> bool:
     return False
 
 
+_STALL_LINES = 60
+_STALL_LINE_CHARS = 48
+_WORD_RE = re.compile(r"[^\W\d_]{2}")
+
+
+def thinking_drift(buf: str) -> bool:
+    """text_repetition_drift, or thinking that only announces and never acts.
+
+    Two live runs thought "Emitting. / Go. / Writing. / OK. / Let me write."
+    for up to 83k chars: about a dozen tiny sentences in changing order, so no
+    line repeats in a row. 60 tiny lines of words in a row, at least half of
+    them repeats, matched exactly those blocks in 2,880 real ones. Names,
+    tables and code drafts have longer or differing lines.
+    """
+    if text_repetition_drift(buf):
+        return True
+    lines = [ln.strip().lower() for ln in buf[-4096:].split("\n")[:-1]]  # last one is partial
+    lines = [ln for ln in lines if ln][-_STALL_LINES:]
+    return (len(lines) == _STALL_LINES
+            and len(set(lines)) * 2 <= _STALL_LINES
+            and all(len(ln) <= _STALL_LINE_CHARS and _WORD_RE.search(ln) for ln in lines))
+
+
 # ── TOOL-CALL VALIDATION (extracted from duo_runner 2026-09-30) ──────────────
 # PURE function: tool_calls + budget in, validated tool_calls / drop notices /
 # salvage notes / dropped names / meta out. No ctx, no emit, no loop state —

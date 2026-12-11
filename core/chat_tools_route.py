@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from backend.model_ready import LOAD_ERRORS, short_load_error
+from backend.run_error import explain_error
 from core import state as _state
 from core.state import _get_num_ctx, registry_get, settings
 from context.chat_util import _make_messages
@@ -214,20 +215,13 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
                 })
             _tool_stop_reason = _loop.state.stop_reason
             _tool_calls = bool(_loop.state.tool_calls_made)
-    except httpx.TimeoutException as _te:
-        _elapsed_so_far = round(time.time() - _tool_t, 1)
-        _err = f"[Tool timeout after {_elapsed_so_far}s - model did not respond in time. try a smaller model or simplify the request.]"
-        yield await emit({"type": "token", "content": _err})
-        _tool_out_parts.append(_err)
-        _tool_stop_reason = "timeout"
     except LOAD_ERRORS as _te:
         _tool_stop_reason = "model_load_failed"
         _tool_stop_extra = {"detail": short_load_error(_te)}
     except Exception as _te:
-        _err = f"[Tool error: {type(_te).__name__}: {str(_te)[:200]}]"
-        yield await emit({"type": "token", "content": _err})
-        _tool_out_parts.append(_err)
-        _tool_stop_reason = "error"
+        logger.warning("[RUN-STOP] tool route failed: %s: %s", type(_te).__name__, _te)
+        _tool_stop_reason = "timeout" if isinstance(_te, httpx.TimeoutException) else "error"
+        _tool_stop_extra = {"detail": explain_error(_te)}
     else:
         if _tool_stop_reason == "max_tool_rounds" and _tool_calls and not _aborted():
             _limit_msg = f"\n[Max. {_tool_max_rounds} tool rounds reached]"

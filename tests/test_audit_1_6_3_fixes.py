@@ -515,9 +515,7 @@ def _test_ui_and_metrics_points():
           '"decode_tps": round(_p_dtps, 2)' in pl_src
           and '"decode_tps": round(_dt_tps, 2)' in dr_src
           and '"decode_tps": round(_d_tps_emit, 2)' in dr_src
-          and '_direct_had_err and _d_ct_sum == 0 and _d_pt_sum == 0' in dr_src
           and '"decode_tps": round(_p_tps, 2)' in cr_src
-          and 'not str(data["content"]).startswith("[Direct error:")' in cr_src
           and 'not bool(_run_settings.get("smoke_test"))' in cr_src
           and ('if "smoke_test" in body:' in srv_src or ('"smoke_test"' in srv_src and "_model_overrides[_bool_key]" in srv_src)))
 
