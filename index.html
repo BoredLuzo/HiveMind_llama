@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261203-04">
+  <link rel="stylesheet" href="/static/style.css?v=20261211-01">
 </head>
 <body>
 <header>
@@ -36,6 +36,7 @@
   <div id="perf-bar" style="display:none"></div>
 <div id="chat"></div>
 <div id="perf-bar-bottom"></div>
+<div id="run-elsewhere" hidden></div>
 <div id="followup-bar" style="display:none"></div>
 <div id="input-wrap">
         <div id="img-preview"></div>
@@ -805,7 +806,7 @@
         <div class="opt-row" id="duo-critic-tools-row">
           <div class="opt-row-left">
             <span class="opt-name">Tool access</span>
-            <span class="opt-hint">Critic reads files &amp;amp; runs tests</span>
+            <span class="opt-hint">Critic reads files &amp; runs tests</span>
           </div>
           <label class="cfl-sw" style="margin:0">
             <input type="checkbox" id="duo-critic-tools-toggle"
@@ -3203,8 +3204,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       <div class="qs-step-pane" data-qs-step="2" style="display:none">
         <div class="qs-lead">Set your GPU VRAM budget and choose your primary local models. You can fine-tune per-role assignments anytime in the <b>Agents</b> tab.</div>
         <div id="qs-no-models-hint" class="qs-warn-box" style="display:none">
-          No local models detected yet. Open the <b>Models</b> tab or run <code>setup_models.bat</code> to download GGUF models, then pick them here or in <b>Agents</b>.
+          No models found yet. Run <code>setup_models.bat</code> (Linux: <code>./setup_models.sh</code>) in the HiveMind folder. It suggests models for your PC and downloads them.
+          <button type="button" class="qs-chip" onclick="qsRescanModels()">Search again</button>
         </div>
+        <div id="qs-model-problem" class="qs-warn-box" style="display:none;white-space:pre-line"></div>
         <div class="fld">
           <div class="fld-label">VRAM Budget (GB)</div>
           <div class="qs-vram-row">
@@ -3222,11 +3225,11 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <div class="qs-two-col">
           <div class="fld">
             <div class="fld-label">Primary Chat / Direct Model</div>
-            <select id="qs-direct-model" class="fld-input"></select>
+            <select id="qs-direct-model" class="fld-input" onchange="_qsCheckModels()"></select>
           </div>
           <div class="fld">
             <div class="fld-label">Primary Coder Model (Code Duo)</div>
-            <select id="qs-coder-model" class="fld-input"></select>
+            <select id="qs-coder-model" class="fld-input" onchange="_qsCheckModels()"></select>
           </div>
         </div>
       </div>
@@ -3248,6 +3251,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <input id="qs-workspace" class="fld-input" type="text" placeholder="Leave blank for isolated default workspace (or paste a project folder path)">
           <div class="fld-hint">Your starting project folder for Code Duo (must already exist on disk when specified). HiveMind uses the workspace path to manage separate projects: switch it in the sidebar whenever you start a new chat for another repository.</div>
         </div>
+        <label class="qs-check-row" style="margin-bottom:12px">
+          <input id="qs-approval" type="checkbox">
+          <span><b>Ask before acting:</b> the agent waits for your OK before it changes a file or runs a command. Without it, it works on its own inside the project folder.</span>
+        </label>
         <div class="fld">
           <div class="fld-label">Direct Chat Workspace Access</div>
           <select id="qs-direct-ws-mode" class="fld-input">
@@ -3285,7 +3292,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div class="qs-check-stack">
             <label class="qs-check-row">
               <input id="qs-stt-enabled" type="checkbox">
-              <span><b>Speech-to-Text (STT / Dictation):</b> enables the microphone button in the composer to dictate prompts locally.</span>
+              <span><b>Speech-to-Text (STT / Dictation):</b> enables the microphone button in the composer to dictate prompts locally. The speech model is a one-time download in <b>Configs</b>, Voice.</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-tts-enabled" type="checkbox">
@@ -3314,8 +3321,8 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div class="fld">
             <div class="fld-label">Coder Toolset (Code Duo)</div>
             <select id="qs-coder-tier" class="fld-input">
-              <option value="lean">Lean (8 core file/shell tools)</option>
-              <option value="core">Core (18 tools, Recommended)</option>
+              <option value="lean">Lean (file and shell tools only)</option>
+              <option value="core">Core (Recommended)</option>
               <option value="full">Full (All tools incl. browser, LSP, MCP)</option>
             </select>
           </div>
@@ -3361,18 +3368,18 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/settings_io.js?v=20261129-01"></script>
         <script src="/static/js/agent_cards_presets.js?v=20261123-06"></script>
         <script src="/static/js/planner_ui.js?v=20261126-01"></script>
-        <script src="/static/js/code_panel.js?v=20261126-01"></script>
-        <script src="/static/js/chats_history.js?v=20261209-01"></script>
+        <script src="/static/js/code_panel.js?v=20261211-01"></script>
+        <script src="/static/js/chats_history.js?v=20261211-01"></script>
         <script src="/static/js/panels_learning.js?v=20261129-03"></script>
         <script src="/static/js/panels_token_stats.js?v=20261209-01"></script>
         <script src="/static/js/panels_automations.js?v=20261126-01"></script>
         <script src="/static/js/panels_special_agents.js?v=20261126-01"></script>
-        <script src="/static/js/panels_vram_models.js?v=20261129-04"></script>
+        <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261203-01"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261123-06"></script>
-        <script src="/static/js/quickstart.js?v=20261203-04"></script>
-        <script src="/static/js/stream_transport.js?v=20261209-02"></script>
-        <script src="/static/js/stream_handlers.js?v=20261209-01"></script>
-        <script src="/static/app.js?v=20261203-01"></script>
+        <script src="/static/js/quickstart.js?v=20261211-01"></script>
+        <script src="/static/js/stream_transport.js?v=20261211-01"></script>
+        <script src="/static/js/stream_handlers.js?v=20261211-01"></script>
+        <script src="/static/app.js?v=20261211-01"></script>
 </body>
 </html>

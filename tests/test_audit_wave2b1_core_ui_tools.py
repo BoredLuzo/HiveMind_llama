@@ -669,7 +669,7 @@ def test_frontend_wave2b1_js_behavior() -> None:
         + js[js.index("function _ttsAudioFromBlob"):js.index("function _readAloudNext")]
     )
     new_chat_fn = js[js.index("async function newChat()"):js.index("function showInfo(")]
-    load_chat_fn = js[js.index("async function loadChat(chatId)"):js.index("async function deleteChat(")]
+    load_chat_fn = js[js.index("async function loadChat("):js.index("async function deleteChat(")]
     sse_tail_slice = (
         js[js.index("function _finalizeStreamUi()"):js.index("var _TOOL_ICONS =")]
         + "\n"

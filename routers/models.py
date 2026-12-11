@@ -3,7 +3,7 @@ import asyncio
 import logging
 import math
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 import backend.gguf_meta as _gguf_meta
@@ -468,6 +468,14 @@ async def delete_model_profile_override(name: str):
     except OSError as exc:
         _logger.warning("delete_user_profile failed for %s: %s", clean, exc, exc_info=True)
         return JSONResponse({"ok": False, "error": str(exc)[:120]}, status_code=500)
+
+
+@router.get("/models/ready")
+async def models_ready(name: list[str] = Query(default=[])):
+    """{model: reason and next step} for every named model that cannot start."""
+    from backend.model_ready import model_problem
+    problems = {m: await asyncio.to_thread(model_problem, m) for m in dict.fromkeys(name[:8]) if m}
+    return {"problems": {m: str(p) for m, p in problems.items() if p}}
 
 
 @router.post("/models/rescan")

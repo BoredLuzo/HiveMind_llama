@@ -107,6 +107,7 @@ function _wireAppEvents() {
     if (S._pauseBtnState === 'paused_manual') return;
     if (S._pauseBtnState === 'paused_by_throttle') return;
     if (S._stopBtnState === 'graceful_pending') return;
+    if (_isPhoneRun()) return;  // only watched here, the phone steers it
     if (S.currentChatId && S.streaming) {
       navigator.sendBeacon('/abort?chat_id=' + S.currentChatId + '&silent=true');
     } else if (S.currentRunId && S.streaming) {
@@ -116,7 +117,7 @@ function _wireAppEvents() {
 
   // tab/window closes → persist chat (possibly partial) if auto-save is active
   window.addEventListener('pagehide', function() {
-    if (!S.chatAutosave) return;
+    if (!S.chatAutosave || _isPhoneRun()) return;
     _autosaveChatMessage();
     if (!S.currentChatMessages || !S.currentChatMessages.length) return;
     const firstUser = S.currentChatMessages.find(function(m){return m.role==='user';});
@@ -124,6 +125,8 @@ function _wireAppEvents() {
     const payload = {
       chat_id: S.currentChatId || undefined,
       messages: S.currentChatMessages,
+      // an old tab must not overwrite what the phone or another tab added since
+      base_rev: S.currentChatId ? (S.currentRev || 0) : undefined,
       workspace: S.currentChatWorkspace || S.workspace || '',
       title: S.currentChatId ? undefined : title   // don't overwrite existing titles
     };

@@ -392,9 +392,23 @@ function setImageMode(mode) {
 function setTgEnabled(on) {
   S.tgEnabled = !!on;
   postSettings({telegram_gateway_enabled: S.tgEnabled});
-  fetch(S.tgEnabled ? '/gateway/start' : '/gateway/stop', {method: 'POST'})
-    .then(function() { if (typeof refreshTgSupStatus === 'function') { try { refreshTgSupStatus(); } catch (e) {} } })
-    .catch(function() {});
+  switchGateway(S.tgEnabled).then(function() {
+    if (typeof refreshTgSupStatus === 'function') { try { refreshTgSupStatus(); } catch (e) {} }
+  });
+}
+
+// Start or stop the Telegram process. A failure is shown, "it is already
+// running / already stopped" (409) is what was asked for.
+async function switchGateway(on) {
+  var why = '';
+  try {
+    var r = await fetch(on ? '/gateway/start' : '/gateway/stop', {method: 'POST'});
+    if (r.ok || r.status === 409) return true;
+    why = String((await r.json().catch(function() { return {}; })).error || ('HTTP ' + r.status));
+  } catch (e) { why = 'HiveMind does not answer'; }
+  _journalNote('Telegram could not be ' + (on ? 'started' : 'stopped') + ': ' + why
+    + ' (details: logs/gateway_supervised.log)');
+  return false;
 }
 
 function setVisionAgentEnabled(enabled) {

@@ -79,9 +79,9 @@ def resolve_token() -> str:
     if tok:
         return tok
     raise StartupError(
-        f"no bot token: set {TOKEN_ENV_VAR} (Linux/headless) or store it in "
-        "the OS keyring (Windows Credential Manager) under "
-        "hivemind_gateway/bot_token")
+        "no bot token is stored yet. Run the one-time setup in the HiveMind "
+        "folder: start_gateway.bat setup (Windows) or ./start_gateway.sh setup "
+        f"(Linux). On a server you can set {TOKEN_ENV_VAR} instead.")
 
 
 # -- single instance ------------------------------------------------------

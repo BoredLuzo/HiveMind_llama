@@ -37,26 +37,26 @@ project, edits files, runs your tests and fixes what fails.
 ### Windows
 
 ```bat
-install.bat          REM Python, dependencies and llama.cpp
-setup_models.bat     REM download models or register your own
+install.bat          REM Python, llama.cpp and your first models
 start_hivemind.bat   REM start the server
-update.bat           REM later: update to the latest release
 ```
 
 ### Linux
 
 ```bash
-./install.sh          # Python, dependencies and llama.cpp
-./setup_models.sh     # download models or register your own
+./install.sh          # Python, llama.cpp and your first models
 ./start_hivemind.sh   # start the server
-./update.sh           # later: update to the latest release
 ```
 
 `./install.sh --systemd` installs HiveMind as a service in `/opt/hivemind`, and
 `./install.sh --move-to DIR` moves an existing install with all its data.
 
-Open `http://localhost:8001`, choose a project folder under **Workspace** and
-send a message. Updates keep your settings, chats and models. More details:
+Open `http://localhost:8001`. A short guide opens on the first visit: it checks
+your models and asks for your project folder. Every optional question in the
+installer can be answered with No and added later.
+
+Later, `setup_models` adds models and `update` installs the latest release.
+Updates keep your settings, chats and models. More details:
 [installation guide](docs/guide.md#installation).
 
 ## Hardware

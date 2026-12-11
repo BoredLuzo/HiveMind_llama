@@ -82,7 +82,7 @@ def test_start_route_serialized():
     src = _src("server.py")
     seg = src.split("async def gateway_start")[1].split("@router.post")[0]
     lock = "_gateway_start_lock" in seg
-    spawn_inside = "        subprocess.Popen" in seg
+    spawn_inside = any(ln.startswith(" " * 8) and "subprocess.Popen(" in ln for ln in seg.splitlines())
     thread = "asyncio.to_thread" in seg
     if lock and spawn_inside and thread:
         ok("start route: lock serialized, spawn inside the lock, PS off-loop")

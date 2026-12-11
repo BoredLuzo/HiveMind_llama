@@ -30,11 +30,7 @@ check("auto-mode text reflects the decider state",
 check("routing changes refresh the mode description",
       "updateModeDesc();  // UX: the auto text names the router" in app)
 
-# ── actionable run-end hints ─────────────────────────────────────────────
-check("stop reasons carry one-line hints",
-      "hint: 'The model repeated itself" in app
-      and "hint: 'Check logs/hivemind.log" in app
-      and "hint: 'The run died mid-flight" in app)
+# ── actionable run-end hints (texts: test_ui_playwright_smoke) ────────────
 check("the hint renders as its own line in the divider (CSS class)",
       "_hintEl.className = 'hint-line'" in app
       and ".divider .hint-line{flex-basis:100%" in

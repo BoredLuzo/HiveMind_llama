@@ -149,6 +149,44 @@ async def the_chat_stays():
     check("/follow off: no button", await p.gw.bridge._switch_button("tg") is None)
 
 
+async def answering_a_pc_run():
+    async def pc_run(p, eng, **kw):
+        eng.journal_body = {"active": True, "run_id": "pc-run", "chat_id": "pc1", "ts": time.time(), "n": 1}
+        await p.gw.bridge.mirror_tick()
+        for text in kw.get("during", []):
+            await p.text(text)
+        eng.journal_body = {**eng.journal_body, "done": True, "n": 3, "frames": [
+            'data: {"type": "token", "content": "All green."}',
+            'data: {"type": "done", "stop_reason": "completed"}']}
+        await p.gw.bridge.mirror_tick()
+        eng.journal_body = {"active": False}
+
+    def phone(**state):
+        eng = Engine()
+        eng.conf["telegram_mirror_enabled"] = True
+        eng.chats["pc1"] = {"title": "Big refactor", "messages": [], "age": 30}
+        return eng, Phone(eng, **state)
+
+    eng, p = phone()
+    await pc_run(p, eng)
+    check("the phone says where the next message goes", p.tg.saw("continues this PC chat"))
+    await p.text("now the tests")
+    await p.idle()
+    check("an answer to a PC run continues that PC chat", eng.runs[-1]["chat"] == "pc1", str(eng.runs))
+
+    eng, p = phone(pinned_chat={"hive_chat_id": "tg", "title": "[TG] phone"})
+    await pc_run(p, eng)
+    await p.text("hello")
+    await p.idle()
+    check("a pinned chat stays", eng.runs[-1]["chat"] == "tg", str(eng.runs))
+
+    eng, p = phone(tg_chat={"hive_chat_id": "tg", "new_chat_ts": time.time()})
+    await pc_run(p, eng)
+    await p.text("something else")
+    await p.idle()
+    check("/new sent during the PC run wins", eng.runs[-1]["chat"] == "tg", str(eng.runs))
+
+
 async def after_a_stopped_run():
     work = [{"type": "tool_call", "name": "edit_file", "extra": {"path": "app.py"}},
             {"type": "file_change", "path": "src\\app.py", "op": "edit"},
@@ -218,7 +256,7 @@ async def effort_buttons():
 
 
 async def main():
-    for part in (during_a_run, the_chat_stays, after_a_stopped_run, effort_buttons):
+    for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons):
         await asyncio.wait_for(part(), 60)
 
 asyncio.run(main())

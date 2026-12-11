@@ -232,6 +232,8 @@ header{grid-column:1/-1;background:var(--bg2);border-bottom:1px solid #222a38;
   color:var(--fc-color,var(--tx2));
   opacity:.7;letter-spacing:.05em;
 }
+#run-elsewhere{margin:0 0 6px;padding:6px 10px;border:1px solid var(--b2);border-radius:8px;background:var(--bg);color:var(--tx);font-size:11px}
+#run-elsewhere button{margin-left:8px;padding:2px 10px;border:1px solid #4a9eff;border-radius:5px;background:none;color:#4a9eff;font-size:11px;cursor:pointer}
 .status-txt{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);font-style:italic}
 .planner-bubble .ahdr .aname{color:#9a74dc}
 .planner-bubble .ahdr .amodel{color:#8c78b8;border-color:rgba(136,88,192,.28);background:rgba(136,88,192,.1)}

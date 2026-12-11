@@ -558,6 +558,9 @@ function _autosaveChatMessage() {
         }
         msgs.push(_stMsg);
       }
+    } else if (el.classList.contains('run-end')) {
+      msgs.push({role: 'assistant', agent: 'Run', part: true, content: el.innerText.trim(),
+                 html: el.outerHTML, ts: Date.now()});
     } else if (el.classList.contains('steer-note')) {
       // STEER CARD PERSISTENCE (2026-10-06): save as an assistant part —
       // the existing restore path renders it as it looked, no new format.
@@ -816,7 +819,8 @@ async function loadChatHistory() {
 }
 
 
-async function loadChat(chatId) {
+// live: redraw the open chat for a run that is already working in it.
+async function loadChat(chatId, live) {
   if (S.streaming) { showStatus('Please wait until the current stream has finished.'); return; }
   var _epoch = (S._chatSwitchEpoch = (S._chatSwitchEpoch || 0) + 1);
   try {
@@ -825,7 +829,7 @@ async function loadChat(chatId) {
     const chat = await _chatRes.json();
     if (S._chatSwitchEpoch !== _epoch) return;
     // Clear session and reload
-    await fetch('/memory/clear_session', {method:'POST'});
+    if (!live) await fetch('/memory/clear_session', {method:'POST'});
     if (S._chatSwitchEpoch !== _epoch) return;
     document.getElementById('chat').innerHTML = '';
     _chatFollow = true;
@@ -859,6 +863,8 @@ async function loadChat(chatId) {
     (chat.messages || []).forEach(function(msg) {
       if (msg.role === 'user') {
         addUserMsg(msg.content, (msg.images || []).map(function(i) { return { preview: i.preview }; }));
+      } else if (msg.agent === 'Run' && msg.part) {
+        document.getElementById('chat').insertAdjacentHTML('beforeend', _sanitizeChatHtml(msg.html));
       } else if (msg.role === 'assistant') {
         // CHAT-STRUCTUR-FIX (2026-08-07): gespeicherte Live-Struktur wiederherstellen
         const c = document.getElementById('chat');
@@ -905,6 +911,7 @@ async function loadChat(chatId) {
     scrollBtm();
     showInfo('Chat loaded: ' + chat.title.slice(0,40));
     loadChatHistory();  // refresh active state
+    if (live) return;
     try {
       var _psResp = await fetch('/pause-state/' + chatId);
       if (S._chatSwitchEpoch !== _epoch) return;
@@ -917,6 +924,7 @@ async function loadChat(chatId) {
         showInfo('\u23F8 Run is paused \u2014 click Resume to continue (' + _psData.chunks_done + ' chunks done)');
       }
     } catch(e2) {}
+    _journalInitAttach();  // a run may be working in this chat right now
   } catch(e) {
     showStatus('Error loading chat: ' + e.message);
   }

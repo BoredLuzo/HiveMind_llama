@@ -115,6 +115,42 @@ function qsStepNext() {
   saveQuickStartSettings();
 }
 
+// Says before the first run whether the picked models can start on this PC.
+async function _qsCheckModels() {
+  var box = _qsEl('qs-model-problem');
+  if (!box) return;
+  var names = ['qs-direct-model', 'qs-coder-model'].map(function(id) {
+    return (_qsEl(id) && _qsEl(id).value) || '';
+  }).filter(Boolean);
+  if (!(S.models || []).length) names = [];  // the box above says what to do
+  var key = names.join('|');
+  box.dataset.key = key;
+  var problems = [];
+  try {
+    var q = names.map(function(n) { return 'name=' + encodeURIComponent(n); }).join('&');
+    if (q) problems = Object.values((await (await fetch('/models/ready?' + q)).json()).problems || {});
+  } catch (e) { /* only a hint, the run itself reports the problem too */ }
+  if (box.dataset.key !== key) return;  // picked something else meanwhile
+  box.textContent = problems.join('\n\n');
+  box.style.display = problems.length ? 'block' : 'none';
+}
+
+async function qsRescanModels() {
+  var status = _qsEl('qs-status');
+  try {
+    var r = await (await fetch('/models/rescan', {method: 'POST'})).json();
+    S.models = r.models || [];
+  } catch (e) { S.models = S.models || []; }
+  var found = S.models.length;
+  if (status) status.textContent = found ? found + ' model(s) found.' : 'Still no models found.';
+  if (!found) return;
+  _qsEl('qs-no-models-hint').style.display = 'none';
+  _qsPopulateModelSelect(_qsEl('qs-direct-model'), S.models, _qsInitial.direct_model, true);
+  _qsPopulateModelSelect(_qsEl('qs-coder-model'), S.models, _qsInitial.coder_model, true);
+  _qsRenderEnvSummary();
+  _qsCheckModels();
+}
+
 function qsPickVram(gb) {
   var inp = _qsEl('qs-vram-gb');
   if (inp) inp.value = Number(gb).toFixed(1);
@@ -145,6 +181,7 @@ function openQuickStartModal(isFirstRun) {
     || (s.agents && s.agents.duo_coder && s.agents.duo_coder.model) || '';
   var curMode = s.mode || S.mode || 'auto';
   if (curMode === 'chat') curMode = 'simple';
+  if (_qsFirstRun && curMode === 'simple') curMode = 'auto';  // the recommended start
   var curWs = (s.workspace || S.workspace || '').toString().trim();
   var curDirectWs = s.direct_workspace_mode || 'temp';
   var curCoderTier = s.duo_coder_tool_tier || 'core';
@@ -173,6 +210,10 @@ function openQuickStartModal(isFirstRun) {
     var hasModels = Array.isArray(S.models) && S.models.length > 0;
     noModelsHint.style.display = hasModels ? 'none' : 'block';
   }
+
+  _qsCheckModels();
+  var apprEl = _qsEl('qs-approval');
+  if (apprEl) apprEl.checked = (s.duo_action_approval_enabled === true);
 
   qsPickBrowserMode(curLowVram ? 'low_vram' : 'normal');
   var sttEl = _qsEl('qs-stt-enabled');
@@ -257,6 +298,7 @@ async function saveQuickStartSettings() {
       mode: modeVal,
       direct_workspace_mode: directWsVal,
       duo_coder_tool_tier: coderTierVal,
+      duo_action_approval_enabled: !!(_qsEl('qs-approval') && _qsEl('qs-approval').checked),
       direct_tools_enabled: directToolsOn,
       direct_tools_tier: directToolsTier,
       ui_low_vram_app_window: lowVramApp,

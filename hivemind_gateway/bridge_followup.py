@@ -34,6 +34,7 @@ class _BridgeFollowupMixin:
         def _log_note(self, text: str) -> None: ...
         def _own_run_id(self) -> str | None: ...
         def _pinned_chat(self) -> dict | None: ...
+        def follow_ui_enabled(self) -> bool: ...
         def _tg_chat(self) -> dict | None: ...
         def _mirror(self) -> dict: ...
         @staticmethod
@@ -148,8 +149,9 @@ class _BridgeFollowupMixin:
     async def _auto_chat(self) -> tuple[str, str]:
         """(id, title) of the browser chat the phone is in, ("", "") = [TG].
 
-        The phone stays in its chat until /new, /chat or the switch button.
-        Only a phone without any chat starts in the one the browser used last.
+        The phone stays in its chat until /new, /chat, the switch button or
+        the result of a PC run (_follow_mirrored_chat). Only a phone without
+        any chat starts in the one the browser used last.
         """
         cid = str(self.state.data.get("followed_chat") or "")
         if cid:
@@ -173,6 +175,21 @@ class _BridgeFollowupMixin:
         self.state.data.pop("pinned_chat", None)
         self.state.data["followed_chat"] = str(chat_id)
         self.state.save()
+
+    def _follow_mirrored_chat(self, rid: str, chat_id: str) -> str:
+        """The phone has just shown the result of a PC run: the next message
+        answers it, so it belongs in that chat. Returns the line that says so."""
+        if (not chat_id or rid in self._handed_over or self._pinned_chat()
+                or not self.follow_ui_enabled()):
+            return ""
+        own = self._tg_chat() or {}
+        if chat_id in (str(own.get("hive_chat_id") or ""),
+                       str(self.state.data.get("followed_chat") or "")):
+            return ""
+        if own.get("new_chat_ts") and not own.get("last_active_ts"):
+            return ""  # /new was sent during the run: that chat comes next
+        self.use_browser_chat(chat_id)
+        return "\n💬 Your next message continues this PC chat. /new starts a fresh one."
 
     async def current_chat_id(self) -> str:
         pin = self._pinned_chat()

@@ -100,6 +100,8 @@ token; stop that other instance and start again.
   After `/stop` nothing starts by itself, you get the unread text back.
 - **The phone stays in its chat** until you send `/new` or `/chat`. If the
   browser used another chat in the last hour, a button lets you switch to it.
+  After the result of a run you started on the PC, your next message continues
+  that PC chat. `/follow off` turns both off. An open PC chat shows the run live.
 - **What you see:** 💬 is what the agent tells you while it works. Its steps share
   one message that grows (📖 Read, ✏️ Edit, ⚡ Run), a failed step shows why.
   `/verbose` also shows 💭 the model's private thinking, folded up.

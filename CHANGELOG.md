@@ -1,8 +1,8 @@
 ## [Unreleased]
 
 Runs that cannot start say why and what to do, new model generations need no
-version entry, starting a server no longer blocks a run, and a conversation
-from the phone stays in one chat.
+version entry, starting a server no longer blocks a run, and phone and PC
+share one conversation.
 
 ### Added
 - **Models:** one check before every run names the problem and the next step: no model selected, file or part missing, llama.cpp missing or too old, no usable GPU build. The reason stays in the chat and also reaches Telegram and automations.
@@ -12,17 +12,26 @@ from the phone stays in one chat.
 - **Telegram:** what the agent says while it works arrives right away. It used to wait for the end of the run.
 - **Thinking effort:** a Custom field takes any value from 0.01 to 0.99, on the phone with `/effort 0.85`. The share of the context for thinking follows it exactly. Models and engines that work with numbers get the value itself, all others the nearest level they know. The menu says which of the two applies to the selected model.
 - **New models without an update:** after loading a model, HiveMind asks llama.cpp which thinking levels its template takes instead of relying on known wordings. A MoE model that does not fit on the card keeps its experts in RAM even if its name says nothing about its size.
+- **Quick start:** it says before the first run whether the chosen models can start, asks whether the agent should wait for your OK before it acts, and can search for models again. On a new install it suggests the Auto mode.
+- **UI:** when a run works in another chat, for example one from the phone, a line above the input opens it.
 - **Updater and download:** `deploy/check_engine.py` offers a llama.cpp update when an installed model needs one.
 
 ### Changed
 - **`run_bash`:** commands that end with `&` and server starts like `node serve.mjs` or `npm run dev` run in the background. The model gets the first output and a handle. The same command again returns the running server instead of a second one.
 - **UI:** the wait line names the running tool. "Processing context" appears only while the model works.
-- **Telegram:** the phone stays in its chat until `/new` or `/chat`. It used to jump to the newest browser chat and back after an hour. A button now offers the browser chat.
+- **Telegram:** the phone stays in its chat until `/new` or `/chat`. It used to jump to the newest browser chat and back after an hour. A button now offers the browser chat, and after the result of a PC run the next message continues that PC chat.
+- **Errors:** a failed run ends with one reason and one next step in chat, code mode, pipeline, Telegram and the API. The raw server text is in the log. The reason stays in the chat after a reload.
 - **Telegram:** tool calls have clear names, share one message and show why a step failed. The model's private thinking is called Thinking, folded up and only shown with `/verbose`.
 - **Telegram:** approval cards say what "always" remembers and have a "Stop asking" button.
 - **Load errors:** permanent problems are tried once instead of five times. The last real error is shown instead of "(VRAM/ctx)".
 
 ### Fixed
+- **Edits:** the whole diff of a large edit arrives in the UI. It was cut after 3,000 characters in the middle of a line.
+- **Thinking:** the agent stops thinking that only announces ("Go. / Writing. / Done.") and never acts. One such block had 83,000 characters.
+- An answer that breaks off, an empty answer and a failed pipeline step no longer count as a completed run.
+- Code mode gives up on a lost model server after about a minute, not after several, and on a context that cannot get smaller.
+- **Telegram and PC in one chat:** closing the PC tab no longer stops a phone run, and the tab no longer overwrites what the phone wrote.
+- **Telegram:** when the gateway cannot start, the UI shows why.
 - **Telegram:** `/gate off` and the switch in the browser now work for a phone run that has already started. It kept the setting from its start and went on asking.
 - The download fetches both Qwen4 files in one go and reports a half-finished model.
 - A running model is no longer unloaded for one that cannot start.

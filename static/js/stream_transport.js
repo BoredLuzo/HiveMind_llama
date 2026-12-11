@@ -1669,7 +1669,9 @@ async function sendMsg() {
     if (!res.ok) {
       var _httpErr = '';
       try { _httpErr = (await res.text()).slice(0, 200); } catch (_re) {}
-      throw new Error('HTTP ' + res.status + (_httpErr ? ': ' + _httpErr : ''));
+      try { var _ej = JSON.parse(_httpErr); _httpErr = String(_ej.detail || _ej.error || _httpErr); } catch (_re) {}
+      throw new Error('HiveMind could not start the run (HTTP ' + res.status + ')' + (_httpErr ? ': ' + _httpErr : '')
+        + '. Retry, or restart HiveMind if it happens again.');
     }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -1732,7 +1734,7 @@ async function sendMsg() {
         if (!_hadBody && _isAbort) {
           _setNotice(S.curAgent.body, '[Run aborted]', '#7a8fa8');
         } else if (!_hadBody && _isConnDrop) {
-          _setNotice(S.curAgent.body, '[Connection lost - run may be parked]', '#7a8fa8');
+          _setNotice(S.curAgent.body, '[No connection to HiveMind]', '#7a8fa8');
         } else if (!_hadBody && !_isAbort) {
           _setNotice(S.curAgent.body, '[Error: ' + _errMsg + ']', '#b04040');
         }
@@ -1748,10 +1750,10 @@ async function sendMsg() {
         errDiv.className = 'msg status-txt';
         if (_isConnDrop) {
           errDiv.style.cssText = 'color:#b08a40;font-size:10px;border:1px solid rgba(200,160,64,.25);padding:6px 8px;border-radius:4px';
-          errDiv.textContent = '\u26A0 Connection lost - the run may still be running or parked. Send a message to resume, or check the log.';
+          errDiv.textContent = '\u26A0 ' + _NO_SERVER;
         } else {
           errDiv.style.cssText = 'color:#b04040;font-size:10px;border:1px solid rgba(200,64,64,.25);padding:6px 8px;border-radius:4px';
-          errDiv.textContent = '\u26A0 Stream error: ' + (e.message || e);
+          errDiv.textContent = '\u26A0 ' + (e.message || e);
         }
         const chatEl = document.getElementById('chat');
         if (chatEl) chatEl.appendChild(errDiv);
@@ -1767,7 +1769,7 @@ async function sendMsg() {
         }
         b.classList.remove('live');
       });
-      showStatus(_isAbort ? 'Run stopped.' : (_isConnDrop ? 'Connection lost - check the log for status.' : '\u26A0 Stream error: ' + e.message));
+      showStatus(_isAbort ? 'Run stopped.' : (_isConnDrop ? _NO_SERVER : '\u26A0 ' + e.message));
     }
   } // end inner try/catch (fetch)
 
@@ -1779,6 +1781,8 @@ async function sendMsg() {
     }
   }
 }
+
+var _NO_SERVER = 'HiveMind does not answer. Check that its window is still open, or start it again, then reload this page.';
 
 function _finalizeStreamUi() {
   if (typeof _toolGenDone === 'function') _toolGenDone();
@@ -1830,7 +1834,8 @@ function _finalizeStreamUi() {
   if (typeof rmEl === 'function') rmEl('status-el');
   if (typeof loadMemory === 'function') loadMemory();
   // Auto-save chat message (on by default; covers stream end, errors, stop and abort)
-  if (S.chatAutosave && !S._chatPersistBusy && typeof persistCurrentChat === 'function') {
+  // a phone run is saved by the phone; _syncPhoneChat catches up with it
+  if (S.chatAutosave && !_isPhoneRun() && !S._chatPersistBusy && typeof persistCurrentChat === 'function') {
     S._chatPersistBusy = true;
     persistCurrentChat(true).then(function() { S._chatPersistBusy = false; })
       .catch(function() { S._chatPersistBusy = false; });
@@ -1990,6 +1995,41 @@ function _journalApplyAttachSnapshot(j, _initEpoch) {
   }
 }
 
+// The run on screen was started on the phone: this tab only watches it.
+function _isPhoneRun() {
+  return !!S._phoneRunId && S._phoneRunId === S._attachedRunId;
+}
+
+// The phone writes its question and the answer into the chat. Both belong on
+// screen, or the next save from this tab would drop them.
+async function _syncPhoneChat(j, done) {
+  var chatId = String(j.chat_id);
+  var chat = await (await fetch('/chats/' + chatId)).json();
+  if (S.streaming || String(S.currentChatId) !== chatId) return;
+  var msgs = chat.messages || [];
+  var last = msgs[msgs.length - 1];
+  if (done && (!last || last.role !== 'assistant')) return;  // not written yet, next tick
+  if ((chat.rev || 0) > (S.currentRev || 0)) {
+    // watched live: the screen already shows more than the saved text
+    if (done && S._attachedRunId === j.run_id) S.currentRev = chat.rev;
+    else await loadChat(chatId, true);
+  }
+  if (done) { S._phoneRunSynced = j.run_id; S._attachedRunId = j.run_id; S._phoneRunId = null; }
+}
+
+function _showRunElsewhere(chatId) {
+  var bar = document.getElementById('run-elsewhere');
+  if (!bar) return;
+  bar.hidden = !chatId;
+  bar.textContent = '';
+  if (!chatId) return;
+  bar.textContent = 'A run is working in another chat.';
+  var btn = document.createElement('button');
+  btn.textContent = 'Open it';
+  btn.onclick = function() { _showRunElsewhere(''); loadChat(chatId); };
+  bar.appendChild(btn);
+}
+
 function _journalInitAttach() {
   if (S.streaming || S._journalTailing) return;
   var _initEpoch = S._chatSwitchEpoch || 0;
@@ -1998,11 +2038,27 @@ function _journalInitAttach() {
     .then(function(r) { return r.json(); })
     .then(function(j) {
       if (S.streaming || S._journalTailing || (S._chatSwitchEpoch || 0) !== _initEpoch) return;
+      var _here = !j || !j.chat_id || String(j.chat_id) === String(S.currentChatId || '');
+      _showRunElsewhere(j && j.active && !j.done && !j.aborted && !_here ? String(j.chat_id) : '');
       if (!j || !j.active) return;
       if (!(Number(j.n || 0) > 0 || (j.frames && j.frames.length))) return;
       if (j.done && ((Date.now() / 1000) - (j.ts || 0)) > 300) return;
-      if (j.chat_id && (!S.currentChatId || String(j.chat_id) !== String(S.currentChatId))) return;
+      if (!_here) return;
+      var _phone = j.chat_id && String(j.source || '').indexOf('telegram') === 0;
+      if (_phone && (j.done || j.aborted)) {
+        return S._phoneRunSynced === j.run_id ? undefined : _syncPhoneChat(j, true);
+      }
       if (S._attachedRunId === j.run_id) return;
+      if (_phone) {
+        return _syncPhoneChat(j, false)
+          .then(function() { return fetch('/run/journal?run_id=' + encodeURIComponent(j.run_id) + '&after=0'); })
+          .then(function(r2) { return r2.json(); })
+          .then(function(fullJ) {
+            if (String(S.currentChatId) !== String(j.chat_id)) return;
+            S._phoneRunId = j.run_id;
+            _journalApplyAttachSnapshot(fullJ, S._chatSwitchEpoch || 0);
+          });
+      }
       // DONE-JOURNAL-SILENT (2026-10-11): a finished run's journal is fully
       // covered by the chat-transcript replay - feed no frames AND print no note.
       if (j.done) { S._attachedRunId = j.run_id; return; }

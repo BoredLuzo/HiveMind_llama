@@ -1275,7 +1275,7 @@ async function loadGitConfig(s) {
     if (supBusy) return;
     supBusy = true; supStart.disabled = true; supStop.disabled = true;
     supSet('starting …', '#b3541e');
-    try { await fetch('/gateway/start', {method: 'POST'}); } catch (e) {}
+    await switchGateway(true);
     var n = 0;
     var iv = setInterval(async function() {
       n += 1;
@@ -1287,7 +1287,7 @@ async function loadGitConfig(s) {
     if (supBusy) return;
     supBusy = true; supStart.disabled = true; supStop.disabled = true;
     supSet('stopping …', '#b3541e');
-    try { await fetch('/gateway/stop', {method: 'POST'}); } catch (e) {}
+    await switchGateway(false);
     var n = 0;
     var iv = setInterval(async function() {
       n += 1;

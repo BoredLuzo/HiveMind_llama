@@ -226,6 +226,7 @@ let fed = [];
 const ctx = {{
   S: {{ streaming: false, _journalTailing: null, _chatSwitchEpoch: 0, currentChatId: 'c1', _attachedRunId: '' }},
   Date, Number, String, Promise, encodeURIComponent,
+  document: {{ getElementById: () => null }},
   _journalNote: () => {{}},
   _sseFeedLines: (x) => fed.push(x),
   _journalStartTail: () => {{}},

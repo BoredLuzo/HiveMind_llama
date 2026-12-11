@@ -2011,24 +2011,24 @@ var EVENT_HANDLERS = {
       'blocked':         { icon: '\u26A0', color: '#e09030', border: 'rgba(224,144,48,.35)',  label: 'Run blocked', hint: 'A gate refused a tool call — check the approval card above or the approval settings.' },
       'max_tool_rounds': { icon: '\u23F1', color: '#d0a020', border: 'rgba(208,160,32,.35)',  label: 'Max tool rounds reached', hint: 'The round budget is spent. Continue with a follow-up message.' },
       'stuck_in_loop':   { icon: '\u21BA', color: '#d0a020', border: 'rgba(208,160,32,.35)',  label: 'Stuck loop aborted', hint: 'No progress for several rounds. Retry with a clearer, smaller task.' },
-      'error':           { icon: '\u2716', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Run error', hint: 'Check logs/hivemind.log for the traceback, then retry.' },
+      'error':           { icon: '\u2716', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Run error', hint: 'Retry. If it happens again, restart HiveMind. Details are in logs/hivemind.log.' },
       'user_aborted':    { icon: '\u23F9', color: '#808080', border: 'rgba(128,128,128,.35)', label: 'Run aborted (user)' },
-      'aborted':         { icon: '\u25A0', color: '#c04040', border: 'rgba(200,64,64,.3)',   label: 'Run aborted', hint: 'The run died mid-flight (engine or model slot lost). Check logs/hivemind.log, then retry.' },
+      'aborted':         { icon: '\u25A0', color: '#c04040', border: 'rgba(200,64,64,.3)',   label: 'Run aborted', hint: 'It stopped before it was finished. Send a message to continue.' },
       'timeout':         { icon: '\u23F1', color: '#e09030', border: 'rgba(224,144,48,.3)',  label: 'Run timeout', hint: 'Time budget spent. Split the task or raise the duo timeout in Configs.' },
       // B11 (2026-08-04): error/stop reasons that previously fell silently on the green
       // 'completed' checkmark (_stopMap fallback) — "silently wrong".
-      'hard_stop':         { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Run hard-stopped - resume available', hint: 'Continue this chat with a follow-up message to resume.' },
-      'tool_round_error':  { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Tool round error - run stopped', hint: 'The last tool error is in the chat above. Fix the cause and continue.' },
+      'hard_stop':         { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Run stopped - resume available', hint: 'Continue this chat with a follow-up message to resume.' },
+      'tool_round_error':  { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Run stopped by an error', hint: 'Retry. If it happens again, restart HiveMind. Details are in logs/hivemind.log.' },
       'verification_required': { icon: '\u26A0', color: '#f0ad4e', border: 'rgba(240,173,78,.35)', label: 'Verification pending - resume available', hint: 'Answer the open question or continue with a follow-up message.' },
       'halted':            { icon: '\u23F9', color: '#d0a020', border: 'rgba(208,160,32,.35)',  label: 'Run halted', hint: 'A guard halted the run — the reason is in the status lines above.' },
       'timeout_guard':     { icon: '\u23F1', color: '#e09030', border: 'rgba(224,144,48,.3)',  label: 'Run timeout (guard)', hint: 'Continue with a follow-up message to resume.' },
       'vram_guard':        { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'VRAM too small for coder ctx — reduce the ctx slider', hint: 'Lower the coder context (Agents tab) or free VRAM, then retry.' },
-      'model_load_failed': { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Model could not be loaded', hint: 'Check logs/llama-server-*.log, then retry.' },
-      'runtime_error':     { icon: '\u2716', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Run error', hint: 'Check logs/hivemind.log, then retry.' },
+      'model_load_failed': { icon: '\u26D4', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Model could not be loaded', hint: 'Retry. If it happens again, the newest logs/llama_server_*.log names the cause.' },
+      'runtime_error':     { icon: '\u2716', color: '#c04040', border: 'rgba(200,64,64,.35)',   label: 'Run error', hint: 'Retry. If it happens again, restart HiveMind. Details are in logs/hivemind.log.' },
       'wedge_escalated':   { icon: '\u21BA', color: '#d0a020', border: 'rgba(208,160,32,.35)',  label: 'An edit kept failing - run stopped', hint: 'Retry with a smaller change, or use a stronger model.' },
       'length':            { icon: '\u26A0', color: '#f0ad4e', border: 'rgba(240,173,78,.35)',  label: 'Answer cut off at the length limit', hint: 'Send a follow-up message to continue.' },
       'callback_abort':    { icon: '\u25A0', color: '#808080', border: 'rgba(128,128,128,.35)', label: 'Run aborted' },
-      'disconnect':        { icon: '\u26A0', color: '#e09030', border: 'rgba(224,144,48,.35)',  label: 'Connection to the model lost', hint: 'Retry. If it happens again, check logs/llama-server-*.log.' },
+      'disconnect':        { icon: '\u26A0', color: '#e09030', border: 'rgba(224,144,48,.35)',  label: 'Connection to the model lost', hint: 'Retry. If it happens again, the newest logs/llama_server_*.log names the cause.' },
     };
     _stopMap['verification_required_after_write'] = _stopMap['verification_required'];
     ['memory_list', 'memory_forget', 'memory_write', 'self_query_completed'].forEach(function(r) {
@@ -2039,7 +2039,8 @@ var EVENT_HANDLERS = {
       || { icon: '\u23F9', color: '#808080', border: 'rgba(128,128,128,.35)', label: 'Run ended (' + d.stop_reason + ')' };
     if (_sr && d.stop_reason) {
       var _endDiv = document.createElement('div');
-      _endDiv.className = 'msg divider';
+      // saved with the chat, so the reason is still there after a reload
+      _endDiv.className = 'msg divider' + (_sr === _stopMap['completed'] ? '' : ' run-end');
       _endDiv.style.cssText = 'color:' + _sr.color + ';border-color:' + _sr.border + ';font-size:10px;letter-spacing:.05em;font-weight:600';
       _endDiv.textContent = _sr.icon + ' ' + _sr.label;
       var _hintTxt = d.detail || ((d.stop_reason === 'blocked' && d.summary) ? d.summary : _sr.hint);
@@ -2089,7 +2090,6 @@ var EVENT_HANDLERS = {
         _rtNCBtn.onclick = function() { _rtNCBtn.disabled = true; _rtNCBtn.textContent = '\u21BA Retrying\u2026'; _retryLastPromptNewChat(); };
         _rtWrap.appendChild(_rtNCBtn);
       }
-      _rtWrap.appendChild(document.createTextNode('Run ended with "' + d.stop_reason + '"'));
       document.getElementById('chat').appendChild(_rtWrap);
     }
     // perf-bar: run finished → hide the agent-phase badge
@@ -2436,7 +2436,8 @@ var EVENT_HANDLERS = {
       };
       var _dsIdx = _trFull.indexOf('[DIFFSTAT]');
       var _dsBody = _dsIdx >= 0 ? _trFull.slice(_dsIdx).replace(/^\[DIFFSTAT\][^\n]*\n?/, '') : _trFull;
-      _dsBody = _dsBody.replace(/```[a-z]*\s*$/, '').trim();
+      // the diff ends at the closing fence; notes of the linter follow it
+      _dsBody = _dsBody.split('\n```')[0].trim();
       _dsBody = _cleanDiffBody(_dsBody);
       // DIFF-VIEW FEED (2026-09-19): record this file's diff so the code
       // panel's ±Diff view has something to render. Each call keeps its

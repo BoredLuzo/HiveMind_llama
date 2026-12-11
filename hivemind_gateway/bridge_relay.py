@@ -78,6 +78,7 @@ class _BridgeRelayMixin:
         async def _result_mode(self) -> str: ...
         async def _maybe_voice_answer(self, answer: str) -> None: ...
         def _mirror_note(self, rid: str, text: str) -> None: ...
+        def _follow_mirrored_chat(self, rid: str, chat_id: str) -> str: ...
         async def _mirror_note_read(self, rid: str, ev: dict) -> None: ...
         async def _mirror_notes_left(self, rid: str) -> None: ...
 
@@ -98,7 +99,7 @@ class _BridgeRelayMixin:
     def _mirror_reset(self, m: dict) -> None:
         """End a mirror session - every reset site must clear the approval
         card metadata too (G2: decision_id/tool of the relayed card)."""
-        m.update({"run_id": None, "after": 0, "status_msg_id": None,
+        m.update({"run_id": None, "chat_id": "", "after": 0, "status_msg_id": None,
                   "last_status": "", "approval_sig": None,
                   "approval_decision_id": "", "approval_card_did": "",
                   "approval_tool": "",
@@ -189,6 +190,7 @@ class _BridgeRelayMixin:
                 # attached still delivers its result - once per run id,
                 # only for runs finished during THIS gateway process.
                 _lr_id = str(j.get("run_id") or "")
+                _lr_chat = str(j.get("chat_id") or "")
                 if (_lr_id and float(j.get("ts") or 0) > self._proc_start
                         and _lr_id not in self._late_relayed
                         and _lr_id != str(self._own_run_id() or "")):
@@ -200,7 +202,8 @@ class _BridgeRelayMixin:
                     _lr_ans, _ = self._accumulate_frames(j.get("frames") or [])
                     await self._mirror_fazit(
                         _lr_id, _lr_ans,
-                        self._parse_done(j.get("frames")) or "completed")
+                        self._parse_done(j.get("frames")) or "completed",
+                        chat_id=_lr_chat)
             return
         rid = str(j.get("run_id") or "")
         # deep audit N7 (confirmed as G7): while OUR run sits between
@@ -226,7 +229,8 @@ class _BridgeRelayMixin:
             # done (a cold start here cost 48 s on 2026-10-18).
             await self._preload_voice()
         if fresh:
-            m.update({"run_id": rid, "after": int(j.get("n") or 0),
+            m.update({"run_id": rid, "chat_id": str(j.get("chat_id") or ""),
+                      "after": int(j.get("n") or 0),
                       "status_msg_id": None, "last_status": "",
                       "approval_sig": None, "approval_decision_id": "",
                       "approval_card_did": "",
@@ -484,11 +488,13 @@ class _BridgeRelayMixin:
         await self._show_thinking(m)
         await self._end_block(m)
         rest, full, last = self._final_text(m), "".join(m["answer_parts"]).strip(), m["last_text"]
+        chat_id = str(m.get("chat_id") or "")
         self._mirror_reset(m)
-        await self._mirror_fazit(rid, rest, reason, full=full, spoken=rest or last)
+        await self._mirror_fazit(rid, rest, reason, full=full, spoken=rest or last,
+                                 chat_id=chat_id)
 
     async def _mirror_fazit(self, rid: str, answer: str, reason: str,
-                            full: str = "", spoken: str = "") -> None:
+                            full: str = "", spoken: str = "", chat_id: str = "") -> None:
         """FAZIT RELAY (2026-10-06): deliver what the run PRODUCED, not
         just the fact that it ended. Chunked messages, .txt document past
         the chunk cap, transcript persistence for handed-over chats;
@@ -503,6 +509,7 @@ class _BridgeRelayMixin:
             reason, f"🏁 Mirror run finished ({reason}).")
         if reason == "completed":
             text = "🏁 Mirror run completed."
+        text += self._follow_mirrored_chat(rid, chat_id)
         # RESULT-MODE (1.4.2): the mirror path is what the phone gets when a run
         # was started in the browser. It used to relay text only, so "answers as
         # voice notes" never fired for a desktop run (owner report: paired, no

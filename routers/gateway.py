@@ -52,6 +52,24 @@ async def gateway_status():
 _gateway_start_lock: asyncio.Lock | None = None
 
 
+_START_WATCH_S = 5.0
+
+
+def _start_failure(log: Path, offset: int) -> str:
+    """Why the process that wrote to `log` from `offset` on gave up."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(offset)
+            text = f.read()[-4000:].decode("utf-8", "replace").strip()
+    except OSError:
+        text = ""
+    if "startup error:" in text:
+        text = text.rsplit("startup error:", 1)[1]
+    else:
+        text = text.rsplit("\n", 1)[-1]
+    return " ".join(text.split())[:500] or "it stopped right after the start, without a message"
+
+
 @router.post("/gateway/start", include_in_schema=False)
 async def gateway_start(req: Request):
     global _gateway_start_lock
@@ -140,8 +158,17 @@ async def gateway_start(req: Request):
             )
         else:
             _popen_kw["start_new_session"] = True
-        subprocess.Popen([_sys.executable, "-m", "hivemind_gateway.main"], **_popen_kw)
+        _log_start = _out.tell()
+        _proc = subprocess.Popen([_sys.executable, "-m", "hivemind_gateway.main"], **_popen_kw)
         _out.close()
+        # A missing token or a broken install ends it within seconds.
+        try:
+            _rc = await asyncio.to_thread(_proc.wait, _START_WATCH_S)
+        except subprocess.TimeoutExpired:
+            _rc = 0
+        if _rc:
+            return JSONResponse({"ok": False, "error": _start_failure(_logs / "gateway_supervised.log", _log_start)},
+                                status_code=500)
         return {"ok": True,
                 "hint": "status flips to running within one heartbeat (~5 s)"}
 

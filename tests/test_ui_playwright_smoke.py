@@ -17,6 +17,7 @@ import os
 import socketserver
 import sys
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -418,6 +419,10 @@ def _make_handler(
                 self._send_json({"prefetch_lead_seconds": 8.0, "runs_logged": 0, "agents": {}})
                 return
 
+            if path == "/models/ready":
+                self._send_json({"problems": payloads.get("problems", {})})
+                return
+
             if path == "/run/journal":
                 qs = urllib.parse.parse_qs(parsed.query)
                 rid = (qs.get("run_id") or [""])[0]
@@ -435,7 +440,9 @@ def _make_handler(
                         ],
                     })
                 else:
-                    self._send_json({"active": False})
+                    run = payloads.get("journal") or {"active": False}
+                    after = int((qs.get("after") or ["0"])[0])
+                    self._send_json({**run, "frames": run.get("frames", [])[after:], "n": len(run.get("frames", []))})
                 return
 
             if path.startswith("/approval/pending/"):
@@ -465,7 +472,7 @@ def _make_handler(
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
-            _ = self._read_body()
+            body = self._read_body()
             with lock:
                 requested_paths.append(f"POST {path}")
 
@@ -498,6 +505,7 @@ def _make_handler(
                 return
 
             if path == "/settings":
+                payloads["saved"] = json.loads(body or b"{}")
                 self._send_json({"ok": True, "settings_rev": 2})
                 return
 
@@ -876,6 +884,19 @@ def main() -> int:
                     repr(ends)[:300],
                 )
 
+                run_ends = page.evaluate(
+                    "() => { _autosaveChatMessage(); return S.currentChatMessages.filter(m => m.agent === 'Run'); }")
+                payloads["chat_details"]["chat-c"] = {
+                    "id": "chat-c", "title": "Failed run", "workspace": "", "rev": 1,
+                    "messages": [{"role": "user", "content": "hi"}, run_ends[0]] if run_ends else []}
+                page.evaluate("loadChat('chat-c')")
+                page.wait_for_function("() => S.currentChatId === 'chat-c'", timeout=5000)
+                again = page.evaluate(
+                    "() => { _autosaveChatMessage(); return [document.getElementById('chat').innerText,"
+                    " S.currentChatMessages.filter(m => m.agent === 'Run').length]; }")
+                check("8b. run_end: the reason is still there after a reload",
+                      "Reason line." in again[0] and "Next step." in again[0] and again[1] == 1, repr(again)[:300])
+
                 # 8c. the wait line names what is really running
                 waits = page.evaluate(
                     """() => {
@@ -895,6 +916,87 @@ def main() -> int:
                     "run_bash" in waits["tool"] and "context" not in waits["tool"] and "context" in waits["model"],
                     repr(waits),
                 )
+
+                # 8d. the phone continues the chat that is open here
+                frames = ['data: {"type": "run_id", "run_id": "phone-1"}\n\n',
+                          'data: {"type": "agent", "content": "direct", "role": "Direct"}\n\n',
+                          'data: {"type": "token", "content": "Answer for the phone"}\n\n']
+
+                def phone_run(done: bool) -> None:
+                    end = ['data: {"type": "done", "stop_reason": "completed"}\n\n'] if done else []
+                    payloads["journal"] = {
+                        "active": True, "run_id": "phone-1", "source": "telegram", "chat_id": "chat-b",
+                        "done": done, "aborted": False, "ts": time.time(), "frames": frames + end}
+
+                def seen(text: str, shown: bool = True) -> bool:
+                    try:
+                        page.wait_for_function(
+                            "([t, on]) => document.body.innerText.includes(t) === on", arg=[text, shown], timeout=5000)
+                        return True
+                    except PlaywrightError:
+                        return False
+
+                chat_b = payloads["chat_details"]["chat-b"]
+                page.evaluate("newChat()")
+                phone_run(done=False)
+                page.evaluate("_journalInitAttach()")
+                check("8d. phone_run: another chat says that a run is working", seen("A run is working in another chat"))
+                chat_b["messages"] = [*chat_b["messages"], {"role": "user", "content": "Question from the phone"}]
+                chat_b["rev"] = int(chat_b.get("rev") or 0) + 1
+                page.click("#run-elsewhere button")
+                check("8d. phone_run: one click shows question and live answer",
+                      seen("Question from the phone") and seen("Answer for the phone")
+                      and seen("A run is working in another chat", False))
+                with lock:
+                    before_close = len(requested_paths)
+                page.evaluate("window.dispatchEvent(new Event('beforeunload')); window.dispatchEvent(new Event('pagehide'))")
+                page.wait_for_timeout(200)
+                with lock:
+                    closed = [r for r in requested_paths[before_close:] if r.startswith("POST")]
+                check("8d. phone_run: closing the PC tab does not stop it", closed == [], repr(closed))
+                phone_run(done=True)
+                page.wait_for_function("() => !S.streaming", timeout=5000)
+                chat_b["messages"] = [*chat_b["messages"], {"role": "assistant", "content": "Answer for the phone"}]
+                chat_b["rev"] += 1
+                page.evaluate("_journalInitAttach()")
+                page.wait_for_function("(rev) => S.currentRev === rev", arg=chat_b["rev"], timeout=5000)
+                saved = page.evaluate(
+                    "() => { _autosaveChatMessage(); return S.currentChatMessages.map(m => m.content).join('|'); }")
+                check("8d. phone_run: the next save keeps question and answer once",
+                      saved.count("Question from the phone") == 1 and saved.count("Answer for the phone") == 1, saved[-200:])
+                payloads["journal"] = None
+
+                # 8e. an edit with many blocks arrives complete
+                lines = [f"+const value{i} = compute({i});" for i in range(400)]
+                result = {"type": "tool_result", "name": "edit_file", "ok": True, "text": "edited",
+                          "full": "ok\n\n[Diff — what changed]\n```diff\n[DIFFSTAT] added=400 removed=0 hunks=10 "
+                                  "tokens=4000 truncated=0\n@@ -1,1 +1,400 @@\n" + "\n".join(lines)
+                                  + "\n```\n[AUTO-TEST] passed"}
+                page.evaluate(
+                    """(ev) => { handleEvent({ type: 'agent', content: 'direct', role: 'Direct' });
+                         handleEvent({ type: 'tool_call', name: 'edit_file', args: { path: 'a.js' } }); handleEvent(ev); }""",
+                    result)
+                shown = page.evaluate("[...document.querySelectorAll('.tool-result-pre')].pop().textContent")
+                check("8e. edit: every changed line is there, the notes after it are not code",
+                      all(f"value{i} =" in shown for i in range(400)) and "AUTO-TEST" not in shown and "```" not in shown,
+                      shown[-160:])
+
+                # 8f. the first-run guide
+                payloads["problems"] = {"coder:14b": "coder:14b cannot start.\nUpdate llama.cpp."}
+                page.evaluate("S._lastSettings.mode = 'chat'; openQuickStartModal(true); qsSetStep(2)")
+                warned = seen("coder:14b cannot start.")
+                payloads["problems"] = {}
+                page.select_option("#qs-coder-model", "demo:7b")
+                check("8f. quickstart: a model that cannot start is named, another pick clears it",
+                      warned and seen("coder:14b cannot start.", False))
+                page.evaluate("qsSetStep(3)")
+                page.check("#qs-approval")
+                page.evaluate("saveQuickStartSettings()")
+                page.wait_for_function("document.getElementById('quickstart-modal').style.display === 'none'", timeout=5000)
+                saved_qs = payloads.get("saved", {})
+                check("8f. quickstart: starts in the recommended mode and saves the approval choice",
+                      saved_qs.get("mode") == "auto" and saved_qs.get("duo_action_approval_enabled") is True
+                      and saved_qs.get("duo_coder_model") == "demo:7b", repr(saved_qs)[:300])
 
                 with lock:
                     unmocked = list(unexpected_routes)
