@@ -9,6 +9,7 @@ A view is a plain dict (see new_view), the mirror keeps it across its ticks.
 from __future__ import annotations
 
 import re
+import time
 from html import escape
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
@@ -104,7 +105,18 @@ class _BridgeShowMixin:
         async def _send_chunk(self, plain: str, reply_markup: dict | None = None) -> None: ...
 
     async def _show_event(self, view: dict, ev: dict) -> None:
-        """Show one engine event. Events the owner does not need are ignored."""
+        """Show one engine event. A message that cannot be sent right now is
+        only a missing line on the phone, it must never end the run."""
+        try:
+            await self._show_one(view, ev)
+        except (TelegramApiError, OSError) as exc:
+            self._quiet_until = time.monotonic() + 15  # do not wait for every single line
+            self._log_note(f"progress message not sent: {exc}")
+
+    _quiet_until: float = 0.0
+
+    async def _show_one(self, view: dict, ev: dict) -> None:
+        """Events the owner does not need are ignored."""
         kind = ev.get("type")
         content = str(ev.get("content") or "")
         if kind == "thinking_token":
@@ -113,10 +125,12 @@ class _BridgeShowMixin:
             view["planner_think"] += content
         elif kind == "token":
             await self._show_thinking(view)
-            view["answer_parts"].append(content)
+            if not ev.get("closing"):  # repeats what is there
+                view["answer_parts"].append(content)
         elif kind == "tool_call":
             await self._show_thinking(view)
-            await self._show_text(view)
+            if ev.get("name") != "task_complete":  # text beside it is the answer
+                await self._show_text(view)
             if view["answer_parts"] and not view["answer_parts"][-1].endswith("\n"):
                 view["answer_parts"].append("\n\n")  # the next text is a new paragraph
             await self._show_tool(view, ev)
@@ -154,6 +168,8 @@ class _BridgeShowMixin:
             await self._update_block(view)
 
     async def _may_show(self) -> bool:
+        if time.monotonic() < self._quiet_until:
+            return False
         try:
             return await self._progress_ok()
         except (HiveUnreachable, HTTPError, OSError):
@@ -205,11 +221,15 @@ class _BridgeShowMixin:
         text = self._unsent_text(view)
         if not text:
             return  # an approval card has just sent it
-        view["answer_sent_upto"] = len(view["answer_parts"])
+        sent_before, view["answer_sent_upto"] = view["answer_sent_upto"], len(view["answer_parts"])
+        try:
+            await self._end_block(view)
+            await self._send_chunk("💬 " + render.filter_secrets(text)[:_TEXT_CAP]
+                                   + ("…" if len(text) > _TEXT_CAP else ""))
+        except (TelegramApiError, OSError):
+            view["answer_sent_upto"] = sent_before  # goes out with the next text
+            raise
         view["last_text"] = text
-        await self._end_block(view)
-        await self._send_chunk("💬 " + render.filter_secrets(text)[:_TEXT_CAP]
-                               + ("…" if len(text) > _TEXT_CAP else ""))
 
     def _final_text(self, view: dict) -> str:
         """The part of the answer the phone has not seen yet."""
@@ -232,6 +252,8 @@ class _BridgeShowMixin:
         try:
             return await self.ms.send_message(html, parse_mode="HTML", **kw) or {}
         except TelegramApiError as exc:
+            if exc.offline:
+                raise
             self._log_note(f"HTML send rejected ({exc}) - resending plain")
             return await self.ms.send_message(plain, **kw) or {}
 

@@ -25,7 +25,17 @@ share one conversation.
 - **Telegram:** approval cards say what "always" remembers and have a "Stop asking" button.
 - **Load errors:** permanent problems are tried once instead of five times. The last real error is shown instead of "(VRAM/ctx)".
 
+### Removed
+- **Agent hints that misled the model:** "[NO PROGRESS]" counted tests and browser checks as standing still, the TODO check reported every file that mentions the word, and at 72 % context the model was told to stop reading and finish although the context gets compressed anyway.
+
 ### Fixed
+- **Telegram:** the result of a run is no longer lost when the PC goes to sleep or the network drops at the end. It is saved in the chat first and sent as soon as Telegram is reachable again, and the PC stays awake two more minutes after a run.
+- **Telegram:** a short network drop during a run no longer ends it on the phone with half an answer, and a question that could not be sent is sent again.
+- **Telegram:** a message from while the PC was asleep gets a reply that nothing was started. It used to vanish.
+- **Final answer:** a run no longer ends with only "All done, calling task_complete" or a raw status block. Without a real answer the model is asked for a summary. An answer written next to the last tool call is shown once, not twice.
+- **Speed:** a text answer or a thinking loop no longer switches thinking off right away. That made the engine read the whole context again, up to 340 seconds.
+- **Agent hints:** a question, a check or pure git work may finish without a file change. The agent was told to make "at least one edit" and thought about inventing one.
+- **Agent hints:** two edits of one file in the same round are no longer reported as overwriting each other, and a file written in parts counts as finished once it was checked.
 - **Edits:** the whole diff of a large edit arrives in the UI. It was cut after 3,000 characters in the middle of a line.
 - **Thinking:** the agent stops thinking that only announces ("Go. / Writing. / Done.") and never acts. One such block had 83,000 characters.
 - An answer that breaks off, an empty answer and a failed pipeline step no longer count as a completed run.

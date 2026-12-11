@@ -17,8 +17,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from hivemind_gateway import bridge_voice  # noqa: E402
 from hivemind_gateway.bridge_followup import CONTINUE_PROMPT  # noqa: E402
-from tests._gateway_phone import DONE, Engine, Phone  # noqa: E402
+from tests._gateway_phone import DONE, OWNER, Engine, Phone  # noqa: E402
 from tests._harness import Harness  # noqa: E402
 
 h = Harness(pad=True, style="summary")
@@ -255,8 +256,70 @@ async def effort_buttons():
           p.gw.state.data["run_overrides"]["reasoning_effort"] == "low")
 
 
+async def without_a_network():
+    bridge_voice.RETRY_AFTER_S = 0.05
+    look = {"type": "tool_call", "name": "read_file", "extra": {"path": "a.py"}}
+    eng = Engine(["start", "wait", {"type": "token", "content": "First I look."}, look,
+                  {"type": "token", "content": "It is fixed."}, DONE])
+    p = Phone(eng)
+    await p.text("fix it")
+    p.tg.down = True
+    eng.go.set()
+    for _ in range(100):  # the run ends, its approval poll needs a second
+        if len(p.said()) > 1:
+            break
+        await asyncio.sleep(0.05)
+    await asyncio.sleep(0.2)
+    check("the chat has the answer although the phone is unreachable",
+          "It is fixed." in p.said()[-1][1], str(p.said()))
+    p.tg.down = False
+    await p.idle()
+    check("the whole answer arrives once the network is back, the run was not cut short",
+          [m["text"] for m in p.tg.sent if "It is fixed." in m["text"]][0].count("First I look.") == 1
+          and sum("It is fixed." in m["text"] for m in p.tg.sent) == 1, str(p.tg.sent))
+
+    eng = Engine()
+    eng.conf["telegram_mirror_enabled"] = True
+    eng.journal_body = {"active": True, "run_id": "pc-run", "ts": time.time(), "n": 1}
+    p = Phone(eng)
+    await p.gw.bridge.mirror_tick()
+    eng.journal_body = {"active": False, "done": True, "run_id": "pc-run", "n": 3, "frames": [
+        'data: {"type": "token", "content": "All green."}',
+        'data: {"type": "done", "stop_reason": "completed"}']}
+    p.tg.down = True
+    tick = asyncio.create_task(p.gw.bridge.mirror_tick())
+    await asyncio.sleep(0.2)
+    p.tg.down = False
+    await asyncio.wait_for(tick, 5)
+    check("the result of a PC run waits for the network too", p.tg.saw("All green."), str(p.tg.sent))
+
+    eng = Engine()
+    p = Phone(eng)
+    await p._update({"edited_message": {"message_id": 5, "date": int(time.time() - 3600), "text": "typo fixed",
+                                        "from": {"id": OWNER}, "chat": {"id": OWNER, "type": "private"}}})
+    check("editing an old message says nothing", not p.tg.sent, str(p.tg.sent))
+    for text in ("are you there?", "hello?"):
+        await p.text(text, sent_ago=3600)
+    await p.idle()
+    check("a message from while the PC slept starts nothing and the owner is told, once",
+          not eng.runs and len(p.tg.sent) == 1 and "nothing" in p.tg.sent[0]["text"], str(p.tg.sent))
+
+
+async def the_closing_answer():
+    eng = Engine(["start", {"type": "token", "content": "The zoom level is kept now."},
+                  {"type": "tool_call", "name": "task_complete", "extra": {}},
+                  {"type": "token", "content": "The zoom level is kept now.", "closing": True}, DONE])
+    p = Phone(eng)
+    await p.text("fix the zoom")
+    await p.idle()
+    check("an answer written next to task_complete arrives and is kept once",
+          sum(m["text"].count("zoom level is kept") for m in p.tg.sent) == 1
+          and p.said()[-1] == ("a", "The zoom level is kept now."), f"{p.tg.sent} {p.said()}")
+
+
 async def main():
-    for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons):
+    for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons,
+                 without_a_network, the_closing_answer):
         await asyncio.wait_for(part(), 60)
 
 asyncio.run(main())

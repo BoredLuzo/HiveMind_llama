@@ -1,6 +1,7 @@
 """Voice, result-mode, and finish delivery mixin for RunBridge."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any, TYPE_CHECKING
 
 from httpx import HTTPError
@@ -30,6 +31,7 @@ STOP_REASON_TEXT = {
                        "result below, if any).",
 }
 FINAL_CHUNK_LIMIT = 3
+RETRY_AFTER_S = 5.0     # first wait when Telegram is not reachable, doubles up to 30
 
 
 class _BridgeVoiceMixin:
@@ -149,20 +151,34 @@ class _BridgeVoiceMixin:
         except (PolicyViolation, HiveUnreachable, HTTPError, OSError, TelegramApiError) as exc:
             self._log_note(f"voice answer send failed: {exc}")
 
-    async def _send_result(self, text: str, markup: dict | None) -> None:
-        """The result in up to three messages, or as a document."""
+    async def _until_online(self, send: Any, *args: Any) -> None:
+        """Send something that has to arrive: without a network (the PC slept,
+        the Wi-Fi is gone) wait and try again. A rejected message still raises."""
+        wait = RETRY_AFTER_S
+        while True:
+            try:
+                await send(*args)
+                return
+            except TelegramApiError as exc:
+                if not exc.offline:
+                    raise
+                self._log_note(f"Telegram not reachable, the result waits: {exc}")
+            await asyncio.sleep(wait)
+            wait = min(wait * 2, 30.0)
+
+    async def _send_result(self, text: str, markup: dict | None, note: str = "") -> None:
+        """The result in up to three messages, or as a document with a note."""
         from . import bridge as _b
         chunks = render.split_message(text)
         if len(chunks) > _b.FINAL_CHUNK_LIMIT:
-            await self.ms.send_document(text.encode("utf-8"), "result.txt")
-            if markup:
-                await self._send_chunk("⏹ The run is not finished.", markup)
+            await self._until_online(self.ms.send_document, text.encode("utf-8"), "result.txt")
+            if markup or note:
+                await self._until_online(
+                    self._send_chunk, note or "⏹ The run is not finished.", markup)
             return
         for i, chunk in enumerate(chunks, 1):
-            if markup and i == len(chunks):
-                await self._send_chunk(chunk, markup)
-            else:
-                await self._send_chunk(chunk)
+            await self._until_online(
+                self._send_chunk, chunk, markup if i == len(chunks) else None)
 
     async def _finish(self, chat_id, q, parts, stop_reason, error_text,
                       denied, status_id, truncated: bool = False,
@@ -200,6 +216,14 @@ class _BridgeVoiceMixin:
 
         text = _compose(answer)
 
+        # the chat first: it keeps the answer even if the phone is unreachable
+        try:
+            text_kept = _compose(full) + (self._work_note() if stop_line or not full else "")
+            await self._write_turn(
+                chat_id, {"role": "assistant", "content": text_kept})
+        except (HiveUnreachable, HTTPError, OSError) as exc:
+            self._log_note(f"assistant turn write failed: {exc}")
+
         # RESULT-MODE (1.4.2): text | voice | both. "voice" only makes sense for
         # a real answer - an error or an empty result stays text, otherwise the
         # owner would get silence with no explanation.
@@ -220,12 +244,6 @@ class _BridgeVoiceMixin:
             # only when the mode includes voice and the run produced text.
             if stop_reason != "error" and spoken and _mode == "both":
                 await self._maybe_voice_answer(spoken)
-        try:
-            text_kept = _compose(full) + (self._work_note() if stop_line or not full else "")
-            await self._write_turn(
-                chat_id, {"role": "assistant", "content": text_kept})
-        except (HiveUnreachable, OSError) as exc:
-            self._log_note(f"assistant turn write failed: {exc}")
         if status_id is not None:
             await self._edit_status(status_id, "✅ done.")
         return text

@@ -12,6 +12,7 @@ from hivemind_gateway import main as gw_main
 from hivemind_gateway.config import GatewayConfig
 from hivemind_gateway.hive_client import HiveUnreachable
 from hivemind_gateway.state import GatewayState
+from hivemind_gateway.telegram_api import TelegramApiError
 
 OWNER = 111
 
@@ -116,8 +117,11 @@ class Telegram:
         self.sent: list[dict] = []
         self.edits: list[dict] = []
         self.toasts: list[str] = []
+        self.down = False   # no network, the PC was asleep
 
     async def send_message(self, chat_id, text, reply_markup=None, **_kw):
+        if self.down:
+            raise TelegramApiError("sendMessage", "transport: getaddrinfo failed")
         self.sent.append({"text": text, "markup": reply_markup, "id": len(self.sent) + 1})
         return {"message_id": len(self.sent)}
 
@@ -165,9 +169,9 @@ class Phone:
         self.n += 1
         await gw_main.process_update(self.gw, {"update_id": self.n, **body})
 
-    async def text(self, text: str) -> None:
+    async def text(self, text: str, sent_ago: float = 0) -> None:
         user = {"id": OWNER}
-        await self._update({"message": {"message_id": 900 + self.n, "date": int(time.time()), "from": user,
+        await self._update({"message": {"message_id": 900 + self.n, "date": int(time.time() - sent_ago), "from": user,
                                         "chat": {"id": OWNER, "type": "private"}, "text": text}})
         await asyncio.sleep(0.02)
 
@@ -180,6 +184,7 @@ class Phone:
     async def idle(self) -> None:
         while self.gw._bg_tasks:
             await asyncio.wait_for(asyncio.gather(*list(self.gw._bg_tasks)), 10)
+            await asyncio.sleep(0)  # a finished task leaves the set one loop step later
 
     def said(self, chat="tg") -> list[tuple]:
         return [(m["role"][0], m["content"]) for m in self.engine.chats[chat]["messages"]]

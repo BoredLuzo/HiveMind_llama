@@ -36,6 +36,11 @@ class TelegramApiError(RuntimeError):
         self.description = description
         self.retry_after = retry_after
 
+    @property
+    def offline(self) -> bool:
+        """Telegram was not reached at all, as opposed to a rejected message."""
+        return self.description.startswith(("transport:", "non-JSON"))
+
 
 class TelegramApi:
     def __init__(self, token: str, base_url: str = TELEGRAM_BASE):

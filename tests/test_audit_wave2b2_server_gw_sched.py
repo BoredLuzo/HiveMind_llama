@@ -69,10 +69,13 @@ def test_server_stream_and_v1() -> None:
         out = []
         async for chunk in resp.body_iterator:
             out.append(chunk)
+        ka_events.append("run over")
+        await asyncio.sleep(0.3)
         return out
 
     S._RUN_JOURNAL.pop("jr_pend_1", None)
     with mock.patch.object(S, "run_stream", _fake_run_stream), \
+         mock.patch.object(S, "_KEEP_AWAKE_AFTER_RUN_S", 0.1), \
          mock.patch.object(ka, "acquire", _acq), \
          mock.patch.object(ka, "release", _rel):
         chunks = asyncio.run(_consume_stream())
@@ -84,7 +87,7 @@ def test_server_stream_and_v1() -> None:
           and len(reg.get("frames", [])) == 4
           and reg.get("n_total") == 4
           and reg.get("bytes") == expected_bytes
-          and ka_events == ["acq", "rel"],
+          and ka_events == ["acq", "run over", "rel"],
           f"n_total={reg.get('n_total')} bytes={reg.get('bytes')}/{expected_bytes} ka={ka_events}")
 
     srv_src = (ROOT / "server.py").read_text(encoding="utf-8")

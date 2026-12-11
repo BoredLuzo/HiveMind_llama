@@ -330,6 +330,7 @@ class Gateway:
         gw_render.register_secret(_env_tok)
         self.hive = HiveClient(cfg.hive_base_url)
         self.bridge = RunBridge(self.hive, state, cfg, self)
+        self.stale_noted_at = 0.0
         # Set by the startup health probe: True only when the engine's
         # /health carries gateway_overrides=True, i.e. the engine lifts
         # duo_action_approval_enabled (and the other /stream overrides)
@@ -1468,6 +1469,14 @@ async def process_update(gw: Gateway, raw: dict) -> None:
             # taps on cards older than the window were silently dropped
             # (the engine's decision_id already guards replay).
             log.info("[DROP] stale update %s (%s)", p.update_id, p.kind)
+            # one note for everything that piled up while the PC was away
+            if p.kind == "message" and time.time() - gw.stale_noted_at > 60:
+                gw.stale_noted_at = time.time()
+                await gw.reply(
+                    p.chat_id,
+                    "⏰ The PC was asleep or offline when you wrote this, so nothing "
+                    "was started. Send it again if you still want it.",
+                    reply_to_message_id=p.message_id)
             return
         cmd = gw_commands.command_from_message(p)
         if cmd and cmd[0] == "stop":
@@ -1631,6 +1640,7 @@ async def _mirror_loop(gw: Gateway) -> None:
     phone (status, approvals relayed as 1/3, steering). Runs next to the
     Telegram poll loop; every error is contained — the mirror must
     never take the gateway down."""
+    tick: asyncio.Task | None = None
     while True:
         if kill_switch_active():
             break
@@ -1650,7 +1660,12 @@ async def _mirror_loop(gw: Gateway) -> None:
                 "restricted": getattr(gw, "phone_restricted", None),
                 "birth": _process_birth(os.getpid()),
             })
-            await gw.bridge.mirror_tick()
+            # a result that waits for the network must not stop the heartbeat
+            if tick is None or tick.done():
+                tick = asyncio.create_task(gw.bridge.mirror_tick())
+            await asyncio.wait({tick}, timeout=15.0)
+            if tick.done():
+                tick.result()
         except (HiveUnreachable, OSError, ValueError, TypeError, KeyError,
                 IndexError, RuntimeError, AttributeError, TimeoutError) as _hb_exc:
             log.warning("[HEARTBEAT] tick failed: %s", _hb_exc)

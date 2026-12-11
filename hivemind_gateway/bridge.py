@@ -428,6 +428,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
         except TelegramApiError as exc:
             # G5 (audit r2): on 429 the immediate plain resend double-hit
             # the limit and the whole result was lost - honor retry_after.
+            if exc.offline:
+                raise
             _ra = getattr(exc, "retry_after", None)
             if _ra:
                 await asyncio.sleep(int(_ra) + 1)
@@ -1112,7 +1114,12 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                 elif etype == "approval_request":
                     if self._stop_requested or not ev.get("run_id"):
                         continue
-                    if await self._settle_approval(ev, _appr_mode) == "denied":
+                    try:
+                        _settled = await self._settle_approval(ev, _appr_mode)
+                    except TelegramApiError as exc:  # _poll_own_approval sends it again
+                        self._log_note(f"approval card not sent: {exc}")
+                        continue
+                    if _settled == "denied":
                         denied += 1
                         await self._edit_status(
                             status_id,
@@ -1123,7 +1130,10 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                     await self._keep_read_note(chat_id, ev)
                     _note = self._format_steer_note(ev)
                     if _note:
-                        await self.ms.send_message(_note)
+                        try:
+                            await self.ms.send_message(_note)
+                        except TelegramApiError as exc:
+                            self._log_note(f"steer note not sent: {exc}")
                 elif etype == "status":
                     last_status = str(ev.get("content") or "")[:120]
                 elif etype == "done":

@@ -47,6 +47,7 @@ class _BridgeRelayMixin:
         async def _edit_status(self, message_id: Any, text: Any) -> None: ...
         def _log_note(self, text: str) -> None: ...
         async def _show_event(self, view: dict, ev: dict) -> None: ...
+        async def _send_result(self, text: str, markup: dict | None, note: str = "") -> None: ...
         async def _show_thinking(self, view: dict) -> None: ...
         async def _update_block(self, view: dict, now: bool = False) -> None: ...
         async def _end_block(self, view: dict) -> None: ...
@@ -254,13 +255,15 @@ class _BridgeRelayMixin:
                 except ValueError:
                     continue
                 if _cev.get("type") == "token":
-                    m["answer_parts"].append(str(_cev.get("content") or ""))
+                    if not _cev.get("closing"):  # repeats what is there
+                        m["answer_parts"].append(str(_cev.get("content") or ""))
                 elif _cev.get("type") == "agent" and m["answer_parts"]:
                     m["answer_parts"], m["answer_sent_upto"] = [], 0  # last phase wins
                 elif _cev.get("type") == "tool_call":
                     # text before a past step is history, the phone gets
                     # what comes after it
-                    m["answer_sent_upto"] = len(m["answer_parts"])
+                    if _cev.get("name") != "task_complete":
+                        m["answer_sent_upto"] = len(m["answer_parts"])
                     # pre-count so a repeat loop already running before
                     # the adoption dedupes instead of re-flooding
                     _tl = self._tool_line(_cev)
@@ -431,10 +434,14 @@ class _BridgeRelayMixin:
                     kind=m["approval_kind"], ui_mirror=True,
                 )
                 m["approval_card_did"] = did_tok
-                await self._send_approval_or_ask_card(
-                    rid, m["approval_decision_id"], str(body.get("tool") or ""),
-                    preview, kind=m["approval_kind"], ui_mirror=True, did_tok=did_tok,
-                )
+                try:
+                    await self._send_approval_or_ask_card(
+                        rid, m["approval_decision_id"], str(body.get("tool") or ""),
+                        preview, kind=m["approval_kind"], ui_mirror=True, did_tok=did_tok,
+                    )
+                except TelegramApiError:
+                    m["approval_sig"] = None  # the next tick sends the card again
+                    raise
         elif m["approval_sig"] and not body.get("active"):
             # R5 (owner): show WHAT happened, not just that the card
             # closed. Evidence in the journal tail: a fail-closed timeout
@@ -475,7 +482,10 @@ class _BridgeRelayMixin:
             elif ev.get("type") == "steer":
                 await self._mirror_note_read(rid, ev)
                 if note := self._format_steer_note(ev):
-                    await self.ms.send_message(note)
+                    try:
+                        await self.ms.send_message(note)
+                    except TelegramApiError as exc:
+                        self._log_note(f"steer note not sent: {exc}")
             elif ev.get("type") == "send_file":
                 # the engine validated the path, the gateway gates it again
                 await self._deliver_send_file(ev)
@@ -485,8 +495,11 @@ class _BridgeRelayMixin:
         return status
 
     async def _mirror_end(self, m: dict, rid: str, reason: str) -> None:
-        await self._show_thinking(m)
-        await self._end_block(m)
+        try:
+            await self._show_thinking(m)
+            await self._end_block(m)
+        except (TelegramApiError, OSError) as exc:
+            self._log_note(f"last progress message not sent: {exc}")
         rest, full, last = self._final_text(m), "".join(m["answer_parts"]).strip(), m["last_text"]
         chat_id = str(m.get("chat_id") or "")
         self._mirror_reset(m)
@@ -510,6 +523,16 @@ class _BridgeRelayMixin:
         if reason == "completed":
             text = "🏁 Mirror run completed."
         text += self._follow_mirrored_chat(rid, chat_id)
+        # PHONE-RUNS-IN-UI: persist the answer into the chat transcript
+        # so the run exists in the UI, not only on the phone.
+        _ho_chat = self._handed_over.pop(rid, None)
+        _kept = render.filter_secrets(full.strip()) or _ans
+        if _ho_chat and _kept:
+            try:
+                await self._write_turn(_ho_chat, {
+                    "role": "assistant", "content": _kept})
+            except (HiveUnreachable, OSError, HTTPError) as _tw:
+                self._log_note(f"handover transcript write failed: {_tw}")
         # RESULT-MODE (1.4.2): the mirror path is what the phone gets when a run
         # was started in the browser. It used to relay text only, so "answers as
         # voice notes" never fired for a desktop run (owner report: paired, no
@@ -524,29 +547,11 @@ class _BridgeRelayMixin:
             elif reason not in ("completed", ""):
                 # a non-completed mirror run keeps its status line even when the
                 # answer itself went out as audio
-                await self.ms.send_message(text)
+                await self._send_result(text, None)
         if _mode != "voice":
-            _full = (_ans + "\n\n" + text) if _ans else text
-            _chunks = render.split_message(_full)
-            if len(_chunks) > _b.FINAL_CHUNK_LIMIT:
-                await self.ms.send_document(
-                    _ans.encode("utf-8"), "mirror_result.txt")
-                await self.ms.send_message(text)
-            else:
-                for _c in _chunks:
-                    await self.ms.send_message(_c)
+            await self._send_result((_ans + "\n\n" + text) if _ans else text, None, note=text)
             if _mode == "both" and _voice:
                 await self._maybe_voice_answer(_voice)
-        # PHONE-RUNS-IN-UI: persist the answer into the chat transcript
-        # so the run exists in the UI, not only on the phone.
-        _ho_chat = self._handed_over.pop(rid, None)
-        _kept = render.filter_secrets(full.strip()) or _ans
-        if _ho_chat and _kept:
-            try:
-                await self._write_turn(_ho_chat, {
-                    "role": "assistant", "content": _kept})
-            except (HiveUnreachable, OSError, HTTPError) as _tw:
-                self._log_note(f"handover transcript write failed: {_tw}")
         self._late_relayed.add(rid)
         await self._mirror_notes_left(rid)
 
@@ -566,7 +571,8 @@ class _BridgeRelayMixin:
                 continue
             et = ev.get("type")
             if et == "token":
-                parts.append(str(ev.get("content") or ""))
+                if not ev.get("closing"):  # repeats what is there
+                    parts.append(str(ev.get("content") or ""))
             elif et == "agent" and parts:
                 parts = []  # phase switch: last phase wins
             elif et == "phase":

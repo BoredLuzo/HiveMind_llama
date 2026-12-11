@@ -1115,6 +1115,7 @@ _RUN_JOURNAL_KEEP_S = 1800
 _RUN_JOURNAL_MAX_RUNS = 6
 _RUN_JOURNAL_MAX_FRAMES = 20000
 _RUN_JOURNAL_MAX_BYTES = 8 * 1024 * 1024   # per run, frames are raw SSE strings
+_KEEP_AWAKE_AFTER_RUN_S = 120
 _RUN_JOURNAL_MAX_PENDING = 2000            # frames before run_id is known
 # SSE-KEEPALIVE (2026-11-23): emit a comment frame every 15 s while the stream
 # waits on long cold prefills / model loads so Firefox/Chromium/TCP never drops
@@ -1640,10 +1641,9 @@ async def stream(req: Request):
                     await _q.put(("done", None))
             finally:
                 if _ka_release:
-                    try:
-                        _ka_release()
-                    except (OSError, RuntimeError):
-                        pass
+                    # A PC that only the run kept awake sleeps the moment this
+                    # is released: leave time to send the result to the phone.
+                    asyncio.get_running_loop().call_later(_KEEP_AWAKE_AFTER_RUN_S, _ka_release)
                 # H-audit: run-scoped ContextVars die with the TASK context -
                 # reset them anyway so any future host that reuses a task
                 # never inherits the previous run's gate/restriction flags.
