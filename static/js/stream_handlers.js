@@ -675,6 +675,15 @@ var EVENT_HANDLERS = {
   'agent': function(d) { startAgent(d.content, d.model || '', d.role || '', d.repair || false); },
 
   'token': function(d) {
+    if (d.closing && S.curAgent) {
+      // The closing answer was streamed before the last tool call and boxed as a
+      // note there. It comes again as the answer: drop the box.
+      var _ans = String(d.content || '').trim();
+      var _ansBody = document.getElementById('ab-' + S.curAgent.tid) || S.curAgent.body;
+      _ansBody.querySelectorAll('.pre-call-reasoning').forEach(function(b) {
+        if (_ans && String(b._raw || '').indexOf(_ans) !== -1) b.remove();
+      });
+    }
     appendToken(d.content);
     _perfOnToken(d.content);
   },
@@ -2269,6 +2278,7 @@ var EVENT_HANDLERS = {
     if (_preText) {
       var _preWrap = document.createElement('div');
       _preWrap.className = 'pre-call-reasoning open';
+      _preWrap._raw = _preText;
       var _preHdr = document.createElement('div');
       _preHdr.className = 'pcr-hdr';
       _preHdr.setAttribute('role', 'button');

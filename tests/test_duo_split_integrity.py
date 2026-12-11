@@ -38,7 +38,7 @@ for _mod in ("duo_finalize", "duo_epilogue", "duo_finalgate", "duo_round_input",
 
 HELPERS = [
     "_duo_planner_phase", "_duo_critic_review", "_duo_exec_round_task",
-    "_duo_wedge_handoff", "_duo_ctx_pressure_check",
+    "_duo_wedge_handoff",
     "_duo_query_actual_slot_ctx", "_duo_resolve_coder_port_cache",
     "_duo_resolve_tool_budgets", "_duo_final_cleanup", "_duo_final_test",
     "_duo_disconnect_park",

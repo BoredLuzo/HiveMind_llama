@@ -432,7 +432,7 @@ class SchedulerManager:
                     if etype == "run_id" and ev.get("run_id"):
                         run_id = str(ev["run_id"])
                         self._active_run_id = run_id
-                    elif etype == "token":
+                    elif etype == "token" and not ev.get("closing"):
                         answer_parts.append(str(ev.get("content") or ""))
                     elif etype == "send_file" and ev.get("path"):
                         self._last_sent_files.append({

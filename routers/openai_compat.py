@@ -69,7 +69,7 @@ async def _v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_st
                             if line.startswith("data:"):
                                 try:
                                     d = json.loads(line[5:])
-                                    if d.get("type") == "token":
+                                    if d.get("type") == "token" and not d.get("closing"):
                                         tokens.append(d["content"])
                                 except (json.JSONDecodeError, TypeError, KeyError, ValueError, AttributeError):
                                     continue
@@ -256,7 +256,7 @@ async def _v1_direct_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_s
                 if _d.get("type") == "usage_meta":
                     _v1_usage["prompt_tokens"] += int(_d.get("prompt_tokens") or 0)
                     _v1_usage["completion_tokens"] += int(_d.get("completion_tokens") or 0)
-                elif _d.get("type") == "token" and _d.get("content"):
+                elif _d.get("type") == "token" and _d.get("content") and not _d.get("closing"):
                     _txt = str(_d["content"])
                     _parts.append(_txt)
                     yield _txt

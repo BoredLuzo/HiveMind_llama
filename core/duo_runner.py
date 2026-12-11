@@ -202,7 +202,7 @@ if TYPE_CHECKING:
 # ── Extracted pure utilities (core/duo/_utils.py) ──
 from core.duo._utils import (
     _parse_critic_tune,
-    _is_retryable_ollama_err, _build_soft_check,
+    _is_retryable_ollama_err,
 )
 
 # DUO prompt constants
@@ -317,7 +317,7 @@ from core.duo.preflight import (
 )
 
 from core.duo_policies import (
-    _log_tool_call_miss, _log_write_truncation,
+    _final_answer, _log_tool_call_miss, _log_write_truncation,
     _plan_dropped_tool_retry, _plan_text_only_round,
 )
 
@@ -1880,49 +1880,6 @@ async def _duo_wedge_handoff(
 
 
 @dataclasses.dataclass
-class _DuoCtxPressureState:
-    """CTX-pressure warn-once state (moved verbatim from run_code_duo)."""
-    ctx_pressure_warned: bool = False
-
-
-async def _duo_ctx_pressure_check(
-    ctx, ps: _DuoCtxPressureState, *,
-    _dtool_msgs, _dtool_ctx, _coder_real_prompt_tokens, est_tokens,
-):
-    # CODE-MOTION (duo-runner-split): the CTX-pressure warn-once check moved
-    # VERBATIM from run_code_duo's tool loop; only the unpack/pack wrapper
-    # is new. No logic changes. est_tokens arrives under its own name: the
-    # runner keeps the value in its local _est_tokens and passes it as a
-    # plain keyword, so the helper's parameter name stays unambiguous.
-    _ctx_pressure_warned = ps.ctx_pressure_warned
-    try:
-        # ── CTX Pressure Check ─────────────────────────────
-        if not _ctx_pressure_warned:
-            # GUARD-REAL-BASIS: fresh real value (usage_meta of the
-            # last round), fallback estimator — no more coarse
-            # sum(len)//3 estimation.
-            _guard_tokens = int(_coder_real_prompt_tokens[0] or est_tokens)
-            if _guard_tokens > int(_dtool_ctx * 0.72):
-                _ctx_pressure_warned = True
-                _pressure_msg = {
-                    "role": "user",
-                    "content": (
-                        f"[CTX CRITICAL — ~{_guard_tokens} tokens used, {_dtool_ctx} available]\n"
-                        "Stop all read_file calls immediately. "
-                        "Write ALL pending changes now using edit_file / write_file. "
-                        "Then call task_complete. "
-                        "Do NOT read any more files."
-                    ),
-                }
-                _dtool_msgs.append(_pressure_msg)
-                yield await ctx.emit({"type": "status",
-                    "content": f"\u26a0\ufe0f CTX CRITICAL — ~{_guard_tokens}/{_dtool_ctx} tokens. Coder prompted to finish."})
-    finally:
-        ps.ctx_pressure_warned = _ctx_pressure_warned
-
-
-
-@dataclasses.dataclass
 class _DuoDisconnectParkState:
     """Disconnect-park state (moved verbatim from run_code_duo's abort path).
 
@@ -3321,12 +3278,6 @@ async def _duo_post_round_nudges(
     state: dict,
     dtool_msgs: list,
     plan_tracker,
-    round_wrote_file: bool,
-    read_only_task: bool,
-    explored_new: bool,
-    seen_explore_paths: set,
-    no_write_rounds: int,
-    no_write_nudged: bool,
     gate_vetoed: bool,
     verify_streak_nudged: bool,
     limit_warned: bool,
@@ -3334,7 +3285,7 @@ async def _duo_post_round_nudges(
     total_tool_rounds: int,
     out: dict,
 ):
-    """Inject checkpoint re-orientation, no-write, verify-streak, and round-limit hints."""
+    """Inject checkpoint re-orientation, verify-streak, and round-limit hints."""
     _cp_sig = ""
     for _cpm in reversed(dtool_msgs):
         if (
@@ -3350,32 +3301,11 @@ async def _duo_post_round_nudges(
         if _cp_doc:
             dtool_msgs.append({"role": "user", "content": _cp_doc})
             yield await ctx.emit({"type": "status", "content": "\U0001f4cb Plan re-injected after checkpoint"})
-    if round_wrote_file:
-        no_write_rounds = 0
-        no_write_nudged = False
-    elif not read_only_task and not (explored_new and len(seen_explore_paths) <= 80):
-        no_write_rounds += 1
-    _gate_vetoed = gate_vetoed
-    _no_write_threshold = 14 if ctx.duo_config.until_finished else 8
-    if (no_write_rounds >= _no_write_threshold and not no_write_nudged
-            and not _gate_vetoed):
-        no_write_nudged = True
-        _nudge = (
-            f"[NO PROGRESS] {no_write_rounds} tool round(s) without any file edit. "
-            "If you are stuck diagnosing an issue, verify your last edit did not "
-            "corrupt a file (re-read it with read_file), or call "
-            'task_complete(status={"completed": [...], "blockers": ["..."], "build_status": "blocked"}) instead of looping.'
-        )
-        dtool_msgs.append({"role": "user", "content": _nudge})
-        yield await ctx.emit({
-            "type": "status",
-            "content": f"⚠ {no_write_rounds} rounds without file changes — hint injected.",
-        })
     _vf_streak_cur = int(getattr(ctx.exec_ctrl, "verify_fail_streak", 0) or 0)
     if _vf_streak_cur == 0:
         verify_streak_nudged = False
     elif (_vf_streak_cur >= 3 and not verify_streak_nudged
-          and not _gate_vetoed):
+          and not gate_vetoed):
         verify_streak_nudged = True
         dtool_msgs.append({
             "role": "user",
@@ -3399,8 +3329,6 @@ async def _duo_post_round_nudges(
                     "then stop. Do NOT start new large operations."
                 ),
             })
-    out["no_write_rounds"] = no_write_rounds
-    out["no_write_nudged"] = no_write_nudged
     out["verify_streak_nudged"] = verify_streak_nudged
     out["limit_warned"] = limit_warned
 
@@ -4355,7 +4283,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         _last_run_bash_failure = None
         while _di < _n_items:
             _subtask = _loop_items[_di]
-            _soft_check_done = False  # reset per subtask
             if _subtask:
                 yield await ctx.emit({"type": "status",
                     "content": f"🔧 Chunk {_di+1}/{_n_items}: {str(_subtask)[:100]}"})
@@ -4606,9 +4533,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 if _di == 0 and not critic_issues:
                     _test_hint = _build_test_hint(_ws_str)
                     _hint_content = (
-                        f"IMPORTANT: After writing or patching all files, verify the result.\n"
-                        f"{_test_hint}\n"
-                        "Do NOT finish without at least one run_bash verification call."
+                        "If you changed code, verify the result before you finish.\n"
+                        f"{_test_hint}"
                     )
                     if _dtool_msgs and _dtool_msgs[-1].get("role") == "user":
                         _dtool_msgs[-1]["content"] = str(_dtool_msgs[-1].get("content", "")).rstrip() + "\n\n" + _hint_content
@@ -4799,9 +4725,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _verify_warned      = False  # only inject verify warning once per run
                     _swa_triggered_compress = False  # only fire proactive SWA compress once per run
                     _explore_only_rounds: int = 0       # consecutive rounds with only explore tools
-                    _no_write_rounds: int = 0           # consecutive rounds WITHOUT any file write (diagnose-flailing guard)
-                    _round_wrote_file: bool = False     # did the current round successfully write/edit a file?
-                    _no_write_nudged: bool = False      # nudge already injected once for this streak
+                    _text_reply: str = ""               # answer without a tool call in the round before
                     _verify_streak_nudged: bool = False # cross-edit verify failure streak nudge
                     _seen_explore_paths: set = set()
                     _ctx_pressure_warned = False
@@ -4867,10 +4791,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _dtool_msgs_ref: list[list] = [_dtool_msgs]
                     async def _stuck_handler(tn, ta, tr):
                         # body: core/duo/preflight.py
-                        nonlocal _loop_detected, _round_wrote_file
-                        _verdict, _wrote = await stuck_handler(tn, ta, tr, ctx=ctx)
+                        nonlocal _loop_detected
+                        _verdict, _ = await stuck_handler(tn, ta, tr, ctx=ctx)
                         _loop_detected = _verdict is True
-                        _round_wrote_file = _round_wrote_file or _wrote
                         return _verdict
                     # ── Coder live streaming (2026-08-18) ──────────────────────
                     # Unbounded queue so token/status bursts never silently drop
@@ -5144,8 +5067,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _explore_only_rounds=_explore_only_rounds,
                                 _force_compress_next=_force_compress_next,
                                 _llm_compress_fails=_llm_compress_fails,
-                                _no_write_nudged=_no_write_nudged,
-                                _no_write_rounds=_no_write_rounds,
                                 _partial_escalated=_partial_escalated,
                                 _rule_compress_fails=_rule_compress_fails,
                                 _rule_compress_used=_rule_compress_used,
@@ -5175,8 +5096,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _force_compress_next = _cc_ps._force_compress_next
                             _llm_compress_fails = _cc_ps._llm_compress_fails
                             _loop_detected = _cc_ps._loop_detected
-                            _no_write_nudged = _cc_ps._no_write_nudged
-                            _no_write_rounds = _cc_ps._no_write_rounds
                             _partial_escalated = _cc_ps._partial_escalated
                             _rule_compress_fails = _cc_ps._rule_compress_fails
                             _rule_compress_used = _cc_ps._rule_compress_used
@@ -5395,20 +5314,18 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _txt = _plan_text_only_round(
                                 final=_final, result=_result, dr_msg=_dr_msg,
                                 thinking_parts=_dr_thinking_parts,
-                                file_changes=_file_changes, ws_str=_ws_str,
+                                file_changes=_file_changes,
                                 seen_explore_paths=_seen_explore_paths, dr=_dr,
                                 max_tool_rounds=_max_tool_rounds,
                                 messages=_dtool_msgs, parts=_parts,
                                 think_only_retries=_dr_think_only_retries,
-                                soft_check_done=_soft_check_done,
                                 zero_activity_nudged=_zero_activity_nudged,
                                 coder_no_think=_coder_no_think,
                                 loop_detected=_loop_detected,
                                 coder_mdl=coder_mdl,
-                                build_soft_check=_build_soft_check,
                             )
                             _dr_think_only_retries = _txt.think_only_retries
-                            _soft_check_done = _txt.soft_check_done
+                            _text_reply = _final or _text_reply
                             _coder_no_think = _txt.coder_no_think
                             _zero_activity_nudged = _txt.zero_activity_nudged
                             _loop_detected = _txt.loop_detected
@@ -5556,17 +5473,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         # Plan tracker references
                         _last_tool_name = _exec_result.last_tool_name
                         _last_tool_result = _exec_result.last_tool_result
-                        _ctxp_ps = _DuoCtxPressureState(ctx_pressure_warned=_ctx_pressure_warned)
-                        try:
-                            async for _ev in _duo_ctx_pressure_check(
-                                ctx, _ctxp_ps,
-                                _dtool_msgs=_dtool_msgs, _dtool_ctx=_dtool_ctx,
-                                _coder_real_prompt_tokens=_coder_real_prompt_tokens,
-                                est_tokens=_est_tokens,
-                            ):
-                                yield _ev
-                        finally:
-                            _ctx_pressure_warned = _ctxp_ps.ctx_pressure_warned
                         (
                             _dr_invalid_tool_retries,
                             _inv_loop_hit,
@@ -5631,19 +5537,21 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _tc_round_prose = _re_think_cleanup.sub(
                                     " ", str(((_dr_msg or {}).get("content")) or ""),
                                 ).strip()
-                                _existing_prose = _DUO_TOOL_TAG_RE.sub(
-                                    "", _DUO_TOOL_ICON_RE.sub(" ", "".join(_parts)),
-                                ).strip()
-                                if len(_tc_round_prose) >= 80 and _tc_round_prose not in _existing_prose:
-                                    yield await ctx.emit({"type": "token", "content": _tc_round_prose})
-                                    _parts.append(_tc_round_prose)
-                                    _last_task_complete_summary = _tc_round_prose[:4000]
+                                _answer = _final_answer(_tc_round_prose, _text_reply)
+                                if _answer:
+                                    # already streamed before the tool call, where the UI shows
+                                    # text as a note. "closing" repeats it as the answer, so
+                                    # everyone who collects tokens skips it.
+                                    yield await ctx.emit({
+                                        "type": "token", "content": _answer, "closing": True})
+                                    if _answer not in _parts:
+                                        _parts.append(_answer)
+                                    _last_task_complete_summary = _answer[:4000]
                                 elif (
                                     _di == _n_items - 1
                                     and not is_ctx_aborted(ctx)
                                     and not _loop_detected
                                     and not _duo_timed_out
-                                    and len(_existing_prose) < 80
                                     and bool((ctx.settings or {}).get("duo_final_summary_enabled", True))
                                 ):
                                     _fs_out: dict = {}
@@ -5702,12 +5610,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             state=state,
                             dtool_msgs=_dtool_msgs,
                             plan_tracker=_plan_tracker,
-                            round_wrote_file=_round_wrote_file,
-                            read_only_task=_read_only_task,
-                            explored_new=_eg.explored_new,
-                            seen_explore_paths=_seen_explore_paths,
-                            no_write_rounds=_no_write_rounds,
-                            no_write_nudged=_no_write_nudged,
                             gate_vetoed=_gate_vetoed,
                             verify_streak_nudged=_verify_streak_nudged,
                             limit_warned=_limit_warned,
@@ -5716,9 +5618,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             out=_nudge_out,
                         ):
                             yield _ng_ev
-                        _round_wrote_file = False
-                        _no_write_rounds = _nudge_out["no_write_rounds"]
-                        _no_write_nudged = _nudge_out["no_write_nudged"]
+                        _text_reply = ""  # more work followed, it was not the final answer
                         _verify_streak_nudged = _nudge_out["verify_streak_nudged"]
                         _limit_warned = _nudge_out["limit_warned"]
                         _tool_round_durations.append(round(max(0.0, time.monotonic() - _round_t0), 3))

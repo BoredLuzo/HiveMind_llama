@@ -473,8 +473,6 @@ def _test_duo_compress_mode_wiring() -> None:
             _force_compress_next=False,
             _llm_compress_fails=0,
             _loop_detected=False,
-            _no_write_nudged=False,
-            _no_write_rounds=0,
             _partial_escalated=False,
             _rule_compress_fails=0,
             _rule_compress_used=False,

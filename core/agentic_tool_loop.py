@@ -279,7 +279,7 @@ class AgenticToolLoop(ToolLoop):
             _err_body = await _t_err_text(_resp, limit=300)
             if not self.round_state.first_err_body and _err_body:
                 self.round_state.first_err_body = f"HTTP 500: {_err_body[:150]}"
-                await self._emit({"type": "status", "content": f"? {self.round_state.first_err_body}"})
+                await self._emit({"type": "status", "content": f"⚠ {self.round_state.first_err_body}"})
 
             if _resp.status_code == 500 and "parse" in _err_body.lower():
                 _dr_post_errors["500-parse-json"] = _dr_post_errors.get("500-parse-json", 0) + 1
@@ -290,13 +290,13 @@ class AgenticToolLoop(ToolLoop):
                     )
                     await self._emit({
                         "type": "status",
-                        "content": "? Tool thinking caused JSON errors — disabling thinking for tool calls and retrying.",
+                        "content": "⚠ Tool thinking caused JSON errors — disabling thinking for tool calls and retrying.",
                     })
                     dtool_msgs.append({"role": "assistant", "content": "[tool-call JSON parse failed while thinking was enabled]"})
                     dtool_msgs.append({"role": "user", "content": "Retry the same step with thinking disabled."})
                     return "continue", payload
                 if self.round_state.parse_errors >= 3:
-                    _parts.append(f"[JSON parse error {self.round_state.parse_errors}x: too large patches]")
+                    _parts.append(f"The model's tool calls were cut off {self.round_state.parse_errors} times in a row.")
                     # A5 (audit 2026-11-03): a loop-detected stop
                     # is a handled end, not a missing stream.
                     result["dr_stream_ok"] = True
@@ -310,7 +310,10 @@ class AgenticToolLoop(ToolLoop):
                     f"Use edit_file for smaller changes. "
                     f"Use plain JSON for tool call arguments  no markdown code blocks (```json ... ```)."
                 )})
-                await self._emit({"type": "token", "content": f"\n[JSON parse error #{self.round_state.parse_errors}]\n"})
+                await self._emit({
+                    "type": "status",
+                    "content": f"⚠ Tool call was cut off ({self.round_state.parse_errors}/3) — asking for a smaller one.",
+                })
                 return "continue", payload
 
             if _resp.status_code == 500 and "CallExpression" in _err_body:
@@ -318,7 +321,7 @@ class AgenticToolLoop(ToolLoop):
                     payload = self._disable_thinking_for_retry(payload, dtool_msgs)
                     await self._emit({
                         "type": "status",
-                        "content": "? Grammar crash (CallExpression) — disabling tool thinking and retrying.",
+                        "content": "⚠ Grammar crash (CallExpression) — disabling tool thinking and retrying.",
                     })
                     return "continue", payload
                 if not self.round_state.no_extras_fallback:
@@ -328,7 +331,7 @@ class AgenticToolLoop(ToolLoop):
                     self.round_state.force_grammar = True
                     await self._emit({
                         "type": "status",
-                        "content": "? 500 despite Thinking=off — stripping extras and retrying.",
+                        "content": "⚠ 500 despite Thinking=off — stripping extras and retrying.",
                     })
                     return "continue", payload
                 _dr_post_errors["500-like(thinking_off)"] = _dr_post_errors.get("500-like(thinking_off)", 0) + 1
@@ -348,7 +351,7 @@ class AgenticToolLoop(ToolLoop):
                 return "break", payload
 
             await asyncio.sleep(1.5 + min(1.0, _post_attempt * 0.1))
-            await self._emit({"type": "status", "content": f"? Server {_resp.status_code}, retry {_post_attempt+1}/{self.cfg.max_post_attempts}"})
+            await self._emit({"type": "status", "content": f"⚠ Server {_resp.status_code}, retry {_post_attempt+1}/{self.cfg.max_post_attempts}"})
             return "continue", payload
 
         #  4xx / final-attempt 5xx Handlers
@@ -360,7 +363,7 @@ class AgenticToolLoop(ToolLoop):
             if self.round_state.http_404_retries <= 2:
                 await self._emit({
                     "type": "status",
-                    "content": f"? Tool loop HTTP 404 (attempt {self.round_state.http_404_retries}/2) — rebinding model port",
+                    "content": f"⚠ Tool loop HTTP 404 (attempt {self.round_state.http_404_retries}/2) — rebinding model port",
                 })
                 await _t_probe_evict(
                     self.round_state.exec_model,
@@ -385,7 +388,7 @@ class AgenticToolLoop(ToolLoop):
                 result["loop_detected"] = True
                 result["stop_error"] = f"HTTP 400 (context overflow): {_err_body}"
                 return "break", payload
-            await self._emit({"type": "status", "content": "? Context overflow (HTTP 400) — forcing compression"})
+            await self._emit({"type": "status", "content": "⚠ Context overflow (HTTP 400) — forcing compression"})
             result["force_compress"] = True
             result["dr_stream_ok"] = True  # Signal: no crash, just needs compress
             return "break", payload
@@ -1200,10 +1203,10 @@ class AgenticToolLoop(ToolLoop):
                     )
                     if not _srv_alive:
                         await self._emit({"type": "status",
-                            "content": f"? llama-server for {self.round_state.exec_model} crashed — restarting (attempt {_lost+1}/{_MAX_LOST})"})
+                            "content": f"⚠ llama-server for {self.round_state.exec_model} crashed — restarting (attempt {_lost+1}/{_MAX_LOST})"})
                     else:
                         await self._emit({"type": "status",
-                            "content": f"? Port {result['dport']} unreachable, retrying in 5s"})
+                            "content": f"⚠ Port {result['dport']} unreachable, retrying in 5s"})
                     await asyncio.sleep(5.0)
                     result["dport"] = await self._ensure_loaded(self.round_state.exec_model)
                     self.round_state.cached_port = result["dport"]
@@ -1220,7 +1223,7 @@ class AgenticToolLoop(ToolLoop):
                 _lost += 1
                 if _lost < _MAX_LOST and _post_attempt < self.cfg.max_post_attempts - 1:
                     await asyncio.sleep(3.0)
-                    await self._emit({"type": "status", "content": f"? Stream interrupted, retry ({_lost}/{_MAX_LOST})"})
+                    await self._emit({"type": "status", "content": f"⚠ Stream interrupted, retry ({_lost}/{_MAX_LOST})"})
                     continue
                 raise
 

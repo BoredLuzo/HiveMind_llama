@@ -156,6 +156,26 @@ check("tool_executor._scan_verify_history tracks edit, skip, timeout, and append
       sc_skip[0] == 0 and sc_skip[1] == 1 and sc_skip[2] is False and sc_skip[3] is True
       and sc_fail[0] == 2 and sc_fail[4] is True and sc_fail[6] == 2)
 
+_append = {"role": "tool", "name": "write_file_append", "content": "ok"}
+_complete = {"role": "tool", "name": "task_complete", "content": "ok"}
+check("an appended file counts as complete once another tool call worked",
+      TE._scan_verify_history([_append, _complete])[6] == 0
+      and TE._scan_verify_history([_append, {"role": "tool", "name": "read_file", "content": "</html>"},
+                                   _complete])[6] == -1)
+
+
+def _double_write_note(first: str, second: str) -> str:
+    _calls = [{"function": {"name": n, "arguments": json.dumps({"path": "a.js"})}} for n in (first, second)]
+    _m = [{"role": "tool", "name": second, "content": ""}]
+    TE._warn_duplicate_write_targets(_calls, _m)
+    return _m[0]["content"]
+
+
+check("only a whole-file write is reported as undoing an earlier change",
+      _double_write_note("edit_file", "edit_file") == ""
+      and _double_write_note("write_file", "edit_file") == ""
+      and "a.js" in _double_write_note("edit_file", "write_file"))
+
 
 # ── Phase 3: Modular splits & persistent state ──────────────────────────────
 route_paths: set[str] = set()

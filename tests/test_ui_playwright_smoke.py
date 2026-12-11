@@ -981,6 +981,27 @@ def main() -> int:
                       all(f"value{i} =" in shown for i in range(400)) and "AUTO-TEST" not in shown and "```" not in shown,
                       shown[-160:])
 
+                # an answer written next to task_complete comes a second time as the answer
+                page.evaluate("""() => {
+                    const ans = 'The zoom level now survives a reload.';
+                    handleEvent({ type: 'agent', content: 'direct', role: 'Direct' });
+                    handleEvent({ type: 'token', content: 'Let me look.' });
+                    handleEvent({ type: 'tool_call', name: 'read_file', args: { path: 'a.js' } });
+                    handleEvent({ type: 'token', content: ans });
+                }""")
+                page.wait_for_function("() => document.body.textContent.includes('survives a reload')", timeout=5000)
+                page.evaluate("""() => {
+                    handleEvent({ type: 'tool_call', name: 'task_complete', args: {} });
+                    handleEvent({ type: 'token', content: 'The zoom level now survives a reload.', closing: true });
+                }""")
+                page.wait_for_function(
+                    "() => [...document.querySelectorAll('.coder-md-text')].some("
+                    "e => e.textContent.includes('survives a reload'))", timeout=5000)
+                boxes = page.evaluate("[...document.querySelectorAll('.pre-call-reasoning .pcr-body')].map(b => b.textContent)")
+                check("8e. closing answer: shown once as the answer, earlier notes stay",
+                      not any("survives a reload" in b for b in boxes) and any("Let me look." in b for b in boxes),
+                      repr(boxes)[:300])
+
                 # 8f. the first-run guide
                 payloads["problems"] = {"coder:14b": "coder:14b cannot start.\nUpdate llama.cpp."}
                 page.evaluate("S._lastSettings.mode = 'chat'; openQuickStartModal(true); qsSetStep(2)")

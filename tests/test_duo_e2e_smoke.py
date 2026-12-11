@@ -33,6 +33,7 @@ PORT = 1  # never a real one: 8101 may be the engine of a running HiveMind
 
 # ── the scripted llama-server ────────────────────────────────────────────
 _post_bodies: list[dict] = []
+_script: list[tuple[str, bool]] = []   # (text, with task_complete) per round, empty: only task_complete
 
 
 def _sse(*chunks: dict) -> bytes:
@@ -51,9 +52,11 @@ _TASK_COMPLETE = {
 def _handler(request: httpx.Request) -> httpx.Response:  # noqa: F821 (import below)
     _post_bodies.append(json.loads(request.read().decode("utf-8", "replace")))
     if request.url.path.endswith("/chat/completions"):
+        text, finish = _script.pop(0) if _script else ("", True)
         return httpx.Response(200, content=_sse(
-            {"choices": [{"delta": {"tool_calls": [_TASK_COMPLETE]}}]},
-            {"choices": [{"delta": {}, "finish_reason": "tool_calls"}],
+            {"choices": [{"delta": {"content": text}}]},
+            {"choices": [{"delta": {"tool_calls": [_TASK_COMPLETE]} if finish else {}}]},
+            {"choices": [{"delta": {}, "finish_reason": "tool_calls" if finish else "stop"}],
              "usage": {"completion_tokens": 42, "prompt_tokens": 500,
                        "prompt_tokens_details": {"cached_tokens": 300}},
              "timings": {"predicted_per_second": 33.3, "prompt_ms": 120, "prompt_n": 500}},
@@ -206,11 +209,13 @@ def _build(monkey_events: list):
     return ctx
 
 
-async def _drive(model_problem=None, plain_coder=False):
+async def _drive(model_problem=None, plain_coder=False, rounds=None):
     events: list = []
     from core.duo_runner import run_code_duo
     ctx = _build(events)
     ctx.model_problem = model_problem
+    if rounds:
+        ctx.iterations = rounds
     if plain_coder:
         async def _answer(*_a, **_kw):
             yield "print('hi')"
@@ -244,8 +249,23 @@ async def _cannot_start(_models):
     return ModelNotReadyError("reason", "fix")
 
 
+def _scripted(*rounds):
+    """Run the rounds, return what is shown and the requests the model got."""
+    _script[:] = list(rounds)
+    start = len(_post_bodies)
+    evs = [e for e in asyncio.run(_drive(rounds=1)) if isinstance(e, dict)]
+    asks = [b for b in _post_bodies[start:] if isinstance(b, dict) and b.get("messages")]
+    _script.clear()
+    return evs, asks
+
+
+_NOTE = "All work is complete and verified, every check passed and nothing is left to do. Calling task_complete."
+_REAL = "hello.py now prints hello. Run it with python hello.py, it needs no arguments. " * 6
+
 try:
     _events = asyncio.run(_drive())
+    _noted, _noted_asks = _scripted(("", True), (_NOTE, True), ("SUMMARY for the user", False))
+    _told, _told_asks = _scripted((_REAL, False), ("", True))
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
     _verdict = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'},
@@ -284,6 +304,18 @@ check("no loop_detected / abort in the stop reason",
       f"(last={[_types[-3:]]})")
 check("a coder token/tool event stream existed (status relay)",
       any(t in ("status", "token", "tool_call", "agent") for t in _types))
+
+_tokens = [e for e in _noted if e.get("type") == "token"]
+check("a short note next to task_complete is not the answer, the model is asked for a summary",
+      _tokens[-1]["content"] == "SUMMARY for the user" and not any(e.get("closing") for e in _tokens)
+      and [b.get("tool_choice") for b in _noted_asks] == ["auto", "auto", "none"],
+      f"({[t['content'][:40] for t in _tokens]}, {len(_noted_asks)} requests)")
+_tokens = [e for e in _told if e.get("type") == "token"]
+check("an answer before task_complete stays the answer, without a second summary",
+      _tokens[-1].get("closing") is True and _tokens[-1]["content"] == _REAL.strip()
+      and len(_told_asks) == 2, f"({[t['content'][:40] for t in _tokens]}, {len(_told_asks)} requests)")
+check("the model sees the answer it gave",
+      any(m["role"] == "assistant" and m["content"] == _REAL.strip() for m in _told_asks[-1]["messages"]))
 
 _done = [e for e in _refused if isinstance(e, dict) and e.get("type") == "done"]
 check("a model that cannot start ends the run at once, with the reason",

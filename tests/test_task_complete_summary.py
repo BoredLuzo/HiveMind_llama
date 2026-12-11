@@ -203,10 +203,6 @@ def test_final_summary_turn_helper() -> None:
           len(seen_no_tools) == 1 and "tool_choice" not in seen_no_tools[0],
           repr(seen_no_tools))
 
-    src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
-    check("2d duo_runner wires _duo_final_summary_turn inside task_complete break branch",
-          "async for _fs_ev in _duo_final_summary_turn(" in src
-          and "len(_tc_round_prose) >= 80" in src)
 
 
 if __name__ == "__main__":

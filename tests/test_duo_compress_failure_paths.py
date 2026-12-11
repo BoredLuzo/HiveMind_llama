@@ -135,8 +135,6 @@ def _make_state(msgs: list[dict], **overrides) -> _DuoCompressCycleState:
         _force_compress_next=True,
         _llm_compress_fails=0,
         _loop_detected=False,
-        _no_write_nudged=True,
-        _no_write_rounds=3,
         _partial_escalated=False,
         _rule_compress_fails=0,
         _rule_compress_used=False,

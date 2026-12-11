@@ -342,8 +342,6 @@ async def _duo_compress_cycle(ctx, ps):
     _force_compress_next = ps._force_compress_next
     _llm_compress_fails = ps._llm_compress_fails
     _loop_detected = ps._loop_detected
-    _no_write_nudged = ps._no_write_nudged
-    _no_write_rounds = ps._no_write_rounds
     _partial_escalated = ps._partial_escalated
     _rule_compress_fails = ps._rule_compress_fails
     _rule_compress_used = ps._rule_compress_used
@@ -368,8 +366,6 @@ async def _duo_compress_cycle(ctx, ps):
         ps._force_compress_next = _force_compress_next
         ps._llm_compress_fails = _llm_compress_fails
         ps._loop_detected = _loop_detected
-        ps._no_write_nudged = _no_write_nudged
-        ps._no_write_rounds = _no_write_rounds
         ps._partial_escalated = _partial_escalated
         ps._rule_compress_fails = _rule_compress_fails
         ps._rule_compress_used = _rule_compress_used
@@ -957,8 +953,6 @@ async def _duo_compress_cycle(ctx, ps):
         _call_sigs.clear()
         _seen_explore_paths.clear()
         _explore_only_rounds = 0
-        _no_write_rounds = 0
-        _no_write_nudged = False
         _dtool_msgs = _strip_stale_ctx_notices(_dtool_msgs)
         logger.info("[COMPRESS-CLEANUP] call_sigs cleared + stale CTX notices removed (msgs=%d)", len(_dtool_msgs))
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError) as _cc_err:
@@ -1094,8 +1088,6 @@ class _DuoCompressCycleState:
     _force_compress_next: bool = False
     _llm_compress_fails: int = 0
     _loop_detected: bool = False
-    _no_write_nudged: bool = False
-    _no_write_rounds: int = 0
     _partial_escalated: bool = False
     _rule_compress_fails: int = 0
     _rule_compress_used: bool = False

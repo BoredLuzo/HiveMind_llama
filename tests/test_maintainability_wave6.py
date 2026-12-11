@@ -522,8 +522,8 @@ def _run_all() -> None:
             _compress_fail_streak=0, _ctx_compressions=0, _ctx_critical_warned=False,
             _ctx_full_skips=0, _ctx_pressure_warned=False, _dtool_msgs=list(msgs_d),
             _est_tokens=6000, _explore_only_rounds=0, _force_compress_next=False,
-            _llm_compress_fails=0, _loop_detected=False, _no_write_nudged=False,
-            _no_write_rounds=0, _partial_escalated=False, _rule_compress_fails=0,
+            _llm_compress_fails=0, _loop_detected=False,
+            _partial_escalated=False, _rule_compress_fails=0,
             _rule_compress_used=False, _total_tool_rounds=4, carry={"exec_mdl": "demo:1b"},
         )
         asyncio.run(_drain_gen(DCC._duo_compress_cycle(ctx10, ps10)))
@@ -551,8 +551,8 @@ def _run_all() -> None:
             _compress_fail_streak=0, _ctx_compressions=1, _ctx_critical_warned=False,
             _ctx_full_skips=0, _ctx_pressure_warned=False, _dtool_msgs=list(orig_bloat),
             _est_tokens=300, _explore_only_rounds=0, _force_compress_next=False,
-            _llm_compress_fails=0, _loop_detected=False, _no_write_nudged=False,
-            _no_write_rounds=0, _partial_escalated=False, _rule_compress_fails=0,
+            _llm_compress_fails=0, _loop_detected=False,
+            _partial_escalated=False, _rule_compress_fails=0,
             _rule_compress_used=False, _total_tool_rounds=3, carry={"exec_mdl": "demo:1b"},
         )
 

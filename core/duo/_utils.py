@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from core.duo_helpers import _RE_CRITIC_APPROVED, _RE_CRITIC_VERDICT, _RE_CRITIC_ISSUES
 
 
@@ -77,22 +75,3 @@ def _is_retryable_ollama_err(e: Exception) -> bool:
     s = str(e).lower()
     return any(x in s for x in ("500", "internal server error", "input stream",
                                  "connection", "timeout", "503", "502", "read"))
-
-
-def _build_soft_check(file_changes: dict, ws: str) -> str:
-    lines = []
-    for path in sorted(file_changes.keys())[:5]:
-        try:
-            content = Path(ws, path).read_text(encoding="utf-8", errors="replace")
-            todos = [l.strip() for l in content.splitlines()
-                     if "TODO" in l or "FIXME" in l][:3]
-            if todos:
-                lines.append(f"  {path}: {len(todos)} open TODOs/FIXMEs")
-        except OSError:
-            pass
-    if not lines:
-        return ""
-    lines.insert(0, "Before you finish this subtask — please check:")
-    lines.append("\nAre these points intentional (future work) or must they be solved now?")
-    lines.append("Decide yourself and proceed accordingly.")
-    return "\n".join(lines)

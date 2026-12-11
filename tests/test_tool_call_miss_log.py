@@ -21,7 +21,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from core.duo_policies import (  # noqa: E402
     _log_tool_call_miss, _log_write_truncation,
-    _plan_dropped_tool_retry, _plan_text_only_round,
+    _final_answer, _plan_dropped_tool_retry, _plan_text_only_round,
 )
 from core.duo_helpers import _log_msgsig_drift  # noqa: E402
 from tests._harness import Harness  # noqa: E402
@@ -193,14 +193,15 @@ _rdr = _plan(
     max_tokens_round=32388,
     has_thinking=True,
 )
-check("thinking_drift forces direct no-think retry with drift hint",
+check("thinking_drift is retried with a hint and keeps thinking on (and so the prompt cache)",
       _rdr.action == "continue"
-      and _rdr.coder_no_think is True
+      and _rdr.coder_no_think is False
       and _rdr.dropped_tool_retries == 1
       and len(_rdr.events) == 1
-      and "repetition drift" in _rdr.events[0].get("content", "")
-      and len(_msgs_dr) == 1
-      and "[REASONING DRIFT]" in _msgs_dr[0].get("content", ""))
+      and len(_msgs_dr) == 1)
+check("a second drift in a row turns thinking off",
+      _plan(result={"dr_finish_reason": "thinking_drift"}, drop_names=[],
+            dropped_tool_retries=1, has_thinking=True).coder_no_think is True)
 
 _msgs_od: list = []
 _rod = _plan(
@@ -255,26 +256,37 @@ check("thinking that only announces in tiny lines is a drift, real short lines a
 def _txt(**over):
     _kw = dict(
         final="short text", result={"dr_finish_reason": "stop"}, dr_msg={},
-        thinking_parts=[], file_changes={}, ws_str="", seen_explore_paths=set(),
+        thinking_parts=[], file_changes={}, seen_explore_paths=set(),
         dr=0, max_tool_rounds=10, messages=[], parts=[],
-        think_only_retries=0, soft_check_done=False,
+        think_only_retries=0,
         zero_activity_nudged=False, coder_no_think=False,
         loop_detected=False, coder_mdl="m",
-        build_soft_check=lambda _f, _w: "soft-check", 
     )
     _kw.update(over)
     return _plan_text_only_round(**_kw)
 
 
 _msgs_s: list = []
-_ts = _txt(file_changes={"a.py": 1}, messages=_msgs_s)
-check("text round injects the soft check once",
-      _ts.action == "continue" and _ts.soft_check_done is True
-      and _ts.think_only_retries == 0 and len(_msgs_s) == 1)
+_ts = _txt(file_changes={"a.py": 1}, messages=_msgs_s,
+           dr_msg={"content": "short text", "reasoning_content": "why", "tool_calls": []})
+check("after a text answer the model sees what it said and is asked once, thinking stays on",
+      _ts.action == "continue" and _ts.coder_no_think is False
+      and _msgs_s[0] == {"role": "assistant", "content": "short text", "reasoning_content": "why"}
+      and [m["role"] for m in _msgs_s] == ["assistant", "user"])
+
+_done = "Everything is finished, calling task_complete."
+_long = "The map now keeps its zoom level after a reload. " * 10
+check("only a real answer replaces the final summary",
+      _final_answer(_done, "") == ""
+      and _final_answer("", "") == ""
+      and _final_answer(_long, "") == _long
+      and _final_answer(_done, _long) == _long
+      and _final_answer(_done, "The server listens on port 8001, it is set in config.py and "
+                               "can be changed there at any time.") != "")
 
 _parts_a: list = []
 _ta = _txt(final="x" * 200, file_changes={"a.py": 1},
-           think_only_retries=2, soft_check_done=True, parts=_parts_a)
+           think_only_retries=2, parts=_parts_a)
 check("substantial summary with activity is accepted",
       _ta.action == "break" and not _ta.loop_detected
       and _parts_a == ["x" * 200] and len(_ta.events) == 1)
@@ -284,7 +296,7 @@ check("zero-activity summary gets one start nudge",
       _tz.action == "continue" and _tz.zero_activity_nudged is True
       and _tz.think_only_retries == 0 and len(_tz.events) == 0)
 
-_tl = _txt(think_only_retries=2, soft_check_done=True,
+_tl = _txt(think_only_retries=2,
            file_changes={"a.py": 1})
 check("text-only loop aborts after the summary ladder",
       _tl.action == "break" and _tl.loop_detected is True
@@ -295,7 +307,9 @@ _te = _txt(final="", messages=_me)
 check("empty answer retries with a nudge",
       _te.action == "continue" and len(_me) == 1
       and "empty response" in _me[0].get("content", "")
-      and len(_te.events) == 1)
+      and len(_te.events) == 1
+      and _te.coder_no_think is False
+      and _txt(final="", think_only_retries=1).coder_no_think is True)
 
 _tf = _txt(final="", dr=9, max_tool_rounds=10)
 _tg = _txt(final="", think_only_retries=2)

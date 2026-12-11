@@ -228,13 +228,18 @@ res, hooks, msgs, rs, seen, ltl = run_round([
 ])
 check("task_complete_called after verified bash", res.task_complete_called is True)
 # keywords WITHOUT the exit-code marker must NOT count as verified
-_HANDLERS["run_bash"] = "all tests passed, success, 0 errors"
-res, hooks, msgs, rs, seen, ltl = run_round([
-    tc("run_bash", {"cmd": "pytest"}),
-    tc("task_complete", {"summary": "done"}),
-])
 check("echoed keywords without exit-code marker stay unverified",
-      res.task_complete_called is False)
+      TE._scan_verify_history([{"role": "tool", "name": "run_bash",
+                             "content": "all tests passed, success, 0 errors"}])[3] is False)
+# a run without edits: git work or a check is enough, only reading asks once
+_HANDLERS["run_bash"] = "On branch main, nothing to commit\n---\n[exit code: 0]"
+res, hooks, msgs, rs, seen, ltl = run_round([
+    tc("run_bash", {"cmd": "git status"}), tc("task_complete", {"summary": "clean"})])
+check("a run that only ran a command may finish without an edit", res.task_complete_called is True)
+_HANDLERS["read_file"] = "port = 8001"
+res, hooks, msgs, rs, seen, ltl = run_round([
+    tc("read_file", {"path": "a.py"}), tc("task_complete", {"summary": "it is 8001"})])
+check("after only reading, finishing is questioned once", res.task_complete_called is False)
 
 # ── 10. Loop-Detection ──────────────────────────────────────────────────
 # 10a. run_bash ABAB loop -> BASH-LOOP-REINJECT: NOT aborted, all tools

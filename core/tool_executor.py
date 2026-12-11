@@ -32,6 +32,7 @@ from utils.tool import (
 from sse.events import make_tool_call_event as _make_tool_call_event, make_tool_result_event as _make_tool_result_event
 from tools.errors import tool_call_failed as _tool_call_failed, tool_error_has_code as _tool_error_has_code, tool_error_response as _tool_error_response
 from core.agentic_duo_state import DuoRoundState
+from core.duo_policies import ANSWERED_NUDGE
 from core import wedge_handoff as _wedge
 from core.tool_exec_helpers import (
     ToolRoundState,
@@ -389,7 +390,9 @@ def _scan_verify_history(dtool_msgs: list) -> tuple[int, int, bool, bool, bool, 
             any_verified_exec = False
         if tname == "write_file_append" and not _tool_call_failed(content, tname):
             last_append_idx = idx
-        elif tname == "run_bash":
+        elif tname != "task_complete" and not _tool_call_failed(content, tname):
+            last_append_idx = -1  # the model has moved on, the file is complete
+        if tname == "run_bash":
             last_bash_idx = idx
             is_timeout = _tool_error_has_code(content, "RUN_BASH_TIMEOUT", "run_bash")
             if _run_bash_failed(content) or _tool_call_failed(content, "run_bash"):
@@ -599,19 +602,18 @@ async def _handle_task_complete_call(
         return False
 
     if not _mutations_made:
-        if ((_last_bash_idx != -1 and not _last_bash_failed and _last_bash_verified)
-                or (_any_verified_exec and _last_bash_timed_out)):
+        # Questions, checks and git work are finished without an edit. Asking
+        # for one made models invent changes (live), so this only asks once,
+        # and only when nothing but reading happened.
+        if (_any_verified_exec or (_last_bash_idx != -1 and not _last_bash_failed)
+                or _tc_blocked or trs.task_complete_blocked_count[0]
+                or any(m.get("content") == ANSWERED_NUDGE for m in dtool_msgs)):
             _accept_task_complete()
             return "break"
-        _gate = _task_complete_ladder(
-            trs, dtool_msgs, result, bool(_tc_blocked),
-            "[task_complete BLOCKED] No file edits were made this run. "
-            "You must make at least one edit (write_file/edit_file) "
-            "or verify something with run_bash before completing. Continue.",
-            _TC_ALLOWED_MSG if _tc_blocked else None)
-        if _gate == "allow_break":
-            _accept_task_complete()
-            return "break"
+        _task_complete_ladder(
+            trs, dtool_msgs, result, False,
+            "[NOTHING CHANGED] No file was changed in this run. If the request needs "
+            "a change, make it now. If nothing has to change, call task_complete again.")
 
     elif (not auto_test_before_complete
             and not (_last_bash_idx > _last_edit_idx and _last_bash_failed)):

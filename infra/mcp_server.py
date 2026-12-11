@@ -770,7 +770,7 @@ async def tool_query(query: str, mode: str = "auto", iterations: int = 2, notify
                         d = json.loads(line[5:])
                     except (ValueError, TypeError, IndexError):
                         continue
-                    if d.get("type") == "token" and d.get("content"):
+                    if d.get("type") == "token" and d.get("content") and not d.get("closing"):
                         tokens.append(d["content"])
                         _char_acc += len(str(d["content"]))
                     elif d.get("type") == "status" and d.get("content") and notify:

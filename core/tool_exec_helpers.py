@@ -129,7 +129,7 @@ async def _prefetch_readonly_tools(
 
 
 def _warn_duplicate_write_targets(tool_calls, dtool_msgs) -> None:
-    """Scan for duplicate write targets in one round (U1)."""
+    """Warn when a write_file undoes an earlier change of the same round."""
     _write_tools = {"write_file", "edit_file", "patch_file",
                     "replace_lines", "write_file_append", "apply_patch"}
     _seen_paths: dict[str, str] = {}
@@ -151,15 +151,15 @@ def _warn_duplicate_write_targets(tool_calls, dtool_msgs) -> None:
             except Exception:
                 _paths = []
             for _spath in _paths:
-                if _spath in _seen_paths:
+                # edits run one after the other and keep each other's changes,
+                # only a whole-file write throws the earlier one away
+                if _spath in _seen_paths and _sname == "write_file":
                     _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
-                        f"[WARNING] Two writes to '{_spath}' in one round "
-                        f"({_seen_paths[_spath]} then {_sname}). "
-                        f"Second write will overwrite first. "
-                        f"Split into separate rounds if unintentional."
+                        f"[WARNING] write_file replaced all of '{_spath}', so the "
+                        f"{_seen_paths[_spath]} from the same round is gone. "
+                        f"Redo it if you still need that change."
                     ))
-                else:
-                    _seen_paths[_spath] = _sname
+                _seen_paths[_spath] = _sname
 
 
 def _track_focus_path(dargs, dname, tool_ctx_lru, recent_focus_paths, max_focus_paths: int) -> str:

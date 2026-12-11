@@ -155,8 +155,6 @@ def _make_state(msgs: list[dict], **overrides) -> _DuoCompressCycleState:
         _force_compress_next=True,
         _llm_compress_fails=1,
         _loop_detected=False,
-        _no_write_nudged=True,
-        _no_write_rounds=3,
         _partial_escalated=False,
         _rule_compress_fails=1,
         _rule_compress_used=False,
@@ -197,8 +195,6 @@ check("2d happy path clears loop/explore state and resets LRU",
       _ps_ok._call_sigs == []
       and len(_ps_ok._seen_explore_paths) == 0
       and _ps_ok._explore_only_rounds == 0
-      and _ps_ok._no_write_rounds == 0
-      and _ps_ok._no_write_nudged is False
       and _ps_ok._tool_ctx_lru.reset_calls >= 1)
 check("2e happy path yields start/end status and ctx_meter events",
       any(e.get("type") == "ctx_meter" and e.get("compressing") is True for e in _events_ok)

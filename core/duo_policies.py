@@ -13,6 +13,11 @@ import logging
 
 logger = logging.getLogger("hivemind.duo")
 
+# after a text answer in a run without edits; task_complete is then accepted
+ANSWERED_NUDGE = (
+    "If this answers the request, call task_complete now. Otherwise do the work: "
+    "make your next tool call instead of describing it.")
+
 
 def _log_tool_call_miss(*, round_no, coder_mdl, thinking, tool_payload,
                         dtool_opts, coder_ctx_eff, result, dr_msg) -> None:
@@ -132,20 +137,22 @@ def _plan_dropped_tool_retry(
     _fr_drop = str(result.get("dr_finish_reason") or "")
     if dr < max_tool_rounds - 1:
         if not drop_names and _fr_drop in ("thinking_drift", "drift"):
-            if has_thinking:
+            # switching thinking off makes the engine read the whole context
+            # again, so the first retry only asks for shorter thinking
+            if has_thinking and res.dropped_tool_retries > 1:
                 res.coder_no_think = True
             if _fr_drop == "thinking_drift":
                 res.events.append({
                     "type": "status",
                     "content": (
-                        f"⚠ Reasoning {res.dropped_tool_retries}/3 collapsed into "
-                        "repetition drift — retrying directly without extended thinking."
+                        f"⚠ The model only repeated itself while thinking "
+                        f"({res.dropped_tool_retries}/3) — asking it to act now."
                     ),
                 })
                 messages.append({"role": "user", "content": (
                     "[REASONING DRIFT] Your previous turn collapsed into a repetition loop "
-                    "during thinking and was cut early. Do NOT think at length — call "
-                    "write_file / edit_file directly now."
+                    "during thinking and was cut early. Do NOT think at length — make "
+                    "your next tool call now."
                 )})
             else:
                 res.events.append({
@@ -157,8 +164,7 @@ def _plan_dropped_tool_retry(
                 })
                 messages.append({"role": "user", "content": (
                     "[OUTPUT DRIFT] Your previous turn collapsed into a repetition loop "
-                    "and was cut early. Do NOT repeat text — call write_file / edit_file "
-                    "directly now."
+                    "and was cut early. Do NOT repeat text — make your next tool call now."
                 )})
             res.action = "continue"
             return res
@@ -175,7 +181,7 @@ def _plan_dropped_tool_retry(
             messages.append({"role": "user", "content": (
                 "[REASONING LIMIT] Your previous turn spent the entire output budget "
                 "thinking without emitting a tool call. Do NOT draft full code inside "
-                "reasoning — call write_file / edit_file directly now (split large "
+                "reasoning — make your next tool call now (split large "
                 "files into smaller steps if needed)."
             )})
             res.action = "continue"
@@ -201,12 +207,23 @@ def _plan_dropped_tool_retry(
     return res
 
 
+def _final_answer(closing_prose: str, text_reply: str) -> str:
+    """The text that already answers the user when a run ends, or "".
+
+    closing_prose stands next to task_complete and is often just "all done,
+    calling task_complete", so it must be long enough to be a real answer.
+    text_reply is an answer the model ended on its own, without a tool call.
+    "" means: ask the model for the summary."""
+    if len(closing_prose) >= 400:
+        return closing_prose
+    return text_reply if len(text_reply) >= 80 else ""
+
+
 @dataclasses.dataclass
 class _TextOnlyRoundResult:
     """Outcome of a coder round that produced text/empty output, no tools."""
     action: str = "break"             # "continue" | "break"
     think_only_retries: int = 0
-    soft_check_done: bool = False
     coder_no_think: bool = False
     zero_activity_nudged: bool = False
     loop_detected: bool = False
@@ -215,37 +232,35 @@ class _TextOnlyRoundResult:
 
 
 def _plan_text_only_round(
-    *, final, result, dr_msg, thinking_parts, file_changes, ws_str,
+    *, final, result, dr_msg, thinking_parts, file_changes,
     seen_explore_paths, dr, max_tool_rounds, messages, parts,
-    think_only_retries, soft_check_done, zero_activity_nudged,
-    coder_no_think, loop_detected, coder_mdl, build_soft_check,
+    think_only_retries, zero_activity_nudged,
+    coder_no_think, loop_detected, coder_mdl,
 ) -> _TextOnlyRoundResult:
     """Decide the next step after a text-only or empty coder round.
 
-    Moved verbatim from the no-tool-call branch: soft-check injection, the
-    final-summary acceptance ladder, the zero-activity nudge and the
-    empty-answer retry. Returns the action plus counters/flags; status
+    Covers the final-summary acceptance ladder, the zero-activity nudge and
+    the empty-answer retry. Returns the action plus counters/flags; status
     events are returned for the caller to emit in order.
+
+    Thinking stays on here: switching it changes the start of the prompt, so
+    the engine reads the whole context again (live: 79 to 340 s per switch).
+    Only a second empty answer in a row turns it off.
     """
     res = _TextOnlyRoundResult(
         think_only_retries=think_only_retries,
-        soft_check_done=soft_check_done,
         coder_no_think=coder_no_think,
         zero_activity_nudged=zero_activity_nudged,
         loop_detected=loop_detected,
     )
     if final:
-        if not res.soft_check_done and file_changes:
-            _sc = build_soft_check(file_changes, ws_str)
-            if _sc:
-                messages.append({"role": "user", "content": _sc})
-                res.soft_check_done = True
-                res.think_only_retries = 0
-                res.action = "continue"
-                return res
         parts.append(final)
+        # the model has to see its own answer, or it repeats it
+        _said = {"role": "assistant", "content": final}
+        if dr_msg.get("reasoning_content"):
+            _said["reasoning_content"] = dr_msg["reasoning_content"]
+        messages.append(_said)
         res.think_only_retries += 1
-        res.coder_no_think = True
         if res.think_only_retries > 2:
             # FINAL-SUMMARY-ACCEPT: real work + substantial summary is the
             # task's conclusion, not a loop. ZERO-ACTIVITY GUARD: a summary
@@ -284,8 +299,7 @@ def _plan_text_only_round(
             _nudge = (
                 "If the task is complete, call task_complete now with a brief status summary. "
                 "Only call edit_file/run_bash if something is still missing."
-            ) if file_changes else (
-                "You must call a tool now. Do not explain — use edit_file or run_bash directly.")
+            ) if file_changes else ANSWERED_NUDGE
             messages.append({"role": "user", "content": _nudge})
             res.action = "continue"
             return res
@@ -295,7 +309,8 @@ def _plan_text_only_round(
     # EMPTY-RETRY: a single empty coder answer must not end the run as
     # "completed" with zero work (live: Hermes emitted reasoning only).
     res.think_only_retries += 1
-    res.coder_no_think = True
+    if res.think_only_retries > 1:
+        res.coder_no_think = True
     logger.warning(
         "[CODER-EMPTY-RAW] round=%d finish=%s content=%r think=%r",
         dr, result.get("dr_finish_reason"),
