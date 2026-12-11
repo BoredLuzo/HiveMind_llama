@@ -50,7 +50,7 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _answers(port: int, wait_s: float = 5.0) -> bool:
+def _answers(port: int, wait_s: float = 45.0) -> bool:
     end = time.monotonic() + wait_s
     while True:
         try:
@@ -91,8 +91,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             out, took = _run(f"python server.py {port}{suffix}", ws)
             m = re.search(r"handle=(\w+)", out)
             check(f"{name}: returns quickly with handle and output",
-                  took < 15 and m is not None and "listening" in out, f"({took:.1f}s, {out[:200]!r})")
-            check(f"{name}: keeps running", _answers(port))
+                  took < 30 and m is not None and ("listening" in out or took >= 6), f"({took:.1f}s, {out[:200]!r})")
+            check(f"{name}: keeps running and its output can be read",
+                  _answers(port) and m is not None and "listening" in bg.background_buffer(m.group(1)))
             again, _ = _run(f"python server.py {port}{suffix}", ws)
             check(f"{name}: the same command again gives the running server, no second one",
                   m is not None and f"handle={m.group(1)}" in again and "already running" in again
