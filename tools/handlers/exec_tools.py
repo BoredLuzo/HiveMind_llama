@@ -1494,7 +1494,7 @@ async def _stream_proc(cmd: list[str], timeout_s: int, cwd: str, env: dict,
                        line_cap: int = 300) -> tuple[str, str, int, bool]:
     from collections import deque
     from tools.sandbox import (
-        ToolJob as _ToolJob, kill_group_leftovers as _kill_group_leftovers,
+        confine_and_start as _confine_and_start, kill_group_leftovers as _kill_group_leftovers,
         kill_tree_and_reap as _kill_tree_and_reap, spawn_kwargs as _spawn_kwargs,
     )
     proc = await asyncio.create_subprocess_exec(
@@ -1504,9 +1504,9 @@ async def _stream_proc(cmd: list[str], timeout_s: int, cwd: str, env: dict,
         stderr=asyncio.subprocess.PIPE,
         cwd=cwd,
         env=env,
-        **_spawn_kwargs(),
+        **_spawn_kwargs(held=True),
     )
-    _job = _ToolJob.confine(proc)
+    _job = _confine_and_start(proc)
     LINE_CAP = line_cap
     MAX_LINE_BYTES = 65536
 

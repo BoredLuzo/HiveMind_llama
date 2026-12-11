@@ -24,6 +24,7 @@ from the phone stays in one chat.
 - **Telegram:** `/gate off` and the switch in the browser now work for a phone run that has already started. It kept the setting from its start and went on asking.
 - The download fetches both Qwen4 files in one go and reports a half-finished model.
 - A running model is no longer unloaded for one that cannot start.
+- **Windows:** a stopped background command is really gone. A server could survive the stop and keep its port when it started faster than HiveMind could take hold of it.
 - `server & other command` returns when the command is done, not after 90 seconds.
 - Unknown stop reasons no longer look like a completed run, and `error` events are shown.
 - "Who are you?" works when a role has no model, and a coder without tools finishes its run.

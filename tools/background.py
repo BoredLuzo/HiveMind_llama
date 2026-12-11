@@ -220,7 +220,7 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
         }
 
     try:
-        from tools.sandbox import spawn_kwargs as _spawn_kwargs
+        from tools.sandbox import confine_and_start as _confine_and_start, spawn_kwargs as _spawn_kwargs
         # POSIX-SHELL (2026-09-19): shell=True runs under /bin/sh (dash) on
         # Ubuntu where bashisms fail; on Windows match run_bash (Git Bash when
         # available, fallback shell=True otherwise).
@@ -242,7 +242,7 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
             "encoding": "utf-8",
             "errors": "replace",
             "env": _bg_env,
-            **_spawn_kwargs(),
+            **_spawn_kwargs(held=True),
         }
         if cwd is not None:
             _popen_kw["cwd"] = str(cwd)
@@ -258,11 +258,9 @@ def start_background(cmd: str, cwd: str | Path | None = None) -> dict:
             if _os_bg.name != "nt":
                 _popen_kw["executable"] = _bg_bash
             proc = subprocess.Popen(cmd, **_popen_kw)
+        _job = _confine_and_start(proc)
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"}
-
-    from tools.sandbox import ToolJob as _ToolJob
-    _job = _ToolJob.confine(proc)
 
     handle = uuid.uuid4().hex[:12]
     reader = threading.Thread(target=_reader, args=(handle, proc), daemon=True)

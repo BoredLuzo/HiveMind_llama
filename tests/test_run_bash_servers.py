@@ -17,12 +17,14 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests._harness import Harness  # noqa: E402
 from tools import background as bg  # noqa: E402
+from tools import sandbox  # noqa: E402
 from tools.handlers import exec_tools as et  # noqa: E402
 
 h = Harness(pad=True, style="summary")
@@ -97,6 +99,21 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
                   and len(bg.list_background()) == 1, f"({again[:200]!r})")
             check(f"{name}: can be stopped",
                   m is not None and bg.stop_background(m.group(1)) and _gone(port))
+
+        # The first call of a session is slow to set up the job. The server
+        # must not get away in that time.
+        real_confine = sandbox.ToolJob.confine
+
+        def _slow_confine(proc):
+            time.sleep(1.5)
+            return real_confine(proc)
+
+        port = _free_port()
+        with mock.patch.object(sandbox.ToolJob, "confine", side_effect=_slow_confine):
+            out, _ = _run(f"python server.py {port}", ws)
+        m = re.search(r"handle=(\w+)", out)
+        check("a slow start of the job: the server still runs and can be stopped",
+              m is not None and _answers(port) and bg.stop_background(m.group(1)) and _gone(port), f"({out[:200]!r})")
 
         if sys.platform != "win32" or et._run_bash_shell_mode() == "bash":
             port = _free_port()

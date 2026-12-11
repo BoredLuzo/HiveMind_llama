@@ -101,7 +101,8 @@ class FakePopen(FakeProc):
 
 def _fake_sandbox():
     mod = types.ModuleType("tools.sandbox")
-    mod.spawn_kwargs = lambda: {}
+    mod.spawn_kwargs = lambda held=False: {}
+    mod.confine_and_start = FakeJob.confine
     mod.kill_tree = lambda proc, **kw: sandbox_calls["kill_tree"].append(proc)
     mod.ToolJob = FakeJob
     return mod

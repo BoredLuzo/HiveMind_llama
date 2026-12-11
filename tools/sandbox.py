@@ -17,6 +17,7 @@ _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 _JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
 _JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
 _JOBOBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
+_CREATE_SUSPENDED = 0x4
 _TERMINATE_EXIT_CODE = 1
 
 # Defaults — overridable via settings (duo_tool_sandbox_max_mem_mb /
@@ -159,15 +160,16 @@ def _posix_preexec():
     return _apply
 
 
-def spawn_kwargs() -> dict:
+def spawn_kwargs(held: bool = False) -> dict:
     """Extra kwargs for the child process.
 
-    Windows: nothing (the job object is applied right after the spawn).
+    Windows: nothing, or with ``held`` a process that does not run yet. It
+             needs confine_and_start(), otherwise it waits forever.
     POSIX:   own session/process group (so kill_tree can killpg), plus the
              optional rlimits from _posix_preexec().
     """
     if _IS_WIN:
-        return {}
+        return {"creationflags": _CREATE_SUSPENDED} if held else {}
     _kw: dict = {"start_new_session": True}
     _pe = _posix_preexec()
     if _pe is not None:
@@ -243,6 +245,22 @@ async def kill_tree_and_reap(proc, taskkill_timeout: int = 5) -> None:
         await proc.wait()
     except (OSError, RuntimeError):
         pass
+
+
+def confine_and_start(proc) -> "ToolJob | None":
+    """Put a held process into its job, then let it run.
+
+    A process that already runs can start children before it is in the job.
+    Those stay outside and survive the stop: Git Bash is only a launcher for
+    the real shell, so a "stopped" server kept its port.
+    """
+    job = ToolJob.confine(proc)
+    handle = _proc_handle(proc) if _IS_WIN else None
+    if handle is not None:
+        ntdll = getattr(ctypes, "WinDLL")("ntdll")
+        if ntdll.NtResumeProcess(_wt.HANDLE(handle)) != 0:
+            proc.kill()  # a clear failure instead of a command that never ends
+    return job
 
 
 @functools.lru_cache(maxsize=1)
