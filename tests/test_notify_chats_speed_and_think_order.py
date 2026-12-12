@@ -277,6 +277,9 @@ const resetHandler = sliceHandler('tool_gen_reset');
 const thinkHandler = sliceHandler('thinking_token');
 const tcHandler = sliceHandler('tool_call');
 const trHandler = sliceHandler('tool_result');
+// open/closed state of a thinking block (Configs -> Chat view -> Thinking blocks)
+const thinkPrefFns = appSrc.slice(appSrc.indexOf('function _thinkBlockPref()'),
+                                  appSrc.indexOf('function _toggleThinkBlock(tb)'));
 
 function makeClassList(el) {
   const s = new Set();
@@ -367,6 +370,7 @@ const statusEl = new Elem('div'); statusEl.id = 'status-el';
 chatEl.appendChild(statusEl);
 
 const fnSrc = `
+${thinkPrefFns}
 const TEST_EVENT_HANDLERS = {
 ${statusHandler}
 ${resetHandler}

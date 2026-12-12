@@ -471,6 +471,27 @@ function _attachLoadTimer(hdr, tid, baseColor) {
   }, 2000);
 }
 
+// THINK-BLOCK-PREF (2026-12-12): Configs -> Chat view -> Thinking blocks.
+// auto = open while the model thinks, closed when done; open; closed.
+// A block the user opened or closed by hand keeps that state.
+function _thinkBlockPref() {
+  return (typeof S !== 'undefined' && S && S.thinkBlocks) || 'auto';
+}
+
+function _thinkBlockStarted(tb) {
+  if (!tb || tb.dataset.userToggled === '1') return;
+  var closed = _thinkBlockPref() === 'closed';
+  tb.classList.toggle('open', !closed);
+  tb.classList.toggle('user-collapsed', closed);
+}
+
+function _thinkBlockFinished(tb) {
+  if (!tb) return;
+  tb.classList.remove('live');
+  if (tb.dataset.userToggled === '1') return;
+  tb.classList.toggle('open', _thinkBlockPref() === 'open');
+}
+
 function _toggleThinkBlock(tb) {
   if (!tb) return;
   var currentlyOpen = tb.classList.contains('open')
@@ -578,7 +599,8 @@ function _createThinkBlock() {
   S._thinkSeq = (S._thinkSeq || 0) + 1;
   var _id  = 'thk-' + S.curAgent.tid + '-' + S._thinkSeq;
   var _tb  = document.createElement('div');
-  _tb.className = 'think-block live open';
+  _tb.className = 'think-block live';
+  _thinkBlockStarted(_tb);
   _tb.id = _id;
   _tb.style.cssText = 'margin:4px 0 4px;';
   _tb.innerHTML = '<div class="think-hdr" onclick="_toggleThinkBlock(this.parentElement)">'

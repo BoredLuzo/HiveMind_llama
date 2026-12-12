@@ -45,7 +45,7 @@ _block = _js[_i:_i + 3200] if _i > 0 else ""
 
 check("inline block is formatted with the shared fence renderer",
       "_renderThinkCodeBlocks(_tbb)" in _block)
-check("inline block is collapsed (open removed)", "classList.remove('open')" in _block)
+check("inline block finishes through the Thinking blocks setting", "_thinkBlockFinished(_tb)" in _block)
 check("inline block still drops the live class", "classList.remove('live')" in _block)
 check("inline block shows the char count",
       "' \\u00b7 ' + _tbb.textContent.length + ' chars \\u00b7 \\u2713'" in _block)
@@ -64,7 +64,8 @@ _c = _js.find("function _createThinkBlock()")
 _cblock = _js[_c:_c + 900] if _c > 0 else ""
 check("_createThinkBlock builds header + think-body",
       "'<div class=\"think-body\"></div>'" in _cblock)
-check("_createThinkBlock starts live+open", "'think-block live open'" in _cblock)
+check("_createThinkBlock starts live and opens by the setting",
+      "'think-block live'" in _cblock and "_thinkBlockStarted(_tb)" in _cblock)
 
 # CSS contract the fix relies on
 check("CSS shows the body while live", ".think-block.live .think-body { display: block; }" in _css)

@@ -182,7 +182,7 @@ var EVENT_HANDLERS = {
         if (_cutBody) {
           if (S._thinkBlockId) {
             var _tkCut = document.getElementById(S._thinkBlockId);
-            if (_tkCut) _tkCut.classList.remove('live');
+            _thinkBlockFinished(_tkCut);
             S._thinkBlockId = null;
             S._thinkBlockCache = null;
           }
@@ -265,9 +265,9 @@ var EVENT_HANDLERS = {
       var _det = document.createElement('details');
       _det.id = 'planner-think-block';
       _det.className = 'msg planner-think-block';
-      _det.open = true;
+      _det.open = _thinkBlockPref() !== 'closed';
       _det.innerHTML = '<summary>'
-        + '<span id="planner-think-toggle-icon" style="font-size:10px">\u25bc</span>'
+        + '<span id="planner-think-toggle-icon" style="font-size:10px">' + (_det.open ? '\u25bc' : '\u25b6') + '</span>'
         + '<span>Thinking</span>'
         + '<span id="planner-think-token-count" style="color:#6a5080;font-size:10px;margin-left:4px">0 tok</span>'
         + '<span id="planner-thinking-indicator" style="margin-left:auto;opacity:.65;font-size:10px">'
@@ -302,7 +302,7 @@ var EVENT_HANDLERS = {
       var _hbSec = d.elapsed || Math.round((Date.now() - (window._plannerTickStart || Date.now())) / 1000);
       _thinkContent.textContent = '\u23f3 Thinking\u2026 ' + _hbSec + 's';
       var _detHb = document.getElementById('planner-think-block');
-      if (_detHb && !_detHb.open) _detHb.open = true;
+      if (_detHb && !_detHb.open && _thinkBlockPref() !== 'closed') _detHb.open = true;
     }
   },
 
@@ -316,7 +316,7 @@ var EVENT_HANDLERS = {
       _thinkProg.textContent = '\u23f3 Model is thinking internally (buffered)\u2026 ' + _progSec + 's\n'
         + '(tokens appear only after the thinking block finishes)';
       var _detProg = document.getElementById('planner-think-block');
-      if (_detProg && !_detProg.open) _detProg.open = true;
+      if (_detProg && !_detProg.open && _thinkBlockPref() !== 'closed') _detProg.open = true;
     }
     // Set the token count to "buffered" as long as there is no real token
     var _tcProg = document.getElementById('planner-think-token-count');
@@ -337,9 +337,9 @@ var EVENT_HANDLERS = {
         var _detFb = document.createElement('details');
         _detFb.id = 'planner-think-block';
         _detFb.className = 'msg planner-think-block';
-        _detFb.open = true;
+        _detFb.open = _thinkBlockPref() !== 'closed';
         _detFb.innerHTML = '<summary>'
-          + '<span id="planner-think-toggle-icon" style="font-size:10px">\u25bc</span>'
+          + '<span id="planner-think-toggle-icon" style="font-size:10px">' + (_detFb.open ? '\u25bc' : '\u25b6') + '</span>'
           + '<span>Thinking</span>'
           + '<span id="planner-think-token-count" style="color:#6a5080;font-size:10px;margin-left:4px">0 tok</span>'
           + '</summary>'
@@ -383,7 +383,7 @@ var EVENT_HANDLERS = {
       }
       var _det2 = document.getElementById('planner-think-block');
       if (_det2) {
-        if (!_det2.open) _det2.open = true;
+        if (!_det2.open && _thinkBlockPref() !== 'closed') _det2.open = true;
         if (_chatFollow) _scrollElToBottomSoon(_thinkEl);
       }
     }
@@ -402,7 +402,7 @@ var EVENT_HANDLERS = {
       var _tcFin = document.getElementById('planner-think-token-count');
       if (_tcFin) _tcFin.style.color = '#4a3060';
       var _det3 = document.getElementById('planner-think-block');
-      if (_det3 && !window._plannerThinkManualOpen) _det3.open = false;
+      if (_det3 && !window._plannerThinkManualOpen && _thinkBlockPref() !== 'open') _det3.open = false;
       // TOKEN-DISPLAY-FIX (2026-08-31): switch the bubble label from "Thinking" to "Plan".
       // Previously "Thinking · model" stayed, although plan tokens were already
       // counted during plan generation → apparent token inflation compared to the thinking block.
@@ -485,7 +485,7 @@ var EVENT_HANDLERS = {
     if (_indDone) _indDone.remove();
     // collapse the thinking block (keep open if the user interacted manually)
     var _detDone = document.getElementById('planner-think-block');
-    if (_detDone && !_wasManualOpen) _detDone.open = false;
+    if (_detDone && !_wasManualOpen && _thinkBlockPref() !== 'open') _detDone.open = false;
     _renderPlanMarkdown();
     finalizePlannerBubble(d.summary || 'Planning complete');
   },
@@ -624,7 +624,7 @@ var EVENT_HANDLERS = {
     _toolGenDone();
     if (S._thinkBlockId) {
       var _tkRst = document.getElementById(S._thinkBlockId);
-      if (_tkRst) _tkRst.classList.remove('live');
+      _thinkBlockFinished(_tkRst);
       S._thinkBlockId = null;
       S._thinkBlockCache = null;
     }
@@ -719,7 +719,7 @@ var EVENT_HANDLERS = {
       }
       _tbEl.style.display = '';
       _tbEl.classList.add('live');
-      if (_tbEl.dataset.userToggled !== '1') _tbEl.classList.add('open');
+      _thinkBlockStarted(_tbEl);
       var _thbEl = _tc.bodyEl;
       if (_thbEl) {
         // PERF (2026-10-23): O(delta) append on a persistent text node — the
@@ -922,9 +922,9 @@ var EVENT_HANDLERS = {
         var _injDet = document.createElement('details');
         _injDet.id = 'planner-think-block';
         _injDet.className = 'msg planner-think-block';
-        _injDet.open = false;
+        _injDet.open = _thinkBlockPref() === 'open';
         _injDet.innerHTML = '<summary>'
-          + '<span id="planner-think-toggle-icon" style="font-size:10px">\u25b6</span>'
+          + '<span id="planner-think-toggle-icon" style="font-size:10px">' + (_injDet.open ? '\u25bc' : '\u25b6') + '</span>'
           + '<span>Thinking</span>'
           + '<span style="color:#6a5080;font-size:10px;margin-left:4px">' + Math.round(String(d.thinking).length / 4) + ' tok</span>'
           + '</summary>'
@@ -2338,7 +2338,7 @@ var EVENT_HANDLERS = {
     // Close the current think block: the next thinking_token creates a new inline block
     if (S._thinkBlockId) {
       var _tkOld = document.getElementById(S._thinkBlockId);
-      if (_tkOld) _tkOld.classList.remove('live');
+      _thinkBlockFinished(_tkOld);
       S._thinkBlockId = null;
       S._thinkBlockCache = null;
     }

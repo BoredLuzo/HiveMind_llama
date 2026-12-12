@@ -128,8 +128,9 @@ check(
 )
 check(
     "app.js respects userToggled during streaming think tokens and closes think block on tool_gen",
-    "_tbEl.dataset.userToggled !== '1'" in _js
-    and "thinkBlockEl.dataset.userToggled !== '1'" in _js
+    "_thinkBlockStarted(_tbEl)" in _js
+    and "_thinkBlockStarted(thinkBlockEl)" in _js
+    and "if (!tb || tb.dataset.userToggled === '1') return;" in _js
     and "if (Object.keys(_tgCards).length > 0) _toolGenDone();" in _js,
 )
 check(

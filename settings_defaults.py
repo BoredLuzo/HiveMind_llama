@@ -645,6 +645,8 @@ DEFAULT_SETTINGS = {
     "startup_preload_enabled": False,
     "ui_low_vram_app_window":  False,
     "ui_quickstart_done":      False,
+    # auto = open while the model thinks, closed when it is done
+    "ui_thinking_blocks":      "auto",
     # OFF (2026-10-18): warms the judge model before the routing decision - pure
     # latency win on a big card, an eviction risk on a small one. Opt-in.
     "judge_prefetch_before_complexity": False,
@@ -947,6 +949,7 @@ SETTINGS_UI_META = {
     "mode": {"group": "general", "apply_mode": "live", "choices": ["auto", "chat", "pipeline", "code_duo"]},
     "ui_low_vram_app_window": {"group": "general", "apply_mode": "restart"},
     "ui_quickstart_done": {"group": "general", "apply_mode": "live"},
+    "ui_thinking_blocks": {"group": "general", "apply_mode": "live", "choices": ["auto", "open", "closed"]},
     "vision_mmproj_always": {"group": "vision", "apply_mode": "next_load"},
     "vision_agent_mode": {"group": "vision", "apply_mode": "live", "choices": ["sequential", "parallel"]},
     "routing_decider": {"group": "routing", "apply_mode": "live", "choices": ["auto", "off", "shadow", "on"]},

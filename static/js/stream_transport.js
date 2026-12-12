@@ -49,7 +49,7 @@ function _tokenFlushLoop() {
       if (thinkBlockEl) {
         thinkBlockEl.style.display = '';
         thinkBlockEl.classList.add('live');
-        if (thinkBlockEl.dataset.userToggled !== '1') thinkBlockEl.classList.add('open');
+        _thinkBlockStarted(thinkBlockEl);
       }
       if (thinkBodyEl) thinkBodyEl._followBottom = true;
     } else if (S.curAgent._inThink) {
@@ -183,8 +183,7 @@ function doneAgent(elapsed) {
   {
     var _tkBlock = document.getElementById('tk-' + S.curAgent.tid);
     if (_tkBlock) {
-      _tkBlock.classList.remove('live');
-      // if the think block has content: leave it open so the user can read it
+      _thinkBlockFinished(_tkBlock);
       var _tkBody = document.getElementById('thb-' + S.curAgent.tid);
       if (_tkBody && _tkBody.textContent.trim()) {
         // THINK-CODE-FORMAT: fenced code in reasoning renders as code blocks
@@ -199,12 +198,11 @@ function doneAgent(elapsed) {
   var _bodyDone = document.getElementById('ab-' + S.curAgent.tid);
   if (_bodyDone) {
     _bodyDone.querySelectorAll('.think-block').forEach(function(_tb) {
-      _tb.classList.remove('live');
+      _thinkBlockFinished(_tb);
       // INLINE-THINK-COLLAPSE (2026-10-17): inline reasoning used to stay
       // OPEN forever, so a coder run with several tool rounds was a wall of
-      // expanded reasoning. Collapse it like any other block - the header
-      // keeps the char count and one click opens the (now formatted) text.
-      _tb.classList.remove('open');
+      // expanded reasoning. Now Configs -> Chat view -> Thinking blocks
+      // decides; the header keeps the char count and one click opens it.
       var _tbt = _tb.querySelector('.th-tokens');
       if (_tbt) _tbt.textContent = (_tbt.textContent || '').replace(' \u2713', '') + ' \u2713';
       // INLINE-THINK-FORMAT (2026-10-17): the reasoning that arrives BETWEEN

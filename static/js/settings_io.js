@@ -1231,6 +1231,9 @@ async function loadSettings() {
     S.sttModel = String(s.stt_model || '');
     if (S.sttModel === 'omni_slot') S.sttModel = 'audio_slot';
     S.sttLanguage = String(s.stt_language || 'en');
+    S.thinkBlocks = ['auto', 'open', 'closed'].indexOf(s.ui_thinking_blocks) >= 0 ? s.ui_thinking_blocks : 'auto';
+    var _tbSel = document.getElementById('ui-thinking-blocks-sel');
+    if (_tbSel) _tbSel.value = S.thinkBlocks;
     S.sttPreload = s.stt_preload === true;
     S.sttDirectAudio = s.stt_direct_audio === true;
     S.sttCustomUrl = String(s.stt_custom_url || '');

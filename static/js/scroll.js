@@ -50,6 +50,57 @@ function _chatEnsureFollowListener() {
     _chatFollow = false;
     c._userUpTs = Date.now();
   }, { passive: true });
+  // SCROLL-LATCH (2026-12-12): scrolling up through the chat, an open
+  // thinking block (or a long tool output) slid under the still pointer and
+  // the next wheel turn scrolled that box instead of the chat. A box inside
+  // the chat now gets the wheel only when the pointer was moved onto it; one
+  // that the chat's own scrolling brought under the pointer leaves the wheel
+  // to the chat. Moving the mouse a little lets you scroll the box.
+  c._ptrTravel = 0;
+  c._ptrOn = null;
+  c.addEventListener('pointermove', function(e) {
+    var d = Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0);
+    if (!d) return;  // the content moved, not the pointer
+    c._ptrTravel += d;
+    if (c._ptrTravel >= _POINTER_MOVE_PX) c._ptrOn = e.target;
+  }, { passive: true });
+  c.addEventListener('wheel', function(e) {
+    if (!e || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    var inner = _innerScrollBox(e.target, c);
+    c._ptrTravel = 0;
+    if (!inner || (c._ptrOn && inner.contains(c._ptrOn))) return;
+    e.preventDefault();
+    var step = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? c.clientHeight : 1);
+    var now = Date.now();
+    var from = (now - (c._wheelRedirTs || 0) < 250) ? c._wheelRedirTo : c.scrollTop;
+    var to = Math.max(0, Math.min(c.scrollHeight - c.clientHeight, from + e.deltaY * step));
+    c._wheelRedirTs = now;
+    c._wheelRedirTo = to;
+    if (e.deltaY < 0) { _chatFollow = false; c._userUpTs = now; }
+    c.scrollTo({ top: to, behavior: 'smooth' });
+  }, { passive: false, capture: true });
+}
+
+var _POINTER_MOVE_PX = 4;
+
+// the nearest box between el and the chat that scrolls up and down itself
+function _innerScrollBox(el, chat) {
+  for (; el && el !== chat && el.nodeType === 1; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight + 1) {
+      var oy = getComputedStyle(el).overflowY;
+      if (oy === 'auto' || oy === 'scroll') return el;
+    }
+  }
+  return null;
+}
+
+// The latch must work in a chat that was only loaded, not streamed.
+if (typeof document !== 'undefined' && document.addEventListener) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _chatEnsureFollowListener);
+  } else {
+    _chatEnsureFollowListener();
+  }
 }
 
 function scrollBtmIfNearBottom(thresholdPx) {

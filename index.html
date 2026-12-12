@@ -1746,6 +1746,19 @@
     <!-- Compression & Context Fixes (2026-09-07) -->
     <!-- Language servers + auto-lint (2026-11-01): both shipped in 1.5.0 with
          settings.json only - no control, and the search had nothing to find. -->
+    <div class="cfg-card" id="chat-view-cfg-card">
+      <div class="cfg-card-title">Chat view</div>
+      <div class="tgl-row">
+        <span class="tgl-text">Thinking blocks</span>
+        <select id="ui-thinking-blocks-sel" onchange="S.thinkBlocks=this.value;postSettings({ui_thinking_blocks:this.value})"
+          style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:150px;flex-shrink:0">
+          <option value="auto">open while thinking</option>
+          <option value="open">always open</option>
+          <option value="closed">always closed</option>
+        </select>
+      </div>
+      <div class="fld-hint">A click on a block's header opens or closes that block. When scrolling the chat brings an open block or a long tool output under the mouse, the wheel keeps scrolling the chat. To scroll inside one, move the mouse onto it.</div>
+    </div>
     <div class="cfg-card" id="lsp-cfg-card">
       <div class="cfg-card-title">Language Servers &amp; Auto-Lint</div>
       <div class="tgl-row">

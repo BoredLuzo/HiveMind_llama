@@ -65,6 +65,7 @@ def _build_api_payloads() -> dict:
     settings_payload = {
         "mode": "code_duo",
         "max_iterations": 2,
+        "ui_thinking_blocks": "closed",
         "workspace": "C:/smoke/default-ws",
         "active_preset": "",
         "constraint_mode": True,
@@ -1044,6 +1045,88 @@ def main() -> int:
                       not aborted and "next message" in switch["during"]
                       and "next message" not in switch["after"] and switch["mode"] == "auto",
                       f"aborted={aborted} {switch!r}"[:300])
+
+                # 8h. thinking blocks: the setting decides open or closed, and the
+                # chat wheel does not get caught in an open block
+                loaded = page.evaluate("[S.thinkBlocks, document.getElementById('ui-thinking-blocks-sel').value]")
+                blocks = page.evaluate("""() => {
+                    const shown = (tb) => getComputedStyle(tb.querySelector('.think-body')).display !== 'none';
+                    const mk = () => {
+                        const tb = document.createElement('div'); tb.className = 'think-block live';
+                        tb.innerHTML = '<div class="think-hdr"></div><div class="think-body">x</div>';
+                        document.body.appendChild(tb); return tb;
+                    };
+                    const out = {};
+                    for (const pref of ['auto', 'open', 'closed']) {
+                        S.thinkBlocks = pref;
+                        const tb = mk(); _thinkBlockStarted(tb);
+                        const during = shown(tb);
+                        _thinkBlockFinished(tb);
+                        out[pref] = [during, shown(tb)]; tb.remove();
+                    }
+                    S.thinkBlocks = 'closed';
+                    const own = mk(); _thinkBlockStarted(own); _toggleThinkBlock(own); _thinkBlockFinished(own);
+                    out.own = shown(own); own.remove();
+                    S.thinkBlocks = 'auto';
+                    return out;
+                }""")
+                check("8h. thinking blocks: loaded from settings; auto opens while thinking, open/closed hold, a click wins",
+                      loaded == ["closed", "closed"] and blocks["auto"] == [True, False]
+                      and blocks["open"] == [True, True] and blocks["closed"] == [False, False] and blocks["own"],
+                      repr((loaded, blocks))[:300])
+                page.click('button.tab[data-p="configs"]')
+                page.select_option("#ui-thinking-blocks-sel", "open")
+                for _ in range(40):
+                    if payloads.get("saved", {}).get("ui_thinking_blocks"):
+                        break
+                    page.wait_for_timeout(100)
+                check("8h. thinking blocks: the choice is saved",
+                      payloads.get("saved", {}).get("ui_thinking_blocks") == "open"
+                      and page.evaluate("S.thinkBlocks") == "open", repr(payloads.get("saved"))[:200])
+                box = page.evaluate("""() => {
+                    const c = document.getElementById('chat');
+                    const wrap = document.createElement('div'); wrap.id = 'latch-test';
+                    let html = '';
+                    for (let i = 0; i < 60; i++) html += '<div style="height:40px">line ' + i + '</div>';
+                    html += '<div class="think-block open"><div class="think-hdr">t</div><div class="think-body">'
+                         + Array.from({length: 200}, (_, i) => 'thought ' + i).join('\\n') + '</div></div>';
+                    for (let i = 0; i < 6; i++) html += '<div style="height:40px">after ' + i + '</div>';
+                    wrap.innerHTML = html; c.appendChild(wrap);
+                    c.scrollTop = c.scrollHeight;
+                    const tb = wrap.querySelector('.think-body'); tb.scrollTop = tb.scrollHeight;
+                    const r = tb.getBoundingClientRect(), cr = c.getBoundingClientRect();
+                    return { x: r.left + 20, y: r.top + 20, cx: cr.left + 20, cy: cr.bottom - 20,
+                             tbTop: tb.scrollTop, chatTop: c.scrollTop };
+                }""")
+                # the pointer rests on the chat; scrolling brings the block under it
+                page.mouse.move(box["cx"], box["cy"])
+                page.mouse.wheel(0, -40)
+                page.wait_for_timeout(400)
+                page.evaluate(f"""() => {{ const c = document.getElementById('chat');
+                    const r = document.querySelector('#latch-test .think-body').getBoundingClientRect();
+                    c.scrollTop += r.top - ({box["cy"]} - 30); }}""")
+                page.wait_for_timeout(700)
+                under = page.evaluate(f"""() => !!document.elementFromPoint({box["cx"]}, {box["cy"]})
+                    .closest('#latch-test .think-body')""")
+                before = page.evaluate("""() => ({ tbTop: document.querySelector('#latch-test .think-body').scrollTop,
+                    chatTop: document.getElementById('chat').scrollTop })""")
+                page.mouse.wheel(0, -120)
+                page.wait_for_timeout(400)
+                latched = page.evaluate("""() => ({ tbTop: document.querySelector('#latch-test .think-body').scrollTop,
+                    chatTop: document.getElementById('chat').scrollTop })""")
+                # moving the mouse onto the block hands it the wheel
+                page.evaluate(f"""() => {{ const c = document.getElementById('chat');
+                    const r = document.querySelector('#latch-test .think-body').getBoundingClientRect();
+                    c.scrollTop += r.top - ({box["cy"]} - 80); }}""")
+                page.wait_for_timeout(700)
+                page.mouse.move(box["cx"] + 20, box["cy"] - 20, steps=4)
+                page.mouse.wheel(0, -120)
+                page.wait_for_timeout(400)
+                inner = page.evaluate("document.querySelector('#latch-test .think-body').scrollTop")
+                page.evaluate("document.getElementById('latch-test').remove(); S.thinkBlocks = 'auto'")
+                check("8h. a block that scrolled under the resting pointer leaves the wheel to the chat; pointing at it scrolls it",
+                      under and latched["tbTop"] == before["tbTop"] and latched["chatTop"] < before["chatTop"] - 60
+                      and inner < before["tbTop"], repr((under, before, latched, inner))[:300])
 
                 with lock:
                     unmocked = list(unexpected_routes)

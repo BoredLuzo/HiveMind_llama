@@ -73,6 +73,8 @@ if _node:
         _extract_fn(_app_js, "function _buildAgentThinkBlock(tid)"),
         _extract_fn(_app_js, "function startDuoAgent(role, label, model, roundInfo)"),
         _extract_fn(_app_js, "function _createThinkBlock()"),
+        _extract_fn(_app_js, "function _thinkBlockPref()"),
+        _extract_fn(_app_js, "function _thinkBlockStarted(tb)"),
     ])
 
     _harness_js = r"""
