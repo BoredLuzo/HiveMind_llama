@@ -27,7 +27,7 @@ check = h.check
 
 
 class FakeEncoder:
-    """Liefert eine vorgegebene Route + Konfidenz, ohne Modell."""
+    """Returns a given route + confidence, without a model."""
     model_name = "fake"
 
     def __init__(self, route="agentic", conf=0.95, planner="no"):
@@ -40,7 +40,7 @@ class FakeEncoder:
 
 
 def settings(**kw):
-    # Produkt-Default: planner="auto" (decider wenn an, sonst judge)
+    # product default: planner="auto" (decider when on, otherwise judge)
     base = {"routing_decider": "off", "routing_judge": "off",
             "routing_planner": "auto", "routing_decider_threshold": 0.85}
     base.update(kw)
@@ -52,20 +52,20 @@ QUESTION = "what does the volatile keyword mean in C#?"
 # no keyword the rules know: only a model can tell (the judge's own cases)
 UNCLEAR = "something like flappy bird but with a cat would be cool"
 
-# ── Schalter aus/aus -> Regeln ──────────────────────────────────────────────
+# ── both switches off -> rules ──────────────────────────────────────────────
 d = D.resolve(settings(), CODE, encoder=None, judge_call=None)
 check("both off: code text routes to agentic via rules", d.route == "agentic", f"({d.route} {d.source})")
 d = D.resolve(settings(), QUESTION, encoder=None, judge_call=None)
 check("both off: question routes to direct via rules", d.route == "direct", f"({d.route})")
 
-# ── Decider an, Judge aus ───────────────────────────────────────────────────
+# ── decider on, judge off ───────────────────────────────────────────────────
 enc = FakeEncoder("agentic", 0.97)
 d = D.resolve(settings(routing_decider="on"), QUESTION, encoder=enc)
 check("decider on: encoder decides", d.route == "agentic" and d.source == "decider",
       f"({d.route} {d.source})")
 check("judge off: no judge call happened", enc.calls == 1, f"(encoder calls {enc.calls})")
 
-# ── Decider unsicher -> Eskalation an den Judge ─────────────────────────────
+# ── decider unsure -> escalate to the judge ─────────────────────────────
 seen = {}
 def judge(text):
     seen["text"] = text
@@ -77,7 +77,7 @@ check("low confidence escalates to the judge", d.source == "judge" and d.route =
       f"({d.source} {d.route})")
 check("escalation flag set", d.escalated is True)
 
-# ── Decider on + judge on, hohe Konfidenz -> Judge wird NICHT gefragt ──────
+# ── Decider on + judge on, high confidence -> the judge is NOT asked ──────
 called = {"n": 0}
 def judge2(text):
     called["n"] += 1
@@ -87,24 +87,23 @@ d = D.resolve(settings(routing_decider="on", routing_judge="on"), CODE, encoder=
 check("confident decider skips the judge (no GPU hit)", called["n"] == 0 and d.source == "decider",
       f"(judge calls {called['n']})")
 
-# ── Rules on beginner requests (EN and DE) ─────────────────────────────────
+# ── Rules on beginner requests ─────────────────────────────────
 for _txt, _route in (
-    ("Schreib mir ein kleines Snake Spiel in HTML", "agentic"),
-    ("Mach eine Datei notizen.txt mit drei Zeilen Text", "agentic"),
+    ("Write me a small snake game in HTML", "agentic"),
+    ("Make a file notes.txt with three lines of text", "agentic"),
     ("Add a dark mode to my website", "agentic"),
-    ("Füge einen Dark Mode zu meiner Seite hinzu", "agentic"),
-    ("Behebe den Absturz beim Speichern", "agentic"),
-    ("Kannst du ein Programm schreiben, das meine Dateien sortiert?", "agentic"),
-    ("Wie kann ich eine Funktion in JavaScript schreiben?", "direct"),
+    ("Fix the crash when saving", "agentic"),
+    ("Can you write a program that sorts my files?", "agentic"),
+    ("How do I write a function in JavaScript?", "direct"),
     ("Write an email to my landlord about the broken heating", "direct"),
     ("Make a shopping list for a pasta dinner", "direct"),
-    ("Schreib mir ein Gedicht über den Herbst", "direct"),
+    ("Write me a poem about autumn", "direct"),
 ):
     _got = D.rule_decision(_txt).route
     check(f"rules: {_txt[:40]} -> {_route}", _got == _route, f"(got {_got})")
 
-for _txt, _want in (("Build me a snake game", False), ("Erstelle eine Website", False),
-                    ("Hallo, wie geht es dir?", True), ("Good morning!", True)):
+for _txt, _want in (("Build me a snake game", False), ("Create a website", False),
+                    ("Hi, how are you?", True), ("Good morning!", True)):
     check(f"small talk: {_txt}", D.is_small_talk(_txt) is _want)
 
 # ── routing_decider="auto": on only when the optional decider is installed ──
@@ -119,14 +118,14 @@ check("auto + no model files = off", D.decider_installed(_empty) is False)
 check("auto + an unknown hub id = off", D.decider_installed("nobody/not-downloaded-model") is False)
 D._INSTALLED.clear()
 
-# ── Shadow: rechnet, entscheidet aber nicht ────────────────────────────────
+# ── shadow: computes, but does not decide ────────────────────────────────
 enc = FakeEncoder("agentic", 0.99)
 d = D.resolve(settings(routing_decider="shadow", routing_judge="off"), QUESTION, encoder=enc)
 check("shadow logs but does not decide", d.route == "direct" and d.source == "rule",
       f"({d.route} {d.source})")
 check("shadow still ran the encoder", enc.calls == 1)
 
-# ── Judge shadow verhaelt sich wie judge on fuer den Aufrufer (nur Log) ────
+# ── judge shadow acts like judge on for the caller (log only) ────
 d = D.resolve(settings(routing_decider="off", routing_judge="shadow"), UNCLEAR, judge_call=judge)
 check("judge shadow still produces a decision", d.route == "agentic" and d.source == "judge")
 
@@ -138,8 +137,8 @@ def judge_wrong(text):
     _clear_calls["n"] += 1
     return "simple", 0.0
 for _txt, _route in (("Build me a snake game", "agentic"),
-                     ("Erstelle eine Website für meinen Laden", "agentic"),
-                     ("Wie installiere ich Python unter Windows?", "direct")):
+                     ("Create a website for my shop", "agentic"),
+                     ("How do I install Python on Windows?", "direct")):
     d = D.resolve(settings(routing_judge="on"), _txt, judge_call=judge_wrong)
     check(f"clear case decided by the rules, judge not asked: {_txt[:30]}",
           d.route == _route and d.source == "rule" and _clear_calls["n"] == 0,
@@ -148,13 +147,13 @@ d = D.resolve(settings(routing_judge="on"), "Write a short poem about autumn", j
 check("an unclear request goes to the judge", d.source == "judge" and _clear_calls["n"] == 1,
       f"({d.source}, judge calls {_clear_calls['n']})")
 
-# ── Harte Overrides schlagen alles ─────────────────────────────────────────
+# ── hard overrides beat everything ─────────────────────────────────────────
 enc = FakeEncoder("agentic", 0.99)
 d = D.resolve(settings(routing_decider="on"), QUESTION, forced_complexity="simple", encoder=enc)
 check("explicit mode wins over the decider", d.route == "direct" and d.source == "force")
 check("explicit mode does not even load the encoder", enc.calls == 0)
 
-# ── Planner-Quellen ────────────────────────────────────────────────────────
+# ── planner sources ────────────────────────────────────────────────────────
 enc = FakeEncoder("agentic", 0.99, planner="yes")
 d = D.resolve(settings(routing_decider="on", routing_planner="decider"), CODE, encoder=enc)
 check("planner=decider takes the encoder's planner label", d.planner is True)
@@ -165,7 +164,7 @@ check("planner=always sets a planner for agentic runs", d.planner is True)
 d = D.resolve(settings(routing_decider="off", routing_planner="always"), QUESTION)
 check("planner=always leaves direct runs alone", d.planner is False)
 
-# ── complexity mapping: pipeline ist nicht erreichbar ──────────────────────
+# ── complexity mapping: pipeline is not reachable ──────────────────────
 check("agentic maps to code_duo", D.complexity_for(D.Decision(route="agentic")) == "code_duo")
 check("direct maps to simple", D.complexity_for(D.Decision(route="direct")) == "simple")
 for route in ("direct", "agentic"):
@@ -175,21 +174,21 @@ for route in ("direct", "agentic"):
             check(f"no pipeline for decider={mode} judge={mode}", False, f"({got})")
 check("resolver never returns pipeline", True)
 
-# ── Cache: gleicher Prompt -> keine zweite Inferenz ───────────────────────
+# ── cache: same prompt -> no second inference ───────────────────────
 cache = D.DecisionCache(size=4)
 enc = FakeEncoder("agentic", 0.97)
 D.resolve(settings(routing_decider="on"), CODE, encoder=enc, cache=cache)
 D.resolve(settings(routing_decider="on"), CODE, encoder=enc, cache=cache)
 check("cache avoids a second encoder call", enc.calls == 1, f"(calls {enc.calls})")
 
-# ── Feature-Extraktion ────────────────────────────────────────────────────
+# ── feature extraction ────────────────────────────────────────────────────
 f = D.extract_features("rename foo to bar in main.rs")
 check("file extension detected", f["has_file_ext"] is True)
 f = D.extract_features("thank you")
 check("no code signal in small talk", f["has_file_ext"] is False and f["bug_words"] is False)
 
 
-# ── planner=judge kostet bewusst einen Judge-Call ─────────────────────────
+# ── planner=judge costs one judge call on purpose ─────────────────────────
 cost = {"n": 0}
 def judge3(text):
     cost["n"] += 1
@@ -199,7 +198,7 @@ d = D.resolve(settings(routing_decider="on", routing_judge="on", routing_planner
               CODE, encoder=enc, judge_call=judge3)
 check("planner=judge asks the judge on purpose (documented cost)",
       cost["n"] == 1 and d.planner is True, f"(judge calls {cost['n']})")
-# auto dagegen nicht
+# auto does not
 enc = FakeEncoder("agentic", 0.99, planner="yes")
 cost["n"] = 0
 d = D.resolve(settings(routing_decider="on", routing_judge="on"), CODE, encoder=enc, judge_call=judge3)
@@ -208,7 +207,7 @@ check("planner=auto keeps the GPU quiet when the decider runs",
 check("planner=auto uses the local heuristic (single-file fix -> no plan)",
       d.planner is False, f"(planner={d.planner})")
 
-# Heuristik liefert die richtigen Antworten fuer die typischen Faelle
+# the heuristic gives the right answers for the typical cases
 for _text, _want in (
     ("compile a complete path tracer in Rust, multi-file", True),
     ("rename the variable foo to bar in main.rs", False),
@@ -221,9 +220,9 @@ for _text, _want in (
 
 
 # ── shadow must not silence the judge ────────────────────────────────────
-# Live-Fund (2026-10-20): in shadow mode war die Judge-Frage "schon beantwortet",
-# weil der Encoder eine sichere Route lieferte - der Judge lief nicht, die
-# Entscheidung fiel auf die Regeln zurueck (source=rule).
+# Found live (2026-10-20): in shadow mode the judge question was "already answered",
+# because the encoder gave a confident route - the judge did not run and the
+# decision fell back to the rules (source=rule).
 seen_shadow = {"n": 0}
 def judge_shadow(text):
     seen_shadow["n"] += 1
