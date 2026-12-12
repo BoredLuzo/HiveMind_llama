@@ -1,7 +1,7 @@
 ## [Unreleased]
 
 ### Added
-- **Thinking blocks setting:** Configs → Chat view → Thinking blocks: open while the model thinks (default), always open, or always closed. A block you open or close by hand keeps that state. The planner's thinking follows it too.
+- **Thinking blocks setting:** Configs → Chat view → Thinking blocks: open while the model thinks (default), always open, or always closed. A block you open or close by hand keeps that state. The planner's thinking follows it too. The Quick Start asks for it in step 4.
 
 ### Fixed
 - **Scrolling past thinking:** scrolling up through the chat, an open thinking block or a long tool output that slid under the mouse took the wheel and scrolled itself instead of the chat. Such a box now gets the wheel only when you move the mouse onto it.

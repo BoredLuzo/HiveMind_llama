@@ -192,6 +192,7 @@ function openQuickStartModal(isFirstRun) {
   var curTts = (s.tts_enabled === true);
   var curKeepAwake = (s.keep_awake_during_run !== false);
   var curAutosave = (s.chat_autosave_enabled !== false);
+  var curThinkBlocks = ['auto', 'open', 'closed'].indexOf(s.ui_thinking_blocks) >= 0 ? s.ui_thinking_blocks : 'auto';
 
   _qsInitial = {
     vram_budget_gb: curVram,
@@ -224,6 +225,8 @@ function openQuickStartModal(isFirstRun) {
   if (awakeEl) awakeEl.checked = curKeepAwake;
   var autosaveEl = _qsEl('qs-chat-autosave');
   if (autosaveEl) autosaveEl.checked = curAutosave;
+  var thinkBlocksEl = _qsEl('qs-thinking-blocks');
+  if (thinkBlocksEl) thinkBlocksEl.value = curThinkBlocks;
 
   var modeEl = _qsEl('qs-mode');
   if (modeEl) modeEl.value = curMode;
@@ -290,6 +293,7 @@ async function saveQuickStartSettings() {
     var ttsOn = !!(_qsEl('qs-tts-enabled') && _qsEl('qs-tts-enabled').checked);
     var keepAwake = !!(_qsEl('qs-keep-awake') && _qsEl('qs-keep-awake').checked);
     var chatAutosave = !!(_qsEl('qs-chat-autosave') && _qsEl('qs-chat-autosave').checked);
+    var thinkBlocks = (_qsEl('qs-thinking-blocks') && _qsEl('qs-thinking-blocks').value) || 'auto';
     var directModel = (_qsEl('qs-direct-model') && _qsEl('qs-direct-model').value) || '';
     var coderModel = (_qsEl('qs-coder-model') && _qsEl('qs-coder-model').value) || '';
     var vramRaw = parseFloat((_qsEl('qs-vram-gb') && _qsEl('qs-vram-gb').value) || '');
@@ -306,6 +310,7 @@ async function saveQuickStartSettings() {
       tts_enabled: ttsOn,
       keep_awake_during_run: keepAwake,
       chat_autosave_enabled: chatAutosave,
+      ui_thinking_blocks: thinkBlocks,
       ui_quickstart_done: true
     };
     if (S.settingsRev !== undefined && S.settingsRev !== null) {

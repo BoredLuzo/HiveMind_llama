@@ -3281,7 +3281,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       </div>
 
       <div class="qs-step-pane" data-qs-step="4" style="display:none">
-        <div class="qs-lead">Choose how HiveMind opens on your desktop, whether local voice features should be active, and basic power and session defaults.</div>
+        <div class="qs-lead">Choose how HiveMind opens on your desktop and shows the model's thinking, whether local voice features should be active, and basic power and session defaults.</div>
         <div class="fld" style="margin-bottom:10px">
           <div class="fld-label">UI Browser Window</div>
           <div class="qs-choice-grid">
@@ -3300,6 +3300,15 @@ document.getElementById('prefetch-lead-val').textContent=v;">
               </div>
             </label>
           </div>
+        </div>
+        <div class="fld" style="margin-bottom:10px">
+          <div class="fld-label">Thinking Blocks</div>
+          <select id="qs-thinking-blocks" class="fld-input">
+            <option value="auto">Open while the model thinks (Recommended)</option>
+            <option value="open">Always open</option>
+            <option value="closed">Always closed</option>
+          </select>
+          <div class="fld-hint">How the model's reasoning shows in the chat. A click on a block's header opens or closes that block. You can change this later in Configs, Chat view.</div>
         </div>
         <div class="fld" style="margin-bottom:10px">
           <div class="fld-label">Voice &amp; Audio (Local)</div>

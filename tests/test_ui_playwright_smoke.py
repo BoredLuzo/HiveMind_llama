@@ -1011,6 +1011,9 @@ def main() -> int:
                 page.select_option("#qs-coder-model", "demo:7b")
                 check("8f. quickstart: a model that cannot start is named, another pick clears it",
                       warned and seen("coder:14b cannot start.", False))
+                page.evaluate("qsSetStep(4)")
+                qs_think_loaded = page.eval_on_selector("#qs-thinking-blocks", "el => el.value")
+                page.select_option("#qs-thinking-blocks", "open")
                 page.evaluate("qsSetStep(3)")
                 page.check("#qs-approval")
                 page.evaluate("saveQuickStartSettings()")
@@ -1019,6 +1022,9 @@ def main() -> int:
                 check("8f. quickstart: starts in the recommended mode and saves the approval choice",
                       saved_qs.get("mode") == "auto" and saved_qs.get("duo_action_approval_enabled") is True
                       and saved_qs.get("duo_coder_model") == "demo:7b", repr(saved_qs)[:300])
+                check("8f. quickstart: shows the saved Thinking blocks choice and saves a new one",
+                      qs_think_loaded == "closed" and saved_qs.get("ui_thinking_blocks") == "open",
+                      repr((qs_think_loaded, saved_qs.get("ui_thinking_blocks"))))
 
                 # 8g. switching the mode during a run keeps the run (it used to abort it)
                 with lock:
