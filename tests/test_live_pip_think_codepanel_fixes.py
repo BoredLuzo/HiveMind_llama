@@ -232,7 +232,7 @@ console.log(JSON.stringify({
   scrolledBottom: cpBody.scrollTop === cpBody.scrollHeight,
 }));
 """
-_np = subprocess.run(["node", "-e", _node_harness], cwd=_ROOT, capture_output=True, text=True, check=True)
+_np = subprocess.run(["node", "-e", _node_harness], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", check=True)
 _nj = json.loads(_np.stdout.strip())
 check(
     "node harness verifies _toggleThinkBlock stays collapsed under stream and _tgPendingRekey preserves active tab + scroll",

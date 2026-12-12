@@ -361,7 +361,7 @@ const c5 = {
 
 console.log(JSON.stringify({ c1, c2, c3, c4, c5 }));
 """
-_nc = subprocess.run(["node", "-e", _node_check], cwd=ROOT, capture_output=True, text=True)
+_nc = subprocess.run(["node", "-e", _node_check], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
 _nc_ok = _nc.returncode == 0
 _nc_j = json.loads(_nc.stdout.strip()) if _nc_ok else {}
 check(
@@ -530,7 +530,7 @@ const afterDone = {
 
 console.log(JSON.stringify({ s1, s2, liveDecodeText, liveDecodeAfterToolGen, afterUsage, afterDone }));
 """
-_nm = subprocess.run(["node", "-e", _node_metrics], cwd=ROOT, capture_output=True, text=True)
+_nm = subprocess.run(["node", "-e", _node_metrics], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
 _nm_ok = _nm.returncode == 0
 _nm_j = json.loads(_nm.stdout.strip()) if _nm_ok else {}
 check(

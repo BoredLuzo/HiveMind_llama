@@ -678,7 +678,7 @@ const afterAutoNonThink = {
 };
 console.log(JSON.stringify({ initInkling, afterOpen, afterMed, afterInklingOff, afterQwenMax, afterGemmaMax, afterMaxNonThink, afterAutoNonThink }));
 """
-_ne = subprocess.run(["node", "-e", _node_eff], cwd=_ROOT, capture_output=True, text=True)
+_ne = subprocess.run(["node", "-e", _node_eff], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8")
 _ne_ok = _ne.returncode == 0
 if _ne_ok:
     _nej = json.loads(_ne.stdout.strip())
@@ -1404,7 +1404,7 @@ ctx._renderReasoningEffortUI('none');
 const lfmOff = { label: lblEl.textContent, ovrClass: ovrEl.className, resetHidden: ovrReset.hidden, badge: slots[0]._ch[0] && ({ txt: slots[0]._ch[0].textContent, cls: slots[0]._ch[0].className }) };
 console.log(JSON.stringify({ duoBadges, planNaBadge, revertIsFn, afterRevert, inkOn, k2Off, lfmOff }));
 """
-_nda = subprocess.run(["node", "-e", _node_da], cwd=_ROOT, capture_output=True, text=True)
+_nda = subprocess.run(["node", "-e", _node_da], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8")
 _nda_ok = _nda.returncode == 0
 if _nda_ok:
     _ndaj = json.loads(_nda.stdout.strip())
@@ -1724,7 +1724,7 @@ const s8MaxCarry = {
 
 console.log(JSON.stringify({ s1, s2, s3, s4, s5Never, s6SepModel, s7Gray, s8OnCarry, s8MaxCarry }));
 """
-_nsep = subprocess.run(["node", "-e", _node_sep], cwd=_ROOT, capture_output=True, text=True)
+_nsep = subprocess.run(["node", "-e", _node_sep], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8")
 _nsep_ok = _nsep.returncode == 0
 if _nsep_ok:
     _nsep_j = json.loads(_nsep.stdout.strip())

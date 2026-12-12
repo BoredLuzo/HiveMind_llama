@@ -448,7 +448,7 @@ const seq = agentBody.children.map(el => ({
 }));
 console.log(JSON.stringify({ seq, statusGone: !byId['status-el'] }));
 """
-_np = subprocess.run(["node", "-e", _node_test], cwd=_ROOT, capture_output=True, text=True)
+_np = subprocess.run(["node", "-e", _node_test], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8")
 if _np.returncode != 0:
     check("node VM script executed cleanly", False, (_np.stderr or _np.stdout).strip())
     sys.exit(h.finish("notify_chats_speed_and_think_order"))
@@ -490,7 +490,7 @@ const res = ctx._sanitizeRuntimeToken(
 );
 console.log(JSON.stringify({ res }));
 """
-_ns = subprocess.run(["node", "-e", _node_san], cwd=_ROOT, capture_output=True, text=True)
+_ns = subprocess.run(["node", "-e", _node_san], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8")
 _ns_ok = _ns.returncode == 0
 if _ns_ok:
     _ns_out = json.loads(_ns.stdout.strip())["res"]
@@ -590,7 +590,7 @@ const step6FollowAfterSmallUp = el2._followBottom;
 
 console.log(JSON.stringify({ step1, step2, step3, step4, step5FollowAfterProg, step6FollowAfterSmallUp }));
 """
-_nsc = subprocess.run(["node", "-e", _node_scroll], cwd=_ROOT, capture_output=True, text=True)
+_nsc = subprocess.run(["node", "-e", _node_scroll], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8")
 _nsc_ok = _nsc.returncode == 0
 if _nsc_ok:
     _nsc_j = json.loads(_nsc.stdout.strip())
@@ -750,7 +750,7 @@ const immFetch = fetchCalls;
 
 console.log(JSON.stringify({ seqAfterKa, handledCount, beforeTxt, afterTxt, clearedRef, inChatBefore, inChatAfter, immFetch }));
 """
-_nsse = subprocess.run(["node", "-e", _node_sse], cwd=_ROOT, capture_output=True, text=True)
+_nsse = subprocess.run(["node", "-e", _node_sse], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8")
 _nsse_ok = _nsse.returncode == 0
 if _nsse_ok:
     _nsse_j = json.loads(_nsse.stdout.strip())

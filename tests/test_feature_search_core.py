@@ -17,7 +17,7 @@ def test_feature_search_core_runs_under_node():
     if not shutil.which("node"):
         print("SKIP: node not installed")
         return
-    out = subprocess.run(["node", JS], capture_output=True, text=True, timeout=60)
+    out = subprocess.run(["node", JS], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, f"node core test failed:\n{out.stdout}\n{out.stderr}"
 
 

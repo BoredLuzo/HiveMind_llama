@@ -40,7 +40,7 @@ q.forEach(k => { out[k] = m.exports.expandTerms(k); });
 console.log(JSON.stringify(out));
 """
     r = subprocess.run(["node", "-e", probe, str(ROOT / "static" / "feature_search_core.js")],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
     check("node probe ran", r.returncode == 0, r.stderr[:200])
     data = json.loads(r.stdout or "{}")
     check("tts expands to voice terms",
