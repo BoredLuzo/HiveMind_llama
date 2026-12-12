@@ -98,6 +98,19 @@ if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\grep.exe" set "HAVE_POSIX=1"
 if not defined HAVE_POSIX set "MISS_POSIX=1"
 
 set "MISS_COUNT=0"
+REM REPAIR: a component counts as "had" when part of it is still there
+REM (model kept in models\, package lost with a rebuilt .venv). Those come
+REM back without a question; only components never installed are asked.
+set "REPAIR_COUNT=0"
+set "REP_STT="
+set "REP_DEC="
+set "REP_BROWSER="
+if defined MISS_STT if defined HAVE_STT_BIN set "REP_STT=1"
+if defined MISS_STT if defined HAVE_STT_MODEL set "REP_STT=1"
+if defined MISS_DEC if defined HAVE_DEC set "REP_DEC=1"
+if defined MISS_DEC if defined HAVE_DEC_PKG set "REP_DEC=1"
+if defined MISS_BROWSER if defined HAVE_PW_PKG set "REP_BROWSER=1"
+for %%V in (REP_STT REP_DEC REP_BROWSER) do if defined %%V set /a REPAIR_COUNT+=1
 for %%V in (MISS_STT MISS_TTS MISS_DEC MISS_BROWSER MISS_POSIX) do (
     if defined %%V set /a MISS_COUNT+=1
 )
@@ -135,6 +148,10 @@ if /i "%~1"=="--dry-run" (
     echo.
     goto :eof
 )
+if not "%REPAIR_COUNT%"=="%MISS_COUNT%" goto ask_optionals
+echo   These were installed before and are incomplete - repairing them now.
+goto do_optionals
+:ask_optionals
 choice /c YN /n /m "Install the missing optional components now? [Y/N] "
 if errorlevel 2 (
     echo.
@@ -143,6 +160,7 @@ if errorlevel 2 (
     goto :eof
 )
 
+:do_optionals
 set "HIVEMIND_NO_PAUSE=1"
 if defined MISS_STT (
     echo.

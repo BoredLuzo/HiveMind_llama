@@ -56,6 +56,8 @@ check("direct prompt has a stop rule",
       "WITHOUT calling another tool" in _note_full, f" ({_note_full[:60]!r})")
 check("readonly direct note advertises no write tools",
       "edit_file" not in _direct_tools_note("direct", ws_ok=True))
+check("a chat that cannot write files points to Code mode, a full chat does not",
+      "Code mode" in _direct_tools_note("direct") and "Code mode" not in _note_full)
 _names_plain = {t["function"]["name"]
                 for t in _defs._get_inline_tools(mode="direct_full")}
 _names_tg = {t["function"]["name"] for t in _defs._get_inline_tools(

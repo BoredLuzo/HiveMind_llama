@@ -195,12 +195,14 @@ with tempfile.TemporaryDirectory(prefix="hm_w4_loop_") as td4:
 
     # 4d exit-0 run_bash stdout containing '[exit code: 1]' passes pre-task_complete verify
     _stdout_ec_msgs = [
+        {"role": "tool", "tool_call_id": "wf1", "name": "write_file", "content": "[write_file: ok]"},
         {"role": "tool", "tool_call_id": "rb1", "name": "run_bash", "content": "[run_bash: exit 0]\ntest printed [exit code: 1]\n1 passed"},
     ]
     with mock.patch.object(TE, "_run_inline_tool", return_value="[task_complete] Build: passing"):
         _res_ec = asyncio.run(TE.execute_tool_round(
             tool_calls=[{"id": "tc1", "function": {"name": "task_complete", "arguments": '{"status":{"completed":["ok"],"blockers":[],"build_status":"passing"}}'}}],
-            dtool_msgs=_stdout_ec_msgs, round_state=DuoRoundState(), hooks=_hooks4, trs=_make_trs(),
+            dtool_msgs=_stdout_ec_msgs, round_state=DuoRoundState(), hooks=_hooks4,
+            trs=_make_trs(verify_mutation_serial=1),
             tool_mode="duo_core", duo_ws=False, workspace_lock=str(ws4),
             exec_model="m", exec_has_thinking=False, tool_think_auto_mode="",
             run_id_global="r4", chat_id="ch4", subtask_index=0,

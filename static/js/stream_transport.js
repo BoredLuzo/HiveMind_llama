@@ -1479,6 +1479,7 @@ async function sendMsg() {
   S.streaming = true;
   S.currentRunId = null;
   S._runIsDuo = false;
+  S._runMode = S.mode;   // a mode switch during the run applies to the next message
   // the switches may have changed in another tab or via a preset - the answer
   // at the end of this run must use the CURRENT server truth
   refreshVoiceFlags();
@@ -1799,11 +1800,16 @@ function _finalizeStreamUi() {
     if (_answerTxt && _answerTxt.indexOf('[Run aborted]') !== 0) {
       var _isDuo = S._routeMultiAgent === true
         || S._runIsDuo === true
-        || ['code_duo', 'duo', 'autoagent'].indexOf(String(S.mode || '')) >= 0;
+        || ['code_duo', 'duo', 'autoagent'].indexOf(String(_runModeNow())) >= 0;
       _readAloud(_isDuo ? 'fazit' : 'direct', _answerTxt);
     }
   } catch (e) { /* never break the run for speech */ }
   S.streaming = false;
+  if (S._runMode && S._runMode !== S.mode && typeof updateModeDesc === 'function') {
+    S._runMode = null;
+    updateModeDesc();
+  }
+  S._runMode = null;
   if (typeof _cleanupLoadTimers === 'function') _cleanupLoadTimers();
   S.currentRunId = null;
   try { sessionStorage.removeItem('hm_run_id'); } catch (e) {}
@@ -2162,6 +2168,11 @@ async function skipCurrentStep() {
   } catch(e) {}
 }
 // -- Pause / Ask-User -------------------------------------------
+// The mode of the run on screen: a switch during a run applies to the next one.
+function _runModeNow() {
+  return (S.streaming && S._runMode) || S.mode;
+}
+
 function setPauseBtnState(state) {
   S._pauseBtnState = state;
   var pb = document.getElementById('pause-btn');
@@ -2175,7 +2186,7 @@ function setPauseBtnState(state) {
       pb.classList.remove('visible');
       break;
     case 'running':
-      if (S.mode === 'pipeline') {
+      if (_runModeNow() === 'pipeline') {
         pb.disabled = true;
         pb.classList.remove('visible');
         break;

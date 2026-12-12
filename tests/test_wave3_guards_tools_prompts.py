@@ -239,11 +239,12 @@ with tempfile.TemporaryDirectory(prefix="hm_w3_exec_", ignore_cleanup_errors=Tru
           _res_at2.task_complete_called is True and _tc_ids.count("tc_done2") == 1
           and "[AUTO-TEST]" in _at_msgs2[-1]["content"])
 
-    # 2f. run_python [run_python: executed successfully ...] counts as verified exec
+    # 2f. after a change, a silent successful run_python is a passed check
     _rp_msgs = [
+        {"role": "tool", "tool_call_id": "wf1", "name": "write_file", "content": "[write_file: ok]"},
         {"role": "tool", "tool_call_id": "rp1", "name": "run_python", "content": "[run_python: executed successfully — no output produced]"},
     ]
-    _trs_rp = _make_trs()
+    _trs_rp = _make_trs(verify_mutation_serial=1)
     with mock.patch.object(TE, "_run_inline_tool", side_effect=_fake_tc):
         _res_rp = asyncio.run(TE.execute_tool_round(
             tool_calls=[{"id": "tc_rp", "function": {"name": "task_complete", "arguments": '{"status":{"completed":["x"],"blockers":[],"build_status":"passing"}}'}}],
@@ -252,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix="hm_w3_exec_", ignore_cleanup_errors=Tru
             exec_model="m", exec_has_thinking=False, tool_think_auto_mode="",
             run_id_global="r1", chat_id="ch1", subtask_index=0, auto_test_before_complete=False,
         ))
-    check("2f silent exit-0 run_python counts as verified exec for task_complete",
+    check("2f silent exit-0 run_python after a change lets task_complete through",
           _res_rp.task_complete_called is True)
 
     # 2g. call_sigs canonicalizes dict argument ordering

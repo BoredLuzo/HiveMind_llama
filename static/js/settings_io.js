@@ -467,6 +467,11 @@ function updateRoutingVisibility() {
   if (on) renderRoutingStatus();
 }
 
+// routing_decider "auto" = on when the optional decider is installed
+function _effectiveDecider(v) {
+  return v === 'auto' ? (S._deciderInstalled ? 'on' : 'off') : (v || 'off');
+}
+
 function updateModeDesc() {
   var el = document.getElementById('mode-desc');
   if (el) {
@@ -474,9 +479,18 @@ function updateModeDesc() {
     // UX (2026-10-24): auto must not promise a decider that ships off —
     // say what actually routes, and where to change it.
     if (S.mode === 'auto') {
+      // say what really routes: rules for clear cases, then decider or judge
+      var _jOn = (S.routingJudge || 'on') !== 'off';
       _txt = (S.routingDecider === 'on')
-        ? 'Auto — the decider (local encoder) routes each message to direct or agentic. Tool requests run in the Direct chat loop (when Chat Tools on).'
-        : 'Auto — keyword rules route direct vs agentic. Enable the decider in Agents → Routing for smarter routing.';
+        ? 'Auto — the decider (local encoder) routes each message to Chat or Code. Tool requests run in the Direct chat loop (when Chat Tools on).'
+        : _jOn
+          ? 'Auto — requests to build or fix something go to Code, questions to Chat. The judge model decides what is unclear.'
+          : 'Auto — requests to build or fix something go to Code, everything else to Chat (keyword rules, the judge is off).';
+    }
+    if (S.streaming && S._runMode && S._runMode !== S.mode) {
+      var _names = {auto: 'Auto', simple: 'Chat', pipeline: 'Pipeline', code_duo: 'Code'};
+      _txt = 'Applies to your next message. The running answer continues in '
+        + (_names[S._runMode] || S._runMode) + '. ' + _txt;
     }
     el.textContent = _txt;
   }
@@ -1246,13 +1260,15 @@ async function loadSettings() {
     S.ttsReadAsk = s.tts_read_ask === true;
     S.ttsReadGate = s.tts_read_gate === true;
     // ROUTING (2026-10-21): who decides in auto mode
-    S.routingDecider = s.routing_decider || 'off';
+    S._deciderInstalled = s._decider_installed === true;
+    S.routingDeciderSetting = s.routing_decider || 'auto';
+    S.routingDecider = _effectiveDecider(S.routingDeciderSetting);
     S.routingJudge = s.routing_judge || 'on';
     S.routingPlanner = s.routing_planner || 'auto';
     S.routingThreshold = (typeof s.routing_decider_threshold === 'number')
       ? s.routing_decider_threshold : 0.55;
     var _rdSel = document.getElementById('routing-decider-sel');
-    if (_rdSel) _rdSel.value = S.routingDecider;
+    if (_rdSel) _rdSel.value = S.routingDeciderSetting;
     var _rjSel = document.getElementById('routing-judge-sel');
     if (_rjSel) _rjSel.value = S.routingJudge;
     var _rpSel = document.getElementById('routing-planner-sel');
@@ -2006,12 +2022,9 @@ function updateModelsChip() {
 }
 
 function setMode(mode, el) {
-  // MODE-SWITCH FIX: abort a running run when the mode is changed.
-  // Without this fix: the old SSE stream keeps running and e.g. shows the refiner badge
-  // even though the UI already shows "duo" → misleading visual race-condition artifact.
-  if (S.streaming && S.currentRunId) {
-    fetch('/abort/' + S.currentRunId, {method: 'POST'}).catch(function(){});
-  }
+  // A running run keeps its own mode (the server takes it from the request,
+  // the stream renders by S._runMode); the new mode applies from the next
+  // message. Switching used to abort the run (live 2026-12-11).
   // SKIP-RESET FIX: reset pipeline-agent skips on mode switch.
   // If e.g. "analyst" was OFF and the user switches to code_duo and back,
   // the analyst skip stays active → the pipeline only runs with refiner.

@@ -109,7 +109,9 @@ async def _decide_route_impl(
                 _pl._last_judge_verdict = {}
             _level = await _jfn(_text, judge_bias)
             _jv = getattr(_pl, "_last_judge_verdict", None) or {}
-            if isinstance(_jv, dict) and _jv.get("reason") == "judge_cold":
+            # no verdict (judge not loaded, or an empty/unreadable answer):
+            # the rules decide, not a silent "simple"
+            if isinstance(_jv, dict) and _jv.get("reason") in ("judge_cold", "fallback"):
                 return "", 0.0
             return _level, 0.0
 

@@ -1443,7 +1443,10 @@ class ToolRoundState:
     # even when their comment says "per RUN". These live as one-element list
     # refs created once per run in duo_runner and passed in — same pattern as
     # task_complete_blocked_count / cached_coder_port above.
-    tc_consecutive: list = field(default_factory=lambda: [0])   # TC-DE-NAG: consecutive task_complete calls without acting
+    # FINISH-GATE (2026-12-11): the task_complete gate's run-persistent dict,
+    # reset by the runner when a chunk starts: start_serial (mutation serial
+    # at chunk start), block_serial, nothing_hinted.
+    finish_gate: dict = field(default_factory=dict)
     at_nosuite_nudged: list = field(default_factory=lambda: [False])  # SMOKE-NUDGE: once per RUN
     # CACHE-HORIZON (2026-09-04): first message index of this tool round.
     # Everything < cache_horizon has already been sent to llama.cpp (immutable

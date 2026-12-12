@@ -10,7 +10,7 @@ import asyncio
 import dataclasses
 import logging
 
-from core.duo_helpers import _collect_new_explore_paths, _explore_size_tolerance
+from core.duo_helpers import _collect_new_explore_paths
 from core.tool_executor import WRITE_TOOLS as _BASE_WRITE_TOOLS
 from hive_functions.chunking import compute_bash_changed, resolve_explore_reset
 
@@ -46,39 +46,12 @@ async def _explore_round_gate(
         res.explored_new = bool(_new_explore)
         # consecutive rounds only: a new target is progress and starts over
         res.explore_only_rounds = 0 if _new_explore else res.explore_only_rounds + 1
-        _total_exports = sum(len(c.get("exports", [])) for c in (contracts_raw or []))
-        _any_fallback = any(c.get("_fallback") for c in (contracts_raw or [])
-                            if isinstance(c, dict))
-        _explore_was_partial = not explore_ctx or _total_exports < 3 or _any_fallback
-        _partial_bonus = 6 if _explore_was_partial else 4
-        _threshold = _partial_bonus if _total_exports == 0 else (5 if _any_fallback else _partial_bonus)
-        _threshold = max(2, _threshold + _explore_size_tolerance(exec_mdl))
-        if until_finished:
-            _threshold *= 2
+        # EXPLORE-COUNT only (2026-12-11): no nudge, no stop. Reading new
+        # files is progress (audits read hundreds); real repetition is caught
+        # by the loop detector in core/tool_executor.py (same call, ABAB,
+        # ABCABC, same file read again) with one hint, then a stop.
         if res.explore_only_rounds:
-            logger.info(
-                "[EXPLORE-METER] explore_only_rounds=%d/%d (exports=%d partial=%s fallback=%s)",
-                res.explore_only_rounds, _threshold,
-                _total_exports, _explore_was_partial, _any_fallback)
-        if not _new_explore and res.explore_only_rounds == 2 and res.explore_only_rounds < _threshold:
-            res.nudge_message = (
-                "[EXPLORE-LIMIT] 2 consecutive exploration rounds repeated already-seen "
-                "targets without progress. Stop repeating read/search calls on the same "
-                "targets and implement or edit the solution now."
-            )
-        if res.explore_only_rounds >= _threshold:
-            res.events.append(await ctx.emit({
-                "type": "status",
-                "content": f"⚠ Aborting: {res.explore_only_rounds} explore-only rounds without progress.",
-            }))
-            res.events.append(await ctx.emit({
-                "type": "token",
-                "content": (f"\n⚠ [Until-Finished] {res.explore_only_rounds} consecutive "
-                            "explore-only rounds — no progress. Stopping."),
-            }))
-            logger.warning("[RUN-STOP] explore-only rounds without progress")
-            res.loop_detected = True
-            res.action = "break"
+            logger.info("[EXPLORE-METER] explore_only_rounds=%d", res.explore_only_rounds)
         return res
     if round_tool_names & _WRITE_TOOLS:
         _bash_changed = None

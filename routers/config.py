@@ -513,6 +513,9 @@ async def get_settings():
     s["_registry"] = registry_all()
     s["_safe_profile_state"] = dict(_state._safe_profile_state)
     s["settings_rev"] = int(_settings_rev)
+    # the effective decider state for routing_decider="auto" (UI text)
+    from routing.decider import decider_installed as _rd_inst
+    s["_decider_installed"] = _rd_inst(str(s.get("routing_decider_model") or ""))
     try:
         from backend.llama_config import (
             _MOE_EXPERT_COUNTS as _moe_tbl,

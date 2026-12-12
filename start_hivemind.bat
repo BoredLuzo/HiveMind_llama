@@ -29,68 +29,6 @@ echo    by: Luzo ^| v%HM_VER%
 echo    TIP: press Ctrl+K in the web UI to search every feature/setting
 echo.
 
-REM Resolve server port: settings.json "server_port" (set by install.bat), default 8001.
-for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$j = Get-Content 'settings.json' -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json; if ($j.server_port) { $j.server_port } else { '8001' }"`) do set HM_PORT=%%P
-if not defined HM_PORT set "HM_PORT=8001"
-
-REM WATCHDOG HANDSHAKE (2026-10-23, audit M3 2026-10-24): a headless watchdog
-REM restarts the engine within seconds of the kill below and re-grabs the
-REM port - the fresh foreground instance then dies with winerror 10048.
-REM The stop runs in the KILL path only (see below): answering "N" must keep
-REM the watchdog protecting the kept instance.
-
-REM Port check: is HiveMind already running?
-set "HM_PORT_PID="
-for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$c = Get-NetTCPConnection -LocalPort %HM_PORT% -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess; if ($c) { $c }"`) do set HM_PORT_PID=%%P
-if not defined HM_PORT_PID goto port_free
-echo.
-echo  [INFO] HiveMind is already running on port %HM_PORT% (PID: %HM_PORT_PID%).
-echo  [INFO] Open: http://localhost:%HM_PORT%
-echo.
-choice /c YN /n /m "Kill the running instance and start fresh? [Y/N] "
-if errorlevel 2 (
-    echo  [INFO] Kept the running instance. This window can be closed.
-    pause >nul
-    exit /b 0
-)
-
-REM SERIAL-RESTART (2026-09-10): kill the old instance with its process tree
-REM (llama-server children). Linear flow: labels must stay at top level, cmd
-REM breaks on goto/labels inside parenthesized blocks.
-echo  [..] Killing PID %HM_PORT_PID% ...
-REM WATCHDOG HANDSHAKE (audit M3): stop AFTER the "Y" decision - keeping the
-REM instance must keep its watchdog. Re-arm headless with watchdog_engine.bat.
-call watchdog_engine.bat stop
-REM IDENTITY-GUARD (audit 2026-11-03): the port owner may be an unrelated
-REM app. Only kill it when the command line identifies a HiveMind engine.
-powershell -NoProfile -Command "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=%HM_PORT_PID%' -ErrorAction SilentlyContinue; if (-not $p) { exit 0 }; if ($p.CommandLine -match 'server\.py|run\.py|hivemind') { exit 0 } else { exit 1 }"
-if errorlevel 1 (
-    echo  [WARN] The process on port %HM_PORT% is not a HiveMind engine. Not killing it.
-    pause >nul
-    exit /b 1
-)
-taskkill /F /T /PID %HM_PORT_PID%
-powershell -NoProfile -Command "Stop-Process -Id %HM_PORT_PID% -Force -ErrorAction SilentlyContinue"
-
-REM KILL-WAIT: process death + socket release can take a second - poll.
-REM HM_PORT_PID doubles as the "still occupied" marker and MUST be cleared
-REM before every check, otherwise a freed port looks taken (stale PID).
-set /a HM_KILL_WAIT=0
-:kill_wait_loop
-timeout /t 1 /nobreak >nul
-set "HM_PORT_PID="
-for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$c = Get-NetTCPConnection -LocalPort %HM_PORT% -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess; if ($c) { $c }"`) do set HM_PORT_PID=%%P
-if not defined HM_PORT_PID goto port_free
-set /a HM_KILL_WAIT+=1
-if %HM_KILL_WAIT% lss 10 goto kill_wait_loop
-
-echo  [WARN] Port %HM_PORT% still occupied (PID: %HM_PORT_PID%) - cannot start.
-echo  Press any key to continue...
-pause >nul
-exit /b 1
-
-:port_free
-
 REM Find Python: venv first, then py -3.14 (resolved to a real path),
 REM then known install locations. "%PY%" is always quote-safe this way.
 REM PARSE-TIME-FIX (2026-11-04): this chain used to sit in one if/else block
@@ -118,6 +56,95 @@ if errorlevel 1 (
 )
 echo  [OK] Python: %PY%
 echo.
+
+REM PORT CHECK (2026-12-11): tools\port_check.py decides for this script,
+REM start_hivemind.sh and run.py alike. Port: HIVEMIND_PORT > settings.json
+REM "server_port" > 8001. Answers: free / hivemind (a HiveMind answers its
+REM own /health) / other (another program has the port: start on the next
+REM free one, which it prints) / full. Only a confirmed HiveMind may be
+REM stopped here - an unrelated program on the port is never touched.
+REM CALL-PREFIX: for /f runs the line via cmd /c, which strips the outer
+REM quotes of a line that starts with a quote; "call" keeps both paths whole.
+set "HM_PORT_STATE="
+set "HM_PORT="
+set "HM_PORT_PID="
+set "HM_PORT_CHECK=%~dp0tools\port_check.py"
+for /f "usebackq tokens=1-3" %%A in (`call "%PY%" "%HM_PORT_CHECK%"`) do (
+    set "HM_PORT_STATE=%%A"
+    set "HM_PORT=%%B"
+    set "HM_PORT_PID=%%C"
+)
+if not defined HM_PORT set "HM_PORT=8001"
+if "%HM_PORT_STATE%"=="full" goto port_full
+REM run.py starts on exactly this port (for "other" the free one named above)
+if defined HM_PORT_STATE set "HIVEMIND_PORT=%HM_PORT%"
+if not "%HM_PORT_STATE%"=="hivemind" goto port_free
+
+echo.
+echo  [INFO] HiveMind is already running on port %HM_PORT%.
+echo  [INFO] Open: http://localhost:%HM_PORT%
+echo.
+if "%HM_PORT_PID%"=="-" goto port_pid_unknown
+choice /c YN /n /m "Stop it and start fresh? [Y/N] "
+if errorlevel 2 goto port_keep
+
+REM IDENTITY-GUARD (second check): the PID must still be a Python/uvicorn
+REM HiveMind process - guards against a PID that was reused meanwhile.
+powershell -NoProfile -Command "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=%HM_PORT_PID%' -ErrorAction SilentlyContinue; if (-not $p) { exit 1 }; if ($p.CommandLine -match 'server\.py|server:app|run\.py|hivemind') { exit 0 } else { exit 1 }"
+if errorlevel 1 goto port_not_ours
+
+REM WATCHDOG HANDSHAKE (audit M3): a headless watchdog would restart the old
+REM engine within seconds and grab the port again. Stop it only now, after
+REM "Y" - keeping the instance must keep its watchdog.
+call watchdog_engine.bat stop
+echo  [..] Stopping PID %HM_PORT_PID% ...
+taskkill /F /T /PID %HM_PORT_PID% >nul 2>&1
+powershell -NoProfile -Command "Stop-Process -Id %HM_PORT_PID% -Force -ErrorAction SilentlyContinue"
+
+REM KILL-WAIT: process death + socket release can take a second - poll.
+REM HM_PORT_PID doubles as the "still occupied" marker and MUST be cleared
+REM before every check, otherwise a freed port looks taken (stale PID).
+set /a HM_KILL_WAIT=0
+:kill_wait_loop
+REM full path: Git's Unix tools in PATH bring a timeout.exe that rejects /t
+"%SystemRoot%\System32\timeout.exe" /t 1 /nobreak >nul
+set "HM_PORT_PID="
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$c = Get-NetTCPConnection -LocalPort %HM_PORT% -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess; if ($c) { $c }"`) do set HM_PORT_PID=%%P
+if not defined HM_PORT_PID goto port_free
+set /a HM_KILL_WAIT+=1
+if %HM_KILL_WAIT% lss 10 goto kill_wait_loop
+echo  [WARN] Port %HM_PORT% is still in use (PID: %HM_PORT_PID%) - cannot start.
+echo  Press any key to continue...
+pause >nul
+exit /b 1
+
+:port_pid_unknown
+echo  [INFO] Its process could not be identified. Close the other HiveMind
+echo         window first, then start again.
+echo  Press any key to continue...
+pause >nul
+exit /b 0
+
+:port_keep
+echo  [INFO] Kept the running instance. This window can be closed.
+echo  Press any key to continue...
+pause >nul
+exit /b 0
+
+:port_not_ours
+echo  [WARN] PID %HM_PORT_PID% no longer looks like HiveMind - not stopping it.
+echo  Press any key to continue...
+pause >nul
+exit /b 1
+
+:port_full
+echo.
+echo  Press any key to continue...
+pause >nul
+exit /b 1
+
+:port_free
+
 
 REM Quick dependency check (installs missing packages on demand).
 REM UV-CONSISTENCY (2026-09-09): uv-managed .venvs ship WITHOUT pip, so the

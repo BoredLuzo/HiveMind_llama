@@ -2211,10 +2211,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_loop_detect_calibration.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_loop_detect_run_bash.py": {
   "broad_except": 0,
   "except_pass": 0

@@ -109,6 +109,19 @@ def run_round(tool_calls, dtool_msgs=None, round_state=None, **over):
     return res, hooks, msgs, rs, trs.duo_seen_web_queries, trs.last_too_large_path
 
 
+def _slot_defs_base():
+    return dict(
+        tool_ctx_lru=_LRU(), duo_deadline_at=time.monotonic() + 60,
+        verify_mutation_serial=0, verify_last_ok_serial=0,
+        last_run_bash_failure=None, changed_since_failure=set(),
+        last_learned_insight_sig="", last_too_large_path=[None],
+        tool_error_retries={}, call_sigs=[],
+        recent_focus_paths=[], file_changes={}, duo_seen_web_queries=set(),
+        cached_coder_port=[None], task_complete_blocked_count=[0], total_tool_errors=None,
+        allow_send_file=False, loop_recoveries=[0],
+    )
+
+
 def tc(name, args=None, raw_args=None):
     return {"function": {"name": name, "arguments": raw_args if raw_args is not None else (args or {})}, "id": name}
 
@@ -222,7 +235,9 @@ check("too large token event", any(e.get("type") == "token" for e in hooks.event
 # [exit code: 0] marker - keywords alone are model-echoable and no longer count.
 _HANDLERS["run_bash"] = "2 passed in 0.5s\n---\n[exit code: 0]"
 _HANDLERS["task_complete"] = "ok"
+_HANDLERS["write_file"] = "[write_file: created 'v.py' (+3 lines)]"
 res, hooks, msgs, rs, seen, ltl = run_round([
+    tc("write_file", {"path": "v.py", "content": "x"}),
     tc("run_bash", {"cmd": "pytest"}),
     tc("task_complete", {"summary": "done"}),
 ])
@@ -231,15 +246,66 @@ check("task_complete_called after verified bash", res.task_complete_called is Tr
 check("echoed keywords without exit-code marker stay unverified",
       TE._scan_verify_history([{"role": "tool", "name": "run_bash",
                              "content": "all tests passed, success, 0 errors"}])[3] is False)
-# a run without edits: git work or a check is enough, only reading asks once
-_HANDLERS["run_bash"] = "On branch main, nothing to commit\n---\n[exit code: 0]"
-res, hooks, msgs, rs, seen, ltl = run_round([
-    tc("run_bash", {"cmd": "git status"}), tc("task_complete", {"summary": "clean"})])
-check("a run that only ran a command may finish without an edit", res.task_complete_called is True)
-_HANDLERS["read_file"] = "port = 8001"
-res, hooks, msgs, rs, seen, ltl = run_round([
-    tc("read_file", {"path": "a.py"}), tc("task_complete", {"summary": "it is 8001"})])
-check("after only reading, finishing is questioned once", res.task_complete_called is False)
+# Nothing changed: asked once, whatever ran before (weak models stop after
+# one command or two reads); the next task_complete ends the run.
+for _what, _calls in (("a command", [tc("run_bash", {"cmd": "git status"})]),
+                      ("two reads", [tc("read_file", {"path": "a.py"}),
+                                     tc("read_file", {"path": "b.py"})])):
+    _HANDLERS["run_bash"] = "On branch main, nothing to commit\n---\n[exit code: 0]"
+    _HANDLERS["read_file"] = "port = 8001"
+    _nc_trs = ToolRoundState(**{**_slot_defs_base(), "finish_gate": {}})
+    res, hooks, msgs, rs, seen, ltl = run_round(
+        _calls + [tc("task_complete", {"summary": "done"})], trs=_nc_trs)
+    _first = res.task_complete_called
+    res, hooks, msgs, rs, seen, ltl = run_round(
+        [tc("task_complete", {"summary": "nothing to change"})], dtool_msgs=msgs, trs=_nc_trs)
+    check(f"nothing changed after {_what}: asked once, then it may end",
+          _first is False and res.task_complete_called is True)
+
+# the runner's text-answer nudge already asked the same question
+_aw_trs = ToolRoundState(**{**_slot_defs_base(), "finish_gate": {}})
+from core.duo_policies import ANSWERED_NUDGE
+res, hooks, msgs, rs, seen, ltl = run_round(
+    [tc("task_complete", {"summary": "it is 8001"})], trs=_aw_trs,
+    dtool_msgs=[{"role": "user", "content": ANSWERED_NUDGE}])
+check("after the text-answer nudge, task_complete is not questioned again",
+      res.task_complete_called is True)
+
+# a blocked task_complete repeated at once is not waved through any more
+_HANDLERS["write_file"] = "[write_file: created 'x.py' (+3 lines)]"
+_HANDLERS["run_bash"] = "Traceback: NameError\n---\n[exit code: 1]"
+_HANDLERS["task_complete"] = "ok"
+_rep_trs = ToolRoundState(**{**_slot_defs_base(), "finish_gate": {}})
+res, hooks, msgs, rs, seen, ltl = run_round(
+    [tc("write_file", {"path": "x.py", "content": "a"}), tc("run_bash", {"cmd": "python x.py"}),
+     tc("task_complete", {"summary": "done"})], trs=_rep_trs)
+_r1 = res.task_complete_called
+_rep_trs.verify_mutation_serial = res.verify_mutation_serial  # the runner carries it over
+res, hooks, msgs, rs, seen, ltl = run_round(
+    [tc("task_complete", {"summary": "done"})], dtool_msgs=msgs, trs=_rep_trs)
+check("failed check: a second task_complete right away is still blocked",
+      _r1 is False and res.task_complete_called is False
+      and sum("[VERIFY FAILED]" in str(m.get("content", "")) for m in msgs) == 2)
+
+# chunks: a later chunk that changed nothing is not told "code was changed"
+_ch_trs = ToolRoundState(**{**_slot_defs_base(), "verify_mutation_serial": 4,
+                            "finish_gate": {"chunk": 1, "start_serial": 4}})
+res, hooks, msgs, rs, seen, ltl = run_round(
+    [tc("read_file", {"path": "a.py"}), tc("task_complete", {"summary": "checked"})], trs=_ch_trs)
+check("a chunk without changes gets the nothing-changed question, not a verify demand",
+      res.task_complete_called is False
+      and any("[NOTHING CHANGED]" in str(m.get("content", "")) for m in msgs)
+      and not any("[VERIFY REQUIRED]" in str(m.get("content", "")) for m in msgs))
+
+# blocks count since the last change: old blocks do not wave a new edit through
+_bl_trs = ToolRoundState(**{**_slot_defs_base(), "task_complete_blocked_count": [5],
+                            "finish_gate": {"block_serial": 0}})
+res, hooks, msgs, rs, seen, ltl = run_round(
+    [tc("write_file", {"path": "y.py", "content": "b"}), tc("run_bash", {"cmd": "python y.py"}),
+     tc("task_complete", {"summary": "done"})], trs=_bl_trs)
+check("after a new change the gate checks again instead of counting old blocks",
+      res.task_complete_called is False
+      and any("[VERIFY FAILED]" in str(m.get("content", "")) for m in msgs))
 
 # ── 10. Loop-Detection ──────────────────────────────────────────────────
 # 10a. run_bash ABAB loop -> BASH-LOOP-REINJECT: NOT aborted, all tools
@@ -483,19 +549,24 @@ _tc_msgs1 = [
     {"role": "tool", "name": "run_bash", "tool_call_id": "rb1",
      "content": "[TOOL_ERROR:RUN_BASH_TIMEOUT] run_bash: run_bash timed out after 90s."},
 ]
-_tc_r1, _, _, _, _, _ = run_round([tc("task_complete", {"summary": "done"})],
-                                  trs=_tc_trs1, dtool_msgs=_tc_msgs1)
-check("0-mutation task_complete accepted after passing smoke test + GUI timeout",
-      _tc_r1.task_complete_called is True)
+_tc_r1, _, _tc_m1, _, _, _ = run_round([tc("task_complete", {"summary": "done"})],
+                                       trs=_tc_trs1, dtool_msgs=_tc_msgs1)
+_tc_r1b, _, _, _, _, _ = run_round([tc("task_complete", {"summary": "done"})],
+                                   trs=_tc_trs1, dtool_msgs=_tc_m1)
+check("0-mutation task_complete after a smoke test + GUI timeout ends after one question",
+      _tc_r1.task_complete_called is False and _tc_r1b.task_complete_called is True)
 
-_tc_trs2 = _TRS(**{**_slot_defs, "tool_error_retries": {}, "call_sigs": []})
 _tc_msgs2 = [
+    {"role": "tool", "name": "write_file", "tool_call_id": "wf2", "content": "[write_file: ok]"},
     {"role": "tool", "name": "run_bash", "tool_call_id": "rb2",
      "content": "[run_bash: exit 0]\nAll 5 checks passed"},
 ]
+_tc_trs2 = _TRS(**{**_slot_defs, "tool_error_retries": {}, "call_sigs": [],
+                   "verify_mutation_serial": 1})
 _tc_r2, _, _, _, _, _ = run_round([tc("task_complete", {"summary": "done"})],
-                                  trs=_tc_trs2, dtool_msgs=_tc_msgs2)
-check("0-mutation task_complete recognizes [run_bash: exit 0] verification",
+                                  trs=_tc_trs2, dtool_msgs=_tc_msgs2,
+                                  auto_test_before_complete=False)
+check("task_complete recognizes [run_bash: exit 0] as a passed check after a change",
       _tc_r2.task_complete_called is True)
 
 # ── 18. TASK-COMPLETE CHECKPOINT / MORE_WORK_REMAINING (2026-11-27) ───────
@@ -551,9 +622,9 @@ _cp_r1, _, _cp_m1, _, _, _ = run_round(
     })],
     trs=_cp_trs, dtool_msgs=_cp_msgs,
 )
-check("checkpoint task_complete keeps run open and resets tc_consecutive",
+_cp_trs.verify_mutation_serial = 1  # subtask 1 changed a file
+check("checkpoint task_complete keeps run open",
       _cp_r1.task_complete_called is False
-      and _cp_trs.tc_consecutive == [0]
       and any("[task_complete: CHECKPOINT" in str(m.get("content", "")) for m in _cp_m1))
 
 _HANDLERS["task_complete"] = _cp_final

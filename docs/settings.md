@@ -245,7 +245,7 @@ its comment) in either file, then re-run the generator.
 | `preload_workers_after_run` | bool | `False` | yes |  |
 | `read_guard_enabled` | bool | `True` | yes |  |
 | `reasoning_effort` | str | `auto` | yes | template-driven composer reasoning effort / thinking toggle ("auto" inherits per-agent sidebar/card settings + model profile defaults; independent of Think-Budget sliders). A number between 0 and 1 such as "0.85" works as well. |
-| `routing_decider` | str | `off` | yes | Two independent deciders, each switchable: The LLM judge costs a model load into VRAM (60 s + eviction) and returns text that has to be parsed. The decider is an encoder (GLiNER2.5, CPU, ~0.5-1.2 s, no VRAM) and is optional (pip install… |
+| `routing_decider` | str | `auto` | yes | Two independent deciders, each switchable: The LLM judge costs a model load into VRAM (60 s + eviction) and returns text that has to be parsed. The decider is an encoder (GLiNER2.5, CPU, ~0.5-1.2 s, no VRAM) and is optional (pip install… |
 | `routing_decider_model` | str | `fastino/GLiNER2.5-Decide` | yes |  |
 | `routing_decider_threshold` | float | `0.55` | yes | Below this confidence the decision is marked uncertain (and goes to the judge when active). Calibrated on the multi-label action labels: hits were 0.49-0.92 (median 0.72) - 0.85 would have escalated almost everything. |
 | `routing_judge` | str | `on` | yes |  |

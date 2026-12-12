@@ -26,6 +26,7 @@ share one conversation.
 - **Load errors:** permanent problems are tried once instead of five times. The last real error is shown instead of "(VRAM/ctx)".
 
 ### Removed
+- **Explore limit:** reading many files no longer stops a run or tells the model to "implement or edit now". Audits that only read and summarize run through. Real repetition (the same call, A-B-A-B, the same file again) is still caught, with one hint ("use what you have: answer, or make the change") and then a stop.
 - **Agent hints that misled the model:** "[NO PROGRESS]" counted tests and browser checks as standing still, the TODO check reported every file that mentions the word, and at 72 % context the model was told to stop reading and finish although the context gets compressed anyway.
 
 ### Fixed
@@ -34,7 +35,13 @@ share one conversation.
 - **Telegram:** a message from while the PC was asleep gets a reply that nothing was started. It used to vanish.
 - **Final answer:** a run no longer ends with only "All done, calling task_complete" or a raw status block. Without a real answer the model is asked for a summary. An answer written next to the last tool call is shown once, not twice.
 - **Speed:** a text answer or a thinking loop no longer switches thinking off right away. That made the engine read the whole context again, up to 340 seconds.
-- **Agent hints:** a question, a check or pure git work may finish without a file change. The agent was told to make "at least one edit" and thought about inventing one.
+- **Finishing too early:** a run that changed nothing is asked once whether the request needs a change. Small models ended after two reads or one command. A question, a check or git work then ends with the next call. The agent used to be told to make "at least one edit" and thought about inventing one.
+- **Finishing too early:** calling task_complete twice in a row no longer skips the checks, and rejections count again after each new change. In chunked runs each chunk is judged by its own work: a chunk that changed nothing was asked to verify the previous chunk's edits.
+- **Auto mode:** requests to build or fix something reach Code, questions reach Chat. Short requests like "Build me a snake game" used to go to Chat without any check, and the judge spent its tokens thinking and answered nothing. Now the rules decide clear cases (also in German), and the judge decides the rest with thinking off and a clearer prompt. An empty judge answer leaves the decision to the rules. Measured on 96 beginner prompts: about 44 right before, 92 with LFM3 1.7B, 96 with Qwen3.5 4B. Chat points to Code mode when it is asked for a file.
+- **Routing decider:** the new default "auto" switches the CPU decider on only when it is installed (gliner2 and the model files). Without it nothing extra is loaded and the rules or the judge decide. "off", "shadow" and "on" work as before.
+- **Optional components after updates:** a component that was installed before and is now incomplete (for example the decider model is still there but gliner2 is gone after a rebuilt .venv) is repaired by the updater and the installer without a question. Only components you never had are still asked. When the decider is set to "on" but cannot load, the start window says so.
+- **Mode switch:** changing the mode during a run no longer stops the run. The new mode applies to the next message, and the line under the mode buttons says so.
+- **Start scripts:** another program on the HiveMind port is no longer taken for HiveMind. The start moves to the next free port and names the program. Only a real HiveMind is offered to be stopped, after a Y, and only when its command line is HiveMind's. `server_port` in settings.json and `HIVEMIND_PORT` still set a fixed port, and an invalid value is reported instead of breaking the start.
 - **Agent hints:** two edits of one file in the same round are no longer reported as overwriting each other, and a file written in parts counts as finished once it was checked.
 - **Edits:** the whole diff of a large edit arrives in the UI. It was cut after 3,000 characters in the middle of a line.
 - **Thinking:** the agent stops thinking that only announces ("Go. / Writing. / Done.") and never acts. One such block had 83,000 characters.

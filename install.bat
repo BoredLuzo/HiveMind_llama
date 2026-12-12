@@ -587,23 +587,29 @@ call setup_models.bat
 set "HIVEMIND_NO_PAUSE="
 
 REM [6b] Routing decider (OPTIONAL, opt-in) ----------------------------------
-REM OPT-IN (2026-10-16, clarified 2026-10-28): the decider is OFF by default
-REM (`routing_decider: "off"`). It is a small GLiNER2 encoder on the CPU that
+REM OPT-IN (2026-10-16, clarified 2026-10-28; auto 2026-12-12): the decider
+REM runs in Auto mode only when installed (`routing_decider: "auto"`). It is a small GLiNER2 encoder on the CPU that
 REM picks direct answer vs. code run before a model starts. Pre-warming here
 REM only saves the download later; the engine can also fetch it on first use.
 REM Enter = skip. A failure here never aborts the install.
 :decider_model_step
 echo.
-echo   Routing decider (optional, off by default): a small CPU classifier
-echo   that picks direct answer vs. code run. It needs gliner2 + CPU torch
-echo   (~2.5 GB env) plus the model (~1-2 GB). Enable it later in
-echo   Settings -^> Routing. Without it, keyword rules decide.
-choice /c YN /n /t 30 /d N /m "Pre-install the decider environment + model? [y/N] "
+echo   Routing decider (optional): a small CPU classifier that picks
+echo   direct answer vs. code run in Auto mode. It needs gliner2 + CPU torch
+echo   (~2.5 GB env) plus the model (~1-2 GB). When installed, Auto uses it
+echo   by itself. Without it, keyword rules decide.
+REM REPAIR: a kept decider model means it was installed before - reinstall
+REM the package without a question (a rebuilt .venv loses it).
+set "DEC_HAD="
+for %%F in ("%~dp0models\decider\gliner25-decide\*") do if exist "%%~F" set "DEC_HAD=1"
+if defined DEC_HAD echo   Installed before - checking and repairing it now.
+if defined DEC_HAD goto decider_install
+choice /c YN /n /t 30 /d N /m "Install the decider environment + model? [y/N] "
 if errorlevel 2 (
-    echo   Skipped - the default. Enable later: Settings -^> Routing -^> Decider.
-    echo   The engine downloads the encoder on first use if it is missing.
+    echo   Skipped. Add it later: deploy\check_optionals.bat
     goto lsp_step
 )
+:decider_install
 REM DECIDER-ENV (2026-10-21, audit): the model weights alone are useless
 REM without the gliner2 package and CPU torch - the first version of this
 REM step downloaded only the weights and the decider still fell back to

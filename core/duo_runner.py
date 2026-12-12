@@ -1581,7 +1581,7 @@ async def _duo_exec_round_task(
     _changed_since_failure, _last_learned_insight_sig, _last_too_large_ref,
     _wedge_state, _tool_error_retries, _call_sigs,
     _recent_focus_paths, _file_changes, _duo_seen_web_queries,
-    _task_complete_blocked, _total_tool_errors_ref, _tc_consecutive,
+    _task_complete_blocked, _total_tool_errors_ref,
     _at_nosuite_nudged, _ws_budget_streak, _ws_disabled, _tool_mode, _duo_ws,
     _ws_str, _explore_ctx, _pre_explore_msgs, _written_files, _contracts_raw,
     _coder_event_q, _cached_coder_port, exec_mdl, _exec_has_thinking,
@@ -1627,6 +1627,13 @@ async def _duo_exec_round_task(
         _loop_recoveries = state.setdefault("_loop_recoveries", [0])
         _last_test_outcome = state.setdefault("_last_test_outcome", [None])
         _superseded_paths = state.setdefault("_superseded_paths", [])
+        # FINISH-GATE (2026-12-11): the task_complete gate judges one chunk:
+        # its first round notes the mutation serial and clears the counts.
+        _finish_gate = state.setdefault("_finish_gate", {})
+        if _finish_gate.get("chunk") != _di:
+            _finish_gate.clear()
+            _finish_gate.update(chunk=_di, start_serial=_verify_mutation_serial)
+            _task_complete_blocked[0] = 0
         _trs = ToolRoundState(
             cache_horizon=_round_cache_horizon,
             tool_ctx_lru=_tool_ctx_lru,
@@ -1654,7 +1661,7 @@ async def _duo_exec_round_task(
             cached_coder_port=_cached_port_ref,
             task_complete_blocked_count=_task_complete_blocked,
             total_tool_errors=_total_tool_errors_ref,
-            tc_consecutive=_tc_consecutive,
+            finish_gate=_finish_gate,
             at_nosuite_nudged=_at_nosuite_nudged,
             superseded_paths=_superseded_paths,
             same_file_reads=_same_file_reads,
@@ -4070,7 +4077,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         # RUN-PERSISTENT-REFS (2026-09-11): ToolRoundState is re-created every
         # round; these must survive the whole run, so they live as list refs
         # here and are passed into each round's ToolRoundState.
-        _tc_consecutive = [0]          # TC-DE-NAG
         _at_nosuite_nudged = [False]   # SMOKE-NUDGE (once per run)
         _ws_budget_streak = [0]        # WEBSEARCH-BUDGET-STOP
         _ws_disabled = [False]         # WEBSEARCH-SOFT-STOP (run-persistent)
@@ -5391,7 +5397,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _duo_seen_web_queries=_duo_seen_web_queries,
                                 _task_complete_blocked=_task_complete_blocked,
                                 _total_tool_errors_ref=_total_tool_errors_ref,
-                                _tc_consecutive=_tc_consecutive,
                                 _at_nosuite_nudged=_at_nosuite_nudged,
                                 _ws_budget_streak=_ws_budget_streak,
                                 _ws_disabled=_ws_disabled,

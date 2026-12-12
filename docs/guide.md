@@ -606,12 +606,10 @@ GPU driver. If a start on the GPU fails, HiveMind tries once on the CPU.
 **Not enough VRAM.** Lower `vram_budget_gb` (6.5 on an 8 GB card), use a smaller
 context or a smaller coder model.
 
-**Port 8001 is in use.** Run `stop_llama`, or find the program that uses it:
-
-```cmd
-netstat -ano | findstr :8001
-taskkill /F /PID <pid>
-```
+**Port 8001 is in use.** The start window names the program on that port, and
+HiveMind starts on the next free port and shows its address. To keep one fixed
+port, set `server_port` in `settings.json` or the `HIVEMIND_PORT` variable. If
+HiveMind already runs there, the start offers to stop it and start fresh.
 
 **Web search finds nothing.** Open <http://localhost:8888/healthz>. If it does not
 answer, start Docker and run `searxng.bat start`. If it does, see

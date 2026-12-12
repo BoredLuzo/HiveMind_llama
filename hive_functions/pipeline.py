@@ -275,10 +275,15 @@ class Pipeline:
             except (ImportError, AttributeError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError) as exc:
                 _log.debug("cold-judge rule fallback skipped: %s", exc)
 
+            # Thinking as configured (off by default): with thinking on,
+            # small judges spent the 120 tokens in the think block and the
+            # empty answer routed every request to chat (live 2026-12-11).
+            _jthink = self.agents["judge"].thinking
             result = await self._call_raw(
                 self.agents["judge"].model,
                 PROMPTS["complexity_judge"],
                 user_input, 0.1, self.agents["judge"].max_tokens,
+                think=_jthink, thinking_budget=0 if _jthink is False else None,
             )
             # TUNE-PARSER: "level=complex route=duo type=code tool=small reason=..."
             # Fallback: legacy JSON format
@@ -301,7 +306,7 @@ class Pipeline:
                                 "reason": jd.get("reason","")}
                     except (json.JSONDecodeError, Exception):
                         pass
-            level = data.get("level", "simple")
+            level = data.get("level", "")   # no level = no verdict, the rules decide
             if level in ("trivial", "simple", "complex"):
                 self._last_judge_verdict = {
                     "level":      level,

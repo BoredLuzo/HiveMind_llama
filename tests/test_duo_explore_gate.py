@@ -63,24 +63,15 @@ _ctx, _r = _run(
 check("a new explore path ends the streak of repeated rounds",
       _r.explore_only_rounds == 0 and not _r.loop_detected)
 
-_ctx, _r = _run(explore_only_rounds=5)
-check("threshold reached ends the run",
-      _r.explore_only_rounds == 6 and _r.loop_detected is True
-      and _r.action == "break")
-check("both abort events are emitted",
-      [e["type"] for e in _ctx.events] == ["status", "token"]
-      and "explore-only" in _ctx.events[1]["content"])
+_ctx, _r = _run(explore_only_rounds=50)
+check("long reading never stops the run here (loops are the loop detector's job)",
+      _r.explore_only_rounds == 51 and not _r.loop_detected
+      and _r.action == "proceed" and not _ctx.events and not _r.nudge_message)
 
 _ctx, _r = _run(round_tool_names={"web_search"}, explore_only_rounds=2,
                 dr_tcs=[])
 check("non-explore/non-write tools leave the streak untouched",
       _r.explore_only_rounds == 2 and _r.action == "proceed")
-
-_ctx, _r = _run(explore_only_rounds=1)
-check("explore_only_rounds == 2 emits one-shot nudge_message",
-      _r.explore_only_rounds == 2 and _r.action == "proceed"
-      and "[EXPLORE-LIMIT]" in _r.nudge_message,
-      repr(_r))
 
 _ctx, _r = _run(
     round_tool_names={"search_code"},
@@ -88,8 +79,7 @@ _ctx, _r = _run(
     seen_explore_paths={"test_x"},
     explore_only_rounds=1,
 )
-check("repeat search_code query without new path increments to nudge",
-      _r.explore_only_rounds == 2 and "[EXPLORE-LIMIT]" in _r.nudge_message,
-      repr(_r))
+check("a repeated search counts as no new target",
+      _r.explore_only_rounds == 2 and _r.action == "proceed", repr(_r))
 
 sys.exit(h.finish("duo_explore_gate"))

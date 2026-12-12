@@ -477,7 +477,6 @@ async def _handle_task_complete_call(
     include_git: bool | None,
 ) -> str:
     """Gate a `task_complete` call; return 'break', 'continue', or 'done'."""
-    trs.tc_consecutive[0] += 1
     dtool_msgs.append({
         "role": "tool", "content": _dresult,
         "tool_call_id": _dtc_call.get("id", _dname), "name": _dname,
@@ -489,11 +488,15 @@ async def _handle_task_complete_call(
         )
         result.task_complete_called = True
 
-    if trs.tc_consecutive[0] >= 2:
-        _logger.info("[TC-DE-NAG] consecutive task_complete accepted (call #%d)", trs.tc_consecutive[0])
-        _accept_task_complete()
-        return "break"
-    _mutations_made = result.verify_mutation_serial > 0
+    # FINISH-GATE (2026-12-11): the gate looks at the current chunk only (a
+    # later chunk was told "code was changed" for an earlier chunk's edit),
+    # and its blocks count since the last change: three blocks early in a run
+    # used to wave every later task_complete through.
+    _fg = trs.finish_gate
+    _mutations_made = result.verify_mutation_serial > int(_fg.get("start_serial", 0))
+    if _fg.get("block_serial") != result.verify_mutation_serial:
+        _fg["block_serial"] = result.verify_mutation_serial
+        trs.task_complete_blocked_count[0] = 0
     _tc_blocked = ("build: blocked" in str(_dresult).lower())
 
     if auto_test_before_complete and _mutations_made:
@@ -602,18 +605,21 @@ async def _handle_task_complete_call(
         return False
 
     if not _mutations_made:
-        # Questions, checks and git work are finished without an edit. Asking
-        # for one made models invent changes (live), so this only asks once,
-        # and only when nothing but reading happened.
-        if (_any_verified_exec or (_last_bash_idx != -1 and not _last_bash_failed)
-                or _tc_blocked or trs.task_complete_blocked_count[0]
+        # Nothing changed. Weak models stop after two reads or one command
+        # (live), so this asks once, whatever ran before. A question, a check
+        # or git work then ends with the next task_complete; demanding an
+        # edit made models invent one (live). ANSWERED_NUDGE asked the same
+        # question already; dtool_msgs is rebuilt for every chunk.
+        if (_fg.get("nothing_hinted")
                 or any(m.get("content") == ANSWERED_NUDGE for m in dtool_msgs)):
             _accept_task_complete()
             return "break"
-        _task_complete_ladder(
-            trs, dtool_msgs, result, False,
-            "[NOTHING CHANGED] No file was changed in this run. If the request needs "
-            "a change, make it now. If nothing has to change, call task_complete again.")
+        _fg["nothing_hinted"] = True
+        _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
+            "[NOTHING CHANGED] No file was changed yet. If the request asks for a "
+            "change, make it now with your tools. If nothing has to change (a "
+            "question, a check, git work), call task_complete again and say what "
+            "you found."))
 
     elif (not auto_test_before_complete
             and not (_last_bash_idx > _last_edit_idx and _last_bash_failed)):
@@ -1046,8 +1052,8 @@ async def _handle_tool_loop_detection(
                 "(verify exact whitespace and content), then apply a corrected edit or "
                 "rewrite the file cleanly with write_file."
             ) if _dname in WRITE_TOOLS else (
-                "and the result did not change. Work with the result you already have, "
-                "or use different arguments or a different tool."
+                "and the result did not change. You already have it: use it to answer, "
+                "or make the change."
             )
             dtool_msgs.append({"role": "user", "content": (_SYS_PREFIX +
                 f"[LOOP DETECTED] {_dname} was called repeatedly with identical arguments "
@@ -1554,7 +1560,6 @@ async def _execute_tool_round_impl(
             if _hint_matched:
                 pass
             elif _is_tc_checkpoint:
-                trs.tc_consecutive[0] = 0
                 dtool_msgs.append({"role": "tool", "content": _dresult,
                                     "tool_call_id": _dtc_call.get("id", _dname), "name": _dname})
                 _logger.info("[TASK-COMPLETE-CHECKPOINT] more_work_remaining=True — keeping run open")
@@ -1614,9 +1619,6 @@ async def _execute_tool_round_impl(
             dargs=_dargs if isinstance(_dargs, dict) else None,
             is_tool_error=_tool_call_failed(_dresult, _dname),
         )
-        if _dname != "task_complete":
-            trs.tc_consecutive[0] = 0
-
         if await _handle_tool_loop_detection(
             _i=_i, _dname=_dname, _dargs=_dargs, _dresult=_dresult,
             _raw_s=_raw_s, _focus_path=_focus_path,

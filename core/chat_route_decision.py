@@ -170,7 +170,8 @@ async def _chat_route_decision(ps):
             _decider_active = _routing_decider.normalise_mode(
                 _run_settings.get("routing_decider")) != "off"
             if (not _decider_active and _task_type in ("general", "creative")
-                    and _word_count <= 10 and not _va_wants_pipeline):
+                    and _word_count <= 10 and not _va_wants_pipeline
+                    and _routing_decider.is_small_talk(user_input)):
                 complexity = "trivial"
                 _complexity_source = "shortcut"
             else:

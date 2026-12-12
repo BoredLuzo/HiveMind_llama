@@ -49,6 +49,8 @@ def settings(**kw):
 
 CODE = "fix the KeyError in main.py line 42"
 QUESTION = "what does the volatile keyword mean in C#?"
+# no keyword the rules know: only a model can tell (the judge's own cases)
+UNCLEAR = "something like flappy bird but with a cat would be cool"
 
 # ── Schalter aus/aus -> Regeln ──────────────────────────────────────────────
 d = D.resolve(settings(), CODE, encoder=None, judge_call=None)
@@ -70,7 +72,7 @@ def judge(text):
     return "complex", 0.0
 
 enc = FakeEncoder("direct", 0.55)
-d = D.resolve(settings(routing_decider="on", routing_judge="on"), CODE, encoder=enc, judge_call=judge)
+d = D.resolve(settings(routing_decider="on", routing_judge="on"), UNCLEAR, encoder=enc, judge_call=judge)
 check("low confidence escalates to the judge", d.source == "judge" and d.route == "agentic",
       f"({d.source} {d.route})")
 check("escalation flag set", d.escalated is True)
@@ -85,6 +87,38 @@ d = D.resolve(settings(routing_decider="on", routing_judge="on"), CODE, encoder=
 check("confident decider skips the judge (no GPU hit)", called["n"] == 0 and d.source == "decider",
       f"(judge calls {called['n']})")
 
+# ── Rules on beginner requests (EN and DE) ─────────────────────────────────
+for _txt, _route in (
+    ("Schreib mir ein kleines Snake Spiel in HTML", "agentic"),
+    ("Mach eine Datei notizen.txt mit drei Zeilen Text", "agentic"),
+    ("Add a dark mode to my website", "agentic"),
+    ("Füge einen Dark Mode zu meiner Seite hinzu", "agentic"),
+    ("Behebe den Absturz beim Speichern", "agentic"),
+    ("Kannst du ein Programm schreiben, das meine Dateien sortiert?", "agentic"),
+    ("Wie kann ich eine Funktion in JavaScript schreiben?", "direct"),
+    ("Write an email to my landlord about the broken heating", "direct"),
+    ("Make a shopping list for a pasta dinner", "direct"),
+    ("Schreib mir ein Gedicht über den Herbst", "direct"),
+):
+    _got = D.rule_decision(_txt).route
+    check(f"rules: {_txt[:40]} -> {_route}", _got == _route, f"(got {_got})")
+
+for _txt, _want in (("Build me a snake game", False), ("Erstelle eine Website", False),
+                    ("Hallo, wie geht es dir?", True), ("Good morning!", True)):
+    check(f"small talk: {_txt}", D.is_small_talk(_txt) is _want)
+
+# ── routing_decider="auto": on only when the optional decider is installed ──
+D._INSTALLED[D._model_from({})] = True
+check("auto + installed decider = on", D.normalise_mode("auto") == "on")
+D._INSTALLED[D._model_from({})] = False
+check("auto + decider not installed = off", D.normalise_mode("auto") == "off")
+D._INSTALLED.clear()
+import tempfile as _tf  # noqa: E402
+_empty = _tf.mkdtemp()
+check("auto + no model files = off", D.decider_installed(_empty) is False)
+check("auto + an unknown hub id = off", D.decider_installed("nobody/not-downloaded-model") is False)
+D._INSTALLED.clear()
+
 # ── Shadow: rechnet, entscheidet aber nicht ────────────────────────────────
 enc = FakeEncoder("agentic", 0.99)
 d = D.resolve(settings(routing_decider="shadow", routing_judge="off"), QUESTION, encoder=enc)
@@ -93,8 +127,26 @@ check("shadow logs but does not decide", d.route == "direct" and d.source == "ru
 check("shadow still ran the encoder", enc.calls == 1)
 
 # ── Judge shadow verhaelt sich wie judge on fuer den Aufrufer (nur Log) ────
-d = D.resolve(settings(routing_decider="off", routing_judge="shadow"), CODE, judge_call=judge)
+d = D.resolve(settings(routing_decider="off", routing_judge="shadow"), UNCLEAR, judge_call=judge)
 check("judge shadow still produces a decision", d.route == "agentic" and d.source == "judge")
+
+# ── Clear cases: the rules decide, the judge is not even loaded ───────────
+# Measured 2026-12-11: small judges called "build me a snake game" simple
+# and a poem complex; the rules are right on these and cost nothing.
+_clear_calls = {"n": 0}
+def judge_wrong(text):
+    _clear_calls["n"] += 1
+    return "simple", 0.0
+for _txt, _route in (("Build me a snake game", "agentic"),
+                     ("Erstelle eine Website für meinen Laden", "agentic"),
+                     ("Wie installiere ich Python unter Windows?", "direct")):
+    d = D.resolve(settings(routing_judge="on"), _txt, judge_call=judge_wrong)
+    check(f"clear case decided by the rules, judge not asked: {_txt[:30]}",
+          d.route == _route and d.source == "rule" and _clear_calls["n"] == 0,
+          f"({d.route} {d.source}, judge calls {_clear_calls['n']})")
+d = D.resolve(settings(routing_judge="on"), "Write a short poem about autumn", judge_call=judge_wrong)
+check("an unclear request goes to the judge", d.source == "judge" and _clear_calls["n"] == 1,
+      f"({d.source}, judge calls {_clear_calls['n']})")
 
 # ── Harte Overrides schlagen alles ─────────────────────────────────────────
 enc = FakeEncoder("agentic", 0.99)
@@ -177,7 +229,7 @@ def judge_shadow(text):
     seen_shadow["n"] += 1
     return "complex", 0.0
 enc = FakeEncoder("agentic", 0.99)
-d = D.resolve(settings(routing_decider="shadow", routing_judge="on"), CODE,
+d = D.resolve(settings(routing_decider="shadow", routing_judge="on"), UNCLEAR,
               encoder=enc, judge_call=judge_shadow)
 check("shadow: judge still decides (not the rules)",
       d.source == "judge" and seen_shadow["n"] == 1,
@@ -249,5 +301,43 @@ try:
           f"(calls={_fb_judge_calls['n']}, source={_d_on.source}, route={_d_on.route})")
 finally:
     D.decide_async = _orig_decide_async
+
+# ── The judge call: thinking as configured, no readable verdict = rules ────
+from hive_functions.pipeline import AgentConfig, Pipeline  # noqa: E402
+from backend.llama_server_manager import manager as _mgr  # noqa: E402
+
+
+class _JudgeHost:
+    def __init__(self, answer):
+        self.agents = {"judge": AgentConfig("judge", "Judge", "tiny:1b", 0.1, 120, thinking=False)}
+        self.answer, self.kwargs = answer, {}
+
+    async def _call_raw(self, *a, **kw):
+        self.kwargs = kw
+        return self.answer
+
+
+_orig_port = _mgr.get_port_for
+_mgr.get_port_for = lambda _m: 8999
+try:
+    _host = _JudgeHost("level=complex route=duo type=code tool=large reason=build_game")
+    _lvl = asyncio.run(Pipeline._check_complexity(_host, UNCLEAR))
+    check("judge call: thinking off as configured, verdict read",
+          _host.kwargs.get("think") is False and _lvl == "complex", f"({_host.kwargs} {_lvl})")
+    from core import state as _cstate  # noqa: E402
+    _orig_pl = getattr(_cstate, "pipeline", None)
+    for _ans in ("", "complex route=duo"):
+        _host = _JudgeHost(_ans)
+        _cstate.pipeline = _host
+
+        async def _judge_via_host(_t, _b, _h=_host):
+            return await Pipeline._check_complexity(_h, _t)
+        _d = asyncio.run(_decide_route_impl(
+            UNCLEAR, settings(routing_judge="on"), judge_call_async=_judge_via_host))
+        check(f"judge answer {_ans!r} is no verdict: the rules decide, not a silent 'simple'",
+              _d.source == "rule", f"({_d.source} {_host._last_judge_verdict})")
+    _cstate.pipeline = _orig_pl
+finally:
+    _mgr.get_port_for = _orig_port
 
 sys.exit(h.finish("routing_decider"))

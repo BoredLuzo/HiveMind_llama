@@ -834,13 +834,16 @@ step_5() {
 step_6b_decider() {
   init_resume_env
   echo ""
-  echo "   Routing decider (optional, off by default): a small CPU classifier"
-  echo "   that picks direct answer vs. code run. It needs gliner2 + CPU torch"
-  echo "   (~2.5 GB env) plus the model (~1-2 GB). Enable it later in"
-  echo "   Settings -> Routing. Without it, keyword rules decide."
-  if ! ask_yn "Pre-install the decider environment + model? [y/N] " "N"; then
-    echo "   Skipped - the default. Enable later: Settings -> Routing -> Decider."
-    echo "   The engine downloads the encoder on first use if it is missing."
+  echo "   Routing decider (optional): a small CPU classifier that picks"
+  echo "   direct answer vs. code run in Auto mode. It needs gliner2 + CPU torch"
+  echo "   (~2.5 GB env) plus the model (~1-2 GB). When installed, Auto uses it"
+  echo "   by itself. Without it, keyword rules decide."
+  # REPAIR: a kept decider model means it was installed before - reinstall
+  # the package without a question (a rebuilt .venv loses it).
+  if compgen -G "$SCRIPT_DIR/models/decider/gliner25-decide/*" >/dev/null 2>&1; then
+    echo "   Installed before - checking and repairing it now."
+  elif ! ask_yn "Install the decider environment + model? [y/N] " "N"; then
+    echo "   Skipped. Add it later: ./install.sh --optionals"
     return 0
   fi
 

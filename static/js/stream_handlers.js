@@ -636,7 +636,8 @@ var EVENT_HANDLERS = {
     S._routeMultiAgent = (d.content === 'code_duo' || d.content === 'complex');
     // COMPLEXITY-UI (2026-08-27): badge only in the pipeline/automap/duo context
     // — in "simple" and agentic mode no complexity is shown.
-    const _cxShow = !(S.mode === 'simple' || (S.mode === 'code_duo' && S.duoAgenticMode));
+    const _rm = _runModeNow();
+    const _cxShow = !(_rm === 'simple' || (_rm === 'code_duo' && S.duoAgenticMode));
     const el = document.getElementById('h-complexity');
     if (!_cxShow) { if (el) el.style.display = 'none'; return; }
     const isComplex = d.content === 'complex';
@@ -657,7 +658,7 @@ var EVENT_HANDLERS = {
   'pipeline_start': function(d) {
     S._routeMultiAgent = true;
     _setVramFast(60000);  // 60s fast polling while the pipeline runs
-    if (S.mode === 'code_duo') {
+    if (_runModeNow() === 'code_duo') {
       // duo → pipeline synthesis badge
       rmEl('status-el');
       var _synthBadge = document.createElement('div');

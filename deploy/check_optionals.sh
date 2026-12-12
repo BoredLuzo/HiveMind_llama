@@ -137,8 +137,19 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
+# REPAIR: a component counts as "had" when part of it is still there (model
+# kept in models/, package lost with a rebuilt .venv). Those come back
+# without a question; only components never installed are asked.
+REPAIR_COUNT=0
+[ "$MISS_STT" -eq 1 ] && { [ "$HAVE_STT_BIN" -eq 1 ] || [ "$HAVE_STT_MODEL" -eq 1 ]; } && REPAIR_COUNT=$((REPAIR_COUNT + 1))
+[ "$MISS_DEC" -eq 1 ] && { [ "$HAVE_DEC" -eq 1 ] || [ "$HAVE_DEC_PKG" -eq 1 ]; } && REPAIR_COUNT=$((REPAIR_COUNT + 1))
 ans=""
-read -r -p "Install the missing optional components now? [y/N] " ans || ans="n"
+if [ "$REPAIR_COUNT" -eq "$MISS_COUNT" ]; then
+  echo "   These were installed before and are incomplete - repairing them now."
+  ans="y"
+else
+  read -r -p "Install the missing optional components now? [y/N] " ans || ans="n"
+fi
 ans="$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 if [ "$ans" != "y" ] && [ "$ans" != "yes" ]; then
   echo ""

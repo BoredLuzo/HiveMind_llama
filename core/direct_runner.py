@@ -243,6 +243,14 @@ def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
         "WITHOUT calling another tool. "
         "Never call a tool that is not listed above."
     )
+    if tool_mode != "direct_full" and not send_file_ok:
+        # Chat cannot write files: a beginner who asked Auto for a file got
+        # a question back and a green "Run completed" (live 2026-12-11).
+        note += (
+            "\nYou cannot create or change files here. If the user asks for a new or "
+            "changed file, write the code in your reply and say that the Code mode "
+            "can create the file for them."
+        )
     _ws_clean = str(workspace or "").strip()
     if _ws_clean and tool_mode in ("direct_research", "direct_mcp", "direct_python", "direct_full"):
         if workspace_unlocked:

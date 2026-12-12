@@ -1019,6 +1019,32 @@ def main() -> int:
                       saved_qs.get("mode") == "auto" and saved_qs.get("duo_action_approval_enabled") is True
                       and saved_qs.get("duo_coder_model") == "demo:7b", repr(saved_qs)[:300])
 
+                # 8g. switching the mode during a run keeps the run (it used to abort it)
+                with lock:
+                    before_switch = len(requested_paths)
+                switch = page.evaluate("""() => {
+                    setModeUI('code_duo');
+                    S.streaming = true; S.currentRunId = 'run-mode'; S._runMode = 'code_duo';
+                    setMode('auto', document.querySelector('#mode-btns-row .mbtn[data-mode="auto"]'));
+                    const during = document.getElementById('mode-desc').textContent;
+                    _finalizeStreamUi();
+                    return { during, after: document.getElementById('mode-desc').textContent, mode: S.mode };
+                }""")
+                page.wait_for_timeout(200)
+                with lock:
+                    aborted = [r for r in requested_paths[before_switch:] if "/abort" in r]
+                routing = page.evaluate("""() => {
+                    const say = (judge) => { S.routingDecider = 'off'; S.routingJudge = judge;
+                                             updateModeDesc(); return document.getElementById('mode-desc').textContent; };
+                    return { on: say('on'), off: say('off') };
+                }""")
+                check("8g. auto text: says whether the judge decides unclear requests",
+                      "judge model" in routing["on"] and "judge is off" in routing["off"], repr(routing)[:300])
+                check("8g. mode switch during a run: the run goes on, the new mode is for the next message",
+                      not aborted and "next message" in switch["during"]
+                      and "next message" not in switch["after"] and switch["mode"] == "auto",
+                      f"aborted={aborted} {switch!r}"[:300])
+
                 with lock:
                     unmocked = list(unexpected_routes)
                 check(

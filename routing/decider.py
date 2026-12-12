@@ -143,14 +143,50 @@ class Decision:
 
 
 def normalise_mode(value) -> str:
-    """off | shadow | on - everything else counts as 'off' (fail closed)."""
+    """off | shadow | on - everything else counts as 'off' (fail closed).
+    'auto' (the decider default) = on when the optional decider is installed."""
     text = str(value or "").strip().lower()
+    if text == "auto":
+        return "on" if decider_installed() else "off"
     return text if text in _MODES else "off"
+
+
+_INSTALLED: dict = {}
+
+
+def decider_installed(model: str = "") -> bool:
+    """Cheap check, no torch import: the gliner2 package and the model files
+    are there (local folder, or the Hugging Face cache for a hub id)."""
+    import importlib.util
+    import os
+    from pathlib import Path
+    model = model or _model_from({})
+    if model in _INSTALLED:
+        return _INSTALLED[model]
+    ok = False
+    try:
+        if importlib.util.find_spec("gliner2") is not None:
+            local = Path(model)
+            if not local.is_absolute():
+                local = Path(__file__).resolve().parent.parent / model
+            if local.is_dir():
+                ok = any(local.iterdir())
+            elif "/" in model:
+                hub = Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub"
+                ok = (hub / ("models--" + model.replace("/", "--"))).is_dir()
+    except (ImportError, ValueError, OSError) as exc:
+        logger.debug("[DECIDER] install check failed: %s", exc)
+    _INSTALLED[model] = ok
+    return ok
 
 
 def normalise_planner_source(value) -> str:
     text = str(value or "").strip().lower()
     return text if text in _PLANNER_SOURCES else "auto"
+
+
+_EXT = (r"rs|py|js|ts|tsx|jsx|css|scss|html|htm|md|txt|csv|xml|ini|cfg|toml|json|yml|yaml|"
+        r"sh|bat|ps1|go|c|cpp|h|java|kt|swift|php|rb|cs|lua|sql|vue|svelte|dart")
 
 
 def extract_features(text: str) -> dict:
@@ -164,7 +200,7 @@ def extract_features(text: str) -> dict:
     words = len(body.split())
     return {
         "words": words,
-        "has_file_ext": bool(re.search(r"\.(rs|py|js|ts|tsx|jsx|css|html|md|toml|json|yml|yaml|sh|go|c|cpp|h|java|cs|lua|sql)\b", lower)),
+        "has_file_ext": bool(re.search(rf"\.({_EXT})\b", lower)),
         "has_path": bool(re.search(r"([a-z]:[\\/]|\.{0,2}/[\w.-]+/|[\w-]+/[\w.-]+)", lower)),
         "has_line_ref": bool(re.search(r"\b(line|zeile|ln)\s*\d+|\bline\s+\d+", lower)),
         "code_fence": "```" in body,
@@ -173,22 +209,36 @@ def extract_features(text: str) -> dict:
         # input and dropping the German stems regressed classification.
         # Word stems, not exact words: "stutters", "crashes", "renames" ...
         "bug_words": bool(re.search(r"\b(bug|crash|error|exception|stack ?trace|fail|broken|stutter|glitch|traceback|keyerror|np\.?exception)\w*", lower)),
-        "build_words": bool(re.search(r"\b(create|build|make|add|implement|write|refactor|rename|fix|change|patch|generate|erstelle|baue|implementiere|schreib|ändere|aendere|repariere)\w*", lower)),
+        "build_words": bool(re.search(
+            r"\b(create|build|make|add|implement|write|refactor|rename|fix|change|patch|generate|"
+            r"remove|delete|update|extend|improve|convert|"
+            r"erstell|bau|implementier|schreib|änder|aender|reparier|programmier|"
+            r"füg|fueg|hinzufüg|hinzufueg|ergänz|ergaenz|lösch|loesch|entfern|beheb|"
+            r"entwickl|entwickel|generier|verbesser)\w*|\b(program|mach|mache|machen)\b", lower)),
+        # the crash/error half of "bug word + build word" without a code
+        # target: "broken" and "fail" also describe heating and exams
+        "crash_words": bool(re.search(r"\b(crash|error|exception|stack ?trace|traceback|glitch|stutter|keyerror|fehler|absturz|stürzt|stuerzt)\w*", lower)),
+        # a question, not a request: answered in chat unless a file is named
+        "question": bool(re.match(
+            r"\s*(how|what|what's|why|which|when|where|who|explain|is|are|does|should|"
+            r"wie|was|warum|wieso|weshalb|welche\w*|wann|wo|wer|erklär\w*|erklaer\w*|ist|sind|gibt)\b",
+            lower)),
         # several tasks in one sentence ("add X and fix Y")
         "multi_action": len(set(re.findall(
             r"\b(add|create|build|make|implement|write|refactor|rename|fix|change|patch|remove|delete|extend)\w*",
             lower))) >= 2,
         "big_words": bool(re.search(r"\b(complete|full|whole|from scratch|multi[- ]?file|architecture|rewrite|komplett|vollständig|von grund auf)\b", lower)),
-        "file_mentions": len(set(re.findall(
-            r"[\w./\\-]+\.(?:rs|py|js|ts|tsx|jsx|css|html|md|toml|json|yml|yaml|sh|go|c|cpp|h|java|cs|lua|sql)\b",
-            lower))),
+        "file_mentions": len(set(re.findall(rf"[\w./\\-]+\.(?:{_EXT})\b", lower))),
         "ui_words": bool(re.search(r"\b(menu|button|screen|layout|dialog|window|ui|design|theme|css|style|farbe|color)\b", lower)),
         "small_edit_words": bool(re.search(r"\b(rename|umbenennen|typo|value|wert|port|farbe|color|colour|comment|kommentar|one line|eine zeile|variable)\b", lower)),
         "code_target": bool(re.search(
             r"\b(function|class|method|module|endpoint|api|script|program|cli|"
             r"component|parser|server|client|router|handler|database|schema|"
             r"test|tests|unittest|pytest|funktion|klasse|methode|modul|skript|"
-            r"programm)\b",
+            r"programm|code|file|files|datei|dateien|readme|repo|repository|"
+            r"app|webapp|website|webseite|homepage|landing ?page|game|spiel|bot|button|"
+            r"calculator|taschenrechner|html|css|javascript|typescript|python)\b"
+            r"|\b(my|meine[mnrs]?) (web ?)?(page|site|seite)\b",
             lower,
         )),
     }
@@ -197,23 +247,50 @@ def extract_features(text: str) -> dict:
 def rule_decision(text: str) -> Decision:
     """Fallback without a model: conservative, but not silently 'simple'.
 
-    Code signal (file extension/path/line/fence/code target/bug word + build word)
-    -> agentic, otherwise direct. Planner only on 'big' or several signals.
+    A request to make or fix something code-shaped (file, path, line, fence,
+    code target such as an app, game or website) -> agentic. A question stays
+    direct unless it names a file. Planner only on 'big' or several signals.
     """
     f = extract_features(text)
-    code = (
-        f["has_file_ext"]
-        or f["has_path"]
-        or f["has_line_ref"]
-        or f["code_fence"]
-        or f.get("code_target", False)
-    ) and (f["build_words"] or f["bug_words"])
-    route = "agentic" if (code or (f["bug_words"] and f["build_words"])) else "direct"
+    named = f["has_file_ext"] or f["has_path"] or f["has_line_ref"] or f["code_fence"]
+    code = (named or f.get("code_target", False)) and (f["build_words"] or f["bug_words"])
+    if f["question"] and not named:
+        code = False
+    elif f["crash_words"] and f["build_words"]:
+        code = True
+    route = "agentic" if code else "direct"
     planner = route == "agentic" and (f["big_words"] or (f["has_file_ext"] and f["words"] > 60))
     return Decision(
         route=route, planner=bool(planner), source="rule", confidence=0.0,
         reason="local features", details=f,
     )
+
+
+def clear_rule_decision(text: str) -> Decision | None:
+    """The rules alone, when they are sure: a request to make or fix
+    something code-shaped, or a question that names no file. Small judge
+    models got exactly these wrong (measured 2026-12-11: rules 90/96, judge
+    first 85/96, rules for clear cases and the judge for the rest 92/96).
+    None = unclear, the judge decides."""
+    d = rule_decision(text)
+    f = d.details
+    named = f["has_file_ext"] or f["has_path"] or f["has_line_ref"] or f["code_fence"]
+    if d.route == "agentic":
+        d.reason = "clear request"
+        return d
+    if f["question"] and not named:
+        d.reason = "question"
+        return d
+    return None
+
+
+def is_small_talk(text: str) -> bool:
+    """Nothing request-like: no build or bug word, no code target, no file.
+    Only these may skip routing as "trivial" ("Build me a snake game" has
+    five words and went to chat that way)."""
+    f = extract_features(text)
+    return not (f["build_words"] or f["bug_words"] or f["code_target"] or f["has_file_ext"]
+                or f["has_path"] or f["code_fence"] or f["has_line_ref"])
 
 
 def heuristic_planner(text: str, route: str = "agentic", features: dict | None = None) -> bool:
@@ -530,7 +607,11 @@ def decide_from_signals(settings: dict, text: str, *,
             logger.info("[DECIDER] low confidence %.2f < %.2f -> escalate",
                         encoder_decision.confidence, threshold)
 
-    # 3. Judge (only when necessary and active)
+    # 3. Clear cases by rule, the judge only for the rest
+    if decision is None and judge_mode != "off":
+        decision = clear_rule_decision(text)
+        if decision is not None:
+            decision.escalated = escalated
     if decision is None and judge_mode != "off" and str(judge_level or ""):
         lvl = str(judge_level).strip().lower()
         if lvl in ("trivial", "simple"):
@@ -619,6 +700,8 @@ def resolve(settings: dict, text: str, *, forced_complexity: str | None = None,
     _need_judge = (decider_mode == "shadow" or enc_dec is None
                    or enc_dec.confidence < _threshold_from(settings)
                    or _planner_src_eff == "judge")
+    if _need_judge and _planner_src_eff != "judge" and clear_rule_decision(text) is not None:
+        _need_judge = False   # the rules are sure: no judge load
     if judge_call is not None and _mode_from(settings, "routing_judge") != "off" and _need_judge:
             try:
                 judge_level, judge_conf = judge_call(text)
@@ -682,6 +765,8 @@ async def decide_async(settings: dict, text: str, *, forced_complexity: str | No
     _need_judge = (decider_mode == "shadow" or enc_dec is None
                    or enc_dec.confidence < _threshold_from(settings)
                    or _planner_src_eff == "judge")
+    if _need_judge and _planner_src_eff != "judge" and clear_rule_decision(text) is not None:
+        _need_judge = False   # the rules are sure: no judge load
     judge_level, judge_conf = "", 0.0
     if judge_call_async is not None and _mode_from(settings, "routing_judge") != "off" and _need_judge:
         try:

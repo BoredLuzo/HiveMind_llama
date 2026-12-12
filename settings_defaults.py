@@ -183,7 +183,7 @@ DEFAULT_SETTINGS = {
     # (pip install hivemind[decider]). Each can be turned off on its own;
     # "shadow" computes and logs but does not decide.
     #   off | shadow | on
-    "routing_decider":          "off",
+    "routing_decider":          "auto",
     "routing_judge":            "on",
     # Who decides whether a planner is needed?
     #   auto    = decider when running, otherwise judge (avoids the GPU hit)
@@ -949,7 +949,7 @@ SETTINGS_UI_META = {
     "ui_quickstart_done": {"group": "general", "apply_mode": "live"},
     "vision_mmproj_always": {"group": "vision", "apply_mode": "next_load"},
     "vision_agent_mode": {"group": "vision", "apply_mode": "live", "choices": ["sequential", "parallel"]},
-    "routing_decider": {"group": "routing", "apply_mode": "live", "choices": ["off", "shadow", "on"]},
+    "routing_decider": {"group": "routing", "apply_mode": "live", "choices": ["auto", "off", "shadow", "on"]},
     "routing_judge": {"group": "routing", "apply_mode": "live", "choices": ["off", "shadow", "on"]},
     "routing_planner": {"group": "routing", "apply_mode": "live", "choices": ["auto", "heuristic", "decider", "judge", "always", "never"]},
     "stt_direct_audio": {"group": "voice", "apply_mode": "live"},

@@ -27,10 +27,20 @@ REASONING MODE:
 
 # ── Internal Prompts (JSON-only) ──────────────────────────────────────────────
 
+# The level is the route: "complex" opens the coding agent. Asking for
+# difficulty instead made small judges call every coding task "simple"
+# (measured 2026-12-11, LFM3 1.7B: 37/82 right, with this prompt 72/82).
 COMPLEXITY_JUDGE = BASE_BEHAVIOR + """
-You evaluate a user input and decide how it is best handled.
-Respond ONLY in compact format:
+You decide which mode handles a user message.
+complex = the user wants something built or changed: code written, a file created or edited, an app, game, website, script or bot made, a bug fixed. Only the coding agent with file tools can do this.
+simple = a written reply is enough: a question, an explanation, advice, a plan, ideas, or a text such as a poem, email, summary, translation or list.
+trivial = a greeting or a one-line fact.
+Respond ONLY with one line in this format:
 level=trivial|simple|complex route=direct|tool|pipeline|duo type=general|code|math|reasoning|creative|factual|tool_use|vision|ocr|multilingual tool=small|large reason=max_8_words_with_underscores
+Examples:
+"Make a website for my band" -> level=complex route=duo type=code tool=large reason=build_website
+"What is a variable?" -> level=simple route=direct type=code tool=small reason=explanation
+"Write a birthday card text for my aunt" -> level=simple route=direct type=creative tool=small reason=text_only
 """
 
 MEMORY_EXTRACTOR = BASE_BEHAVIOR + """

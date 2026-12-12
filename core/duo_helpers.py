@@ -610,19 +610,6 @@ def _compress_fail_streak_update(streak: int, success: bool, stop_limit: int = 3
     return _new_streak, _new_streak >= stop_limit
 
 
-_EXPLORE_SIZE_TOLERANCE: dict[str, int] = {
-    "qwen3.5":     1,   # 2B/4B/9B-Basis — live belegt
-    "granite-4.1": 1,
-    "qwen3.6":     1,
-    "qwen4":       1,
-    "ling-3.0-tiny": 1,  # 1.3B-active MoE (7.9B total) — small family, same read prewarm as qwen3.5
-}
-
-
-def _explore_size_tolerance(model_name: str) -> int:
-    return _EXPLORE_SIZE_TOLERANCE.get(str(model_name or "").split(":")[0], 0)
-
-
 def _collect_new_explore_paths(tool_calls: list, seen: set[str]) -> list[str]:
     new_paths: list[str] = []
     for _tc in tool_calls or []:

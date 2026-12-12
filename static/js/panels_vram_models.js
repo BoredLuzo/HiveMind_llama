@@ -218,7 +218,7 @@ function setRouting(key, value) {
   var patch = {};
   patch[key] = value;
   postSettings(patch);
-  if (key === 'routing_decider') S.routingDecider = value;
+  if (key === 'routing_decider') { S.routingDeciderSetting = value; S.routingDecider = _effectiveDecider(value); }
   if (key === 'routing_judge') S.routingJudge = value;
   if (key === 'routing_planner') S.routingPlanner = value;
   renderRoutingStatus();
@@ -249,7 +249,7 @@ function renderRoutingStatus() {
     who = 'keyword rules - the decider only logs what it would pick';
   } else {
     who = (jud === 'off') ? 'keyword rules (decider and judge are off)'
-                          : 'LLM judge';
+                          : 'keyword rules for clear requests and questions, the LLM judge for the rest';
   }
   var plnLabel = {
     always: 'always plan', decider: 'decider decides', never: 'never plan',

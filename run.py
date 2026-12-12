@@ -9,11 +9,8 @@ from __future__ import annotations
 import sys
 import os
 import warnings
-import socket
-import json
-import urllib.request
-import urllib.error
 import logging
+from pathlib import Path
 from logging.handlers import RotatingFileHandler
 from typing import cast
 
@@ -241,58 +238,23 @@ if _missing:
 import asyncio
 import uvicorn
 
+def _warn_decider_missing(root: Path) -> None:
+    """routing_decider "on" without gliner2 or the model falls back to the
+    keyword rules silently (live: unnoticed for weeks) - say it once here."""
+    try:
+        import json as _json
+        _s = _json.loads((root / "settings.json").read_text(encoding="utf-8"))
+        if str(_s.get("routing_decider") or "").strip().lower() != "on":
+            return
+        from routing.decider import decider_installed
+        if decider_installed(str(_s.get("routing_decider_model") or "")):
+            return
+    except (OSError, ValueError, ImportError):
+        return
+    _fix = "deploy\\check_optionals.bat" if os.name == "nt" else "./deploy/check_optionals.sh"
+    print("[WARN] The routing decider is on, but gliner2 or its model is missing.")
+    print(f"       Keyword rules decide instead. To install it, run {_fix}")
 
-def _is_port_busy(host: str, port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.4)
-        try:
-            return s.connect_ex((host, port)) == 0
-        except OSError:
-            return False
-
-
-def _is_hivemind_alive(host: str, port: int) -> bool:
-    probes = [
-        (f"http://{host}:{port}/automap/current", "automap"),
-        (f"http://{host}:{port}/memory", "memory"),
-        (f"http://{host}:{port}/settings", "settings"),
-    ]
-    for url, mode in probes:
-        try:
-            with urllib.request.urlopen(url, timeout=1.5) as r:
-                if r.status != 200:
-                    continue
-                body = (r.read() or b"").decode("utf-8", errors="replace")
-                if mode == "automap":
-                    try:
-                        data = json.loads(body)
-                        if isinstance(data, dict) and (
-                            "active" in data or "active_preset" in data or "profile" in data
-                        ):
-                            return True
-                    except Exception:
-                        pass
-                elif mode == "memory":
-                    try:
-                        data = json.loads(body)
-                        if isinstance(data, dict) and (
-                            "used_gb" in data or "vram" in data or "entries" in data
-                        ):
-                            return True
-                    except Exception:
-                        pass
-                elif mode == "settings" and body.strip().startswith("{"):
-                    return True
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError):
-            continue
-    return False
-
-
-def _find_free_port(host: str, start_port: int, max_steps: int = 20) -> int | None:
-    for p in range(start_port, start_port + max_steps + 1):
-        if not _is_port_busy(host, p):
-            return p
-    return None
 
 if __name__ == "__main__":
     if sys.platform == "win32":
@@ -318,37 +280,21 @@ if __name__ == "__main__":
         print("       'x-hivemind-internal-token' header - local UI unaffected.")
     else:
         os.environ["HIVEMIND_EXTERNAL_BIND"] = "0"
-    # Port resolution: HIVEMIND_PORT env > settings.json "server_port" > 8001.
-    _env_port = os.environ.get("HIVEMIND_PORT", "").strip()
-    base_port = int(_env_port) if _env_port.isdigit() else 0
-    if not base_port:
-        try:
-            with open(os.path.join(THIS_DIR, "settings.json"), encoding="utf-8") as _f:
-                _cfg = json.load(_f)
-            base_port = int(_cfg.get("server_port") or 0)
-        except Exception:
-            base_port = 0
-    if not base_port:
-        base_port = 8001
-
-    if _is_port_busy(bind_host, base_port):
-        if _is_hivemind_alive(bind_host, base_port):
-            print(f"[INFO] Hivemind is already running on http://{bind_host}:{base_port} — no second start needed.")
-            sys.exit(0)
-        alt_port = _find_free_port(bind_host, base_port + 1, max_steps=30)
-        if alt_port is None:
-            print(
-                f"[ERROR] Port {base_port} is in use and no free fallback port was found.\n"
-                "Set HIVEMIND_PORT to a free port, e.g. 8011."
-            )
-            sys.exit(1)
-        print(f"[WARN] Port {base_port} is in use - starting on http://{bind_host}:{alt_port}")
-        base_port = alt_port
+    # Port: HIVEMIND_PORT > settings.json "server_port" > 8001, the same rule
+    # and the same busy-port handling as the start scripts (tools/port_check).
+    from tools import port_check as _ports
+    _state, base_port, _ = _ports.check(bind_host, Path(THIS_DIR))
+    if _state == "hivemind":
+        print(f"[INFO] HiveMind is already running on http://localhost:{base_port} - no second start needed.")
+        sys.exit(0)
+    if _state == "full":
+        sys.exit(1)
 
     # BOUND-PORT (2026-11-05): the automations scheduler fires via loopback
     # /stream and must know the REAL port - the settings value can differ
     # (HIVEMIND_PORT override, busy-port fallback above).
     os.environ["HIVEMIND_BOUND_PORT"] = str(base_port)
+    _warn_decider_missing(Path(THIS_DIR))
 
     uvicorn.run(
         "server:app",

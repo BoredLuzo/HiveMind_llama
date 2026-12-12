@@ -25,7 +25,7 @@ check = h.check
 # ── 1. Qwen4 template reasoning inspection & xhigh wire-mapping ──────────────
 import backend.gguf_meta as GM  # noqa: E402
 import core.model_sampling as MS  # noqa: E402
-from core.duo_helpers import _apply_thinking_fields, _explore_size_tolerance  # noqa: E402
+from core.duo_helpers import _apply_thinking_fields  # noqa: E402
 
 _QWEN4_TPL = """
 {%- set enable_thinking = enable_thinking | default(none) -%}
@@ -98,8 +98,7 @@ check(
     and _q4_prof.get("mmproj_filename") == "mmproj-Qwen4-35B-A3B-BF16.gguf"
     and _q4_prof.get("moe") is True
     and _q4_prof.get("moe_cpu_experts") == 40
-    and _q4_prof.get("kv_bytes_per_token") == 5760
-    and _explore_size_tolerance("qwen4:35b-a3b-ud") == 1,
+    and _q4_prof.get("kv_bytes_per_token") == 5760,
     repr(_q4_prof),
 )
 

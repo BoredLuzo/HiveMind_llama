@@ -41,96 +41,6 @@ elif command -v python3 >/dev/null 2>&1; then
   PY="$(command -v python3)"
 fi
 
-# Resolve server port from settings.json (default 8001)
-HM_PORT="${HIVEMIND_PORT:-}"
-if [ -z "$HM_PORT" ] && [ -f "$SCRIPT_DIR/settings.json" ] && [ -n "$PY" ]; then
-  _p="$("$PY" -c "import json; d=json.load(open('settings.json', encoding='utf-8')); print(d.get('server_port') or 8001)" 2>/dev/null || true)"
-  if [ -n "$_p" ]; then
-    HM_PORT="$_p"
-  fi
-fi
-HM_PORT="${HM_PORT:-8001}"
-
-find_port_pid() {
-  local port="$1"
-  local pid=""
-  if command -v lsof >/dev/null 2>&1; then
-    pid="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -n 1 || true)"
-  elif command -v ss >/dev/null 2>&1; then
-    pid="$(ss -ltnp "sport = :$port" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -n 1 || true)"
-  fi
-  if [ -z "$pid" ] && [ -n "$PY" ]; then
-    pid="$("$PY" -c "
-import os, glob, re, sys
-port = int(sys.argv[1])
-want = f'{port:04X}'
-inodes = set()
-for pf in ('/proc/net/tcp', '/proc/net/tcp6'):
-    try:
-        for ln in open(pf).read().splitlines()[1:]:
-            parts = ln.split()
-            if len(parts) >= 10 and parts[3] == '0A' and parts[1].split(':')[-1].upper() == want:
-                inodes.add(parts[9])
-    except OSError:
-        pass
-for fd in glob.glob('/proc/[0-9]*/fd/*'):
-    try:
-        t = os.readlink(fd)
-        m = re.match(r'socket:\[(\d+)\]', t)
-        if m and m.group(1) in inodes:
-            print(fd.split('/')[2])
-            break
-    except OSError:
-        pass
-" "$port" 2>/dev/null || true)"
-  fi
-  printf '%s' "$pid"
-}
-
-HM_PORT_PID="$(find_port_pid "$HM_PORT")"
-if [ -n "$HM_PORT_PID" ]; then
-  echo ""
-  echo "  [INFO] HiveMind is already running on port $HM_PORT (PID: $HM_PORT_PID)."
-  echo "  [INFO] Open: http://localhost:$HM_PORT"
-  echo ""
-  ans=""
-  read -r -p "Kill the running instance and start fresh? [Y/N] " ans || ans="N"
-  ans="$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-  if [ "$ans" != "y" ] && [ "$ans" != "yes" ]; then
-    echo "  [INFO] Kept the running instance."
-    exit 0
-  fi
-
-  # Identity guard: only kill if cmdline identifies a HiveMind engine
-  cmdline=""
-  if [ -r "/proc/$HM_PORT_PID/cmdline" ]; then
-    cmdline="$(tr '\0' ' ' < "/proc/$HM_PORT_PID/cmdline" 2>/dev/null || true)"
-  fi
-  if [ -n "$cmdline" ] && ! printf '%s' "$cmdline" | grep -Eq 'server\.py|run\.py|hivemind'; then
-    echo "  [WARN] The process on port $HM_PORT (PID $HM_PORT_PID) is not a HiveMind engine. Not killing it."
-    exit 1
-  fi
-
-  echo "  [..] Killing PID $HM_PORT_PID ..."
-  kill -TERM "$HM_PORT_PID" 2>/dev/null || true
-  wait_s=0
-  while [ "$wait_s" -lt 10 ]; do
-    sleep 1
-    HM_PORT_PID="$(find_port_pid "$HM_PORT")"
-    if [ -z "$HM_PORT_PID" ]; then
-      break
-    fi
-    if [ "$wait_s" -eq 4 ]; then
-      kill -KILL "$HM_PORT_PID" 2>/dev/null || true
-    fi
-    wait_s=$((wait_s + 1))
-  done
-  if [ -n "$HM_PORT_PID" ]; then
-    echo "  [WARN] Port $HM_PORT still occupied (PID: $HM_PORT_PID) - cannot start."
-    exit 1
-  fi
-fi
-
 if [ -z "$PY" ] || ! "$PY" --version >/dev/null 2>&1; then
   echo ""
   echo "  [ERROR] Python not found. Please run ./install.sh first."
@@ -139,6 +49,74 @@ if [ -z "$PY" ] || ! "$PY" --version >/dev/null 2>&1; then
 fi
 echo "  [OK] Python: $PY"
 echo ""
+
+# PORT CHECK (2026-12-11): tools/port_check.py decides for this script,
+# start_hivemind.bat and run.py alike. Port: HIVEMIND_PORT > settings.json
+# "server_port" > 8001. Answers: free / hivemind (a HiveMind answers its own
+# /health) / other (another program has the port: start on the next free
+# one, which it prints) / full. Only a confirmed HiveMind may be stopped
+# here - an unrelated program on the port is never touched.
+HM_PORT_STATE=""
+HM_PORT=""
+HM_PORT_PID=""
+read -r HM_PORT_STATE HM_PORT HM_PORT_PID < <("$PY" "$SCRIPT_DIR/tools/port_check.py" || true) || true
+HM_PORT_PID="${HM_PORT_PID%$'\r'}"  # a Windows-built Python may end the line with CR
+HM_PORT="${HM_PORT:-8001}"
+if [ "$HM_PORT_STATE" = "full" ]; then
+  exit 1
+fi
+if [ -n "$HM_PORT_STATE" ]; then
+  # run.py starts on exactly this port (for "other" the free one named above)
+  export HIVEMIND_PORT="$HM_PORT"
+fi
+
+if [ "$HM_PORT_STATE" = "hivemind" ]; then
+  echo ""
+  echo "  [INFO] HiveMind is already running on port $HM_PORT."
+  echo "  [INFO] Open: http://localhost:$HM_PORT"
+  echo ""
+  case "$HM_PORT_PID" in
+    ""|"-"|*[!0-9]*)
+      echo "  [INFO] Its process could not be identified. Close the other HiveMind"
+      echo "         first, then start again."
+      exit 0
+      ;;
+  esac
+  ans=""
+  read -r -p "Stop it and start fresh? [Y/N] " ans || ans="N"
+  ans="$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  if [ "$ans" != "y" ] && [ "$ans" != "yes" ]; then
+    echo "  [INFO] Kept the running instance."
+    exit 0
+  fi
+
+  # IDENTITY-GUARD (second check): the PID must still be a HiveMind process -
+  # guards against a PID that was reused meanwhile. Unreadable = not ours.
+  cmdline=""
+  if [ -r "/proc/$HM_PORT_PID/cmdline" ]; then
+    cmdline="$(tr '\0' ' ' < "/proc/$HM_PORT_PID/cmdline" 2>/dev/null || true)"
+  fi
+  if ! printf '%s' "$cmdline" | grep -Eq 'server\.py|server:app|run\.py|hivemind'; then
+    echo "  [WARN] PID $HM_PORT_PID no longer looks like HiveMind - not stopping it."
+    exit 1
+  fi
+
+  echo "  [..] Stopping PID $HM_PORT_PID ..."
+  kill -TERM "$HM_PORT_PID" 2>/dev/null || true
+  wait_s=0
+  while kill -0 "$HM_PORT_PID" 2>/dev/null && [ "$wait_s" -lt 10 ]; do
+    sleep 1
+    if [ "$wait_s" -eq 4 ]; then
+      kill -KILL "$HM_PORT_PID" 2>/dev/null || true
+    fi
+    wait_s=$((wait_s + 1))
+  done
+  if kill -0 "$HM_PORT_PID" 2>/dev/null; then
+    echo "  [WARN] PID $HM_PORT_PID is still running - cannot start."
+    exit 1
+  fi
+  sleep 1  # the socket is released a moment after the process ends
+fi
 
 # Expose project venv and standard user bin dirs on PATH (for uvx/TTS, LSPs, etc.)
 for _pdir in "/usr/local/bin" "$HOME/go/bin" "$HOME/.cargo/bin" "$HOME/.npm-global/bin" "$HOME/.local/bin" "$SCRIPT_DIR/.venv/bin"; do

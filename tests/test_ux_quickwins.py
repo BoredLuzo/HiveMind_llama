@@ -23,10 +23,7 @@ check('html lang is "en"', 'lang="en"' in html and 'lang="de"' not in html)
 check("no German failure strings left in app.js",
       "fehlgeschlagen" not in app)
 
-# ── honest auto-mode description ─────────────────────────────────────────
-check("auto-mode text reflects the decider state",
-      "S.routingDecider === 'on'" in app
-      and "keyword rules route direct vs agentic" in app)
+# ── honest auto-mode description (what it says: test_ui_playwright_smoke 8g)
 check("routing changes refresh the mode description",
       "updateModeDesc();  // UX: the auto text names the router" in app)
 
