@@ -2,6 +2,7 @@
 
 ### Added
 - **Thinking blocks setting:** Configs → Chat view → Thinking blocks: open while the model thinks (default), always open, or always closed. A block you open or close by hand keeps that state. The planner's thinking follows it too. The Quick Start asks for it in step 4.
+- **Quick Start:** three more first-run choices. Step 2: unload the coder's model after a run or keep it loaded. Step 3: git checkpoints, with what they do and a warning when no git name and email are set. Step 4: Windows notifications, which had no switch outside the advanced settings.
 
 ### Fixed
 - **Scrolling past thinking:** scrolling up through the chat, an open thinking block or a long tool output that slid under the mouse took the wheel and scrolled itself instead of the chat. Such a box now gets the wheel only when you move the mouse onto it.

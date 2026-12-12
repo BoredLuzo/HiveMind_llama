@@ -3246,6 +3246,25 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             <select id="qs-coder-model" class="fld-input" onchange="_qsCheckModels()"></select>
           </div>
         </div>
+        <div class="fld" style="margin-bottom:0">
+          <div class="fld-label">After an Agent Run</div>
+          <div class="qs-choice-grid">
+            <label id="qs-after-run-card-evict" class="qs-choice-card selected" onclick="qsPickAfterRun('evict')">
+              <input id="qs-after-run-evict" type="radio" name="qs-after-run" value="evict" checked>
+              <div>
+                <div class="qs-choice-t">Unload the Model (Default)</div>
+                <div class="qs-choice-d">The coder's model leaves VRAM when the run ends. The next prompt loads it again and reads the whole chat once more, so it starts slower.</div>
+              </div>
+            </label>
+            <label id="qs-after-run-card-keep" class="qs-choice-card" onclick="qsPickAfterRun('keep')">
+              <input id="qs-after-run-keep" type="radio" name="qs-after-run" value="keep">
+              <div>
+                <div class="qs-choice-t">Keep It Loaded</div>
+                <div class="qs-choice-d">The model stays in VRAM, so follow-ups start faster and reuse the cache. It leaves after a few idle minutes or when another model needs the room.</div>
+              </div>
+            </label>
+          </div>
+        </div>
       </div>
 
       <div class="qs-step-pane" data-qs-step="3" style="display:none">
@@ -3269,6 +3288,11 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <input id="qs-approval" type="checkbox">
           <span><b>Ask before acting:</b> the agent waits for your OK before it changes a file or runs a command. Without it, it works on its own inside the project folder.</span>
         </label>
+        <label class="qs-check-row" style="margin-bottom:12px">
+          <input id="qs-git-checkpoints" type="checkbox" onchange="_qsUpdateGitHint()">
+          <span><b>Git checkpoints:</b> at the start of each agent run, HiveMind makes a checkpoint commit in your project's git repository. If the run breaks something, git takes you back to that point. At the end of the run, its checkpoints are merged into one commit. Your own uncommitted changes are never included. Needs a git repository and your git name and email in <b>Configs</b>, Git Integration.</span>
+        </label>
+        <div id="qs-git-hint" class="qs-warn-box" style="display:none">No git name and email are set yet, so no checkpoint will be made. Add them in <b>Configs</b>, Git Integration.</div>
         <div class="fld">
           <div class="fld-label">Direct Chat Workspace Access</div>
           <select id="qs-direct-ws-mode" class="fld-input">
@@ -3329,6 +3353,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             <label class="qs-check-row">
               <input id="qs-keep-awake" type="checkbox">
               <span><b>Keep PC Awake During Runs:</b> prevents system sleep while an agent run is actively generating or running tests.</span>
+            </label>
+            <label class="qs-check-row">
+              <input id="qs-desktop-notify" type="checkbox">
+              <span><b>Windows Notifications:</b> a desktop message when a run starts or ends, and when the agent waits for your approval.</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-chat-autosave" type="checkbox">

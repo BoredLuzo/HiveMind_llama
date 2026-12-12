@@ -168,6 +168,28 @@ function qsPickBrowserMode(mode) {
   if (cLow) cLow.classList.toggle('selected', isLow);
 }
 
+function qsPickAfterRun(mode) {
+  var keep = (mode === 'keep');
+  var rEvict = _qsEl('qs-after-run-evict');
+  var rKeep = _qsEl('qs-after-run-keep');
+  if (rEvict) rEvict.checked = !keep;
+  if (rKeep) rKeep.checked = keep;
+  var cEvict = _qsEl('qs-after-run-card-evict');
+  var cKeep = _qsEl('qs-after-run-card-keep');
+  if (cEvict) cEvict.classList.toggle('selected', !keep);
+  if (cKeep) cKeep.classList.toggle('selected', keep);
+}
+
+// checkpoints only run with the git name + email from Configs, Git Integration
+function _qsUpdateGitHint() {
+  var box = _qsEl('qs-git-checkpoints');
+  var hint = _qsEl('qs-git-hint');
+  if (!hint) return;
+  var s = S._lastSettings || {};
+  var hasIdentity = !!(String(s.git_username || '').trim() && String(s.git_email || '').trim());
+  hint.style.display = (box && box.checked && !hasIdentity) ? 'block' : 'none';
+}
+
 function openQuickStartModal(isFirstRun) {
   var modal = _qsEl('quickstart-modal');
   if (!modal) return;
@@ -192,6 +214,9 @@ function openQuickStartModal(isFirstRun) {
   var curTts = (s.tts_enabled === true);
   var curKeepAwake = (s.keep_awake_during_run !== false);
   var curAutosave = (s.chat_autosave_enabled !== false);
+  var curAfterRun = (String(s.duo_coder_after_run || 'evict').toLowerCase() === 'keep') ? 'keep' : 'evict';
+  var curGitCp = (s.duo_git_checkpoints === true);
+  var curNotify = (s.desktop_notifications !== false);
   var curThinkBlocks = ['auto', 'open', 'closed'].indexOf(s.ui_thinking_blocks) >= 0 ? s.ui_thinking_blocks : 'auto';
 
   _qsInitial = {
@@ -225,6 +250,12 @@ function openQuickStartModal(isFirstRun) {
   if (awakeEl) awakeEl.checked = curKeepAwake;
   var autosaveEl = _qsEl('qs-chat-autosave');
   if (autosaveEl) autosaveEl.checked = curAutosave;
+  var notifyEl = _qsEl('qs-desktop-notify');
+  if (notifyEl) notifyEl.checked = curNotify;
+  qsPickAfterRun(curAfterRun);
+  var gitCpEl = _qsEl('qs-git-checkpoints');
+  if (gitCpEl) gitCpEl.checked = curGitCp;
+  _qsUpdateGitHint();
   var thinkBlocksEl = _qsEl('qs-thinking-blocks');
   if (thinkBlocksEl) thinkBlocksEl.value = curThinkBlocks;
 
@@ -294,6 +325,7 @@ async function saveQuickStartSettings() {
     var keepAwake = !!(_qsEl('qs-keep-awake') && _qsEl('qs-keep-awake').checked);
     var chatAutosave = !!(_qsEl('qs-chat-autosave') && _qsEl('qs-chat-autosave').checked);
     var thinkBlocks = (_qsEl('qs-thinking-blocks') && _qsEl('qs-thinking-blocks').value) || 'auto';
+    var afterRun = (_qsEl('qs-after-run-keep') && _qsEl('qs-after-run-keep').checked) ? 'keep' : 'evict';
     var directModel = (_qsEl('qs-direct-model') && _qsEl('qs-direct-model').value) || '';
     var coderModel = (_qsEl('qs-coder-model') && _qsEl('qs-coder-model').value) || '';
     var vramRaw = parseFloat((_qsEl('qs-vram-gb') && _qsEl('qs-vram-gb').value) || '');
@@ -311,6 +343,9 @@ async function saveQuickStartSettings() {
       keep_awake_during_run: keepAwake,
       chat_autosave_enabled: chatAutosave,
       ui_thinking_blocks: thinkBlocks,
+      duo_coder_after_run: afterRun,
+      duo_git_checkpoints: !!(_qsEl('qs-git-checkpoints') && _qsEl('qs-git-checkpoints').checked),
+      desktop_notifications: !!(_qsEl('qs-desktop-notify') && _qsEl('qs-desktop-notify').checked),
       ui_quickstart_done: true
     };
     if (S.settingsRev !== undefined && S.settingsRev !== null) {

@@ -1011,17 +1011,32 @@ def main() -> int:
                 page.select_option("#qs-coder-model", "demo:7b")
                 check("8f. quickstart: a model that cannot start is named, another pick clears it",
                       warned and seen("coder:14b cannot start.", False))
+                qs_loaded = page.evaluate("""() => ({
+                    afterRun: document.getElementById('qs-after-run-evict').checked ? 'evict' : 'keep',
+                    gitCp: document.getElementById('qs-git-checkpoints').checked,
+                    notify: document.getElementById('qs-desktop-notify').checked })""")
+                page.click("#qs-after-run-card-keep")
                 page.evaluate("qsSetStep(4)")
                 qs_think_loaded = page.eval_on_selector("#qs-thinking-blocks", "el => el.value")
                 page.select_option("#qs-thinking-blocks", "open")
+                page.uncheck("#qs-desktop-notify")
                 page.evaluate("qsSetStep(3)")
                 page.check("#qs-approval")
+                page.check("#qs-git-checkpoints")
+                git_hint = page.is_visible("#qs-git-hint")
                 page.evaluate("saveQuickStartSettings()")
                 page.wait_for_function("document.getElementById('quickstart-modal').style.display === 'none'", timeout=5000)
                 saved_qs = payloads.get("saved", {})
                 check("8f. quickstart: starts in the recommended mode and saves the approval choice",
                       saved_qs.get("mode") == "auto" and saved_qs.get("duo_action_approval_enabled") is True
                       and saved_qs.get("duo_coder_model") == "demo:7b", repr(saved_qs)[:300])
+                check("8f. quickstart: unload, git checkpoints and notifications load and save; checkpoints warn without a git identity",
+                      qs_loaded == {"afterRun": "evict", "gitCp": False, "notify": True} and git_hint
+                      and saved_qs.get("duo_coder_after_run") == "keep"
+                      and saved_qs.get("duo_git_checkpoints") is True
+                      and saved_qs.get("desktop_notifications") is False,
+                      repr((qs_loaded, git_hint, {k: saved_qs.get(k) for k in
+                            ("duo_coder_after_run", "duo_git_checkpoints", "desktop_notifications")})))
                 check("8f. quickstart: shows the saved Thinking blocks choice and saves a new one",
                       qs_think_loaded == "closed" and saved_qs.get("ui_thinking_blocks") == "open",
                       repr((qs_think_loaded, saved_qs.get("ui_thinking_blocks"))))
