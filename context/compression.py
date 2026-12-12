@@ -14,6 +14,7 @@ from utils.file import (
     paths_match as _paths_match,
 )
 from utils.token import estimate_ctx_tokens as _estimate_ctx_tokens
+from utils.tool import text_has_loop as _text_has_loop
 from utils.patterns import _RE_PATH_KEY
 
 logger = logging.getLogger("hivemind.compression")
@@ -476,6 +477,42 @@ def _drop_whole_oldest(
     return out, dropped, evicted
 
 
+def _trim_kept_thinking(msgs: list, cap: int) -> tuple[list, int, int]:
+    """THINKING-TRIM (2026-12-12): only at a full compression, where the
+    prompt after the system part is rebuilt anyway. Thinking counts as much
+    as tool output:
+      - a thinking loop is context poison: the whole block is dropped
+        (utils.tool.text_has_loop, the detector that also stops it live);
+      - long thinking keeps its last ``cap`` chars (0 = uncut), like
+        TAIL-TOOL-CAP keeps the end of tool output;
+      - short thinking stays as it is.
+    The result is idempotent (a second compression leaves it unchanged),
+    so later rounds reuse the KV cache again. Normal rounds and the
+    byte-stable partial tail are not touched.
+
+    Returns (messages, blocks dropped as loops, blocks cut); changed
+    messages are copies.
+    """
+    _cap = max(0, int(cap or 0))
+    out = list(msgs)
+    looped = capped = 0
+    for _i, _m in enumerate(out):
+        if not (isinstance(_m, dict) and _m.get("role") == "assistant"
+                and _m.get("reasoning_content")):
+            continue
+        _r = str(_m.get("reasoning_content"))
+        if _text_has_loop(_r):
+            out[_i] = {k: v for k, v in _m.items() if k != "reasoning_content"}
+            looped += 1
+            continue
+        if _cap and len(_r) > _cap:
+            _mark = f"[thinking cut: the last part of {len(_r)} chars is kept]\n"
+            _keep = max(0, _cap - len(_mark))
+            out[_i] = {**_m, "reasoning_content": _mark + _r[-_keep:]}
+            capped += 1
+    return out, looped, capped
+
+
 def _merge_drop_marker(out: list, dropped: int) -> None:
     """Tell the model that older turns were removed, without a second user
     turn in a row: prepend to the first remaining user message."""
@@ -517,6 +554,10 @@ def _compress_rule_based(messages: list, target_tokens: int = 0,
     if not messages:
         return list(messages), []
     out = [dict(m) for m in messages]  # shallow copies, indices stay stable
+    out, _th_looped, _th_capped = _trim_kept_thinking(out, tail_tool_max_chars)
+    if _th_looped or _th_capped:
+        logger.info("[CTX-COMPRESS] rule-based: %d thinking loop(s) dropped, %d thinking block(s) cut",
+                    _th_looped, _th_capped)
     target_tokens = max(0, int(target_tokens or 0))
     _keep = max(0, int(keep_recent_msgs or 0))
     _est = _estimate_ctx_tokens(out)
@@ -706,6 +747,13 @@ async def _compress_tool_context(
             m for m in _history_msgs
             if not (m.get("role") == goal_pin.get("role") and m.get("content") == goal_pin.get("content"))
         ]
+    if not (_partial and 0 < _cut < len(messages)):
+        _history_msgs, _th_looped, _th_capped = _trim_kept_thinking(
+            _history_msgs, tail_tool_max_chars)
+        if _th_looped or _th_capped:
+            logger.info(
+                "[CTX-COMPRESS] %d thinking loop(s) dropped, %d thinking block(s) cut to %d chars",
+                _th_looped, _th_capped, int(tail_tool_max_chars or 0))
     if _partial and 0 < _cut < len(messages):
         # PARTIAL COMPRESSION (2026-09-04): condense only the messages up to _cut.
         # The tail from _cut on stays byte-identical at the end -> the

@@ -235,13 +235,21 @@ def clamp_coder_ctx_to_slot(requested: int, actual: int) -> int:
 
 
 def _msg_chars(msg) -> int:
-    c = msg.get("content") if isinstance(msg, dict) else None
+    """Characters a message sends: text, thinking and tool-call arguments
+    (the same parts utils.token.estimate_ctx_tokens counts)."""
+    if not isinstance(msg, dict):
+        return 0
+    c = msg.get("content")
     if isinstance(c, list):
         c = " ".join(
             p.get("text", "") if isinstance(p, dict) else str(p)
             for p in c
         )
-    return len(str(c or ""))
+    n = len(str(c or "")) + len(str(msg.get("reasoning_content") or ""))
+    for _tc in (msg.get("tool_calls") or []):
+        if isinstance(_tc, dict):
+            n += len(str((_tc.get("function") or {}).get("arguments", "")))
+    return n
 
 
 def plan_partial_cut_index(

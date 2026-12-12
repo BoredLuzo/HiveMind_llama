@@ -734,18 +734,38 @@ function _renderEffortNumber(menu, st) {
   var num = _effortNumber(st.eff);
   box.hidden = !st.supportsThinking || st.rMode === 'binary';
   box.classList.toggle('active', num !== null);
-  box.querySelector('input').value = num === null ? '' : st.eff;
+  var input = box.querySelector('input');
+  input.value = num === null ? '' : st.eff;
+  input.dataset.current = input.value;
   box.classList.toggle('inexact', st.numbers !== 'model');
-  box.querySelector('.effort-opt-desc').textContent = _effortNumberNote(st, num);
+  var desc = box.querySelector('.effort-opt-desc');
+  desc.textContent = _effortNumberNote(st, num);
+  desc.dataset.note = desc.textContent;
 }
 
-// Enter or leaving the field. Returns the number to set, or '' after a wrong input.
+// Enter or leaving the field. Returns the number to set, or '' after a wrong
+// input: the field gets the value in effect back and says what it takes.
 function _readEffortNumber(input) {
   var raw = String(input.value || '').trim();
   if (_effortNumber(raw) !== null) return raw;
-  input.value = '';
-  if (raw) input.placeholder = '0.01-0.99';
+  _restoreEffortNumber(input);
+  if (!raw) return '';
+  var box = input.closest('.effort-custom');
+  var desc = box && box.querySelector('.effort-opt-desc');
+  if (!box || !desc) return '';
+  box.classList.add('invalid');
+  desc.textContent = 'Enter a number from 0.01 to 0.99';
+  clearTimeout(box._invalidTimer);
+  box._invalidTimer = setTimeout(function() {
+    box.classList.remove('invalid');
+    desc.textContent = desc.dataset.note || '';
+  }, 2500);
   return '';
+}
+
+// Escape, or a wrong input: show the value in effect again.
+function _restoreEffortNumber(input) {
+  input.value = input.dataset.current || '';
 }
 
 function _renderReasoningCardChrome(mainSt, planSt) {

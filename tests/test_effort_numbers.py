@@ -121,19 +121,30 @@ const ctx = { S: { mode: 'code_duo', reasoningEffort: 'auto', plannerReasoningEf
   words: { thinking: true, reasoning_mode: 'effort', reasoning_levels: levels, reasoning_numbers: '' },
   engine: { thinking: true, reasoning_mode: 'effort', reasoning_levels: levels, reasoning_numbers: 'engine' },
   numbers: { thinking: true, reasoning_mode: 'effort', reasoning_levels: levels, reasoning_numbers: 'model' } } } };
+let timer = null;
+ctx.setTimeout = f => { timer = f; }; ctx.clearTimeout = () => {};
 vm.createContext(ctx); vm.runInContext(src.slice(a, b), ctx);
 const label = (m, v) => { ctx.S.duoCoderModel = m; return ctx._getActiveEffortState(v).trigLabel; };
 const note = (m, v) => {
-  const parts = { input: { value: '' }, '.effort-opt-desc': {} }, cls = {};
+  const parts = { input: { value: '', dataset: {} }, '.effort-opt-desc': { dataset: {} } }, cls = {};
   const box = { classList: { toggle: (c, on) => { cls[c] = on; } }, querySelector: q => parts[q] };
   ctx.S.duoCoderModel = m;
   ctx._renderEffortNumber({ querySelector: () => box }, ctx._getActiveEffortState(v));
   return [parts['.effort-opt-desc'].textContent, cls.inexact];
 };
-const read = v => { const i = { value: v, placeholder: '' }; return ctx._readEffortNumber(i); };
+const read = v => { const i = { value: v, placeholder: '0.85', dataset: {}, closest: () => null }; return ctx._readEffortNumber(i); };
+// a wrong input while 0.85 is in effect
+const cls = new Set(), desc = { textContent: 'note', dataset: { note: 'note' } };
+const box = { classList: { add: c => cls.add(c), remove: c => cls.delete(c) }, querySelector: () => desc };
+const inp = { value: '7x', placeholder: '0.85', dataset: { current: '0.85' }, closest: () => box };
+const wrongSent = ctx._readEffortNumber(inp);
+const wrong = { sent: wrongSent, value: inp.value, placeholder: inp.placeholder, invalid: cls.has('invalid'), desc: desc.textContent };
+if (timer) timer();
+wrong.after = { invalid: cls.has('invalid'), desc: desc.textContent };
+inp.value = 'typing'; ctx._restoreEffortNumber(inp); wrong.escape = inp.value;
 console.log(JSON.stringify({ scale: ctx._EFFORT_SCALE, norm: ['0,9', '.5', '1.5', 'high', '0'].map(ctx._normalizeReasoningEffort),
   notes: { numbers: note('numbers', '0.9'), engine: note('engine', '0.9'), words: note('words', '0.3'), empty: note('words', 'auto') },
-  exact: label('numbers', '0.85'), mapped: label('words', '0.9'), read: [read('0,85'), read('abc'), read('')] }));
+  exact: label('numbers', '0.85'), mapped: label('words', '0.9'), read: [read('0,85'), read('abc'), read('')], wrong }));
 """
     run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     got = json.loads(run.stdout) if run.returncode == 0 else {}
@@ -148,6 +159,13 @@ console.log(JSON.stringify({ scale: ctx._EFFORT_SCALE, norm: ['0,9', '.5', '1.5'
           all("Low, High, Max" in notes[k][0] for k in ("engine", "words", "empty"))
           and "0.3 runs as Low" in notes["words"][0] and "runs as" not in notes["engine"][0], str(notes))
     check("a wrong input is not sent", got.get("read") == ["0,85", "", ""], str(got))
+    w = got.get("wrong") or {}
+    check("a wrong input brings back the number in effect and keeps the placeholder",
+          w.get("sent") == "" and w.get("value") == "0.85" and w.get("placeholder") == "0.85", str(w))
+    check("a wrong input says what the field takes, then the note returns",
+          w.get("invalid") is True and "0.01 to 0.99" in w.get("desc", "")
+          and w.get("after") == {"invalid": False, "desc": "note"}, str(w))
+    check("Escape brings back the number in effect", w.get("escape") == "0.85", str(w))
 
 
 backend()

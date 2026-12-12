@@ -309,6 +309,41 @@ def text_repetition_drift(buf: str, *, min_chars: int = 320) -> bool:
 _STALL_LINES = 60
 _STALL_LINE_CHARS = 48
 _WORD_RE = re.compile(r"[^\W\d_]{2}")
+# NEAR-LOOP (2026-12-12): a looping model varies its sentences ("I need to
+# update the score. Let me check the grid first. Wait, the food is wrong."),
+# so no line repeats verbatim. Over 4096 chars such text packs below 20 %
+# with zlib AND under 6 % of its words are distinct. Measured: loops 0.6-4.5 %
+# distinct words, 5,975 real windows (docs, Python, JS, CSS, HTML, JSON) at
+# least 11 % (repetitive markup is the lowest). Both must hold.
+_NEAR_LOOP_WINDOW = 4096
+_NEAR_LOOP_ZLIB = 0.20
+_NEAR_LOOP_DISTINCT = 0.06
+_NEAR_LOOP_WORDS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d+")
+
+
+def near_repeat_loop(text: str) -> bool:
+    """The last 4096 chars say the same few things over and over."""
+    import zlib
+    tail = (text or "")[-_NEAR_LOOP_WINDOW:]
+    if len(tail) < _NEAR_LOOP_WINDOW:
+        return False
+    raw = tail.encode("utf-8", "replace")
+    if len(zlib.compress(raw, 6)) >= _NEAR_LOOP_ZLIB * len(raw):
+        return False
+    words = [w.lower() for w in _NEAR_LOOP_WORDS.findall(tail)]
+    return bool(words) and len(set(words)) < _NEAR_LOOP_DISTINCT * len(words)
+
+
+def text_has_loop(text: str) -> bool:
+    """Any stretch of a finished text loops (checked in 4096-char steps of
+    2048) - for a thinking block that is already complete."""
+    text = text or ""
+    if len(text) < _NEAR_LOOP_WINDOW:
+        return thinking_drift(text)
+    for end in range(_NEAR_LOOP_WINDOW, len(text) + 1, _NEAR_LOOP_WINDOW // 2):
+        if thinking_drift(text[:end]):
+            return True
+    return thinking_drift(text)
 
 
 def thinking_drift(buf: str) -> bool:
@@ -320,7 +355,7 @@ def thinking_drift(buf: str) -> bool:
     them repeats, matched exactly those blocks in 2,880 real ones. Names,
     tables and code drafts have longer or differing lines.
     """
-    if text_repetition_drift(buf):
+    if text_repetition_drift(buf) or near_repeat_loop(buf):
         return True
     lines = [ln.strip().lower() for ln in buf[-4096:].split("\n")[:-1]]  # last one is partial
     lines = [ln for ln in lines if ln][-_STALL_LINES:]

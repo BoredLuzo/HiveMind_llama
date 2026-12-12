@@ -108,6 +108,11 @@ def estimate_ctx_tokens(messages: list[dict], image_tokens: int = IMAGE_TOKENS_E
             for _a in raw_audio:
                 total += _estimate_single_audio_tokens(_a)
         total += len(text) / CHARS_PER_TOKEN
+        # THINKING-COUNT (2026-12-12): reasoning_content goes back to the
+        # server with every later step (one tool chain). Uncounted, one step
+        # with 120k tokens of thinking looked like a few hundred, so the
+        # compression kept it and rebuilt a 157k prompt.
+        total += len(str(m.get("reasoning_content") or "")) / CHARS_PER_TOKEN
         for _tc in (m.get("tool_calls") or []):
             total += len(str(_tc.get("function", {}).get("arguments", ""))) / CHARS_PER_TOKEN
     return total

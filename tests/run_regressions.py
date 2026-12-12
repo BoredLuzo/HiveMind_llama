@@ -204,6 +204,7 @@ SUITES = [
     ("preseed_context",        "tests/test_preseed_context.py",            30),
     ("taint",                  "tests/test_taint.py",                      20),
     ("compress_local_only",    "tests/test_compress_local_only.py",             60),
+    ("thinking_compression",   "tests/test_thinking_compression.py",            60),
     ("pre_explore_globals",  "tests/test_pre_explore_globals.py",     25),
     ("installer_coreutils", "tests/test_installer_coreutils.py",      20),
     ("installer_download_skip", "tests/test_installer_download_skip.py",     40),

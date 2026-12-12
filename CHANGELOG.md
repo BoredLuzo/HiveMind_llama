@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Fixed
+- **Compression and thinking:** the size checks count the model's thinking. One step that thought for 120k tokens looked like a few hundred, so the compression put it back whole and the next prompt had 157k tokens. A full compression now drops a thinking block that loops and cuts long thinking to its last part, with the same limit as tool output. Normal rounds and the unchanged tail of a partial compression are not touched, so the cache is reused as before.
+- **Thinking loops:** thinking that says the same few things in changing words ("I need to update the score. Let me check the grid first. Wait, the food is wrong.") is stopped while it runs, and the model acts. Before, only word-for-word repeats were caught. A stretch counts as a loop when it packs very small and uses very few different words; repetitive HTML, code and long reasoning do not.
+- **Custom thinking effort:** a wrong input brings back the value in effect and says what the field takes, then the field looks normal again. Escape cancels the input. Before, the field stayed empty while the old number still applied.
+
 ## [1.7.9] - 2026-12-12
 
 Auto mode sends requests to the right place, runs that cannot start say why

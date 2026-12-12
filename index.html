@@ -125,7 +125,7 @@
                 <span class="effort-opt-desc"></span>
               </span>
               <input type="text" inputmode="decimal" maxlength="5" placeholder="0.85" aria-label="Custom thinking effort from 0.01 to 0.99"
-                onkeydown="if(event.key==='Enter')this.blur()" onchange="var n=_readEffortNumber(this);if(n)setReasoningEffort(n)">
+                onkeydown="if(event.key==='Enter')this.blur();else if(event.key==='Escape'){_restoreEffortNumber(this);this.blur()}" onchange="var n=_readEffortNumber(this);if(n)setReasoningEffort(n)">
             </label>
             <div id="effort-menu-empty" class="effort-menu-empty" hidden></div>
           </div>
@@ -313,7 +313,7 @@
                   <span class="effort-opt-desc"></span>
                 </span>
                 <input type="text" inputmode="decimal" maxlength="5" placeholder="0.85" aria-label="Custom thinking effort from 0.01 to 0.99"
-                  onkeydown="if(event.key==='Enter')this.blur()" onchange="var n=_readEffortNumber(this);if(n)setReasoningEffort(n)">
+                  onkeydown="if(event.key==='Enter')this.blur();else if(event.key==='Escape'){_restoreEffortNumber(this);this.blur()}" onchange="var n=_readEffortNumber(this);if(n)setReasoningEffort(n)">
               </label>
               <div id="sidebar-main-effort-menu-empty" class="effort-menu-empty" hidden></div>
             </div>
@@ -404,7 +404,7 @@
                   <span class="effort-opt-desc"></span>
                 </span>
                 <input type="text" inputmode="decimal" maxlength="5" placeholder="0.85" aria-label="Custom thinking effort from 0.01 to 0.99"
-                  onkeydown="if(event.key==='Enter')this.blur()" onchange="var n=_readEffortNumber(this);if(n)setPlannerReasoningEffort(n)">
+                  onkeydown="if(event.key==='Enter')this.blur();else if(event.key==='Escape'){_restoreEffortNumber(this);this.blur()}" onchange="var n=_readEffortNumber(this);if(n)setPlannerReasoningEffort(n)">
               </label>
               <div id="planner-effort-menu-empty" class="effort-menu-empty" hidden></div>
             </div>
