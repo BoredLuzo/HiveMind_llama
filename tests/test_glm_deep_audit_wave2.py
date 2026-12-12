@@ -816,10 +816,10 @@ _lean_forbidden = (
     "install_package", "find_references", "lsp_diagnostics",
 )
 _eg_res = asyncio.run(_explore_round_gate(
-    _NoopHooks(), round_tool_names={"read_file"},
+    round_tool_names={"read_file"},
     dr_tcs=[{"function": {"name": "read_file", "arguments": {"path": "a.py"}}}],
     seen_explore_paths={"a.py#rng:full"}, explore_only_rounds=1,
-    contracts_raw=[], explore_ctx="ctx", exec_mdl="m", until_finished=False,
+    contracts_raw=[], explore_ctx="ctx",
     snap_before=None, ws_str="/ws", pre_explore_msgs=[], written_files=[],
     snapshot_fn=lambda *_a: {},
 ))

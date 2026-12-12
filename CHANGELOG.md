@@ -1,8 +1,10 @@
 ## [Unreleased]
 
-Runs that cannot start say why and what to do, new model generations need no
-version entry, starting a server no longer blocks a run, and phone and PC
-share one conversation.
+## [1.7.9] - 2026-12-12
+
+Auto mode sends requests to the right place, runs that cannot start say why
+and what to do, new model generations need no version entry, starting a
+server no longer blocks a run, and phone and PC share one conversation.
 
 ### Added
 - **Models:** one check before every run names the problem and the next step: no model selected, file or part missing, llama.cpp missing or too old, no usable GPU build. The reason stays in the chat and also reaches Telegram and automations.
@@ -41,6 +43,7 @@ share one conversation.
 - **Routing decider:** the new default "auto" switches the CPU decider on only when it is installed (gliner2 and the model files). Without it nothing extra is loaded and the rules or the judge decide. "off", "shadow" and "on" work as before.
 - **Optional components after updates:** a component that was installed before and is now incomplete (for example the decider model is still there but gliner2 is gone after a rebuilt .venv) is repaired by the updater and the installer without a question. Only components you never had are still asked. When the decider is set to "on" but cannot load, the start window says so.
 - **Installer on hardened Windows:** install.bat and start_hivemind.bat now call their helper scripts with their own folder path. With `NoDefaultCurrentDirectoryInExePath` set (security policies, AI tool shells) the model setup, the desktop shortcut, the Telegram setup and the watchdog stop were skipped before.
+- **Auto mode:** learned routing only changes the route in Auto. It could turn an explicit Chat into Pipeline or Code.
 - **Mode switch:** changing the mode during a run no longer stops the run. The new mode applies to the next message, and the line under the mode buttons says so.
 - **Start scripts:** another program on the HiveMind port is no longer taken for HiveMind. The start moves to the next free port and names the program. Only a real HiveMind is offered to be stopped, after a Y, and only when its command line is HiveMind's. `server_port` in settings.json and `HIVEMIND_PORT` still set a fixed port, and an invalid value is reported instead of breaking the start.
 - **Agent hints:** two edits of one file in the same round are no longer reported as overwriting each other, and a file written in parts counts as finished once it was checked.

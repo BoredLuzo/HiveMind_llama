@@ -34,9 +34,9 @@ class _ExploreRoundResult:
 
 
 async def _explore_round_gate(
-    ctx, *, round_tool_names, dr_tcs, seen_explore_paths,
-    explore_only_rounds, contracts_raw, explore_ctx, exec_mdl,
-    until_finished, snap_before, ws_str, pre_explore_msgs, written_files,
+    *, round_tool_names, dr_tcs, seen_explore_paths,
+    explore_only_rounds, contracts_raw, explore_ctx,
+    snap_before, ws_str, pre_explore_msgs, written_files,
     snapshot_fn,
 ) -> _ExploreRoundResult:
     """Update the explore-only streak or reset it on write tools."""

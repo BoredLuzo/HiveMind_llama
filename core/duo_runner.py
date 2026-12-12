@@ -5586,15 +5586,12 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             tc.get("function", {}).get("name", "") for tc in (_dr_tcs or [])
                         }
                         _eg = await _explore_round_gate(
-                            ctx,
                             round_tool_names=_round_tool_names,
                             dr_tcs=_dr_tcs,
                             seen_explore_paths=_seen_explore_paths,
                             explore_only_rounds=_explore_only_rounds,
                             contracts_raw=_contracts_raw,
                             explore_ctx=_explore_ctx,
-                            exec_mdl=exec_mdl,
-                            until_finished=ctx.duo_config.until_finished,
                             snap_before=_snap_before,
                             ws_str=_ws_str,
                             pre_explore_msgs=_pre_explore_msgs,

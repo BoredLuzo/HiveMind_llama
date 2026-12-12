@@ -257,15 +257,21 @@ async def amain():
     patch.restore()  # removes the fake memory again
 
     # ── learned routing hint ────────────────────────────────────────────────
-    ps = make_ps(mode="simple")
+    ps = make_ps(mode="auto")
     patch.set(MA, "get_routing_suggestion",
               lambda tt: {"preferred_mode": "pipeline", "confidence": 0.9})
     with patched_settings(routing_decider="off"):
         ev = await drive(ps)
-    check("learned hint overrides to complex",
+    check("learned hint overrides the auto route to complex",
           ps.complexity == "complex" and ps._complexity_source == "learned")
     check("learned hint announced",
           any("Learned routing" in e.get("content", "") for e in ev))
+
+    ps = make_ps(mode="simple")
+    with patched_settings(routing_decider="off"):
+        await drive(ps)
+    check("learned hint never changes a mode the user picked (Chat)",
+          ps.complexity == "simple" and ps._complexity_source == "mode")
 
     ps = make_ps(mode="simple")
     patch.set(MA, "get_routing_suggestion",

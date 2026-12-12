@@ -35,11 +35,6 @@ h = Harness()
 check = h.check
 
 
-class _DummyCtx:
-    async def emit(self, ev):
-        return ev
-
-
 class _FakeLRU:
     def __init__(self, entries):
         self._entries = [dict(e) for e in entries]
@@ -229,20 +224,16 @@ async def _run_all() -> None:
         explore_rounds = 0
         trs = ToolRoundState()
         max_same_cnt = 0
-        dctx = _DummyCtx()
         for i in range(total_files):
             rel = f"pkg_{i // 30:02d}/mod_{i:03d}.py"
             tcs = [{"function": {"name": "read_file", "arguments": {"path": rel}}}]
             eg = await _explore_round_gate(
-                dctx,
                 round_tool_names={"read_file"},
                 dr_tcs=tcs,
                 seen_explore_paths=seen_explore,
                 explore_only_rounds=explore_rounds,
                 contracts_raw=[],
                 explore_ctx="",
-                exec_mdl="qwen3.5:9b",
-                until_finished=False,
                 snap_before=None,
                 ws_str=str(ws),
                 pre_explore_msgs=[],

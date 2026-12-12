@@ -221,9 +221,11 @@ async def _chat_route_decision(ps):
 
     # LEARNED-ROUTE: consult routing weights for data-driven mode selection.
     # Only overrides if enough samples exist (N >= 20) and confidence >= 0.70.
+    # Auto only: a mode the user picked (Chat, Pipeline, Code) is never changed.
     _routing_hint = (
         get_routing_suggestion(_task_type)
-        if (not force_complexity and not agentic_force)
+        if (not force_complexity and not agentic_force
+            and mode in ("auto", "automap"))
         else None
     )
     if _routing_hint is not None and _routing_hint.get("confidence", 0) >= 0.70:
