@@ -67,6 +67,10 @@ def build_env(fakebin=None, extra=None):
     # The sandbox must see the machine the way a fresh install does: a leaked
     # HIVEMIND_MODELS_DIR would make setup_models.bat skip its folder prompt.
     env.pop("HIVEMIND_MODELS_DIR", None)
+    # Hardened Windows (and AI tool shells) set this: cmd then no longer
+    # finds a bare "x.bat" in the current folder. Always on here, so a
+    # script that calls a sibling without "%~dp0" fails in the sim too.
+    env["NoDefaultCurrentDirectoryInExePath"] = "1"
     if extra:
         env.update(extra)
     return env
@@ -74,7 +78,7 @@ def build_env(fakebin=None, extra=None):
 
 def run_cmd(simdir, script, args=(), stdin="", env=None, timeout=90):
     return subprocess.run(
-        ["cmd", "/d", "/c", script, *args],
+        ["cmd", "/d", "/c", str(Path(simdir) / script), *args],
         cwd=str(simdir), input=stdin, env=env or build_env(),
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=timeout)
@@ -84,6 +88,9 @@ def assert_no_cmd_crash(out, err, label):
     combined = (out + "\n" + err).lower()
     check(f"{label}: no cmd syntax abort", "syntaktisch" not in combined
           and "was unexpected at this time" not in combined)
+    check(f"{label}: every called script found",
+          "nicht gefunden werden" not in combined
+          and "is not recognized as an internal or external command" not in combined)
     check(f"{label}: no missing-label error",
           "wurde nicht gefunden" not in combined
           and "batch label" not in combined)
@@ -324,7 +331,7 @@ def case_install_single_step_8_woof():
         ans.write_bytes(b"83\r\nW\r\nX\r\n")
         with open(ans, "rb") as fh:
             r = subprocess.run(
-                ["cmd", "/d", "/c", "install.bat"],
+                ["cmd", "/d", "/c", str(sim / "install.bat")],
                 cwd=str(sim), stdin=fh, env=build_env(),
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=90,
@@ -354,7 +361,7 @@ def case_install_lsp_only_and_all():
         ans.write_bytes(b"L\r\n")
         with open(ans, "rb") as fh:
             r = subprocess.run(
-                ["cmd", "/d", "/c", "install.bat"],
+                ["cmd", "/d", "/c", str(sim / "install.bat")],
                 cwd=str(sim), stdin=fh, env=build_env(),
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=90,

@@ -96,7 +96,7 @@ if errorlevel 1 goto port_not_ours
 REM WATCHDOG HANDSHAKE (audit M3): a headless watchdog would restart the old
 REM engine within seconds and grab the port again. Stop it only now, after
 REM "Y" - keeping the instance must keep its watchdog.
-call watchdog_engine.bat stop
+call "%~dp0watchdog_engine.bat" stop
 echo  [..] Stopping PID %HM_PORT_PID% ...
 taskkill /F /T /PID %HM_PORT_PID% >nul 2>&1
 powershell -NoProfile -Command "Stop-Process -Id %HM_PORT_PID% -Force -ErrorAction SilentlyContinue"

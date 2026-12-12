@@ -226,8 +226,9 @@ def test_installer_integration_guards() -> None:
         try:
             shutil.copy2(ROOT / "install.bat", sim_parent / "install.bat")
             proc = subprocess.run(
-                ["cmd", "/d", "/c", "install.bat", "--autofit"],
+                ["cmd", "/d", "/c", str(sim_parent / "install.bat"), "--autofit"],
                 cwd=str(sim_parent), input="N\n",
+                env={**os.environ, "NoDefaultCurrentDirectoryInExePath": "1"},
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
             )
             combined = (proc.stdout + "\n" + proc.stderr).lower()

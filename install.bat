@@ -557,7 +557,7 @@ echo.
 choice /c YN /n /m "Create a Desktop shortcut with the HiveMind icon? [Y/N] "
 if errorlevel 2 goto shortcut_done
 set "HIVEMIND_NO_PAUSE=1"
-call create_shortcut.bat
+call "%~dp0create_shortcut.bat"
 set "HIVEMIND_NO_PAUSE="
 :shortcut_done
 echo.
@@ -583,7 +583,7 @@ if errorlevel 2 (
 REM No folder prompt here - setup_models.bat asks ONCE (download target;
 REM existing GGUFs in that folder get registered automatically).
 set "HIVEMIND_NO_PAUSE=1"
-call setup_models.bat
+call "%~dp0setup_models.bat"
 set "HIVEMIND_NO_PAUSE="
 
 REM [6b] Routing decider (OPTIONAL, opt-in) ----------------------------------
@@ -806,7 +806,7 @@ echo.
 choice /c YN /n /m "Set up the Telegram gateway now? [Y/N] "
 if errorlevel 2 goto tg_done
 set "HIVEMIND_NO_PAUSE=1"
-call start_gateway.bat setup
+call "%~dp0start_gateway.bat" setup
 set "HIVEMIND_NO_PAUSE="
 :tg_done
 echo.
