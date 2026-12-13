@@ -857,6 +857,27 @@ async def _inject_direct_steers(ctx, stream_msgs: list, vision_ok: bool = False)
                           "content": "➡ Steer applied at the model boundary."})
 
 
+async def _summarize_left_out(ctx) -> None:
+    """Replace the "left out" marker in the direct history with a summary.
+
+    Runs on the direct path only, after routing: the direct model is the
+    one in use, and an agentic run never loads it for a summary.
+    """
+    marker = getattr(ctx, "pipeline_history_marker", -1)
+    dropped = getattr(ctx, "pipeline_history_dropped", None) or []
+    msgs = getattr(ctx, "pipeline_sess_msgs", None)
+    if not isinstance(marker, int) or marker < 0 or not dropped or not isinstance(msgs, list) \
+            or marker >= len(msgs):
+        return
+    ctx.pipeline_history_marker = -1
+    if not (ctx.settings or {}).get("history_summarize_direct", True):
+        return
+    from context.compression import summarize_dropped
+    summary = await summarize_dropped(dropped)
+    if summary:
+        msgs[marker] = summary
+
+
 def _cleanup_direct_run(ctx) -> None:
     """Idempotent cleanup for per-run registries on any exit path."""
     try:
@@ -1117,6 +1138,7 @@ async def _run_direct_inner(ctx):
                 + ", ".join(_img_paths)
                 + ". Reference them by path if needed (binary - do not read raw bytes)."
             )
+        await _summarize_left_out(ctx)
         messages = ctx.make_messages(ctx.pipeline, sys_p, direct_input, _direct_images, True, True, cached_mem_ctx=ctx.pipeline_mem_ctx, cached_sess_msgs=ctx.pipeline_sess_msgs)
         if _direct_audio and messages and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":
             messages[-1]["audio"] = list(_direct_audio)

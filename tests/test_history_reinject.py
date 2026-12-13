@@ -94,6 +94,18 @@ check("history off: no turns", history_turns(h40, 0, {})[0] == [])
 short_turns, short_dropped, short_marker = history_turns(chat(3), 3000, {})
 check("a short chat fits whole, no marker", len(short_turns) == 6 and not short_dropped and short_marker == -1)
 
+from context.chat import _normalize_seed  # noqa: E402
+
+big_first = [{"role": "user", "content": "FIRST " + "a " * 3000, "ts": TS0},
+             {"role": "assistant", "content": "r0 " + "b " * 50}] + chat(5, 400, 400)[0:]
+t_big, d_big, m_big = history_turns(big_first, 900, {})
+kept_big = _normalize_seed([dict(m) for m in t_big])
+check("a large anchor with nothing newer still reaches the prompt with its marker",
+      len(kept_big) >= 2 and kept_big[0]["content"].startswith("FIRST")
+      and any("left out here" in m["content"] for m in kept_big), [m["role"] for m in t_big])
+check("direct turns carry role and content only (no ts in the request)",
+      all(set(m) == {"role", "content"} for m in pick.anchor + pick.recent))
+
 # summary of what falls out (direct model faked)
 import context.compression as CMP  # noqa: E402
 
@@ -115,6 +127,37 @@ finally:
 check("the left-out turns are summarized, not lost",
       summ and summ["role"] == "user" and "prompt-1" in _seen.get("prompt", "")
       and "rules in prompt-1" in summ["content"] and str(len(pick.dropped)) in summ["content"])
+
+# the summary is made on the direct path, after routing
+import core.direct_runner as DR  # noqa: E402
+from types import SimpleNamespace as NS  # noqa: E402
+
+_calls = []
+
+
+async def _fake_summary(dropped):
+    _calls.append(len(dropped))
+    return {"role": "user", "content": "[CONVERSATION SUMMARY - fake]"}
+
+
+_saved_sd = CMP.summarize_dropped
+CMP.summarize_dropped = _fake_summary
+try:
+    sess = list(turns)
+    run_ctx = NS(pipeline_history_marker=marker, pipeline_history_dropped=dropped,
+                 pipeline_sess_msgs=sess, settings={})
+    asyncio.run(DR._summarize_left_out(run_ctx))
+    asyncio.run(DR._summarize_left_out(run_ctx))
+    off_sess = list(turns)
+    off_ctx = NS(pipeline_history_marker=marker, pipeline_history_dropped=dropped,
+                 pipeline_sess_msgs=off_sess, settings={"history_summarize_direct": False})
+    asyncio.run(DR._summarize_left_out(off_ctx))
+finally:
+    CMP.summarize_dropped = _saved_sd
+check("the direct path puts the summary where the marker stood, once",
+      sess[marker]["content"] == "[CONVERSATION SUMMARY - fake]" and _calls == [len(dropped)])
+check("with the summary off the marker stays and no model is asked",
+      "left out here" in off_sess[marker]["content"] and _calls == [len(dropped)])
 
 # ── 3. agentic: dated block of earlier prompts ───────────────────────────────
 blk = prompt_block(h40, 2000)

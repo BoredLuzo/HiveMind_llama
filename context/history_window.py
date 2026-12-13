@@ -117,8 +117,10 @@ def pick_turns(history: list, budget_tokens: int, *, anchor: bool = True) -> Tur
     first, without the new prompt). The recent part starts with a user
     turn so the turns keep alternating after the anchor pair.
     """
-    msgs = [_capped(m) for m in (history or [])
-            if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()]
+    # role and content only: the chat request carries nothing else (no ts)
+    msgs = [{"role": c["role"], "content": c["content"]}
+            for c in (_capped(m) for m in (history or [])
+                      if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip())]
     if budget_tokens <= 0 or not msgs:
         return TurnPick([], [], list(msgs))
     head: list = []

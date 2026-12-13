@@ -86,6 +86,10 @@ class RunContext:
     # the whole chat before this prompt (oldest first), for the agentic
     # coder's history block; pipeline_sess_msgs is the direct-mode window
     pipeline_history: list = field(default_factory=list)
+    # turns that did not fit the direct budget, and where their marker sits
+    # in pipeline_sess_msgs (-1 = none); the direct path summarizes them
+    pipeline_history_dropped: list = field(default_factory=list)
+    pipeline_history_marker: int = -1
 
     # ── Per-run mutable state ──
     agent_elapsed: dict = field(default_factory=dict)

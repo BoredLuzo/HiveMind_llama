@@ -528,12 +528,13 @@ async def _duo_dtool_setup(ctx, ps):
         history_budget(ctx.settings, "agentic", int(_dtool_ctx or 0)),
         anchor=history_anchor(ctx.settings, "agentic"),
     )
-    _hist_suffix = ("\n\n" + _hist_block) if _hist_block else ""
+    # earlier instructions first, so [GOAL] stands right above the current task
+    _hist_prefix = (_hist_block + "\n\n") if _hist_block else ""
     _goal_pin_msg: dict | None = {
         "role":    "user",
         "content": (
-            f"[GOAL — this is your fixed objective for this chunk, "
-            f"do not lose track of it]\n{_goal_summary}{_hist_suffix}"
+            f"{_hist_prefix}[GOAL — this is your fixed objective for this chunk, "
+            f"do not lose track of it]\n{_goal_summary}"
         ),
     }
     if _dtool_msgs and _goal_pin_msg:
@@ -552,8 +553,8 @@ async def _duo_dtool_setup(ctx, ps):
                 }
             else:
                 _pin_prefix = (
-                    "[GOAL — this is your fixed objective for this chunk, do not lose track of it]"
-                    + _hist_suffix
+                    _hist_prefix
+                    + "[GOAL — this is your fixed objective for this chunk, do not lose track of it]"
                     if (_goal_summary and _goal_summary in str(_existing_content))
                     else _goal_pin_msg["content"]
                 )

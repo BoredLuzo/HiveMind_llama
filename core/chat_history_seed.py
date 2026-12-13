@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 
-from context.compression import SESSION_COMPRESS_THRESHOLD, summarize_dropped
+from context.compression import SESSION_COMPRESS_THRESHOLD
 from context.history_window import history_anchor, pick_turns
 from core import state as _state
 from core.state import settings
@@ -28,6 +28,8 @@ class _ChatHistorySeedState:
     _pipeline_mem_ctx: str = ""
     _pipeline_sess_msgs: list = dataclasses.field(default_factory=list)
     _pipeline_history: list = dataclasses.field(default_factory=list)
+    _history_dropped: list = dataclasses.field(default_factory=list)
+    _history_marker: int = -1
     _sess_compress_threshold: int = 0
 
 
@@ -46,14 +48,15 @@ def history_turns(full: list, budget: int, cfg) -> tuple[list, list, int]:
         "role": "user",
         "content": f"[{len(pick.dropped)} earlier messages of this chat left out here]",
     }
-    return pick.anchor + [marker] + pick.recent, pick.dropped, len(pick.anchor)
+    # the history must end with a reply: a trailing user turn is taken for
+    # the new prompt and cut off (_normalize_seed) - with the anchor
+    close = [] if pick.recent else [{"role": "assistant", "content": "Noted."}]
+    return pick.anchor + [marker] + close + pick.recent, pick.dropped, len(pick.anchor)
 
 
 async def _chat_history_seed(ps):
     from core.llm_stream import _history_budget_tokens
     chat_id = ps.chat_id
-    mode = ps.mode
-    duo_config = ps.duo_config
     # HISTORY SOURCE (2026-10-03): the chat json transcript is the ONE
     # continuation source - UI and model now share the same story. The
     # sidecar "session" key demotes to a fallback for chats without a json.
@@ -130,12 +133,10 @@ async def _chat_history_seed(ps):
             limit=40, user_cap=8000, assistant_cap=8000,
         )
     _budget = _history_budget_tokens(settings)
+    # the left-out turns are summarized later, on the direct path only
+    # (direct_runner): here the route is not decided yet, and an agentic
+    # run must not load the direct model for a summary it never reads
     _pipeline_sess_msgs, _dropped, _marker = history_turns(_full, _budget, settings)
-    _agentic = (mode == "code_duo" or duo_config.agentic_mode)
-    if _marker >= 0 and not _agentic and settings.get("history_summarize_direct", True):
-        _sum_msg = await summarize_dropped(_dropped)
-        if _sum_msg:
-            _pipeline_sess_msgs[_marker] = _sum_msg
     _logger.info("[SESSION-WINDOW] chat=%d kept=%d left_out=%d budget=%d",
                  len(_full), len(_pipeline_sess_msgs), len(_dropped), _budget)
     _sess_compress_threshold = int(settings.get("session_compress_threshold", SESSION_COMPRESS_THRESHOLD))
@@ -147,4 +148,6 @@ async def _chat_history_seed(ps):
     ps._pipeline_mem_ctx = _pipeline_mem_ctx
     ps._pipeline_sess_msgs = _pipeline_sess_msgs
     ps._pipeline_history = _full
+    ps._history_dropped = _dropped
+    ps._history_marker = _marker
     ps._sess_compress_threshold = _sess_compress_threshold
