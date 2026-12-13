@@ -120,11 +120,10 @@ check(
     and ".think-block.open .think-body { display: block; }" in _css,
 )
 check(
-    "app.js defines _toggleThinkBlock setting dataset.userToggled and wires both builders",
+    # the header click is wired once on #chat and checked in the browser smoke (8h)
+    "app.js defines _toggleThinkBlock setting dataset.userToggled",
     "function _toggleThinkBlock(tb)" in _js
-    and "tb.dataset.userToggled = '1'" in _js
-    and "_toggleThinkBlock(thinkBlock)" in _js
-    and "_toggleThinkBlock(this.parentElement)" in _js,
+    and "tb.dataset.userToggled = '1'" in _js,
 )
 check(
     "app.js respects userToggled during streaming think tokens and closes think block on tool_gen",
