@@ -73,11 +73,15 @@ def _loopback(host: str) -> bool:
     return host.lower() in ("127.0.0.1", "localhost", "::1", "")
 
 
+def _any_host(host: str) -> bool:
+    return host.lower() in ("0.0.0.0", "::", "*")
+
+
 def is_port_busy(host: str, port: int) -> bool:
-    """Something accepts connections on port. For a loopback host both IPv4
-    and IPv6 count: a browser may resolve localhost to either."""
+    """Something accepts connections on port. For loopback or wildcard hosts
+    both IPv4 and IPv6 count (connect_ex to 0.0.0.0/:: fails on Windows)."""
     targets = [("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)] \
-        if _loopback(host) else [(host, socket.AF_INET6 if ":" in host else socket.AF_INET)]
+        if (_loopback(host) or _any_host(host)) else [(host, socket.AF_INET6 if ":" in host else socket.AF_INET)]
     for addr, family in targets:
         try:
             with socket.socket(family, socket.SOCK_STREAM) as s:
@@ -92,16 +96,21 @@ def is_port_busy(host: str, port: int) -> bool:
 def is_hivemind(host: str, port: int) -> bool:
     """A HiveMind answers /health with its own fields. Anything else - a dev
     server, a hung process, a different app - is not one."""
-    url_host = "127.0.0.1" if _loopback(host) else host
-    if ":" in url_host:
-        url_host = f"[{url_host}]"
-    try:
-        with urllib.request.urlopen(f"http://{url_host}:{port}/health", timeout=2.0) as r:
-            data = json.loads((r.read(4096) or b"").decode("utf-8", "replace"))
-    except (urllib.error.URLError, OSError, ValueError):
-        return False
-    return isinstance(data, dict) and data.get("status") == "ok" \
-        and "version" in data and "llama_ok" in data
+    if _loopback(host) or _any_host(host):
+        candidates = ["[::1]", "127.0.0.1"] if host.lower() in ("::1", "::") else ["127.0.0.1", "[::1]"]
+    else:
+        candidates = [f"[{host}]" if ":" in host else host]
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for url_host in candidates:
+        try:
+            with opener.open(f"http://{url_host}:{port}/health", timeout=2.0) as r:
+                data = json.loads((r.read(4096) or b"").decode("utf-8", "replace"))
+            if isinstance(data, dict) and data.get("status") == "ok" \
+                    and "version" in data and "llama_ok" in data:
+                return True
+        except (urllib.error.URLError, OSError, ValueError):
+            continue
+    return False
 
 
 def find_free_port(host: str, start: int, steps: int = FALLBACK_STEPS) -> int | None:
@@ -112,14 +121,14 @@ def find_free_port(host: str, start: int, steps: int = FALLBACK_STEPS) -> int | 
 
 
 def _listener_windows(port: int) -> tuple[int, str]:
-    out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True,
+    out = subprocess.run(["netstat", "-ano"], capture_output=True, text=True,
                          encoding="utf-8", errors="replace", timeout=10,
                          creationflags=_NO_WINDOW).stdout
     pid = 0
     for line in out.splitlines():
         parts = line.split()
         # Proto Local Foreign State PID; the state word depends on the UI language
-        if len(parts) >= 5 and parts[1].endswith(f":{port}") \
+        if len(parts) >= 5 and parts[0].upper() == "TCP" and parts[1].endswith(f":{port}") \
                 and parts[2] in ("0.0.0.0:0", "[::]:0", "*:*") and parts[-1].isdigit():
             pid = int(parts[-1])
             break

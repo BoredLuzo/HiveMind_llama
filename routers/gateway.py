@@ -161,12 +161,13 @@ async def gateway_start(req: Request):
         _log_start = _out.tell()
         _proc = subprocess.Popen([_sys.executable, "-m", "hivemind_gateway.main"], **_popen_kw)
         _out.close()
-        # A missing token or a broken install ends it within seconds.
+        # A missing token or a broken install ends it within seconds - and so
+        # do the kill switch and the UI veto, with exit code 0.
         try:
             _rc = await asyncio.to_thread(_proc.wait, _START_WATCH_S)
         except subprocess.TimeoutExpired:
-            _rc = 0
-        if _rc:
+            _rc = None
+        if _rc is not None:
             return JSONResponse({"ok": False, "error": _start_failure(_logs / "gateway_supervised.log", _log_start)},
                                 status_code=500)
         return {"ok": True,

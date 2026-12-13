@@ -1518,9 +1518,11 @@ async def run_planner(
 
     _wall_timeout = float(settings.get("duo_planner_thinking_timeout_s", 600.0))
     if use_thinking:
-        if _p_user_eff == "max":
+        from core.model_sampling import effort_ratio as _plan_eff_ratio
+        _p_eff_r = _plan_eff_ratio(_p_user_eff) or 0.0  # a custom number counts like its level
+        if _p_eff_r >= 0.9:
             _wall_timeout = max(_wall_timeout, 2400.0)
-        elif _p_user_eff == "high":
+        elif _p_eff_r >= 0.7:
             _wall_timeout = max(_wall_timeout, 1200.0)
 
     if use_thinking:
@@ -1867,9 +1869,11 @@ async def run_inloop_planner(
 
     _inloop_read_timeout = 600.0
     if use_thinking:
-        if _inloop_user_eff == "max":
+        from core.model_sampling import effort_ratio as _inloop_eff_ratio
+        _il_eff_r = _inloop_eff_ratio(_inloop_user_eff) or 0.0  # a custom number counts like its level
+        if _il_eff_r >= 0.9:
             _inloop_read_timeout = max(_inloop_read_timeout, 2400.0)
-        elif _inloop_user_eff == "high":
+        elif _il_eff_r >= 0.7:
             _inloop_read_timeout = max(_inloop_read_timeout, 1200.0)
     _plan_resp = None
     _plan_err_last = None

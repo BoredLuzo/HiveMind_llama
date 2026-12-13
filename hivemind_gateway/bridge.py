@@ -626,6 +626,10 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             mode = "deny"
         return mode
 
+    def own_run_active(self) -> bool:
+        """True while a run started from this phone is working."""
+        return self._run_lock.locked()
+
     def own_approval_pending(self) -> bool:
         """True while an OWN phone-run approval waits for 1/2/3 (ask
         mode): the run is paused engine-side until the answer lands."""
@@ -792,7 +796,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                 if sig != last_sig:
                     last_sig = sig
                     try:
-                        await self._settle_approval({
+                        settled = await self._settle_approval({
                             "run_id": run_id,
                             "decision_id": str(body.get("decision_id") or ""),
                             "tool": str(body.get("tool") or ""),
@@ -800,6 +804,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                             "kind": _kind,
                             "question": str(body.get("question") or ""),
                         }, appr_mode)
+                        if not settled:
+                            last_sig = ""  # the engine refused the decision: try again
                     except (HiveUnreachable, TelegramApiError, HTTPError, OSError):
                         last_sig = ""
             elif last_sig:
@@ -814,7 +820,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                     self.state.save()
                     self._log_note(
                         f"own approval for {run_id} expired engine-side - latch cleared")
-                    last_sig = ""
+                last_sig = ""  # also after an auto-answer, which opened no card
             await asyncio.sleep(1.0)
 
     def _active_run_fresh_unconfirmed(self) -> bool:
@@ -1092,6 +1098,10 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                     else:
                         _ar["run_id"] = _new_rid
                         self.state.save()
+                        # a run shorter than one mirror tick is never seen
+                        # as active there: mark it now, or the late-result
+                        # relay sends the answer a second time
+                        self._late_relayed.add(_new_rid)
                         if _approval_poll_task is None:
                             _approval_poll_task = asyncio.create_task(
                                 self._poll_own_approval(
@@ -1168,6 +1178,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                 self._skip_finish = True
                 if _rid:
                     self._handed_over[_rid] = str(chat_id)
+                    # the mirror delivers it now, also when it ends before the next tick
+                    self._late_relayed.discard(_rid)
                 self._notes_to_mirror()
                 try:
                     await self.ms.send_message(

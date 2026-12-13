@@ -66,13 +66,18 @@ function _chatEnsureFollowListener() {
   }, { passive: true });
   c.addEventListener('wheel', function(e) {
     if (!e || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    var now = Date.now();
     var inner = _innerScrollBox(e.target, c);
     c._ptrTravel = 0;
-    if (!inner || (c._ptrOn && inner.contains(c._ptrOn))) return;
+    // once a gesture is redirected, all of it is: under the still pointer
+    // text and boxes take turns, and mixing native and redirected scrolling
+    // made the chat jump back to an old target
+    var midGesture = now - (c._wheelRedirTs || 0) < 250;
+    if (!midGesture && (!inner || (c._ptrOn && inner.contains(c._ptrOn)))) return;
     e.preventDefault();
+    e.stopPropagation();  // the box under the pointer must not see it (its own follow would stop)
     var step = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? c.clientHeight : 1);
-    var now = Date.now();
-    var from = (now - (c._wheelRedirTs || 0) < 250) ? c._wheelRedirTo : c.scrollTop;
+    var from = midGesture ? c._wheelRedirTo : c.scrollTop;
     var to = Math.max(0, Math.min(c.scrollHeight - c.clientHeight, from + e.deltaY * step));
     c._wheelRedirTs = now;
     c._wheelRedirTo = to;

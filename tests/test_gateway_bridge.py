@@ -830,6 +830,7 @@ async def _main():
     await t_tg_visibility()
     await t_gate_force_owner()
     await t_tg_audit()
+    await t_review_fixes()
 
 
 # 2026-10-05 UX round: rich rendering, tappable approvals
@@ -1853,6 +1854,126 @@ def t_429_retry():
     check("AUDIT: 429 retried after retry_after",
           out.get("message_id") == 7)
     check("AUDIT: exactly one retry", calls["n"] == 2)
+
+
+# ── outside review (2026-12-13) ─────────────────────────────────────────
+async def t_review_fixes():
+    class MirrorHive(FakeHive):
+        def __init__(self, events=None):
+            super().__init__(events or [])
+            self.settings_body = {"telegram_mirror_enabled": True}
+
+    def _done_journal(br, rid, text):
+        return {"active": True, "run_id": rid, "done": True, "aborted": False,
+                "ts": br._proc_start + 1, "n": 2, "chat_id": "chat01",
+                "frames": ['data: {"type": "token", "content": "%s"}' % text,
+                           'data: {"type": "done", "stop_reason": "completed"}']}
+
+    # a phone run shorter than one mirror tick: delivered once, by itself
+    hive = MirrorHive([{"type": "run_id", "run_id": "fast-1"},
+                       {"type": "token", "content": "Quick answer."},
+                       {"type": "done", "elapsed": 0.2, "stop_reason": "completed"}])
+    br, st, ms = _mk("gwbr_fast_", hive)
+    await br.start_text_run("quick question")
+    sent = sum(m.count("Quick answer.") for m in ms.messages)
+    hive.journal_body = _done_journal(br, "fast-1", "Quick answer.")
+    await br.mirror_tick()
+    check("REVIEW: a phone run shorter than a mirror tick is not sent twice",
+          sent >= 1 and sum(m.count("Quick answer.") for m in ms.messages) == sent,
+          str(ms.messages))
+
+    # the stream broke and the mirror took over: a quick end still arrives
+    class BrokenHive(MirrorHive):
+        async def stream(self, q, chat_id, images=None, mode="", overrides=None, workspace=""):
+            yield {"type": "run_id", "run_id": "broke-1"}
+            raise HiveUnreachable("stream reset")
+    hive = BrokenHive()
+    hive.journal_body = {"active": True, "done": False, "aborted": False}
+    br, st, ms = _mk("gwbr_broke_", hive)
+    await br.start_text_run("long task")
+    hive.journal_body = _done_journal(br, "broke-1", "Late but here.")
+    await br.mirror_tick()
+    check("REVIEW: a handed-over run that ends before the next tick still arrives",
+          any("Late but here." in m for m in ms.messages), str(ms.messages))
+
+    # an auto-answer the engine refused is tried again; a new card after an
+    # auto-answer with the same look is answered too
+    hive = MirrorHive()
+    br, st, ms = _mk("gwbr_appr_", hive)
+    br._effective_approval_mode = lambda s: "deny"
+    card = {"active": True, "decision_id": "", "tool": "run_bash", "preview": "rm -r build", "kind": "approval"}
+    codes = [503, 200]
+
+    async def _decide(run_id, answer, decision_id="", tool=""):
+        hive.denies.append((run_id, answer))
+        return FakeResponse(codes.pop(0) if codes else 200, {})
+    hive.decide_approval = _decide
+    hive.pending_body = card
+    stop = asyncio.Event()
+    task = asyncio.create_task(br._poll_own_approval("appr-1", stop, "deny"))
+    await asyncio.sleep(2.5)
+    stop.set()
+    await task
+    check("REVIEW: a refused auto-deny is sent again, then not repeated",
+          hive.denies == [("appr-1", "3"), ("appr-1", "3")], str(hive.denies))
+    bodies = [card, {"active": False}, card]
+
+    async def _pending(run_id):
+        return FakeResponse(200, dict(bodies.pop(0) if bodies else {"active": False}))
+    hive.pending_approval = _pending
+    hive.denies.clear()
+    stop = asyncio.Event()
+    task = asyncio.create_task(br._poll_own_approval("appr-2", stop, "deny"))
+    await asyncio.sleep(2.5)
+    stop.set()
+    await task
+    check("REVIEW: the same call asked again after an auto-deny is answered again",
+          len(hive.denies) == 2, str(hive.denies))
+
+    # two passes at once steer a message into the run only once
+    hive = MirrorHive()
+    br, st, ms = _mk("gwbr_steer_", hive)
+    st.data["active_run"] = {"run_id": "steer-1", "chat_id": "chat01"}
+    gate = asyncio.Event()
+
+    async def _slow_steer(run_id, text):
+        hive.steered.append((run_id, text))
+        await gate.wait()
+        return FakeResponse(200, {"status": "queued"})
+    hive.steer = _slow_steer
+    br._notes.append({"text": "use port 9000", "images": [], "rid": None, "mirror": False})
+    passes = [asyncio.create_task(br._pass_notes_on()) for _ in range(2)]
+    await asyncio.sleep(0.05)
+    gate.set()
+    await asyncio.gather(*passes)
+    check("REVIEW: a message is steered into the run once", len(hive.steered) == 1, str(hive.steered))
+
+    async def _refuse(run_id, text):
+        return FakeResponse(503, {})
+    hive.steer = _refuse
+    br._notes.append({"text": "and log it", "images": [], "rid": None, "mirror": False})
+    await br._pass_notes_on()
+    check("REVIEW: a refused message waits for the next pass", br._notes[-1]["rid"] is None)
+
+    # tool lines: names are escaped, a block never outgrows a message
+    hive = MirrorHive()
+    br, st, ms = _mk("gwbr_block_", hive)
+
+    async def _yes():
+        return True
+    br._may_show = _yes
+    view = br._new_view() if hasattr(br, "_new_view") else __import__(
+        "hivemind_gateway.bridge_show", fromlist=["new_view"]).new_view()
+    await br._show_tool(view, {"type": "tool_call", "name": "my<tool>", "extra": {"cmd": "go"}})
+    for i in range(12):
+        await br._show_tool(view, {"type": "tool_call", "name": "run_bash",
+                                   "extra": {"cmd": f"echo {i} " + "<&>" * 60}})
+    await br._end_block(view)
+    texts = [m for m, mode in zip(ms.messages, ms.parse_modes) if mode == "HTML"] + [t for _, t in ms.edits]
+    check("REVIEW: an unknown tool name is escaped in the HTML",
+          any("my&lt;tool&gt;" in t for t in texts) and not any("my<tool>" in t for t in texts))
+    check("REVIEW: every tool block fits one Telegram message",
+          texts and max(len(t) for t in texts) <= 4096, str(max((len(t) for t in texts), default=0)))
 
 
 asyncio.run(_main())

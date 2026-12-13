@@ -83,7 +83,7 @@ function _tokenFlushLoop() {
         S.curAgent._inThink = false;
         var after = combined.split('</think>').slice(1).join('</think>');
         S.curAgent._thinkBuf = '';
-        if (thinkBlockEl) thinkBlockEl.classList.remove('live', 'open');
+        _thinkBlockFinished(thinkBlockEl);
         // THINK-CODE-FORMAT (2026-09-17): on close, render ``` fences in the
         // reasoning text as real code blocks (plain textContent otherwise).
         if (thinkBodyEl) _renderThinkCodeBlocks(thinkBodyEl);

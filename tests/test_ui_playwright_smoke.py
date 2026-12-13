@@ -1148,6 +1148,84 @@ def main() -> int:
                 check("8h. a block that scrolled under the resting pointer leaves the wheel to the chat; pointing at it scrolls it",
                       under and latched["tbTop"] == before["tbTop"] and latched["chatTop"] < before["chatTop"] - 60
                       and inner < before["tbTop"], repr((under, before, latched, inner))[:300])
+                # one gesture stays with the chat, also when text slides under the
+                # pointer between two wheel turns; the box under it keeps following
+                gesture = page.evaluate("""() => {
+                    const c = document.getElementById('chat');
+                    const wrap = document.createElement('div'); wrap.id = 'latch-test2';
+                    let html = '';
+                    for (let i = 0; i < 80; i++) html += '<div class="ln" style="height:40px">line ' + i + '</div>';
+                    html += '<div class="think-block open"><div class="think-hdr">t</div>'
+                         + '<div class="think-body" style="max-height:200px;overflow-y:auto">'
+                         + Array.from({length: 200}, (_, i) => 'thought ' + i).join('<br>') + '</div></div>';
+                    wrap.innerHTML = html; c.appendChild(wrap);
+                    c.scrollTop = c.scrollHeight;
+                    const tb = wrap.querySelector('.think-body'); tb.scrollTop = tb.scrollHeight;
+                    _elEnsureFollowListener(tb); tb._followBottom = true;
+                    c._ptrOn = null; c._wheelRedirTs = 0;
+                    const wheel = (el) => { const e = new WheelEvent('wheel', {deltaY: -100, bubbles: true, cancelable: true});
+                                            el.dispatchEvent(e); return e.defaultPrevented; };
+                    const start = c.scrollTop;
+                    const first = wheel(tb), followKept = tb._followBottom === true;
+                    const second = wheel(wrap.querySelector('.ln'));
+                    const res = {first, second, followKept, moved: start - c._wheelRedirTo};
+                    wrap.remove();
+                    return res;
+                }""")
+                check("8h. one wheel gesture stays with the chat; the box under the pointer keeps following",
+                      gesture == {"first": True, "second": True, "followKept": True, "moved": 200}, repr(gesture))
+                ends = page.evaluate("""() => {
+                    const saved = S.curAgent, c = document.getElementById('chat'), out = {};
+                    for (const pref of ['open', 'auto', 'closed']) {
+                        S.thinkBlocks = pref;
+                        const tid = 'smk-' + pref;
+                        const body = document.createElement('div'); body.id = 'ab-' + tid; c.appendChild(body);
+                        const tb = _buildAgentThinkBlock(tid); c.appendChild(tb);
+                        S.curAgent = {tid: tid};
+                        _tokenQueue = ['<think>weigh it']; _tokenFlushLoop();
+                        if (pref === 'closed') _toggleThinkBlock(tb);  // the user opens it while it thinks
+                        _tokenQueue = ['</think>Answer.']; _tokenFlushLoop();
+                        out[pref] = tb.classList.contains('live') ? 'live' : (tb.classList.contains('open') ? 'open' : 'closed');
+                        body.remove(); tb.remove();
+                    }
+                    S.thinkBlocks = 'auto';
+                    const body = document.createElement('div'); body.id = 'ab-smk-tool'; c.appendChild(body);
+                    const tb = _buildAgentThinkBlock('smk-tool'); c.appendChild(tb); _thinkBlockStarted(tb);
+                    S.curAgent = {tid: 'smk-tool'}; S._thinkBlockId = tb.id;
+                    _toolGenStream({name: 'write_file', index: 0, call_id: 'c-smk', args_delta: '{"path": "a.py"'});
+                    out.tool = tb.classList.contains('live') ? 'live' : (tb.classList.contains('open') ? 'open' : 'closed');
+                    body.remove(); tb.remove();
+                    S.curAgent = saved; S._thinkBlockId = null; _tgCards = {}; _tokenQueue = [];
+                    return out;
+                }""")
+                check("8h. a block that ends in the answer or in a file write follows the setting and the user's click",
+                      ends == {"open": "open", "auto": "closed", "closed": "open", "tool": "closed"}, repr(ends))
+                planner = page.evaluate("""async () => {
+                    const tick = () => new Promise(r => setTimeout(r, 30));
+                    const run = async (pref, click) => {
+                        S.thinkBlocks = pref;
+                        EVENT_HANDLERS.planner_start({thinking: true, model: 'planner-model'});
+                        const det = document.getElementById('planner-think-block');
+                        await tick();
+                        if (click) det.querySelector('summary').click();
+                        await tick();
+                        EVENT_HANDLERS.planner_thinking_token({content: 'weighing the plan'});
+                        EVENT_HANDLERS.planner_thinking({elapsed: 3});
+                        const during = det.open;
+                        EVENT_HANDLERS.planner_plan_token({content: '1. do it'});
+                        const after = det.open;
+                        clearInterval(window._plannerTickInterval); window._plannerTickInterval = null;
+                        ['planner-think-block', 'planner-plan-block', 'planner-bubble'].forEach(rmEl);
+                        return [during, after];
+                    };
+                    const out = {auto: await run('auto', false), closedByUser: await run('auto', true),
+                                 openedByUser: await run('closed', true)};
+                    S.thinkBlocks = 'auto';
+                    return out;
+                }""")
+                check("8h. the planner block closes by itself when the plan starts, a click by the user holds",
+                      planner == {"auto": [True, False], "closedByUser": [False, False], "openedByUser": [True, True]},
+                      repr(planner))
 
                 with lock:
                     unmocked = list(unexpected_routes)

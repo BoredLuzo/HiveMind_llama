@@ -84,8 +84,11 @@ with tempfile.TemporaryDirectory() as td:
     check("a normal model passes", _problem("m:1b", usual, old) is None)
     check("an unreadable library never blocks", _problem("m:1b", brand_new, odd) is None)
     check("own engine skips the llama.cpp checks",
-          _problem("m:1b", part1, old, {"server_bin": "x"}) is None
+          _problem("m:1b", part1, old, {"server_bin": str(old)}) is None
           and _problem("m:1b", None, old, {"external_port": 9999}) is None)
+    gone_bin = _problem("m:1b", usual, old, {"server_bin": str(root / "gone" / "my-server")})
+    check("an own engine that is gone is named before the start",
+          gone_bin is not None and "my-server" in gone_bin.reason, str(gone_bin))
 
     with mock.patch.object(MR, "model_problem", side_effect=lambda m: unsupported if m == "bad" else None):
         found = asyncio.run(MR.first_model_problem(["good", "good", "bad"]))

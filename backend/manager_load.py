@@ -1232,6 +1232,9 @@ class LlamaLoadMixin:
                     except SlotAbortedError:
                         raise
                     except RuntimeError as _start_exc:
+                        from .model_ready import ModelNotReadyError as _MnrErr
+                        if isinstance(_start_exc, _MnrErr):
+                            raise
                         if _slot_aborted(slot, _claim_gen):
                             raise SlotAbortedError(
                                 f"Model load for '{model}' aborted (slot killed or purged)."

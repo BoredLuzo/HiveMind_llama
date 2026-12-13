@@ -318,7 +318,11 @@ _WORD_RE = re.compile(r"[^\W\d_]{2}")
 _NEAR_LOOP_WINDOW = 4096
 _NEAR_LOOP_ZLIB = 0.20
 _NEAR_LOOP_DISTINCT = 0.06
-_NEAR_LOOP_WORDS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d+")
+# Words of any script: Chinese and Japanese write without spaces, so each of
+# their characters counts as one word. Identifiers stay whole (foo_bar1), as
+# in the measurement - split at _ and digits, real JSON fell under 6 %.
+_CJK = "\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
+_NEAR_LOOP_WORDS = re.compile(rf"[{_CJK}]|[^\W\d{_CJK}][^\W{_CJK}]*|\d+")
 
 
 def near_repeat_loop(text: str) -> bool:
@@ -341,7 +345,7 @@ def text_has_loop(text: str) -> bool:
     if len(text) < _NEAR_LOOP_WINDOW:
         return thinking_drift(text)
     for end in range(_NEAR_LOOP_WINDOW, len(text) + 1, _NEAR_LOOP_WINDOW // 2):
-        if thinking_drift(text[:end]):
+        if thinking_drift(text[max(0, end - _NEAR_LOOP_WINDOW) : end]):
             return True
     return thinking_drift(text)
 

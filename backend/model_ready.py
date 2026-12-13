@@ -89,9 +89,17 @@ def _download_again_fix() -> str:
 
 
 def _build_number(llama_bin: Path | str) -> int:
-    """Build number from the folder name of the official archives, else 0."""
-    m = re.search(r"b(\d{4,})", Path(llama_bin).parent.name, re.IGNORECASE)
-    return int(m.group(1)) if m else 0
+    """Build number from the folder name of the official archives, else 0.
+    Some archives nest the binary in bin/ or build/bin/: only those folders
+    are climbed, never the whole path, where a user name like b12345 sits."""
+    folder = Path(llama_bin).parent
+    while True:
+        m = re.search(r"b(\d{4,})", folder.name, re.IGNORECASE)
+        if m:
+            return int(m.group(1))
+        if folder.name.lower() not in ("bin", "build") or folder.parent == folder:
+            return 0
+        folder = folder.parent
 
 
 def engine_label(llama_bin: Path | str | None = None) -> str:
@@ -196,17 +204,25 @@ def _engine_knows(llama_bin: Path, arch: str) -> bool | None:
 
 
 def _read_llama_library(llama_bin: Path) -> bytes:
-    """Bytes of the llama library next to *llama_bin* (the binary if static)."""
+    """Bytes of the llama library next to *llama_bin* or sibling lib/ (binary if static)."""
     try:
-        libs = sorted(p for p in llama_bin.parent.iterdir()
-                      if re.fullmatch(r"(?:lib)?llama\.(?:dll|dylib|so(?:\.\d+)*)",
-                                      p.name, re.IGNORECASE) and p.is_file())
+        _search_dirs = [llama_bin.parent]
+        _sib_lib = llama_bin.parent.parent / "lib"
+        if _sib_lib.is_dir():
+            _search_dirs.append(_sib_lib)
+        libs = sorted(
+            p for d in _search_dirs for p in d.iterdir()
+            if re.fullmatch(r"(?:lib)?llama\.(?:dll|dylib|so(?:\.\d+)*)",
+                            p.name, re.IGNORECASE) and p.is_file()
+        )
         lib = libs[0] if libs else llama_bin
         key = (str(lib), lib.stat().st_mtime_ns)
-        if key not in _LIB_CACHE:
+        data = _LIB_CACHE.get(key)
+        if data is None:
+            data = lib.read_bytes()
             _LIB_CACHE.clear()
-            _LIB_CACHE[key] = lib.read_bytes()
-        return _LIB_CACHE[key]
+            _LIB_CACHE[key] = data
+        return data
     except OSError as exc:
         logger.debug("[MODEL-READY] llama library not readable: %s", exc)
         return b""
@@ -250,8 +266,15 @@ def model_problem(model: str) -> ModelNotReadyError | None:
         return None
     path = resolve_model_path(name, quiet=True) if name else None
     problem = file_problem(name, path)
-    if problem or engine.get("server_bin"):
+    if problem:
         return problem
+    server_bin = str(engine.get("server_bin") or "").strip()
+    if server_bin:  # its own engine: the llama.cpp checks do not apply
+        if not Path(server_bin).is_file():
+            return ModelNotReadyError(
+                f"The custom engine for {name} does not exist: {server_bin}.",
+                "Correct server_bin in the model profile (model_configs/user).")
+        return None
     return engine_missing_problem() or llama_cpp_problem(name, path)
 
 

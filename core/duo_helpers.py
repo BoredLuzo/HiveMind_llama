@@ -1068,13 +1068,14 @@ def _resolve_duo_run_timeout_seconds(profile: str) -> float:
         _out_to = max(90.0, min(_balanced, 300.0))
     else:
         _out_to = max(120.0, _balanced)
-    from core.model_sampling import normalize_reasoning_effort as _norm_to_re
-    _eff_to = _norm_to_re((_st.settings or {}).get("reasoning_effort"))
-    if _eff_to == "max":
+    from core.model_sampling import effort_ratio, normalize_reasoning_effort
+    # a custom number (0.01-0.99) waits like the named level it is closest to
+    _eff_r = effort_ratio(normalize_reasoning_effort((_st.settings or {}).get("reasoning_effort"))) or 0.0
+    if _eff_r >= 0.9:      # max = 0.95
         _out_to = max(_out_to, 3600.0)
-    elif _eff_to == "high":
+    elif _eff_r >= 0.7:    # high = 0.8
         _out_to = max(_out_to, 1800.0)
-    elif _eff_to == "medium":
+    elif _eff_r >= 0.4:    # medium = 0.5
         _out_to = max(_out_to, 900.0)
     return _out_to
 

@@ -7,7 +7,8 @@
 # ==============================================================================
 set -uo pipefail
 
-export HIVEMIND_CALL_CWD="$PWD"
+# the sudo re-run below passes the first caller's folder on: keep it
+export HIVEMIND_CALL_CWD="${HIVEMIND_CALL_CWD:-$PWD}"
 _src_path="${BASH_SOURCE[0]}"
 _real_src="$(readlink -f "$_src_path" 2>/dev/null || printf '%s' "$_src_path")"
 SCRIPT_DIR="$(cd "$(dirname "$_real_src")" && pwd -P)"

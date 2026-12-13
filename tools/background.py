@@ -121,6 +121,11 @@ def background_part(cmd: str) -> str | None:
     return cmd if _SERVER.fullmatch(f"{program} {args}".strip()) else None
 
 
+# A start that printed an error is dying, not up: under load its exit can
+# come seconds after the last line (Python's traceback, Node's "Error: ...").
+_CRASH_LINE = re.compile(r"Traceback \(most recent call last\)|^\s*\w*(?:Error|Exception)\b[^\n]*:", re.M)
+
+
 def wait_for_start(handle: str, max_s: float = 6.0, quiet_s: float = 1.0) -> int | None:
     """Wait for an early end or the first output. Exit code, None if still running."""
     with _LOCK:
@@ -134,11 +139,17 @@ def wait_for_start(handle: str, max_s: float = 6.0, quiet_s: float = 1.0) -> int
         if code is not None:
             entry["reader"].join(timeout=1.0)
             return code
-        if len(entry["buf"]) != size:
-            size, changed = len(entry["buf"]), time.monotonic()
-        elif size and time.monotonic() - changed >= quiet_s:
+        with _LOCK:
+            buf = entry["buf"]
+        if len(buf) != size:
+            size, changed = len(buf), time.monotonic()
+        elif size and time.monotonic() - changed >= quiet_s and not _CRASH_LINE.search(buf):
             break
         time.sleep(0.05)
+    code = entry["proc"].poll()
+    if code is not None:
+        entry["reader"].join(timeout=1.0)
+        return code
     return None
 
 

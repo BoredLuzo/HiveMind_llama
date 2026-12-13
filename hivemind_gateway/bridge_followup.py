@@ -70,13 +70,15 @@ class _BridgeFollowupMixin:
         there is nobody to send to: the run_id event calls this again."""
         rid = self._own_run_id()
         for note in [n for n in self._notes if rid and not n["rid"] and not n["images"]]:
+            note["rid"] = rid  # claimed before the await: a second pass must not send it too
             try:
                 resp = await self.hive.steer(rid, note["text"])
             except (HiveUnreachable, HTTPError, OSError) as exc:
+                note["rid"] = None
                 self._log_note(f"message not passed on, it waits for the run end: {exc}")
                 return
-            if getattr(resp, "status_code", 500) < 300:
-                note["rid"] = rid
+            if getattr(resp, "status_code", 500) >= 300:
+                note["rid"] = None
 
     def _note_read(self, ev: dict) -> bool:
         """The run has read a message. True if it came from this phone."""

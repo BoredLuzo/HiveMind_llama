@@ -334,6 +334,9 @@ def test_c13_sandbox_and_exec() -> None:
             def poll(self):
                 return 0
 
+            def kill(self):  # a held process without a handle is ended
+                pass
+
         def _fake_popen(cmd, **kw):
             popen_args.append({"cmd": cmd, **kw})
             return _FakeProc()

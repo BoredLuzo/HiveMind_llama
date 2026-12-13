@@ -704,7 +704,7 @@ if errorlevel 1 (
     echo.
 ) else (
     choice /c YN /n /m "Set up SearXNG now? [Y/N] "
-    if !errorlevel! equ 1 call searxng.bat install %SEARXNG_PORT%
+    if !errorlevel! equ 1 call "%~dp0searxng.bat" install %SEARXNG_PORT%
 )
 
 echo.

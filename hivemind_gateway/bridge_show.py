@@ -43,6 +43,7 @@ WRITE_TOOLS = {name for name, (icon, _) in TOOL_NAMES.items() if icon in ("📝"
 # The owner sees these as a card, a file or the end of the run.
 _SILENT_TOOLS = {"ask_user", "task_complete", "send_file"}
 _BLOCK_LINES = 12
+_BLOCK_CHARS = 3500  # Telegram takes 4096 per message, the HTML tags count too
 _TEXT_CAP = 3500
 _THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.S)
 
@@ -265,7 +266,7 @@ class _BridgeShowMixin:
         if name in _SILENT_TOOLS or not line or not await self._may_show():
             return
         main, note = tool_detail(ev)
-        html = (f"{tool_title(name)} <code>{escape(_short_path(main), quote=False)}</code>"
+        html = (f"{escape(tool_title(name), quote=False)} <code>{escape(_short_path(main), quote=False)}</code>"
                 + (f" {escape(note, quote=False)}" if note else ""))
         seen = view["tool_relay_seen"]
         seen[line] = seen.get(line, 0) + 1
@@ -314,7 +315,8 @@ class _BridgeShowMixin:
         same = next((x for x in (block or {}).get("lines", []) if x["key"] == line["key"]), None)
         if same:
             same.update(times=line["times"], failed="")
-        elif block and len(block["lines"]) < _BLOCK_LINES:
+        elif block and len(block["lines"]) < _BLOCK_LINES \
+                and len(self._block_text(block["lines"] + [line])[0]) <= _BLOCK_CHARS:
             block["lines"].append(line)
         else:
             await self._end_block(view)

@@ -278,8 +278,10 @@ var EVENT_HANDLERS = {
       _det.addEventListener('toggle', function() {
         var _ico = document.getElementById('planner-think-toggle-icon');
         if (_ico) _ico.textContent = _det.open ? '\u25bc' : '\u25b6';
-        if (_det.open) window._plannerThinkManualOpen = true;
       });
+      // the toggle event also fires when the code opens the block; only a
+      // click on the header is the user's choice, and it holds for this run
+      _det.querySelector('summary').addEventListener('click', function() { window._plannerThinkManualOpen = true; });
       _c.appendChild(_det);
     }
     // client-side second ticker
@@ -302,7 +304,7 @@ var EVENT_HANDLERS = {
       var _hbSec = d.elapsed || Math.round((Date.now() - (window._plannerTickStart || Date.now())) / 1000);
       _thinkContent.textContent = '\u23f3 Thinking\u2026 ' + _hbSec + 's';
       var _detHb = document.getElementById('planner-think-block');
-      if (_detHb && !_detHb.open && _thinkBlockPref() !== 'closed') _detHb.open = true;
+      if (_detHb && !_detHb.open && !window._plannerThinkManualOpen && _thinkBlockPref() !== 'closed') _detHb.open = true;
     }
   },
 
@@ -316,7 +318,7 @@ var EVENT_HANDLERS = {
       _thinkProg.textContent = '\u23f3 Model is thinking internally (buffered)\u2026 ' + _progSec + 's\n'
         + '(tokens appear only after the thinking block finishes)';
       var _detProg = document.getElementById('planner-think-block');
-      if (_detProg && !_detProg.open && _thinkBlockPref() !== 'closed') _detProg.open = true;
+      if (_detProg && !_detProg.open && !window._plannerThinkManualOpen && _thinkBlockPref() !== 'closed') _detProg.open = true;
     }
     // Set the token count to "buffered" as long as there is no real token
     var _tcProg = document.getElementById('planner-think-token-count');
@@ -347,8 +349,8 @@ var EVENT_HANDLERS = {
         _detFb.addEventListener('toggle', function() {
           var _ico = document.getElementById('planner-think-toggle-icon');
           if (_ico) _ico.textContent = _detFb.open ? '\u25bc' : '\u25b6';
-          if (_detFb.open) window._plannerThinkManualOpen = true;
         });
+        _detFb.querySelector('summary').addEventListener('click', function() { window._plannerThinkManualOpen = true; });
         // FIX (order fix): insert the thinking block BEFORE the plan block if it already exists.
         // Without the fix: _detFb gets appended at the end → appears AFTER the plan text when
         // planner_start is missing (e.g. llama.cpp buffering) and plan_token already arrived.
@@ -383,7 +385,7 @@ var EVENT_HANDLERS = {
       }
       var _det2 = document.getElementById('planner-think-block');
       if (_det2) {
-        if (!_det2.open && _thinkBlockPref() !== 'closed') _det2.open = true;
+        if (!_det2.open && !window._plannerThinkManualOpen && _thinkBlockPref() !== 'closed') _det2.open = true;
         if (_chatFollow) _scrollElToBottomSoon(_thinkEl);
       }
     }

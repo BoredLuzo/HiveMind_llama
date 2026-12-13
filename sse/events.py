@@ -272,6 +272,14 @@ def make_tool_result_event(name: str, result: str) -> dict:
     _full = result.strip()
     if UI_DIFF_HEAD not in _full:
         _full = _full[:4000]
+    else:
+        # one diff is capped where it is made; a patch over many files joins
+        # several, so the part after the head gets the same bound here
+        from tools.workspace import UI_DIFF_MAX_CHARS
+        _head, _, _diff = _full.partition(UI_DIFF_HEAD)
+        if len(_diff) > UI_DIFF_MAX_CHARS:
+            _diff = _diff[:UI_DIFF_MAX_CHARS].rpartition("\n")[0] + "\n... [diff truncated]\n```"
+        _full = _head[:4000] + UI_DIFF_HEAD + _diff
 
     return {
         "type": "tool_result",

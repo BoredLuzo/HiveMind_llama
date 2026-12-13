@@ -1168,7 +1168,8 @@ class Gateway:
         # A document must not become steering for an unrelated active run
         # (the extracted text can be very large). Ask the owner to resend it
         # when the current run is done.
-        if self.bridge.mirror_intercept(prompt) or self.bridge.own_approval_pending():
+        if (self.bridge.mirror_intercept(prompt) or self.bridge.own_approval_pending()
+                or self.bridge.own_run_active()):
             await self.reply(p.chat_id,
                              "⏳ A run is active - the document was not injected "
                              "into it. Send it again when the run has finished.",
@@ -1641,35 +1642,42 @@ async def _mirror_loop(gw: Gateway) -> None:
     Telegram poll loop; every error is contained — the mirror must
     never take the gateway down."""
     tick: asyncio.Task | None = None
-    while True:
-        if kill_switch_active():
-            break
-        # P8-lite supervisor heartbeat: the UI's start/stop/status reads
-        # this liveness beacon (fire-and-forget, see hive_client). The
-        # process birth (FILETIME) lets /gateway/stop verify the pid was
-        # not recycled by another process inside the freshness window
-        # (deep audit 2026-10-05).
-        # C8 (audit 2026-11-03): a single unexpected error in heartbeat or
-        # mirror_tick used to kill the whole loop (heartbeat, cron and the
-        # approval relay) while the process stayed alive. One bad tick must
-        # not take the gateway down.
-        try:
-            await gw.hive.heartbeat(os.getpid(), {
-                "paired": gw.owner_id is not None,
-                "mode": gw.state.data.get("mode") or "",
-                "restricted": getattr(gw, "phone_restricted", None),
-                "birth": _process_birth(os.getpid()),
-            })
-            # a result that waits for the network must not stop the heartbeat
-            if tick is None or tick.done():
-                tick = asyncio.create_task(gw.bridge.mirror_tick())
-            await asyncio.wait({tick}, timeout=15.0)
-            if tick.done():
-                tick.result()
-        except (HiveUnreachable, OSError, ValueError, TypeError, KeyError,
-                IndexError, RuntimeError, AttributeError, TimeoutError) as _hb_exc:
-            log.warning("[HEARTBEAT] tick failed: %s", _hb_exc)
-        await asyncio.sleep(5.0)
+    try:
+        while True:
+            if kill_switch_active():
+                break
+            # P8-lite supervisor heartbeat: the UI's start/stop/status reads
+            # this liveness beacon (fire-and-forget, see hive_client). The
+            # process birth (FILETIME) lets /gateway/stop verify the pid was
+            # not recycled by another process inside the freshness window
+            # (deep audit 2026-10-05).
+            # C8 (audit 2026-11-03): a single unexpected error in heartbeat or
+            # mirror_tick used to kill the whole loop (heartbeat, cron and the
+            # approval relay) while the process stayed alive. One bad tick must
+            # not take the gateway down.
+            try:
+                await gw.hive.heartbeat(os.getpid(), {
+                    "paired": gw.owner_id is not None,
+                    "mode": gw.state.data.get("mode") or "",
+                    "restricted": getattr(gw, "phone_restricted", None),
+                    "birth": _process_birth(os.getpid()),
+                })
+                # a result that waits for the network must not stop the heartbeat
+                if tick is None or tick.done():
+                    tick = asyncio.create_task(gw.bridge.mirror_tick())
+                await asyncio.wait({tick}, timeout=15.0)
+                if tick.done():
+                    tick.result()
+            except (HiveUnreachable, OSError, ValueError, TypeError, KeyError,
+                    IndexError, RuntimeError, AttributeError, TimeoutError) as _hb_exc:
+                log.warning("[HEARTBEAT] tick failed: %s", _hb_exc)
+            await asyncio.sleep(5.0)
+    finally:
+        # a cancelled loop does not cancel the tick it waits for: a tick left
+        # running could talk to Telegram after the client was closed
+        if tick is not None and not tick.done():
+            tick.cancel()
+            await asyncio.gather(tick, return_exceptions=True)
 
 
 async def run() -> int:

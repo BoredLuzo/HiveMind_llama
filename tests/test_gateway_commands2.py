@@ -590,6 +590,84 @@ async def t_send_file():
           any("inside the workspace" in t for _, t in api.sent), f"({api.sent})")
 
 
+async def t_review_fixes():
+    """Outside review 2026-12-13: documents, the start route, the mirror loop."""
+    import dataclasses
+    gw, st, api = _gw("gwcmd_doc_")
+
+    async def _download(file_id, max_bytes=0):
+        return b"%PDF-1.4 invented"
+
+    async def _extract(blob):
+        return {"text": "Quarterly numbers: 42.", "pages": 1, "pages_read": 1}
+    api.download_file = _download
+    gw.hive.extract_document = _extract
+    started = []
+
+    async def _start(p):
+        started.append(p.text)
+    gw.start_owner_run = _start
+    doc = dataclasses.replace(_p("what changed?"), document_file_id="f1", document_name="report.pdf")
+    async with gw.bridge._run_lock:  # a phone run works right now
+        await gw.handle_document(doc)
+    check("REVIEW: a document is not steered into a working phone run",
+          not started and any("not injected" in t for _, t in api.sent), f"({api.sent})")
+    await gw.handle_document(doc)
+    check("REVIEW: after the run it starts as its own run",
+          len(started) == 1 and "Quarterly numbers" in started[0])
+
+    # the start route: an exit with code 0 right away is no running gateway
+    import subprocess
+    from unittest import mock
+    import routers.gateway as RG
+    from infra import gateway_supervisor as SUP
+
+    class _Proc:
+        def __init__(self, rc):
+            self.rc = rc
+
+        def wait(self, timeout=None):
+            if self.rc is None:
+                raise subprocess.TimeoutExpired("gateway", timeout)
+            return self.rc
+
+    async def _start_with(rc):
+        with mock.patch.object(RG, "_THIS_DIR", Path(tempfile.mkdtemp(prefix="gw_start_"))), \
+                mock.patch.object(SUP, "is_loopback_request", return_value=True), \
+                mock.patch.object(SUP, "status", return_value={"running": False}), \
+                mock.patch.object(subprocess, "Popen", return_value=_Proc(rc)), \
+                mock.patch.object(RG, "_START_WATCH_S", 0.1):
+            res = await RG.gateway_start(None)
+        return res if isinstance(res, dict) else {"ok": False, "status": res.status_code}
+    check("REVIEW: a gateway that ends at once with 0 (kill switch, veto) is reported",
+          (await _start_with(0)).get("ok") is False)
+    check("REVIEW: a failing start is still reported", (await _start_with(2)).get("ok") is False)
+    check("REVIEW: a gateway that keeps running is ok", (await _start_with(None)).get("ok") is True)
+
+    # the mirror loop: its running tick ends with it
+    from hivemind_gateway import main as M
+    gw2, _, _ = _gw("gwcmd_loop_")
+    began, cancelled = asyncio.Event(), []
+
+    async def _hb(pid, data):
+        return None
+
+    async def _tick():
+        began.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+    gw2.hive.heartbeat = _hb
+    gw2.bridge.mirror_tick = _tick
+    loop_task = asyncio.create_task(M._mirror_loop(gw2))
+    await asyncio.wait_for(began.wait(), 5)
+    loop_task.cancel()
+    await asyncio.gather(loop_task, return_exceptions=True)
+    check("REVIEW: stopping the mirror loop stops its running tick", cancelled == [True])
+
+
 async def _main():
     await t_new()
     await t_status_verbose()
@@ -608,6 +686,7 @@ async def _main():
     await t_help()
     await t_setup_token()
     await t_send_file()
+    await t_review_fixes()
 
 asyncio.run(_main())
 sys.exit(h.finish())

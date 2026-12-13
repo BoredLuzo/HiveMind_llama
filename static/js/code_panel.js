@@ -340,7 +340,7 @@ function _toolGenStream(d) {
     if (typeof rmEl === 'function') rmEl('status-el');
     if (S._thinkBlockId) {
       var _tkPre = document.getElementById(S._thinkBlockId);
-      if (_tkPre) _tkPre.classList.remove('live');
+      _thinkBlockFinished(_tkPre);
       S._thinkBlockId = null;
       S._thinkBlockCache = null;
     }

@@ -154,13 +154,22 @@ def normalise_mode(value) -> str:
 _INSTALLED: dict = {}
 
 
+def _configured_model() -> str:
+    """The decider model of the settings: a custom one, else the default."""
+    try:
+        from settings import load_settings
+        return _model_from(load_settings())
+    except (ImportError, OSError, ValueError, TypeError):
+        return _model_from({})
+
+
 def decider_installed(model: str = "") -> bool:
     """Cheap check, no torch import: the gliner2 package and the model files
     are there (local folder, or the Hugging Face cache for a hub id)."""
     import importlib.util
     import os
     from pathlib import Path
-    model = model or _model_from({})
+    model = model or _configured_model()
     if model in _INSTALLED:
         return _INSTALLED[model]
     ok = False

@@ -508,7 +508,7 @@ def _trim_kept_thinking(msgs: list, cap: int) -> tuple[list, int, int]:
         if _cap and len(_r) > _cap:
             _mark = f"[thinking cut: the last part of {len(_r)} chars is kept]\n"
             _keep = max(0, _cap - len(_mark))
-            out[_i] = {**_m, "reasoning_content": _mark + _r[-_keep:]}
+            out[_i] = {**_m, "reasoning_content": _mark + (_r[-_keep:] if _keep else "")}
             capped += 1
     return out, looped, capped
 

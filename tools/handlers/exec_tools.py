@@ -902,6 +902,10 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             from tools.background import background_part
             _bg_cmd = None if _bench_cmd else background_part(cmd)
             if _bg_cmd:
+                # start_background uses PowerShell only in powershell mode (bash
+                # mode without Git Bash falls back to cmd.exe, which knows &&)
+                if sys.platform == "win32" and _run_bash_shell_mode() == "powershell":
+                    _bg_cmd = background_part(_cmd_translated) or _cmd_translated  # without the trailing &
                 _bg_res = await _start_in_background(_bg_cmd, workspace)
                 if isinstance(_bg_res, str):
                     return _bg_res
@@ -1431,7 +1435,7 @@ async def _start_in_background(cmd: str, workspace: Path) -> str | tuple[str, in
         return _tool_error_response("BACKGROUND_START_FAILED", str(res.get("error", "unknown")),
                                     tool="run_bash")
     handle = res["handle"]
-    code = await asyncio.to_thread(bg.wait_for_start, handle)
+    code = None if res.get("already_running") else await asyncio.to_thread(bg.wait_for_start, handle)
     output = bg.background_buffer(handle)
     if code is not None:
         await asyncio.to_thread(bg.stop_background, handle)
@@ -1506,7 +1510,7 @@ async def _stream_proc(cmd: list[str], timeout_s: int, cwd: str, env: dict,
         env=env,
         **_spawn_kwargs(held=True),
     )
-    _job = _confine_and_start(proc)
+    _job = _confine_and_start(proc)  # kills the held process itself if it cannot resume it
     LINE_CAP = line_cap
     MAX_LINE_BYTES = 65536
 

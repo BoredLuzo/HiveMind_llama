@@ -9,6 +9,26 @@
 - **Compression and thinking:** the size checks count the model's thinking. One step that thought for 120k tokens looked like a few hundred, so the compression put it back whole and the next prompt had 157k tokens. A full compression now drops a thinking block that loops and cuts long thinking to its last part, with the same limit as tool output. Normal rounds and the unchanged tail of a partial compression are not touched, so the cache is reused as before.
 - **Thinking loops:** thinking that says the same few things in changing words ("I need to update the score. Let me check the grid first. Wait, the food is wrong.") is stopped while it runs, and the model acts. Before, only word-for-word repeats were caught. A stretch counts as a loop when it packs very small and uses very few different words; repetitive HTML, code and long reasoning do not.
 - **Custom thinking effort:** a wrong input brings back the value in effect and says what the field takes, then the field looks normal again. Escape cancels the input. Before, the field stayed empty while the old number still applied.
+- **Thinking blocks:** a block that ends in the answer or in a file write follows the setting and your click. So does the planner's block. Before, the planner's block opened again on every token after you closed it, and never closed by itself.
+- **Scrolling past thinking:** one turn of the wheel stays with the chat while text and blocks take turns under the mouse. Before, the chat could jump back. A thinking block it passes keeps following its newest line.
+- **Thinking loops** are also found in Chinese and Japanese. Before, only Latin letters counted as words. A very small thinking limit in the compression no longer keeps all of the thinking.
+- **Custom thinking effort** (a number) gets as much time as the level it is closest to, for the planner and the coder. Before, a number got the normal limit, and a long-thinking run could be cut.
+- **Routing decider:** "auto" checks the decider model from the settings at every step. A custom decider model could count as not installed.
+- **Custom engine:** a custom engine binary that is gone is named before the load, without a second load attempt.
+- **llama.cpp version:** a llama.cpp in a `bin/` or `build/bin/` folder shows its build number, and its library is also found in `../lib`.
+- **Port check:** a server listening on all interfaces (`0.0.0.0`) counts as busy.
+- **Background servers:** a start that prints a crash (a Python traceback, Node's `Error: …`) is reported as ended with its output, also when the exit comes seconds later under load. Before, it could count as running. In PowerShell mode a background command gets its PowerShell form (for example with `&&`). A server that already runs answers at once. A command that cannot leave its held start is ended instead of hanging.
+- **Tool output:** a patch over many files shows at most one diff's worth in the chat, cut at a whole line.
+- **Linux updater:** `update.sh` run without root keeps the folder it was called from after its `sudo` restart, so a relative zip path still works.
+- **Telegram:**
+  - A phone run shorter than one mirror tick (~5 s) no longer arrives twice.
+  - A run that ends right after a broken stream is still delivered.
+  - An auto-answer the engine refused is sent again. The same call asked again after an auto-answer no longer waits forever.
+  - A message sent while the run starts reaches it once.
+  - A document sent during a phone run is no longer passed into that run.
+  - The list of tool calls stays within one Telegram message, and an unknown tool name shows as text.
+  - Start in the UI reports a gateway that ends at once (kill switch, UI veto) instead of "ok".
+  - Stopping the gateway also stops its running mirror step.
 
 ## [1.7.9] - 2026-12-12
 

@@ -255,12 +255,24 @@ def confine_and_start(proc) -> "ToolJob | None":
     the real shell, so a "stopped" server kept its port.
     """
     job = ToolJob.confine(proc)
-    handle = _proc_handle(proc) if _IS_WIN else None
-    if handle is not None:
-        ntdll = getattr(ctypes, "WinDLL")("ntdll")
-        if ntdll.NtResumeProcess(_wt.HANDLE(handle)) != 0:
-            proc.kill()  # a clear failure instead of a command that never ends
-    return job
+    if not _IS_WIN:
+        return job
+    handle = _proc_handle(proc)
+    try:
+        resumed = handle is not None and \
+            getattr(ctypes, "WinDLL")("ntdll").NtResumeProcess(_wt.HANDLE(handle)) == 0
+    except OSError:
+        resumed = False
+    if resumed:
+        return job
+    # a held process that cannot run must not wait forever: a clear failure
+    if job is not None:
+        job.close()
+    try:
+        proc.kill()
+    except OSError as exc:  # already gone
+        sys.stderr.write(f"[SANDBOX] kill of a held process failed: {exc}\n")
+    return None
 
 
 @functools.lru_cache(maxsize=1)
