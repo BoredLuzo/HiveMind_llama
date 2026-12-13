@@ -83,6 +83,9 @@ class RunContext:
     # ── Context cache ──
     pipeline_mem_ctx: str = ""
     pipeline_sess_msgs: list = field(default_factory=list)
+    # the whole chat before this prompt (oldest first), for the agentic
+    # coder's history block; pipeline_sess_msgs is the direct-mode window
+    pipeline_history: list = field(default_factory=list)
 
     # ── Per-run mutable state ──
     agent_elapsed: dict = field(default_factory=dict)

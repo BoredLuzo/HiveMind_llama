@@ -1,6 +1,10 @@
 ## [Unreleased]
 
 ### Added
+- **Chat history per mode:** Tools & Optionals has a Chat history row for Direct and one for Agentic, each shown in its mode. Off, auto (Direct 35 %, Agentic 10 % of the running model's context) or a share you set; a warning from 70 % / 30 %. The first prompt of the chat stays in as an anchor, then the newest turns.
+  - Agentic runs get the earlier prompts as a block marked with date and as earlier instructions, so an old "start with step 0" is not started over. The block stays through every compression. Before, an agentic run saw a few recent turns, and the first compression removed them.
+  - Direct chat summarizes the turns that no longer fit (option "Summarize the rest"). Before, a long chat lost its beginning without a trace: only the newest 40 messages were read, and only what fit could be summarized.
+- **Telemetry:** each tool round lists its calls: tool, path, commit message, command (cut to 150 characters), line counts, test result, ok. No file contents.
 - **Thinking blocks setting:** Configs → Chat view → Thinking blocks: open while the model thinks (default), always open, or always closed. A block you open or close by hand keeps that state. The planner's thinking follows it too. The Quick Start asks for it in step 4.
 - **Quick Start:** three more first-run choices. Step 2: unload the coder's model after a run or keep it loaded. Step 3: git checkpoints, with what they do and a warning when no git name and email are set. Step 4: Windows notifications, which had no switch outside the advanced settings.
 
@@ -37,6 +41,8 @@
   - A code block that is still being written shows as code. Before, a `# comment` in it showed as a heading until the block was closed.
 - **Saved chats:** after a reload, thinking blocks, tool output and tool details open and close on a click again.
 - **Wording:** the models list, the planner and the explore step no longer show German words.
+- **Direct chat, full context:** a message too large for the context leaves out earlier turns first, then is shortened in the middle, with a note. Before, the request failed.
+- **Saved chats** keep the time each prompt was sent. Before, every save stamped all messages with the time of saving.
 
 ## [1.7.9] - 2026-12-12
 

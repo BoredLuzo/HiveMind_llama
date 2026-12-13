@@ -1214,6 +1214,7 @@ async def _execute_tool_round_impl(
         len(str(m.get("content", "") or ""))
         for m in dtool_msgs if m.get("role") == "user")
     _perf = {"tool_chars_raw": 0, "tool_chars_capped": 0, "reread_count": 0}
+    _perf_calls: list = []
 
     result = ToolExecResult(
         verify_mutation_serial=trs.verify_mutation_serial,
@@ -1542,6 +1543,11 @@ async def _execute_tool_round_impl(
             or "[write_file_append error: chunk too large" in _dresult
         )
         _perf["tool_chars_raw"] += len(_dresult)
+        try:
+            from core.telemetry import call_record as _call_record
+            _perf_calls.append(_call_record(_dname, _dargs, _dresult))
+        except ImportError:
+            pass
         _dresult = _cap_tool_result(_dresult, tool_name=_dname)
         _perf["tool_chars_capped"] += len(_dresult)
         if _is_too_large:
@@ -1674,6 +1680,7 @@ async def _execute_tool_round_impl(
             "tool_chars_capped": _perf["tool_chars_capped"],
             "injection_chars": _perf["injection_chars"],
             "reread_count": _perf["reread_count"],
+            "calls": _perf_calls or None,
             "round_ms": int((time.monotonic() - _perf_t0) * 1000),
             "compression_id": _ptel.compression_id(),
         })

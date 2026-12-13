@@ -1221,6 +1221,16 @@ async def _run_direct_inner(ctx):
         # OUTPUT-CAP (2026-08-27): max_tokens never above the effective context —
         # otherwise the answer is silently truncated (finish_reason=length).
         _direct_ctx_cap = ctx.get_num_ctx(_direct_model, "direct") or 8192
+        # CTX-FIT (2026-12-13): a plain chat request that does not fit the
+        # context failed at the server. Leave out earlier turns first, then
+        # shorten the new message in the middle, and say so.
+        from context.history_window import fit_to_context as _fit_ctx
+        messages, _fit_note = _fit_ctx(
+            messages, int(_direct_ctx_cap),
+            reserve_tokens=min(int(_direct_tokens), int(_direct_ctx_cap) // 3),
+        )
+        if _fit_note:
+            yield await ctx.emit({"type": "status", "content": "\u26a0 Context full: " + _fit_note})
         from core.model_sampling import (
             normalize_reasoning_effort as _dir_norm_re_tok,
             resolve_effort_max_tokens as _dir_resolve_eff_tok,

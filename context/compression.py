@@ -1197,17 +1197,12 @@ def _session_prefix_digest(msgs: list) -> str:
     return h.hexdigest()
 
 
-async def _compress_chat_session(sess_msgs: list) -> list:
+async def _session_summary(_old_msgs: list) -> tuple[str, int]:
+    """Summary of older chat turns: (text, how many of them it covers).
 
-
-    _threshold = int(_settings.get("session_compress_threshold", SESSION_COMPRESS_THRESHOLD))
-    if len(sess_msgs) <= _threshold:
-        return sess_msgs
-
-    # Split: old history (to compress) + fresh history (keep)
-    _old_msgs  = sess_msgs[:-SESSION_COMPRESS_KEEP]
-    _keep_msgs = sess_msgs[-SESSION_COMPRESS_KEEP:]
-
+    Cached per chat prefix; a cached summary that covers most of the turns
+    is reused, so the count can be smaller than len(_old_msgs).
+    """
     _history_lines = []
     for m in _old_msgs:
         role    = m.get("role", "")
@@ -1217,7 +1212,7 @@ async def _compress_chat_session(sess_msgs: list) -> list:
             _history_lines.append(f"[{label}]: {content[:600]}")
 
     if not _history_lines:
-        return sess_msgs
+        return "", 0
 
     _reg_get = _registry_get
     _pipe_stream = _pipeline_chat_stream
@@ -1243,7 +1238,6 @@ async def _compress_chat_session(sess_msgs: list) -> list:
             ):
                 _summary = str(_cached.get("summary") or "")
                 _covered_count = _cached_len
-                _keep_msgs = _old_msgs[_cached_len:] + _keep_msgs
 
     _used_llm_summary = False
     if not _summary:
@@ -1316,6 +1310,44 @@ async def _compress_chat_session(sess_msgs: list) -> list:
         _summary = "Previous conversation covered: " + "; ".join(
             l[:120] for l in _history_lines[::2][:6]
         )
+    return _summary, _covered_count
+
+
+async def summarize_dropped(dropped: list) -> dict | None:
+    """User-role summary of earlier turns that did not fit the history budget."""
+    if not dropped:
+        return None
+    _summary, _covered = await _session_summary(dropped)
+    if not _summary:
+        return None
+    _left = len(dropped) - _covered
+    return {
+        "role": "user",
+        "content": (
+            f"[CONVERSATION SUMMARY - {len(dropped)} earlier messages that no longer fit]\n"
+            f"{_summary}\n"
+            + (f"[{_left} more recent of them not in this summary]\n" if _left > 0 else "")
+            + "[END SUMMARY - the conversation continues below]"
+        ),
+    }
+
+
+async def _compress_chat_session(sess_msgs: list) -> list:
+
+
+    _threshold = int(_settings.get("session_compress_threshold", SESSION_COMPRESS_THRESHOLD))
+    if len(sess_msgs) <= _threshold:
+        return sess_msgs
+
+    # Split: old history (to compress) + fresh history (keep)
+    _old_msgs  = sess_msgs[:-SESSION_COMPRESS_KEEP]
+    _keep_msgs = sess_msgs[-SESSION_COMPRESS_KEEP:]
+
+    _summary, _covered_count = await _session_summary(_old_msgs)
+    if not _summary:
+        return sess_msgs
+    if _covered_count < len(_old_msgs):
+        _keep_msgs = _old_msgs[_covered_count:] + _keep_msgs
 
     # ROLE FIX (2026-10-03): the summary used to be role="system" and was
     # silently filtered by _make_messages (chat_util drops system-role

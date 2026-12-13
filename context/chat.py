@@ -400,7 +400,7 @@ def load_chat_transcript(chat_id: str, limit: int = 40) -> list:
         if m.get("part"):
             continue
         if role == "user" and isinstance(content, str) and content.strip():
-            out.append({"role": role, "content": content})
+            out.append({"role": role, "content": content, **({"ts": m["ts"]} if m.get("ts") else {})})
         elif role == "assistant":
             if isinstance(content, str) and content.strip():
                 content = _sanitize_assistant_transcript(chat_id, m, content)

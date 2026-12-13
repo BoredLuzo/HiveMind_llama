@@ -52,7 +52,7 @@ async def _duo_coder_round_input(ctx, ps):
     )
     from hive_functions.chunking import build_chunk_context
     from hive_functions.ctx_utils import (
-        budget_explore_window, budget_session_msgs, extract_known_files,
+        budget_explore_window, extract_known_files,
     )
     from infra.run_control import drain_steer_messages
 
@@ -243,21 +243,16 @@ async def _duo_coder_round_input(ctx, ps):
             + "\n\n" + _coder_input
         )
 
-    _sess_budgeted: list = []
     if _di == 0:
-        # fixed 600/1200-char truncation.
-        _sess_budgeted = budget_session_msgs(
-            ctx.pipeline_sess_msgs,
-            budget_chars=_coder_caps.session_budget,
-            user_cap=_coder_caps.session_user,
-            assistant_cap=_coder_caps.session_assistant,
-        )
+        # HISTORY BLOCK (2026-12-13): earlier turns reach the coder as the
+        # marked block in its goal pin (duo_dtool_setup), which survives
+        # compression - no chat turns here, they would be the first thing
+        # a compression drops.
         _coder_msgs = ctx.make_messages(
             ctx.pipeline, _duo_coder_sys, _coder_input, [],
-            use_session=True,
+            use_session=False,
             use_memory=False,
             cached_mem_ctx=ctx.pipeline_mem_ctx,
-            cached_sess_msgs=_sess_budgeted,  # COMPRESSION-FIX + BUDGET
         )
     else:
         _coder_msgs = [

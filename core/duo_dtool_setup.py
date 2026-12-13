@@ -17,6 +17,7 @@ import json
 import logging
 
 from context.chat import _load_chat_context
+from context.history_window import history_anchor, history_budget, prompt_block
 from core.duo.preflight import (
     _build_dtool_base, _build_os_hint, _build_touched_context,
     _inject_plan_into_coder_msgs,
@@ -518,11 +519,21 @@ async def _duo_dtool_setup(ctx, ps):
         _dtool_msgs.append(_explore_fallback_msg)
 
     _goal_summary = ctx.user_input[:_coder_caps.goal_pin]  # CTX-AWARE (2026-08-12)
+    # HISTORY BLOCK (2026-12-13): the chat's earlier prompts ride in the goal
+    # pin - the one message every compression keeps - so a run that restarts
+    # a long task still sees the first prompt and its rules, marked as
+    # earlier instructions (not to be started over).
+    _hist_block = prompt_block(
+        getattr(ctx, "pipeline_history", None) or [],
+        history_budget(ctx.settings, "agentic", int(_dtool_ctx or 0)),
+        anchor=history_anchor(ctx.settings, "agentic"),
+    )
+    _hist_suffix = ("\n\n" + _hist_block) if _hist_block else ""
     _goal_pin_msg: dict | None = {
         "role":    "user",
         "content": (
             f"[GOAL — this is your fixed objective for this chunk, "
-            f"do not lose track of it]\n{_goal_summary}"
+            f"do not lose track of it]\n{_goal_summary}{_hist_suffix}"
         ),
     }
     if _dtool_msgs and _goal_pin_msg:
@@ -542,6 +553,7 @@ async def _duo_dtool_setup(ctx, ps):
             else:
                 _pin_prefix = (
                     "[GOAL — this is your fixed objective for this chunk, do not lose track of it]"
+                    + _hist_suffix
                     if (_goal_summary and _goal_summary in str(_existing_content))
                     else _goal_pin_msg["content"]
                 )

@@ -529,7 +529,7 @@ function _autosaveChatMessage() {
           _uims.push({ preview: im.getAttribute('src') || '' });
         });
       }
-      if (bubble) msgs.push({role: 'user', content: bubble.textContent, ts: Date.now(), images: _uims});
+      if (bubble) msgs.push({role: 'user', content: bubble.textContent, ts: +el.dataset.ts || Date.now(), images: _uims});
     } else if (el.classList.contains('ablock')) {
       const aname = el.querySelector('.aname');
       // abody can be directly or in a duo-coder/duo-critic wrapper
@@ -862,7 +862,7 @@ async function loadChat(chatId, live) {
     if (_lastCp) _cpRestoreSnapshot(_lastCp);
     (chat.messages || []).forEach(function(msg) {
       if (msg.role === 'user') {
-        addUserMsg(msg.content, (msg.images || []).map(function(i) { return { preview: i.preview }; }));
+        addUserMsg(msg.content, (msg.images || []).map(function(i) { return { preview: i.preview }; }), msg.ts);
       } else if (msg.agent === 'Run' && msg.part) {
         document.getElementById('chat').insertAdjacentHTML('beforeend', _sanitizeChatHtml(msg.html));
       } else if (msg.role === 'assistant') {

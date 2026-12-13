@@ -281,10 +281,12 @@ function _pruneToolCallRows(body, maxRows) {
 
 
 // -- Chat Rendering ---------------------------------------------
-function addUserMsg(text, imgs) {
+function addUserMsg(text, imgs, ts) {
   const c = document.getElementById('chat');
   const d = document.createElement('div');
   d.className = 'msg msg-user';
+  // when the prompt was sent: a saved chat keeps it, a new prompt gets now
+  d.dataset.ts = String(+ts || Date.now());
   if (imgs.length) {
     const thumbs = document.createElement('div');
     thumbs.className = 'img-thumbs';

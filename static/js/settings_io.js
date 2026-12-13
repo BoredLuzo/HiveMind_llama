@@ -281,6 +281,65 @@ function updateDirectApprovalVisibility() {
   }
 }
 
+// CHAT HISTORY (2026-12-13): how much of the chat a run sees again, one set
+// for Direct (direct model's context) and one for Agentic (coder's context).
+// Value: "off", "auto" or a share in percent. Auto and the warning line
+// mirror context/history_window.py (AUTO_PCT / WARN_PCT).
+var _HIST_AUTO = {direct: 35, agentic: 10};
+var _HIST_WARN = {direct: 70, agentic: 30};
+var _HIST_MODEL = {direct: "the direct model's context", agentic: "the coder's context"};
+
+function _historyHint(mode, on, pct) {
+  var hint = document.getElementById('hist-' + mode + '-hint');
+  var opts = document.getElementById('hist-' + mode + '-opts');
+  if (opts) opts.style.opacity = on ? '1' : '.45';
+  if (!hint) return;
+  if (!on) { hint.textContent = 'Off: this mode sees no earlier turns of the chat.'; hint.style.color = ''; return; }
+  var eff = pct > 0 ? pct : _HIST_AUTO[mode];
+  var txt = (pct > 0 ? eff + ' %' : 'Auto: ' + eff + ' %') + ' of ' + _HIST_MODEL[mode] + '.';
+  if (eff >= _HIST_WARN[mode]) {
+    hint.textContent = '\u26a0 ' + txt + ' That leaves less room for ' +
+      (mode === 'agentic' ? 'files and tool output; compression starts sooner.' : 'your message and the answer.');
+    hint.style.color = 'var(--amber)';
+  } else {
+    hint.textContent = txt + ' 0 = auto.';
+    hint.style.color = '';
+  }
+}
+
+function applyHistorySettings(s) {
+  ['direct', 'agentic'].forEach(function(mode) {
+    var raw = String(s['history_reinject_pct_' + mode] == null ? 'auto' : s['history_reinject_pct_' + mode]).toLowerCase();
+    var on = raw !== 'off';
+    var pct = Math.max(0, Math.min(100, parseInt(raw, 10) || 0));
+    var onEl = document.getElementById('hist-' + mode + '-on');
+    var pctEl = document.getElementById('hist-' + mode + '-pct');
+    var ancEl = document.getElementById('hist-' + mode + '-anchor');
+    var sumEl = document.getElementById('hist-' + mode + '-summary');
+    if (onEl) onEl.checked = on;
+    if (pctEl) pctEl.value = pct;
+    if (ancEl) ancEl.checked = s['history_anchor_' + mode] !== false;
+    if (sumEl) sumEl.checked = s.history_summarize_direct !== false;
+    _historyHint(mode, on, pct);
+  });
+}
+
+function setHistorySettings(mode) {
+  var onEl = document.getElementById('hist-' + mode + '-on');
+  var pctEl = document.getElementById('hist-' + mode + '-pct');
+  var ancEl = document.getElementById('hist-' + mode + '-anchor');
+  var sumEl = document.getElementById('hist-' + mode + '-summary');
+  var on = !onEl || onEl.checked;
+  var pct = Math.max(0, Math.min(100, parseInt(pctEl && pctEl.value, 10) || 0));
+  if (pctEl) pctEl.value = pct;
+  var body = {};
+  body['history_reinject_pct_' + mode] = on ? (pct > 0 ? pct : 'auto') : 'off';
+  if (ancEl) body['history_anchor_' + mode] = !!ancEl.checked;
+  if (sumEl) body.history_summarize_direct = !!sumEl.checked;
+  postSettings(body);
+  _historyHint(mode, on, pct);
+}
+
 // TOOLS-OPTIONALS-CARD (2026-11-12): single card in #chat-tools-section for
 // Direct/Auto, moved into #duo-tools-slot in Code-Duo (Critic-Duo & Agentic).
 // Hidden in Pipeline/AutoMap.
@@ -1357,6 +1416,7 @@ async function loadSettings() {
     var _dtRV = document.getElementById('direct-tools-rounds-v');
     if (_dtR) _dtR.value = S.directToolsRounds;
     if (_dtRV) _dtRV.textContent = S.directToolsRounds;
+    applyHistorySettings(s);
     updateDirectToolsHint();
     updateDirectToolsTierHint();
     updateChatToolsBadge();

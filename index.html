@@ -534,6 +534,32 @@
             <!-- Action Approval slot (moved here in Direct/Auto when tier > MCP: python/full) -->
             <div id="direct-approval-slot" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.06)"></div>
           </div>
+          <!-- Chat history this mode sees again (2026-12-13) -->
+          <div id="hist-direct-wrap" class="hist-wrap" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.06)">
+            <div class="ctx-row" style="padding:0 0 4px">
+              <span class="ctx-label" title="Earlier turns of this chat that a Direct run sees again">&#x1F4DC; Chat history</span>
+              <label class="cfl-sw" style="margin:0">
+                <input type="checkbox" id="hist-direct-on" onchange="setHistorySettings('direct')">
+                <span class="sl"></span>
+              </label>
+            </div>
+            <div id="hist-direct-opts" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center">
+              <label style="display:flex;align-items:center;gap:5px;font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:var(--tx2)">
+                Share of context
+                <input type="number" min="0" max="100" step="1" id="hist-direct-pct" class="ctx-num" style="width:52px" onchange="setHistorySettings('direct')">
+                %
+              </label>
+              <label style="display:flex;align-items:center;gap:5px;font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:var(--tx2)" title="The first prompt of the chat always stays in, even when newer turns push older ones out">
+                <input type="checkbox" id="hist-direct-anchor" onchange="setHistorySettings('direct')">
+                First prompt as anchor
+              </label>
+              <label style="display:flex;align-items:center;gap:5px;font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:var(--tx2)" title="Turns that no longer fit are summarized by the direct model instead of left out">
+                <input type="checkbox" id="hist-direct-summary" onchange="setHistorySettings('direct')">
+                Summarize the rest
+              </label>
+            </div>
+            <div id="hist-direct-hint" class="ctx-hint" style="margin-top:4px;padding-bottom:0"></div>
+          </div>
         </div>
 
         <!-- Block 2: Coder / Agentic Toolset (Auto + Code-Duo) -->
@@ -551,6 +577,28 @@
             <label for="dct-tier-full" title="All inline tools (+ browser, full LSP, background, MCP)">Full (All)</label>
           </div>
           <div id="duo-coder-tool-tier-hint" class="ctx-hint" style="margin-top:5px;padding-bottom:0"></div>
+          <!-- Chat history this mode sees again (2026-12-13) -->
+          <div id="hist-agentic-wrap" class="hist-wrap" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.06)">
+            <div class="ctx-row" style="padding:0 0 4px">
+              <span class="ctx-label" title="Earlier turns of this chat that a Agentic run sees again">&#x1F4DC; Chat history</span>
+              <label class="cfl-sw" style="margin:0">
+                <input type="checkbox" id="hist-agentic-on" onchange="setHistorySettings('agentic')">
+                <span class="sl"></span>
+              </label>
+            </div>
+            <div id="hist-agentic-opts" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center">
+              <label style="display:flex;align-items:center;gap:5px;font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:var(--tx2)">
+                Share of context
+                <input type="number" min="0" max="100" step="1" id="hist-agentic-pct" class="ctx-num" style="width:52px" onchange="setHistorySettings('agentic')">
+                %
+              </label>
+              <label style="display:flex;align-items:center;gap:5px;font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:var(--tx2)" title="The first prompt of the chat always stays in, even when newer turns push older ones out">
+                <input type="checkbox" id="hist-agentic-anchor" onchange="setHistorySettings('agentic')">
+                First prompt as anchor
+              </label>
+            </div>
+            <div id="hist-agentic-hint" class="ctx-hint" style="margin-top:4px;padding-bottom:0"></div>
+          </div>
         </div>
 
         <!-- Block 3: Optionals (Direct + Auto + Code-Duo) -->

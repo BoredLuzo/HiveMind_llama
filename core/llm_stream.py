@@ -16,8 +16,10 @@ _logger = logging.getLogger("hivemind.server")
 
 
 def _history_budget_tokens(settings) -> int:
-    """History budget: override wins; 0 derives from the direct model's
-    ctx (35% of n_ctx minus a 4096 reserve for system prompt + output).
+    """Direct-mode history budget in tokens; 0 = history off.
+
+    A fixed override (session_history_budget_tokens) wins; otherwise the
+    share history_reinject_pct_direct of the direct model's ctx.
 
     Lives here (not in chat_run) so the chat_* split helpers can import it
     without a deferred back-import into the runner module.
@@ -38,7 +40,8 @@ def _history_budget_tokens(settings) -> int:
     # (the current config runs one slot, default n_parallel=1).
     if _nctx <= 0:
         _nctx = 16384  # sane default when no ctx override is configured
-    return max(1024, int((_nctx - 4096) * 0.35))
+    from context.history_window import history_budget
+    return history_budget(settings, "direct", _nctx)
 
 
 async def _pipeline_chat_stream(model: str, msgs: list, temp: float | None, max_tok: int,

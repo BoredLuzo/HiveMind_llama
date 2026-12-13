@@ -4,7 +4,7 @@
 run_stream itself is the orchestration seam; the pure helpers and the two
 state dataclasses are testable without a server:
 
-  * _history_budget_tokens: override, ctx-derived budget, floor, fallback
+  * _history_budget_tokens: override, share of the ctx, floor, fallback
   * approval_gate_force: only a per-run override pins the gate
   * RunTokenLedger / PrefetchCoordinator: independent mutable defaults
 """
@@ -31,8 +31,8 @@ check("history budget: explicit override wins",
 with mock.patch.object(S, "registry_get", return_value="direct_m"), \
      mock.patch.object(S, "_get_num_ctx", return_value=20000):
     derived = L._history_budget_tokens({})
-check("history budget: derives 35% of ctx minus reserve",
-      derived == int((20000 - 4096) * 0.35), f" ({derived})")
+check("history budget: auto is 35% of the direct model's ctx",
+      derived == int(20000 * 0.35), f" ({derived})")
 
 with mock.patch.object(S, "registry_get", return_value="direct_m"), \
      mock.patch.object(S, "_get_num_ctx", return_value=5000):
@@ -44,7 +44,7 @@ with mock.patch.object(S, "registry_get", side_effect=RuntimeError("registry dow
      mock.patch.object(S, "_get_num_ctx", return_value=99999):
     fallback = L._history_budget_tokens({})
 check("history budget: registry failure falls back to 16k ctx",
-      fallback == int((16384 - 4096) * 0.35), f" ({fallback})")
+      fallback == int(16384 * 0.35), f" ({fallback})")
 
 with mock.patch.object(S, "registry_get", return_value=""), \
      mock.patch.object(S, "_get_num_ctx", return_value=99999):

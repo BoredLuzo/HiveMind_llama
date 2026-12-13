@@ -268,13 +268,21 @@ DEFAULT_SETTINGS = {
     "duo_compress_llm_timeout_s": 180,
     "duo_compress_local_only":   False,
     "session_compress_threshold": 20,
-    # Token budget for the conversation history a run sees (2026-10-03).
-    # Replaces blind message-count caps: newest turns verbatim, older
-    # turns dropped whole once the budget is full. 0 (default) derives
-    # the budget from the direct model's context (35% of n_ctx minus a
-    # 4096 reserve for system prompt and output); set a number to force
-    # a fixed budget.
+    # Fixed token budget for the direct-mode chat history; 0 (default) uses
+    # history_reinject_pct_direct instead.
     "session_history_budget_tokens": 0,
+    # Chat history a run sees again (2026-12-13): "off", "auto" or a share
+    # in percent of the running model's context (direct model / coder).
+    # Auto = 35 % for direct, 10 % for agentic; the UI warns from 70 % /
+    # 30 %. The first prompt of the chat stays as an anchor, then the
+    # newest turns; the agentic coder gets them as a marked block that
+    # survives compression.
+    "history_reinject_pct_direct": "auto",
+    "history_anchor_direct": True,
+    # Direct mode: summarize the turns that no longer fit (direct model).
+    "history_summarize_direct": True,
+    "history_reinject_pct_agentic": "auto",
+    "history_anchor_agentic": True,
 
     # ════════════════════════════════════════════════════════════════════════
     # E) EXPLORE, REPO-MAP & MEMORY

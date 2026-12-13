@@ -209,12 +209,13 @@ async def _chat_route_decision(ps):
         complexity = "code_duo"
         _complexity_source = "judge"
         if len(_state.memory.get_session_messages()) > _sess_compress_threshold:
+            _hb = _history_budget_tokens(settings)
             _pipeline_sess_msgs = window_by_budget(
                 _state.memory.get_session_messages(
                     limit=40, user_cap=8000, assistant_cap=8000,
                 ),
-                _history_budget_tokens(settings),
-            )  # fresh, uncompressed
+                _hb,
+            ) if _hb > 0 else []  # fresh, uncompressed
 
     if _judge_verdict:
         _effective_task_type = _judge_tasktype  # Judge knows task_type from full analysis

@@ -1073,6 +1073,7 @@ async def _run_stream_locked(
     await _chat_history_seed(_hs_ps)
     _pipeline_mem_ctx = _hs_ps._pipeline_mem_ctx
     _pipeline_sess_msgs = _hs_ps._pipeline_sess_msgs
+    _pipeline_history = _hs_ps._pipeline_history
     _sess_compress_threshold = _hs_ps._sess_compress_threshold
     # OUTSOURCED (split 3.4): intent agent + task type + automap suggestion +
     # judge-prefetch wait → _chat_route_pre(); handled = early return.
@@ -1245,6 +1246,7 @@ async def _run_stream_locked(
             websearch_available=_WEBSEARCH_AVAILABLE,
             pipeline_mem_ctx=_pipeline_mem_ctx,
             pipeline_sess_msgs=_pipeline_sess_msgs,
+            pipeline_history=_pipeline_history,
             pipeline_soul=_pipeline_soul,
             exec_ctrl=_exec_ctrl,
             agent_elapsed=_agent_elapsed,

@@ -10,10 +10,10 @@ from __future__ import annotations
 import dataclasses
 import logging
 
-from context.compression import SESSION_COMPRESS_THRESHOLD, _compress_chat_session
+from context.compression import SESSION_COMPRESS_THRESHOLD, summarize_dropped
+from context.history_window import history_anchor, pick_turns
 from core import state as _state
 from core.state import settings
-from utils.token import window_by_budget
 
 logger = logging.getLogger("hivemind.chat_run")
 _logger = logger
@@ -27,7 +27,26 @@ class _ChatHistorySeedState:
     duo_config: object = None
     _pipeline_mem_ctx: str = ""
     _pipeline_sess_msgs: list = dataclasses.field(default_factory=list)
+    _pipeline_history: list = dataclasses.field(default_factory=list)
     _sess_compress_threshold: int = 0
+
+
+def history_turns(full: list, budget: int, cfg) -> tuple[list, list, int]:
+    """(turns for the prompt, turns that did not fit, marker index or -1).
+
+    Anchor + newest turns. A marker stands where turns were left out; the
+    caller may replace it with a summary of the left-out turns.
+    """
+    if budget <= 0:
+        return [], list(full or []), -1
+    pick = pick_turns(full, budget, anchor=history_anchor(cfg, "direct"))
+    if not pick.dropped:
+        return pick.anchor + pick.recent, [], -1
+    marker = {
+        "role": "user",
+        "content": f"[{len(pick.dropped)} earlier messages of this chat left out here]",
+    }
+    return pick.anchor + [marker] + pick.recent, pick.dropped, len(pick.anchor)
 
 
 async def _chat_history_seed(ps):
@@ -55,7 +74,8 @@ async def _chat_history_seed(ps):
     if chat_id:
         try:
             from context.chat import history_seed_provenance as _seed_prov
-            _raw_seed, _raw_src = _seed_prov(chat_id)
+            # the whole chat: its first prompt stays as an anchor
+            _raw_seed, _raw_src = _seed_prov(chat_id, limit=100000)
         except (OSError, ValueError):
             _raw_seed, _raw_src = [], "none"
         # BRANCH ON ORIGIN, NOT ON SEED EMPTINESS (2026-10-05, edge
@@ -96,29 +116,29 @@ async def _chat_history_seed(ps):
                 pass
 
     _pipeline_mem_ctx  = _state.pipeline.memory.as_context_string()
-    # Caps raised to sidecar parity (8000 chars): 600/1200 used to cut code
-    # answers mid-line. The window is message-count-capped via seed (40) and
-    # compression above the threshold handles older turns.
-    _pipeline_sess_msgs = _state.memory.get_session_messages(
-        limit=40, user_cap=8000, assistant_cap=8000,
-    )
-    _sess_before_window = len(_pipeline_sess_msgs)
-    # TOKEN BUDGET (2026-10-03): 40x8000 chars can dwarf a small ctx -
-    # the window keeps the newest turns and drops older ones whole.
-    _pipeline_sess_msgs = window_by_budget(
-        _pipeline_sess_msgs, _history_budget_tokens(settings),
-    )  # SESSION-CACHE: 8 DB-Calls - 1 pro Run
-    # WINDOW TRACE (2026-10-04): the seed count alone does not prove
-    # the budget reached the window - log before/after so run C's expected N
-    # (window_by_budget offline) can be checked against the log.
-    _logger.info("[SESSION-WINDOW] before=%d after=%d budget=%d",
-                 _sess_before_window, len(_pipeline_sess_msgs),
-                 _history_budget_tokens(settings))
-    # Threshold: SESSION_COMPRESS_THRESHOLD messages (configurable via settings).
+    # HISTORY WINDOW (2026-12-13): pick from the WHOLE chat - the first
+    # prompt as anchor, then the newest turns under the direct budget.
+    # Before, the seed kept 40 messages, a window then dropped older turns
+    # and only what was left could be summarized: a long chat lost its
+    # beginning without a trace. Now the turns that do not fit are
+    # summarized (direct mode; the agentic run gets a marker - a summary
+    # would load the direct model next to the coder).
+    if _seed_source in ("json", "sidecar"):
+        _full = list(_json_seed)
+    else:
+        _full = _state.memory.get_session_messages(
+            limit=40, user_cap=8000, assistant_cap=8000,
+        )
+    _budget = _history_budget_tokens(settings)
+    _pipeline_sess_msgs, _dropped, _marker = history_turns(_full, _budget, settings)
+    _agentic = (mode == "code_duo" or duo_config.agentic_mode)
+    if _marker >= 0 and not _agentic and settings.get("history_summarize_direct", True):
+        _sum_msg = await summarize_dropped(_dropped)
+        if _sum_msg:
+            _pipeline_sess_msgs[_marker] = _sum_msg
+    _logger.info("[SESSION-WINDOW] chat=%d kept=%d left_out=%d budget=%d",
+                 len(_full), len(_pipeline_sess_msgs), len(_dropped), _budget)
     _sess_compress_threshold = int(settings.get("session_compress_threshold", SESSION_COMPRESS_THRESHOLD))
-    _skip_compress = (mode == "code_duo" or duo_config.agentic_mode)
-    if not _skip_compress and len(_pipeline_sess_msgs) > _sess_compress_threshold:
-        _pipeline_sess_msgs = await _compress_chat_session(_pipeline_sess_msgs)
 
 
     # Natural agent routing is controlled by the Intent-Agent toggle.
@@ -126,4 +146,5 @@ async def _chat_history_seed(ps):
     # ── sync back: everything the runner consumes after this block ──
     ps._pipeline_mem_ctx = _pipeline_mem_ctx
     ps._pipeline_sess_msgs = _pipeline_sess_msgs
+    ps._pipeline_history = _full
     ps._sess_compress_threshold = _sess_compress_threshold

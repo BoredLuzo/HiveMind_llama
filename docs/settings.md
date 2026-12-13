@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**322 settings keys.**
+**327 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -185,6 +185,11 @@ its comment) in either file, then re-run the generator.
 | `git_tools_enabled` | str | `auto` | yes | git_status/git_commit require configured git credentials (repo_url / username / email / token) AND not being toggled off ("false"). Without credentials they remain effectively off. |
 | `git_username` | str | `` | yes |  |
 | `gpu_backend` | str | `` | yes |  |
+| `history_anchor_agentic` | bool | `True` | yes |  |
+| `history_anchor_direct` | bool | `True` | yes |  |
+| `history_reinject_pct_agentic` | str | `auto` | yes |  |
+| `history_reinject_pct_direct` | str | `auto` | yes | Chat history a run sees again: "off", "auto" or a share in percent of the running model's context (direct model / coder). Auto = 35 % for direct, 10 % for agentic; the UI warns from 70 % / 30 %. The first prompt of the chat stays as an anchor, then the newest turns;… |
+| `history_summarize_direct` | bool | `True` | yes | Direct mode: summarize the turns that no longer fit (direct model). |
 | `image_desc_full_pipeline` | bool | `False` | yes |  |
 | `image_uploads_persistent` | bool | `False` | yes | False = uploads live only as base64 inside the run (nothing on disk); True = kept under <workspace>/.hive_uploads and referenced by path for Direct, Duo Coder, and Pipeline Analyst runs. |
 | `intent_agent` | object | `{...}` | yes |  |
@@ -258,7 +263,7 @@ its comment) in either file, then re-run the generator.
 | `searxng_language` | str | `en` | yes | Keep "en" by default so technical/developer searches stay in English regardless of host IP geolocation (multilingual engines like yahoo and duckduckgo web still return native results when querying in German). |
 | `server_port` | int | `8001` | - |  |
 | `session_compress_threshold` | int | `20` | yes |  |
-| `session_history_budget_tokens` | int | `0` | yes | Token budget for the conversation history a run sees. Replaces blind message-count caps: newest turns verbatim, older turns dropped whole once the budget is full. 0 (default) derives the budget from the direct model's context (35% of n_ctx minus a 4096 reserve for… |
+| `session_history_budget_tokens` | int | `0` | yes | Fixed token budget for the direct-mode chat history; 0 (default) uses history_reinject_pct_direct instead. |
 | `smart_preload_enabled` | bool | `False` | yes | OFF by default: prefetch/keep-warm loads the NEXT agent's model while the current one works - great on a big card, but on a tight VRAM budget it can evict the model that is actually answering. Opt in when the card has room. |
 | `smart_preload_keep_alive` | str | `10m` | yes |  |
 | `soul_evolve_agent` | object | `{...}` | yes |  |
