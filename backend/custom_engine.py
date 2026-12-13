@@ -19,6 +19,7 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 
 from utils.file import paths_match
 
@@ -475,7 +476,7 @@ async def start_custom_engine_process(
                     await shared_c.get(f"http://127.0.0.1:{slot.port}/props", timeout=props_timeout)
                 ).json()
             else:
-                async with httpx.AsyncClient(timeout=props_timeout) as client:
+                async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=props_timeout) as client:
                     props = (await client.get(f"http://127.0.0.1:{slot.port}/props")).json()
             if isinstance(props, dict):
                 dgs = props.get("default_generation_settings")

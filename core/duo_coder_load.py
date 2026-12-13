@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 import json
 import logging
 
@@ -170,6 +171,7 @@ async def _duo_query_actual_slot_ctx(
             if not _actual_ctx:
                 try:
                     async with httpx.AsyncClient(
+                        **_LOCAL_HTTP,
                         timeout=httpx.Timeout(connect=3.0, read=3.0, write=3.0, pool=3.0),
                     ) as _c_act:
                         _props_act = (await _c_act.get(

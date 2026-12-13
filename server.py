@@ -77,6 +77,7 @@ from learning.insights import init_insights
 
 _files_read_in_run: _contextvars.ContextVar[set | None] = _contextvars.ContextVar("_files_read_in_run", default=None)
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 from pathlib import Path
 
 # SINGLE SOURCE (2026-11-05): the version lives in core/version.py —
@@ -872,6 +873,7 @@ async def _startup():
                 _planner_warmup_model, _warmup_port, _warmup_ctx, _warmup_timeout,
             )
             async with httpx.AsyncClient(
+                **_LOCAL_HTTP,
                 timeout=httpx.Timeout(connect=10.0, read=_warmup_timeout, write=10.0, pool=5.0)
             ) as _wc:
                 _wr = await _wc.post(

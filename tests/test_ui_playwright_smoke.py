@@ -1226,6 +1226,34 @@ def main() -> int:
                 check("8h. the planner block closes by itself when the plan starts, a click by the user holds",
                       planner == {"auto": [True, False], "closedByUser": [False, False], "openedByUser": [True, True]},
                       repr(planner))
+                # a saved chat comes back as HTML without handlers: its blocks still toggle
+                clicks = page.evaluate("""() => {
+                    const c = document.getElementById('chat'), out = {};
+                    const live = document.createElement('div'); live.className = 'think-block open';
+                    live.innerHTML = '<div class="think-hdr"><span class="th-label">t</span></div><div class="think-body">x</div>';
+                    c.appendChild(live); live.querySelector('.th-label').click();
+                    out.liveClosed = !live.classList.contains('open'); live.remove();
+                    const saved = '<div class="think-block"><div class="think-hdr" onclick="alert(1)">t</div>'
+                        + '<div class="think-body">x</div></div>'
+                        + '<div class="pre-call-reasoning open"><div class="pcr-hdr" role="button" tabindex="0">'
+                        + '<span class="pcr-toggle">v</span></div><div class="pcr-body">out</div></div>'
+                        + '<div class="tool-call-row"><span class="tool-call-chip">read</span><div class="tc-extra">d</div></div>';
+                    const wrap = document.createElement('div'); wrap.innerHTML = _sanitizeChatHtml(saved); c.appendChild(wrap);
+                    out.noInlineHandler = !wrap.querySelector('[onclick]');
+                    wrap.querySelector('.think-hdr').click();
+                    out.thinkOpened = wrap.querySelector('.think-block').classList.contains('open');
+                    const pcr = wrap.querySelector('.pre-call-reasoning');
+                    wrap.querySelector('.pcr-hdr').click(); out.outputClosed = !pcr.classList.contains('open');
+                    wrap.querySelector('.pcr-hdr').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+                    out.outputReopenedByKey = pcr.classList.contains('open');
+                    wrap.querySelector('.tool-call-chip').click();
+                    out.detailsShown = wrap.querySelector('.tc-extra').classList.contains('open');
+                    wrap.remove();
+                    return out;
+                }""")
+                check("8h. thinking, tool output and tool details toggle live and after a reload, once per click",
+                      clicks == {"liveClosed": True, "noInlineHandler": True, "thinkOpened": True, "outputClosed": True,
+                                 "outputReopenedByKey": True, "detailsShown": True}, repr(clicks))
 
                 with lock:
                     unmocked = list(unexpected_routes)

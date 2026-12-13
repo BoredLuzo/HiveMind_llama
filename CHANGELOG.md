@@ -29,6 +29,14 @@
   - The list of tool calls stays within one Telegram message, and an unknown tool name shows as text.
   - Start in the UI reports a gateway that ends at once (kill switch, UI veto) instead of "ok".
   - Stopping the gateway also stops its running mirror step.
+- **Faster local requests:** a request to a local engine or to HiveMind itself no longer loads the system certificates first. That took about 0.3 s each time (0.7 s the first time) and held up everything else in the app meanwhile. Servers behind https keep the check.
+- **Failed commands:** the model gets the output of a failed or timed-out command once, not a second time in the error details.
+- **Coder instructions:** the coder edits a pre-explored file without reading it only when the lines it changes are in its context word for word. Before, two rules disagreed, and an edit on lines it had not seen could miss.
+- **Chat formatting:**
+  - Code in backticks stays as written: `**kwargs` and `a*b*c` no longer turn bold or italic.
+  - A code block that is still being written shows as code. Before, a `# comment` in it showed as a heading until the block was closed.
+- **Saved chats:** after a reload, thinking blocks, tool output and tool details open and close on a click again.
+- **Wording:** the models list, the planner and the explore step no longer show German words.
 
 ## [1.7.9] - 2026-12-12
 

@@ -1087,7 +1087,7 @@ async function refreshVram(fromTimer) {
     if (badge) badge.textContent = '?? GB';
     console.warn('refreshVram:', e);
     // VRAM-LOAD-FIX: replace the "Loading..." placeholder when the fetch fails
-    if (listEl && listEl.innerHTML.includes('Lade')) {
+    if (listEl && listEl.innerHTML.includes('Loading')) {
       listEl.innerHTML = '<div class="vram-empty" style="color:#c05050">⚠ Backend unreachable</div>';
     }
   } finally {

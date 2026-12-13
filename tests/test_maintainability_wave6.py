@@ -846,10 +846,10 @@ def _run_all() -> None:
 
     # ── Pre-call reasoning expanded & styled; Final Check OFF skips smoke check ─
     check(
-        "pre-call reasoning starts expanded, renders markdown, toggles on header, hides summary when open",
+        # the header click is checked in the browser smoke (8h), also after a reload
+        "pre-call reasoning starts expanded, renders markdown, hides summary when open",
         "pre-call-reasoning open" in sh_js
         and "_mdRender(_preText)" in sh_js
-        and "_preHdr.addEventListener('click'" in sh_js
         and ".pre-call-reasoning.open .pcr-summary { display: none; }" in css_src
         and ".pre-call-reasoning .pcr-body code" in css_src,
     )

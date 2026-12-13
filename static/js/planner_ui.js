@@ -171,7 +171,7 @@ function _streamBriefingToBubble(briefing, research, onDone) {
   // Ensure bubble exists
   var wrap = document.getElementById('planner-bubble');
   if (!wrap) {
-    upsertPlannerBubble('Briefing empfangen\u2026');
+    upsertPlannerBubble('Briefing received\u2026');
     wrap = document.getElementById('planner-bubble');
   }
   if (!wrap) { if (onDone) onDone(); return; }
@@ -502,11 +502,48 @@ function _toggleThinkBlock(tb) {
   tb.dataset.userToggled = '1';
 }
 
+function _togglePcrHdr(hdr) {
+  var wrap = hdr.closest('.pre-call-reasoning');
+  if (!wrap) return;
+  var open = wrap.classList.toggle('open');
+  var t = hdr.querySelector('.pcr-toggle');
+  if (t) t.textContent = open ? '\u25be' : '\u25b8';
+  hdr.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+// CHAT-CLICKS (2026-12-13): a saved chat comes back as HTML without its
+// handlers, so thinking blocks, tool output and tool details were dead after
+// a reload. One listener on the chat toggles live and restored ones alike.
+function _wireChatClicks() {
+  var c = document.getElementById('chat');
+  if (!c || c._clicksWired) return;
+  c._clicksWired = true;
+  c.addEventListener('click', function(e) {
+    var el = e.target && e.target.closest ? e.target : null;
+    if (!el) return;
+    var hdr = el.closest('.think-hdr');
+    if (hdr && c.contains(hdr)) { _toggleThinkBlock(hdr.parentElement); return; }
+    var pcr = el.closest('.pcr-hdr');
+    if (pcr && c.contains(pcr)) { _togglePcrHdr(pcr); return; }
+    // a live chip handles its own click; a restored one shows its details here
+    var chip = el.closest('.tool-call-chip');
+    var extra = chip && c.contains(chip) && chip.closest('.tool-call-row');
+    extra = extra && extra.querySelector('.tc-extra');
+    if (extra) extra.classList.toggle('open');
+  });
+  c.addEventListener('keydown', function(e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var pcr = e.target && e.target.closest && e.target.closest('.pcr-hdr');
+    if (pcr && c.contains(pcr)) { e.preventDefault(); _togglePcrHdr(pcr); }
+  });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _wireChatClicks);
+else _wireChatClicks();
+
 function _buildAgentThinkBlock(tid) {
   const thinkBlock = document.createElement('div'); thinkBlock.className = 'think-block live'; thinkBlock.id = 'tk-' + tid; thinkBlock.style.display = 'none';
   const thinkHdr = document.createElement('div'); thinkHdr.className = 'think-hdr';
   thinkHdr.innerHTML = '<span class="th-label">🧠 Thinking</span><span class="th-tokens" id="tkt-' + tid + '"></span><span class="th-chevron">▲</span>';
-  thinkHdr.onclick = function() { _toggleThinkBlock(thinkBlock); };
   const thinkBody = document.createElement('div'); thinkBody.className = 'think-body'; thinkBody.id = 'thb-' + tid;
   thinkBlock.appendChild(thinkHdr); thinkBlock.appendChild(thinkBody);
   return thinkBlock;
@@ -603,7 +640,7 @@ function _createThinkBlock() {
   _thinkBlockStarted(_tb);
   _tb.id = _id;
   _tb.style.cssText = 'margin:4px 0 4px;';
-  _tb.innerHTML = '<div class="think-hdr" onclick="_toggleThinkBlock(this.parentElement)">'
+  _tb.innerHTML = '<div class="think-hdr">'
     + '<span class="th-label">\uD83E\uDDE0 Thinking</span>'
     + '<span class="th-tokens"></span>'
     + '<span class="th-chevron">\u25B2</span></div>'

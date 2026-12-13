@@ -31,6 +31,7 @@ from infra.child_env import scrubbed_env as _scrubbed_env
 from utils.file import _is_junction
 
 import httpx
+from utils.httpx_utils import local_http_opts as _local_http_opts
 
 # ── Platform ───────────────────────────────────────────────────────────────────
 IS_WINDOWS = sys.platform == "win32"
@@ -619,7 +620,7 @@ async def _try_shared_tool_exec(tool_name: str, args: dict) -> tuple[bool, str]:
         headers["X-Hivemind-Internal-Token"] = _internal_token
     try:
         timeout = httpx.Timeout(connect=4.0, read=float(MCP_SHARED_TOOL_TIMEOUT_S), write=20.0, pool=20.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(**_local_http_opts(MCP_SHARED_TOOL_URL), timeout=timeout) as client:
             resp = await client.post(MCP_SHARED_TOOL_URL, json=payload, headers=headers)
         if resp.status_code >= 400:
             return False, f"HTTP {resp.status_code}"
@@ -759,7 +760,7 @@ async def tool_query(query: str, mode: str = "auto", iterations: int = 2, notify
     _char_acc = 0
     _last_status = None
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
+        async with httpx.AsyncClient(**_local_http_opts(HIVEMIND_URL), timeout=120) as client:
             async with client.stream("POST", f"{HIVEMIND_URL}/stream", json={
                 "q": query, "mode": mode, "iterations": iterations,
             }) as resp:
@@ -898,7 +899,7 @@ async def _run_bounded_proc(
 
 async def tool_memory_get(key: str) -> str:
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(**_local_http_opts(HIVEMIND_URL), timeout=5) as client:
             r = await client.get(f"{HIVEMIND_URL}/memory")
             memories = {m["key"]: m["value"] for m in r.json().get("memories", [])}
             if key == "*":
@@ -937,7 +938,7 @@ async def tool_memory_set(key: str, value: str) -> str:
             retryable=False,
         )
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(**_local_http_opts(HIVEMIND_URL), timeout=5) as client:
             r = await client.post(f"{HIVEMIND_URL}/memory/{quote(k, safe='')}", json={"value": value})
             if getattr(r, "status_code", 200) >= 400:
                 return _tool_error_response(
@@ -1390,7 +1391,7 @@ async def tool_model_status() -> str:
 
     queried = False
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(**_local_http_opts(HIVEMIND_URL), timeout=3.0) as client:
             resp = await client.get(f"{HIVEMIND_URL.rstrip('/')}/vram/ps")
         if resp.status_code == 200:
             data = resp.json()
@@ -1404,7 +1405,7 @@ async def tool_model_status() -> str:
 
     if not queried and os.environ.get("OLLAMA_URL", "").strip():
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx.AsyncClient(**_local_http_opts(OLLAMA_URL), timeout=3.0) as client:
                 resp = await client.get(f"{OLLAMA_URL.rstrip('/')}/api/ps")
             if resp.status_code == 200:
                 data = resp.json()

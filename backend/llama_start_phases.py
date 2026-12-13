@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 import logging
 import os
 import platform
@@ -2760,7 +2761,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                     )
                 ).json()
             else:
-                async with httpx.AsyncClient(timeout=_props_timeout) as _c:
+                async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=_props_timeout) as _c:
                     _p = (await _c.get(f"http://127.0.0.1:{slot.port}/props")).json()
             _attn = _p.get("attention", {})
             slot.swa_window = int(

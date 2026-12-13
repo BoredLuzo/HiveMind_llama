@@ -29,6 +29,7 @@ import re
 from pathlib import Path
 
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 
 _ALLOWED_TOOLS = ("read_file", "get_signatures", "list_dir", "find_files",
                   "search_code", "edit_file", "write_file",
@@ -132,7 +133,7 @@ async def _resolve_port(model: str, num_ctx: int, port: int | None,
     from backend.llama_server_manager import manager
     if port:
         try:
-            async with httpx.AsyncClient(timeout=3) as c:
+            async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=3) as c:
                 r = await c.get(f"http://127.0.0.1:{port}/health")
                 if r.status_code < 500:
                     return int(port)

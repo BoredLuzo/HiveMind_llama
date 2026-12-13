@@ -1371,7 +1371,7 @@ var EVENT_HANDLERS = {
       if (_prexRc) {
         var _assigned = window._prexFilesAssigned || 0;
         var _pct = _assigned > 0 ? Math.round(window._prexFilesRead / _assigned * 100) : 0;
-        _prexRc.textContent = window._prexFilesRead + ' gelesen'
+        _prexRc.textContent = window._prexFilesRead + ' read'
           + (_assigned > 0 ? ' / ' + _assigned + ' (' + _pct + '%)' : '');
         _prexRc.style.color = 'var(--color-text-primary)';
       }
@@ -2316,15 +2316,7 @@ var EVENT_HANDLERS = {
       _preHdr.appendChild(_preSummary);
       _preWrap.appendChild(_preHdr);
       _preWrap.appendChild(_preBody);
-      var _togglePcr = function() {
-        var open = _preWrap.classList.toggle('open');
-        _preToggle.textContent = open ? '\u25be' : '\u25b8';
-        _preHdr.setAttribute('aria-expanded', open ? 'true' : 'false');
-      };
-      _preHdr.addEventListener('click', _togglePcr);
-      _preHdr.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _togglePcr(); }
-      });
+      // click and Enter/Space: _wireChatClicks (planner_ui.js), also after a reload
     if (_tcBody._liveEl) { _tcBody._liveEl.remove(); _tcBody._liveEl = null; }
     _liveMdReset(_tcBody);
     _tcBody.appendChild(_preWrap);

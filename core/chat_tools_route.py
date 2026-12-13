@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 
 from backend.model_ready import LOAD_ERRORS, short_load_error
 from backend.run_error import explain_error
@@ -161,7 +162,7 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
         _tool_port = await _lsm.ensure_loaded(
             _tool_model, num_ctx=_tool_opts.get("num_ctx", 4096),
             vision=bool(effective_images))
-        async with httpx.AsyncClient(timeout=_tool_http_timeout) as _tc:
+        async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=_tool_http_timeout) as _tc:
             from core.tool_guards import make_tool_context_compactor as _make_tool_compactor
             from core.tool_loop import ToolLoop, ToolLoopConfig
             _ta_ctx = int(_tool_opts.get("num_ctx", 4096) or 4096)

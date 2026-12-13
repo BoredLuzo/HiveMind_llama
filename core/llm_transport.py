@@ -13,6 +13,7 @@ import time
 from typing import Any, AsyncGenerator, Awaitable, Callable
 
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 
 from core.duo_helpers import RE_THINK_CLEANUP as _RE_THINK_CLEANUP
 from utils.messages import normalize_system_messages
@@ -52,6 +53,7 @@ def get_shared_local_client() -> httpx.AsyncClient:
         or loop is not _shared_local_client_loop
     ):
         _shared_local_client = httpx.AsyncClient(
+            **_LOCAL_HTTP,
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
             timeout=httpx.Timeout(connect=10.0, read=120.0, write=10.0, pool=10.0),
         )

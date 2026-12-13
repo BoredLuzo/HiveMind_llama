@@ -369,7 +369,8 @@ function _toolGenStream(d) {
       // on a streaming card left the previous file's view up (live: new
       // edit streamed under the pending tab while the panel showed the old
       // EDITED view).
-      chip.addEventListener('click', function() {
+      chip.addEventListener('click', function(ev) {
+        ev.stopPropagation();  // the chat's own click handler is for restored chips
         var _own = _TG_PENDING_KEY + '#' + idx;
         var _k = (st && st.path) ? st.path
                : ((_cpFiles[_own]) ? _own : '');

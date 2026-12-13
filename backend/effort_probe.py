@@ -10,6 +10,7 @@ import asyncio
 import logging
 
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 
 from backend.gguf_meta import get_effective_reasoning_info, replace_reasoning_info
 
@@ -26,7 +27,7 @@ async def learn_effort_levels(port: int, model: str) -> None:
         info = await asyncio.to_thread(get_effective_reasoning_info, model)
         if info["mode"] != "effort" or info.get("asked_server"):
             return
-        async with httpx.AsyncClient(timeout=4.0) as client:
+        async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=4.0) as client:
             new = await asyncio.wait_for(_ask(client, port, info), timeout=8.0)
     except (httpx.HTTPError, asyncio.TimeoutError, OSError, ValueError, TypeError, KeyError) as exc:
         logger.debug("[EFFORT] %s: server not asked: %s", model, exc)

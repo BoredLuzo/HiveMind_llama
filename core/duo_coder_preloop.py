@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 import logging
 import time
 from pathlib import Path
@@ -235,6 +236,7 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
                         break
                 if not _plan_port_actual_ctx:
                     async with httpx.AsyncClient(
+                        **_LOCAL_HTTP,
                         timeout=httpx.Timeout(connect=3.0, read=3.0, write=3.0, pool=3.0),
                     ) as _c_pp:
                         _props_pp = (await _c_pp.get(f"http://127.0.0.1:{_plan_port}/props")).json()

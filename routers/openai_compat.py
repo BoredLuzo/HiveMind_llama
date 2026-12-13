@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -61,7 +62,7 @@ async def _v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_st
             try:
                 tokens = []
                 _hivemind_port = str(os.environ.get("HIVEMIND_PORT") or settings.get("server_port") or 8001)  # H-audit: real default
-                async with httpx.AsyncClient(timeout=180) as client:
+                async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=180) as client:
                     async with client.stream("POST",
                         f"http://localhost:{_hivemind_port}/stream",
                         json={"q": query, "mode": mode}) as resp:
@@ -118,7 +119,7 @@ async def _v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_st
         _ag_opts: dict = {"temperature": temp, "num_predict": max_tok}
         if _ag_ctx:
             _ag_opts["num_ctx"] = _ag_ctx
-        async with httpx.AsyncClient(timeout=120) as _agent_client:
+        async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=120) as _agent_client:
             from backend.llama_server_manager import manager as _lsm4
             _ag_port = await _lsm4.ensure_loaded(agent_model, num_ctx=_ag_opts.get("num_ctx"))
             from core.tool_loop import ToolLoop, ToolLoopConfig
@@ -155,7 +156,7 @@ async def _v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_st
             _final_msgs = list(loop_msgs) + [{"role": "user", "content": (
                 "Tool round limit reached. Provide the best possible final answer now. Do not call tools.")}]
             _ag_port2 = await _lsm4b.ensure_loaded(agent_model, num_ctx=_ag_opts.get("num_ctx"))
-            async with httpx.AsyncClient(timeout=120) as _fc:
+            async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=120) as _fc:
                 _final_resp = await _fc.post(
                     f"http://127.0.0.1:{_ag_port2}/v1/chat/completions",
                     json={"model": agent_model, "messages": _final_msgs, "stream": False,

@@ -402,8 +402,6 @@ async def _inline_tool_run_python(args: dict, workspace: Path, _workspace_lock: 
                 tool="run_python",
                 details={
                     "timeout_s": int(_py_timeout),
-                    "stdout_tail": _py_partial_out[-800:] if _py_partial_out else "",
-                    "stderr_tail": _py_partial_err[-600:] if _py_partial_err else "",
                 },
             )
         stdout = stdout_raw.replace("\r\n", "\n").replace("\r", "").strip()
@@ -433,8 +431,6 @@ async def _inline_tool_run_python(args: dict, workspace: Path, _workspace_lock: 
                     tool="run_python",
                     details={
                         "exit_code": int(_rc),
-                        "stdout_tail": stdout[-2000:] if stdout else "",
-                        "stderr_tail": stderr[-2000:] if stderr else "",
                     },
                 )
             return f"{_capped}\n[exit code: 0]"
@@ -940,8 +936,6 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                 details={
                     "cmd": str(cmd)[:400],
                     "timeout_s": int(_bash_timeout),
-                    "stdout_tail": _partial_out[-800:] if _partial_out else "",
-                    "stderr_tail": _partial_err[-600:] if _partial_err else "",
                 })
 
         stdout = stdout_raw.strip("\r\n")
@@ -1018,8 +1012,6 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                 details={
                     "cmd": str(cmd)[:400],
                     "exit_code": int(returncode),
-                    "stdout_tail": stdout[-2000:] if stdout else "",
-                    "stderr_tail": stderr[-2000:] if stderr else "",
                 })
             # PIP-HINT-IN-RUN_BASH (2026-10-17): the same "no wheel for this
             # Python" guidance must reach the model when IT runs pip itself.

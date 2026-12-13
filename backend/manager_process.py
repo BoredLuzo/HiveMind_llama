@@ -11,6 +11,7 @@ from .llama_manager_utils import (
 import asyncio
 import contextlib
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 import time
 import logging
 logger = logging.getLogger("llama_manager")
@@ -60,7 +61,7 @@ class LlamaProcessMixin:
         if not await self._port_alive(port):
             return False
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=0.8, read=1.5, write=0.8, pool=0.8)) as c:
+            async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=httpx.Timeout(connect=0.8, read=1.5, write=0.8, pool=0.8)) as c:
                 r = await c.get(f"http://127.0.0.1:{port}/v1/models")
                 return r.status_code == 200
         except (httpx.HTTPError, RuntimeError, OSError):

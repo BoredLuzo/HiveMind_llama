@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 import logging
 import time
 import uuid
@@ -106,6 +107,7 @@ async def tokenize_count(port: int, text: str, timeout_s: float = 5.0) -> int | 
         return None
     try:
         async with httpx.AsyncClient(
+            **_LOCAL_HTTP,
             timeout=httpx.Timeout(connect=2.0, read=timeout_s, write=2.0, pool=2.0)
         ) as c:
             r = await c.post(f"http://127.0.0.1:{int(port)}/tokenize",
@@ -129,6 +131,7 @@ class LlamaClient:
         # Localhost calls: saves the TCP handshake (~0.5-2ms) per agent call.
         # limits: max 4 concurrent connections (MAX_SLOTS=2, 1 chat+health each is enough).
         self._client = httpx.AsyncClient(
+            **_LOCAL_HTTP,
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
             timeout=httpx.Timeout(connect=10.0, read=300.0, write=10.0, pool=5.0),
         )

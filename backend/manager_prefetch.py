@@ -9,6 +9,7 @@ from .llama_manager_utils import (
 )
 import asyncio
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 import logging
 from typing import TYPE_CHECKING
 logger = logging.getLogger("llama_manager")
@@ -97,6 +98,7 @@ class LlamaPrefetchMixin:
             or (loop is not None and cur_loop is not None and cur_loop is not loop)
         ):
             self._shared_http_client = httpx.AsyncClient(
+                **_LOCAL_HTTP,
                 timeout=httpx.Timeout(connect=2.0, read=3.0, write=2.0, pool=2.0),
                 limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
             )

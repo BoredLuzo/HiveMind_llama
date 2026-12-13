@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 import dataclasses
 import httpx
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 from functools import partial
 
 logger = logging.getLogger("hivemind.duo")
@@ -1342,7 +1343,7 @@ async def _duo_critic_review(
             _critic_tc_max   = 3
             try:
                 from core.llm_transport import post_chat_json as _post_chat_json
-                async with httpx.AsyncClient(timeout=_critic_tc_timeout) as _chttpc:
+                async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=_critic_tc_timeout) as _chttpc:
                   for _ in range(_critic_tc_max):
                     if is_ctx_aborted(ctx):
                         break
@@ -4638,6 +4639,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     )
                     _dtc_owned = getattr(getattr(ctx.pipeline, 'ollama', None), '_client', None) is None
                     _dtc = getattr(getattr(ctx.pipeline, 'ollama', None), '_client', None) or httpx.AsyncClient(
+                        **_LOCAL_HTTP,
                         limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
                         timeout=httpx.Timeout(connect=10.0, read=300.0, write=10.0, pool=5.0),
                     )

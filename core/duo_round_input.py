@@ -116,9 +116,8 @@ async def _duo_coder_round_input(ctx, ps):
                     "WORKSPACE PRE-EXPLORED — the static repo-map and architecture contracts below are confirmed.\n"
                     "The STATIC REPO-MAP section shows file paths, symbols, and imports (deterministic, ground truth).\n"
                     "Use paths from the map directly. Do NOT re-run list_dir or find_files on listed directories.\n"
-                    "If a file is already covered by pre-exploration:\n"
-                    "  → call edit_file directly (no read_file needed).\n"
-                    "Only call read_file if the file was NOT in the pre-exploration results.\n\n"
+                    "If a file is already covered by pre-exploration and the lines you change are shown\n"
+                    "verbatim above: call edit_file directly (no read_file needed). Otherwise read that range first.\n\n"
                 )
             else:
                 _explore_rule = (

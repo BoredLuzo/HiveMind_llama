@@ -33,6 +33,7 @@ from vram.loader import _refresh_judge_keepalive
 from routing.model_picker import _pick_direct_model
 from vram.loader import _bk_pin
 from utils.messages import normalize_system_messages
+from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 
 _direct_log = logging.getLogger("hivemind.direct_runner")
 
@@ -563,7 +564,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                 retry_on_context_overflow=True,
                 usage_phase="direct_tools",
             ),
-            http_client=_httpx.AsyncClient(timeout=_httpx.Timeout(
+            http_client=_httpx.AsyncClient(**_LOCAL_HTTP, timeout=_httpx.Timeout(
                 connect=10.0, read=_read_timeout + 30.0, write=10.0, pool=5.0,
             )),
             port=_port,

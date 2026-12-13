@@ -19,9 +19,22 @@ function _mdSafeHref(url) {
   });
 }
 
+// Inline code is set aside before bold/italic/links: `**kwargs` or `a*b*c`
+// must stay code, not turn bold.
+function _mdHideCode(s, codes) {
+  return s.replace(/`([^`\n]+)`/g, function(_m, code) {
+    codes.push('<code class="coder-inline-code">' + code + '</code>');
+    return '\u0001' + (codes.length - 1) + '\u0001';
+  });
+}
+function _mdShowCode(s, codes) {
+  return s.replace(/\u0001(\d+)\u0001/g, function(_m, i) { return codes[+i]; });
+}
+
 function _mdInline(s) {
   // Inline code, bold, italic, markdown links, bare http/https URLs (target=_blank)
-  s = s.replace(/`([^`\n]+)`/g, '<code class="coder-inline-code">$1</code>');
+  var codes = [];
+  s = _mdHideCode(s, codes);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function(_m, label, url) {
@@ -38,7 +51,7 @@ function _mdInline(s) {
     if (!url) return trail;
     return '<a href="' + _mdSafeHref(url) + '" target="_blank" rel="noopener noreferrer">' + url + '</a>' + trail;
   });
-  return s;
+  return _mdShowCode(s, codes);
 }
 
 function _mdRender(text) {
@@ -49,6 +62,12 @@ function _mdRender(text) {
     blocks.push('<pre class="coder-code-block' + (lang ? ' lang-' + lang : '') +
                 '"><code>' + _escHtml(code.replace(/\n$/, '')) + '</code></pre>');
     return '\u0000B' + (blocks.length - 1) + '\u0000';
+  });
+  // a fence still open (the answer is streaming) is code too, not markdown
+  s = s.replace(/(^|\n)[ \t]*```(\w*)[^\n]*\n?([\s\S]*)$/, function(_, pre, lang, code) {
+    blocks.push('<pre class="coder-code-block' + (lang ? ' lang-' + lang : '') +
+                '"><code>' + _escHtml(code.replace(/\n$/, '')) + '</code></pre>');
+    return pre + '\u0000B' + (blocks.length - 1) + '\u0000';
   });
   var lines = s.split('\n');
   var out = [];
@@ -145,11 +164,11 @@ function _mdRender(text) {
 }
 
 function _mdInlinePlan(s) {
-  s = _escHtml(s);
-  s = s.replace(/`([^`\n]+)`/g, '<code class="coder-inline-code">$1</code>');
+  var codes = [];
+  s = _mdHideCode(_escHtml(s), codes);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
-  return s;
+  return _mdShowCode(s, codes);
 }
 
 // PLAN-STEP-DISPLAY (2026-09-17): planner step lines are pipe-field contracts
