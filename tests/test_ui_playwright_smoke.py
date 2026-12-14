@@ -1367,17 +1367,31 @@ def main() -> int:
                     const hiddenAfter = !!(btn && !btn.classList.contains('show'));
                     const followAfter = _chatFollow === true;
                     spacer.remove();
+                    // Thinking: hovering the header adds a copy icon; it copies, the block stays as it was
+                    const thdr = c.querySelector('.think-hdr');
+                    let thinkCopied = false, thinkNoToggle = false;
+                    if (thdr) {
+                        const tb = thdr.parentElement, was = tb.classList.contains('open');
+                        thdr.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+                        const tbtn = thdr.querySelector('.msg-copy-think');
+                        if (tbtn) { tbtn.click(); await new Promise(r => setTimeout(r, 20)); }
+                        thinkCopied = copied.includes('weighing it');
+                        thinkNoToggle = tb.classList.contains('open') === was;
+                    }
+                    const ub = c.querySelector('.msg-copy-user');
+                    const iconOnly = !!ub && ub.textContent.trim() === '' && !!ub.querySelector('svg');
                     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: origClip });
                     return {
                         userCopied: copied[0] === 'My exact prompt',
                         savedUserClean: savedUser && savedUser.content === 'My exact prompt',
                         ansCopied: copied.length >= 2 && copied[1].includes('x = 1') && !copied[1].includes('weighing it'),
-                        shown, hiddenAfter, followAfter
+                        shown, hiddenAfter, followAfter, thinkCopied, thinkNoToggle, iconOnly
                     };
                 }""")
-                check("8i. jump-to-bottom button and prompt/answer copy buttons work cleanly",
+                check("8i. jump-to-bottom button and prompt/answer/thinking copy icons work cleanly",
                       polish == {"userCopied": True, "savedUserClean": True, "ansCopied": True,
-                                 "shown": True, "hiddenAfter": True, "followAfter": True}, repr(polish))
+                                 "shown": True, "hiddenAfter": True, "followAfter": True,
+                                 "thinkCopied": True, "thinkNoToggle": True, "iconOnly": True}, repr(polish))
 
                 with lock:
                     unmocked = list(unexpected_routes)

@@ -914,12 +914,7 @@ async function loadChat(chatId, live) {
         // with the chat — same muted footer as live, plus the Copy button.
         var _stFoot = document.createElement('div');
         _stFoot.className = 'amsg-foot';
-        var _stCopy = document.createElement('button');
-        _stCopy.type = 'button';
-        _stCopy.className = 'msg-copy-btn msg-copy-ans';
-        _stCopy.title = 'Copy answer';
-        if (_stCopy.setAttribute) _stCopy.setAttribute('aria-label', 'Copy answer');
-        _stCopy.textContent = 'Copy';
+        var _stCopy = _msgCopyBtn('ans', 'Copy answer');
         _stFoot.appendChild(_stCopy);
         wrap.appendChild(_stFoot);
         if (msg.stats && typeof renderRunStatsLine === 'function') {

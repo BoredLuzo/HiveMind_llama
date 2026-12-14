@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Changed
+- **Copy buttons:** a prompt, an answer and a thinking block show a small copy icon (two squares) while the mouse is on them; it turns into a tick for a moment after copying. Before, prompts and answers had a "Copy" label that was always there, and thinking could not be copied.
+
 ## [1.8.0] - 2026-12-14
 
 Chat history carries over to the next prompt in both modes, thinking stays

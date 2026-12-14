@@ -84,14 +84,43 @@ function _mdCopyText(txt) {
   return ok;
 }
 
+// Message copy buttons are an icon (two squares) that turns into a tick.
+var _MSG_COPY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" '
+  + 'stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">'
+  + '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>'
+  + '<path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg>';
+var _MSG_COPIED_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" '
+  + 'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+  + '<path d="M3 8.5l3 3 7-7"/></svg>';
+
+function _msgCopyBtn(kind, title) {
+  var b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'msg-copy-btn msg-copy-' + kind;
+  b.title = title;
+  if (b.setAttribute) b.setAttribute('aria-label', title);
+  b.innerHTML = _MSG_COPY_ICON;
+  return b;
+}
+
+// A thinking header gets its copy icon on first hover, so every kind of
+// thinking block (live, planner, restored) has one without a builder change.
+function _ensureThinkCopy(hdr) {
+  if (!hdr || hdr.querySelector('.msg-copy-think')) return;
+  var b = _msgCopyBtn('think', 'Copy thinking');
+  var chev = hdr.querySelector('.th-chevron');
+  if (chev) hdr.insertBefore(b, chev); else hdr.appendChild(b);
+}
+
 function _mdCopyValue(txt, btn) {
-  var orig = btn.dataset.copyLabel || 'Copy';
+  var icon = btn.classList.contains('msg-copy-btn');
+  var orig = icon ? _MSG_COPY_ICON : (btn.dataset.copyLabel || 'Copy');
   var done = function () {
-    btn.textContent = 'Copied';
+    if (icon) btn.innerHTML = _MSG_COPIED_ICON; else btn.textContent = 'Copied';
     btn.classList.add('copied');
     clearTimeout(btn._copiedT);
     btn._copiedT = setTimeout(function () {
-      btn.textContent = orig;
+      if (icon) btn.innerHTML = orig; else btn.textContent = orig;
       btn.classList.remove('copied');
     }, 1200);
   };
@@ -113,7 +142,11 @@ function _mdCopyCode(btn) {
 // Prompt and answer Copy buttons (wired once on #chat).
 function _mdCopyMsg(btn) {
   var txt = '';
-  if (btn.classList.contains('msg-copy-user')) {
+  if (btn.classList.contains('msg-copy-think')) {
+    var blk = btn.closest('.think-block, .planner-think-block');
+    var tbody = blk && blk.querySelector('.think-body, pre');
+    txt = tbody ? tbody.textContent.trim() : '';
+  } else if (btn.classList.contains('msg-copy-user')) {
     var bubble = btn.closest('.msg-user');
     bubble = bubble && bubble.querySelector('.bubble');
     txt = bubble ? bubble.textContent : '';
