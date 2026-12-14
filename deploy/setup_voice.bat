@@ -89,6 +89,20 @@ goto stt_done
 :do_stt
 echo  [1/2] Speech to text - engine + model: %MODEL%
 echo.
+if exist "requirements-voice.txt" "%PY%" -c "import soundfile, numpy" >nul 2>&1
+if errorlevel 1 goto install_voice_deps
+goto fetch_stt
+:install_voice_deps
+echo   Installing voice Python dependencies...
+where uv >nul 2>&1
+if not errorlevel 1 (
+    uv pip install --python "%PY%" -r requirements-voice.txt --quiet
+    if errorlevel 1 echo   [WARN] Could not install requirements-voice.txt via uv.
+) else (
+    "%PY%" -m pip install -r requirements-voice.txt --quiet
+    if errorlevel 1 echo   [WARN] Could not install requirements-voice.txt via pip.
+)
+:fetch_stt
 "%PY%" deploy\fetch_whisper.py --model "%MODEL%"
 if errorlevel 1 goto stt_fail
 echo.

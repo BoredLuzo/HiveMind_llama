@@ -46,7 +46,9 @@ jobs:
         # LOCKED-INSTALL (deep audit 2026-11-07): the old pip step resolved
         # newest-of-the-day from requirements floors; the exact versions
         # install.bat/updater.py install were never exercised in CI.
-        run: uv sync --frozen
+        # --all-extras like install.bat, so voice/browser/notification code
+        # paths run against the packages users have.
+        run: uv sync --frozen --all-extras
       - name: Full regression gate
         # 2026-11-07: a hosted runner has two cores - six workers flake
         # (WinError 10053 on the socket suites). --ci-subset drops the

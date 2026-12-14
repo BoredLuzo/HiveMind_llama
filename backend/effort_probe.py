@@ -53,7 +53,7 @@ async def _ask(client: httpx.AsyncClient, port: int, info: dict) -> dict | None:
     if not await render(enable_thinking=True):
         return None  # engine without this endpoint
     values = (*_WORDS, _NONSENSE, 0.3, 0.6)
-    prompts = dict(zip(values, await asyncio.gather(
+    prompts: dict[object, str | None] = dict(zip(values, await asyncio.gather(
         *(render(enable_thinking=True, reasoning_effort=v) for v in values))))
     nonsense = prompts[_NONSENSE]
     # A template that prints any text does not say what the model understands.

@@ -99,8 +99,12 @@ def workspace_venv_python(workspace: str | Path | None) -> Path | None:
     return None
 
 
+@functools.lru_cache(maxsize=16)
 def _find_system_python(path_env: str, *, exclude_dir: Path | None = None) -> Path | None:
-    """Locate a real system Python on PATH, skipping WindowsApps stubs and engine venv."""
+    """Locate a real system Python on PATH, skipping WindowsApps stubs and engine venv.
+
+    Cached per PATH value: every tool spawn used to stat each PATH folder. A
+    changed PATH is a new key, so tests with their own PATH stay apart."""
     ex_norm = ""
     if exclude_dir is not None:
         try:

@@ -215,6 +215,9 @@ def _probe_all(llama_bin: str) -> tuple[int, bool, bool, bool, bool, bool]:
             creationflags=_WIN_CNF,
         )
         help_text = (r.stdout or "") + (r.stderr or "")
+        # the first load asks _binary_help next: reuse this run's output
+        if r.stdout:
+            _BIN_HELP_CACHE.setdefault(str(llama_bin), r.stdout)
         if build_num == 0:
             for pat in [r'build[:\s]+(\d{4,})', r'\bb(\d{4,})\b']:
                 m = _re3.search(pat, help_text, _re3.IGNORECASE)

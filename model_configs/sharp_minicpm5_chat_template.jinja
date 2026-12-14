@@ -138,7 +138,7 @@ If a user request is genuinely ambiguous, ask a sharp question, don't guess.
         {%- set cns.text = message.content %}
     {%- elif message.content %}
         {%- for part in message.content %}
-            {%- if part.type == 'text' %}{%- set cns.text = cns.text ~ part.text %}{%- endif %}
+            {%- if part is mapping and part.type == 'text' %}{%- set cns.text = cns.text ~ part.text %}{%- endif %}
         {%- endfor %}
     {%- endif %}
     {%- set content = cns.text %}
@@ -153,9 +153,9 @@ If a user request is genuinely ambiguous, ask a sharp question, don't guess.
             {%- set reasoning_content = message.reasoning %}
         {%- elif message.thinking is string %}
             {%- set reasoning_content = message.thinking %}
-        {%- elif '</think>' in content %}
+        {%- elif content.startswith('</think>') or (content.startswith('<think>') and '</think>' in content) or ('\n</think>' in content and '```' not in content.split('\n</think>')[0]) %}
             {%- set reasoning_content = content.split('</think>')[0].rstrip('\n').split('<think>')[-1].lstrip('\n') %}
-            {%- set content = content.split('</think>')[-1].lstrip('\n') %}
+            {%- set content = (content.split('</think>')[1:] | join('</think>')).lstrip('\n') %}
         {%- endif %}
         {%- if loop.index0 < ns.last_query_index %}
             {%- set reasoning_content = '' %}

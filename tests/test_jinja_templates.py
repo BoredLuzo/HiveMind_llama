@@ -105,6 +105,12 @@ def main() -> int:
     check("sharp_minicpm5 CDATA-wraps XML-unsafe non-string JSON param values",
           "_pv_json = pv | tojson(ensure_ascii=False)" in mini
           and "'<' in _pv_json or '&' in _pv_json or '\\n' in _pv_json" in mini)
+    check("sharp_minicpm5 guards unprefixed </think> split against code fences",
+          "'```' not in content.split('\\n</think>')[0]" in mini)
+    check("sharp_minicpm5 preserves literal </think> after first think block via [1:] | join",
+          "(content.split('</think>')[1:] | join('</think>')).lstrip('\\n')" in mini)
+    check("sharp_minicpm5 guards part is mapping in both last_query_index and message loop",
+          mini.count("part is mapping and part.type == 'text'") >= 2)
 
     # Specific bug-fix invariants: Qwen/Sharp v22.5 family
     for name in ("chat_template_sharp_v22.5.0.jinja", "chat_template22.5.jinja", "qwen3.6_chat_template.jinja"):

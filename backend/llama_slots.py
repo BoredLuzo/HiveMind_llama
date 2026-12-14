@@ -17,6 +17,7 @@ from typing import Optional
 import httpx
 
 from .llama_config import BASE_PORT
+from .llama_vram_table import invalidate_live_gpu_free
 from .llama_manager_utils import (
     LLAMA_STARTUP_READY_TIMEOUT_SECONDS,
     _WIN_CNF,
@@ -404,6 +405,7 @@ class ModelSlot:
                             f"kill(): wait failed for {self.model} (pid={_pid}): {e}"
                         )
         finally:
+            invalidate_live_gpu_free()  # the next VRAM reading must be fresh
             self.process        = None
             self.model          = None
             self.pinned         = False

@@ -2,13 +2,19 @@
 from __future__ import annotations
 import asyncio, hashlib as _hashlib, json, logging, time
 from pathlib import Path
+from typing import Any, Callable
 from utils.patterns import _RE_WIN_PATH, _RE_UNIX_PATH
 
 logger = logging.getLogger("hivemind.pre_explore_cache")
 
-_file_signature_matches = None
-_build_file_signature = None
-settings = None
+
+def _no_match(_path: str, _sig: Any) -> bool:
+    return False  # not initialised: no cache entry counts as fresh
+
+
+_file_signature_matches: Callable[[str, Any], bool] = _no_match
+_build_file_signature: Callable[[str], Any] | None = None
+settings: dict = {}
 _PRE_EXPLORE_CACHE_TTL = 600
 _PRE_EXPLORE_CACHE_MAX = 32
 
@@ -145,6 +151,8 @@ def _explore_cache_valid(entry: dict) -> bool:
 
 def _explore_extract_files(explore_ctx: str, pre_explore_msgs: list) -> dict:
     file_mtimes: dict = {}
+    if _build_file_signature is None:
+        return file_mtimes
     _found: set = set()
     for m in _RE_WIN_PATH.finditer(explore_ctx):
         _found.add(m.group())

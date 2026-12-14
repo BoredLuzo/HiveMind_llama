@@ -47,6 +47,9 @@
 - **Saved chats** keep the agent's own thinking block and the "files changed" card. Both open and close after a reload, and a file in the card opens in the code panel. A tool chip from a saved chat finds its file also when the chat named it by a relative path.
 - **Fast streaming:** an answer at 150 tokens per second or more no longer falls behind the stream. Before, the chat showed at most three pieces of text per frame. While an answer streams, only its last block is drawn again, so finished paragraphs stay put and text in them can be selected. A very long answer is no longer rewritten as plain text 60 times per second.
 - **Code panel while closed:** a file that the model writes is no longer parsed for the panel while the panel is closed. Opening the panel shows the current state at once.
+- **Spawn, probe & VRAM caches:** system Python lookup caches per `PATH`, Windows sandbox reads settings once per spawn and caches `ntdll`, live VRAM probes reuse answers for 0.4 s (cleared on slot kill), `llama-server --help` runs once on first load, and the llama.cpp architecture check scans the library via `mmap` without keeping 15–50 MB of bytes in RAM.
+- **MiniCPM5 chat template:** `sharp_minicpm5_chat_template.jinja` now guards unprefixed `</think>` splits against code fences, preserves text after the first `</think>`, and guards `part is mapping` for content-block messages.
+- **Quality net & installer parity:** 22 more runtime modules are checked by Pyright (baseline unchanged), `linux-core.yml` runs the fast static gates, `windows-full.yml` syncs `--all-extras`, `setup_voice.bat` installs missing `requirements-voice.txt` dependencies, and `check_optionals.sh` refreshes Playwright Chromium and retries failed decider installs with `--reinstall`.
 
 ## [1.7.9] - 2026-12-12
 

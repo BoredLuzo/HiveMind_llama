@@ -62,7 +62,9 @@ class SchedulerManager:
         if self._active_run_id:
             try:
                 from infra import run_control as _sched_rc
-                _sched_rc._abort_event(self._active_run_id).set()
+                _ev = _sched_rc._abort_event(self._active_run_id)
+                if _ev is not None:
+                    _ev.set()
             except (ImportError, AttributeError):
                 pass
             try:
@@ -129,7 +131,7 @@ class SchedulerManager:
                 (j.get("pending_fire") or {}).get("due_ts") or 0))
             p = job.get("pending_fire") or {}
             if now - float(p.get("queued_ts") or now) > MAX_PENDING_S:
-                self.store.update(job.get("id"), {
+                self.store.update(str(job.get("id") or ""), {
                     "pending_fire": None,
                     "next_ts": spec.advance_fire_ts(
                         job.get("schedule") or {},
@@ -141,7 +143,7 @@ class SchedulerManager:
                     "queued_ts": p.get("queued_ts"), "ts": now})
             else:
                 _job_snap = {**job, "pending_fire": dict(p)}
-                self.store.update(job.get("id"), {"pending_fire": None})
+                self.store.update(str(job.get("id") or ""), {"pending_fire": None})
                 self._spawn_fire(_job_snap, now, reason="queued")
             return
 
@@ -158,7 +160,7 @@ class SchedulerManager:
             # missed while the engine was down has next_ts=None forever.
             if (str(schedule.get("kind") or "") == "once"
                     and job.get("next_ts") is None):
-                self.store.delete(job.get("id"))
+                self.store.delete(str(job.get("id") or ""))
                 self.store.append_history({
                     "job_id": job.get("id"), "status": "expired", "ts": now})
                 continue
@@ -166,7 +168,7 @@ class SchedulerManager:
             if due == "not_due":
                 continue
             if due == "missed":
-                self.store.update(job.get("id"), {
+                self.store.update(str(job.get("id") or ""), {
                     "next_ts": spec.advance_fire_ts(
                         schedule, float(job.get("next_ts") or now), now,
                         job.get("timezone") or ""),
@@ -177,12 +179,12 @@ class SchedulerManager:
             if self._scheduler_busy():
                 policy = str(job.get("policy") or "skip")
                 if policy == "queue" and not job.get("pending_fire"):
-                    self.store.update(job.get("id"), {
+                    self.store.update(str(job.get("id") or ""), {
                         "pending_fire": {"due_ts": job.get("next_ts"),
                                          "queued_ts": now},
                         "last_status": "queued"})
                 else:
-                    self.store.update(job.get("id"), {
+                    self.store.update(str(job.get("id") or ""), {
                         "next_ts": spec.advance_fire_ts(
                             schedule, float(job.get("next_ts") or now), now,
                             job.get("timezone") or ""),
@@ -250,7 +252,7 @@ class SchedulerManager:
                 # Lost the race (run_now vs tick): re-queue if it came from pending_fire,
                 # otherwise record skipped_busy instead of silently dropping.
                 if reason == "queued" and job.get("pending_fire"):
-                    self.store.update(job.get("id"), {
+                    self.store.update(str(job.get("id") or ""), {
                         "pending_fire": job.get("pending_fire"),
                         "last_status": "queued"})
                 else:
@@ -262,7 +264,7 @@ class SchedulerManager:
                             now,
                             job.get("timezone") or "",
                         )
-                    self.store.update(job.get("id"), upd)
+                    self.store.update(str(job.get("id") or ""), upd)
                     self.store.append_history({
                         "job_id": job.get("id"), "status": "skipped_busy",
                         "ts": now, "reason": reason})
@@ -576,7 +578,7 @@ class SchedulerManager:
             logger.warning("[AUTOMATION] chat create failed: %s", exc)
             return ""
         if cid:
-            self.store.update(job.get("id"), {"chat_id": cid})
+            self.store.update(str(job.get("id") or ""), {"chat_id": cid})
         return cid
 
     async def _get_chat(self, chat_id: str) -> tuple[list, int]:

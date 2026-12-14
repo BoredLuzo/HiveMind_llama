@@ -422,7 +422,7 @@ def test_vram_table_gpu_selection() -> None:
 
         with mock.patch("platform.system", return_value="Windows"), \
              mock.patch.dict(sys.modules, {"win32pdh": fake_pdh}):
-            free_mib = lvt.get_live_gpu_free_mib()
+            free_mib = lvt.get_live_gpu_free_mib(force=True)
             check("Windows PDH picks dGPU (highest Dedicated Limit) even when iGPU uses more VRAM",
                   free_mib == 16184.0 and lvt._sel_path_cache == dgpu_usage,
                   f"free={free_mib} sel={lvt._sel_path_cache}")
@@ -442,7 +442,7 @@ def test_vram_table_gpu_selection() -> None:
             real_path = Path
             with mock.patch("platform.system", return_value="Linux"), \
                  mock.patch("pathlib.Path", side_effect=lambda a: real_path(td) if str(a) == "/sys/class/drm" else real_path(a)):
-                linux_free = lvt.get_live_gpu_free_mib()
+                linux_free = lvt.get_live_gpu_free_mib(force=True)
                 check("Linux sysfs pairs total and used from same card (16384 MiB free)",
                       linux_free == 16384.0, f"got {linux_free}")
     finally:

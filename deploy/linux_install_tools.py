@@ -420,7 +420,8 @@ def move_install(src: Path, dst: Path, *, unit: Path | None = DEFAULT_UNIT,
         dst = dst.parent.resolve() / dst.name
     check_move_target(src, dst, home=home)
     unit_info = unit_for_base(src, unit) if unit is not None else None
-    if unit_info is not None and hasattr(os, "geteuid") and os.geteuid() != 0:
+    _geteuid = getattr(os, "geteuid", None)  # POSIX only
+    if unit_info is not None and callable(_geteuid) and _geteuid() != 0:
         raise MoveError("this install runs as the systemd service - run the move with sudo.")
     if check_busy:
         busy = busy_reasons(src)

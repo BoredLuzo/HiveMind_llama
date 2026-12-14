@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mmap
 import os
 import re
 from pathlib import Path
@@ -27,7 +28,9 @@ _SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})$", re.IGNORECASE)
 # Present in every llama.cpp of the last years. If one is absent, the library
 # was not readable the way we expect and we must not judge by it.
 _REFERENCE_ARCHS = (b"llama", b"qwen3", b"gemma3")
-_LIB_CACHE: dict[tuple[str, int], bytes] = {}
+# (library, mtime_ns, arch) -> verdict. Only the verdict is kept: the library
+# itself is 15-50 MB and used to stay in memory for the process lifetime.
+_ARCH_CACHE: dict[tuple[str, int, str], bool | None] = {}
 
 # What llama.cpp logs when it cannot read a file. Lower case.
 _LOG_UNSUPPORTED = (
@@ -197,35 +200,47 @@ def unsupported_problem(model: str, llama_bin: Path | str | None = None) -> Mode
 
 def _engine_knows(llama_bin: Path, arch: str) -> bool | None:
     """True/False when the library lists *arch* or not, None when unclear."""
-    lib = _read_llama_library(llama_bin)
-    if not all(ref + b"\0" in lib for ref in _REFERENCE_ARCHS):
-        return None
-    return arch.encode("utf-8", "replace") + b"\0" in lib
-
-
-def _read_llama_library(llama_bin: Path) -> bytes:
-    """Bytes of the llama library next to *llama_bin* or sibling lib/ (binary if static)."""
     try:
-        _search_dirs = [llama_bin.parent]
-        _sib_lib = llama_bin.parent.parent / "lib"
-        if _sib_lib.is_dir():
-            _search_dirs.append(_sib_lib)
-        libs = sorted(
-            p for d in _search_dirs for p in d.iterdir()
-            if re.fullmatch(r"(?:lib)?llama\.(?:dll|dylib|so(?:\.\d+)*)",
-                            p.name, re.IGNORECASE) and p.is_file()
-        )
-        lib = libs[0] if libs else llama_bin
-        key = (str(lib), lib.stat().st_mtime_ns)
-        data = _LIB_CACHE.get(key)
-        if data is None:
-            data = lib.read_bytes()
-            _LIB_CACHE.clear()
-            _LIB_CACHE[key] = data
-        return data
+        lib = _llama_library_path(llama_bin)
+        key = (str(lib), lib.stat().st_mtime_ns, arch)
     except OSError as exc:
         logger.debug("[MODEL-READY] llama library not readable: %s", exc)
-        return b""
+        return None
+    if key in _ARCH_CACHE:
+        return _ARCH_CACHE[key]
+    needles = [ref + b"\0" for ref in _REFERENCE_ARCHS] + [arch.encode("utf-8", "replace") + b"\0"]
+    found = _library_contains(lib, needles)
+    if found is None:
+        return None  # not readable now: ask again next time
+    verdict = found[-1] if all(found[:-1]) else None
+    if len(_ARCH_CACHE) > 64:
+        _ARCH_CACHE.clear()
+    _ARCH_CACHE[key] = verdict
+    return verdict
+
+
+def _library_contains(lib: Path, needles: list[bytes]) -> list[bool] | None:
+    """Which byte strings occur in *lib*; the file is mapped, not copied."""
+    try:
+        with open(lib, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            return [mm.find(n) != -1 for n in needles]
+    except (OSError, ValueError) as exc:  # ValueError: an empty file cannot be mapped
+        logger.debug("[MODEL-READY] llama library not readable: %s", exc)
+        return None
+
+
+def _llama_library_path(llama_bin: Path) -> Path:
+    """The llama library next to *llama_bin* or in a sibling lib/ (the binary if static)."""
+    _search_dirs = [llama_bin.parent]
+    _sib_lib = llama_bin.parent.parent / "lib"
+    if _sib_lib.is_dir():
+        _search_dirs.append(_sib_lib)
+    libs = sorted(
+        p for d in _search_dirs for p in d.iterdir()
+        if re.fullmatch(r"(?:lib)?llama\.(?:dll|dylib|so(?:\.\d+)*)",
+                        p.name, re.IGNORECASE) and p.is_file()
+    )
+    return libs[0] if libs else llama_bin
 
 
 def gpu_files_problem(backend: str) -> ModelNotReadyError:

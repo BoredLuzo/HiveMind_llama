@@ -90,6 +90,10 @@ if [ "$HAVE_DEC" -eq 0 ] || [ "$HAVE_DEC_PKG" -eq 0 ]; then
 fi
 
 # --- browser tool (Playwright Chromium) ---
+HAVE_PW_PKG=0
+if [ -n "$PY" ] && "$PY" -c "import playwright" >/dev/null 2>&1; then
+  HAVE_PW_PKG=1
+fi
 HAVE_BROWSER=0
 if [ -n "$PY" ] && "$PY" -c "import os; import playwright.sync_api as sa; p = sa.sync_playwright().start(); ok = os.path.exists(p.chromium.executable_path); p.stop(); raise SystemExit(0 if ok else 1)" >/dev/null 2>&1; then
   HAVE_BROWSER=1
@@ -107,6 +111,13 @@ check_engine() {
   if [ "$DRY_RUN" -eq 1 ]; then "$PY" deploy/check_engine.py --dry-run; else "$PY" deploy/check_engine.py; fi
 }
 
+refresh_browser() {
+  [ "$HAVE_BROWSER" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ -n "$PY" ] || return 0
+  echo ""
+  echo "  --- browser engine -------------------------------------------"
+  "$PY" -m playwright install chromium || echo "   [WARN] Browser refresh failed - the browser tool stays off."
+}
+
 MISS_COUNT=$((MISS_STT + MISS_TTS + MISS_DEC + MISS_BROWSER))
 
 echo ""
@@ -119,6 +130,7 @@ if [ "$MISS_COUNT" -eq 0 ]; then
   echo "     speech to text, text to speech, routing decider, browser tool."
   echo ""
   check_engine
+  refresh_browser
   echo ""
   exit 0
 fi
@@ -143,6 +155,7 @@ fi
 REPAIR_COUNT=0
 [ "$MISS_STT" -eq 1 ] && { [ "$HAVE_STT_BIN" -eq 1 ] || [ "$HAVE_STT_MODEL" -eq 1 ]; } && REPAIR_COUNT=$((REPAIR_COUNT + 1))
 [ "$MISS_DEC" -eq 1 ] && { [ "$HAVE_DEC" -eq 1 ] || [ "$HAVE_DEC_PKG" -eq 1 ]; } && REPAIR_COUNT=$((REPAIR_COUNT + 1))
+[ "$MISS_BROWSER" -eq 1 ] && [ "$HAVE_PW_PKG" -eq 1 ] && REPAIR_COUNT=$((REPAIR_COUNT + 1))
 ans=""
 if [ "$REPAIR_COUNT" -eq "$MISS_COUNT" ]; then
   echo "   These were installed before and are incomplete - repairing them now."
@@ -188,6 +201,11 @@ if [ "$MISS_DEC" -eq 1 ] && [ -n "$PY" ]; then
         || "$UV_EXE" pip install --python "$PY" torch --quiet || true
       "$UV_EXE" pip install --python "$PY" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match -r requirements-decider.txt \
         || "$UV_EXE" pip install --python "$PY" -r requirements-decider.txt || true
+      if ! "$PY" -c "import torch, gliner2; from gliner2 import AutoExtractor" >/dev/null 2>&1; then
+        echo "   [INFO] Decider import check failed after fast install - repairing with --reinstall..."
+        "$UV_EXE" pip install --reinstall --python "$PY" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match -r requirements-decider.txt \
+          || "$UV_EXE" pip install --reinstall --python "$PY" -r requirements-decider.txt || true
+      fi
     else
       "$PY" -m pip install --index-url https://download.pytorch.org/whl/cpu torch --quiet || true
       "$PY" -m pip install -r requirements-decider.txt || true
@@ -203,5 +221,6 @@ if [ "$MISS_BROWSER" -eq 1 ] && [ -n "$PY" ]; then
   echo "  --- browser tool -------------------------------------------"
   "$PY" -m playwright install chromium || echo "   [WARN] Chromium install failed - retry manually."
 fi
+refresh_browser
 echo ""
 exit 0

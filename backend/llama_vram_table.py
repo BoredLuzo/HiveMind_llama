@@ -7,6 +7,7 @@ from collections.abc import Set as _AbstractSet
 import logging
 import math
 import re
+import time
 
 from .llama_config import _ud_candidates
 
@@ -950,9 +951,34 @@ def _probe_nvidia_smi_free_mib() -> float | None:
     return round(max(_vals), 1)
 
 
-def get_live_gpu_free_mib() -> float | None:
+# LIVE-FREE TTL (2026-12-14): a load or a reclaim wait asks several times
+# within a moment, and on Windows each ask expands the PDH wildcards anew.
+# Answers younger than this are reused; a killed slot clears the cache.
+_LIVE_FREE_TTL_S = 0.4
+_live_free_cache: tuple[float, float | None] | None = None
 
 
+def invalidate_live_gpu_free() -> None:
+    """Forget the last live VRAM reading (a process that held VRAM ended)."""
+    global _live_free_cache
+    _live_free_cache = None
+
+
+def get_live_gpu_free_mib(force: bool = False) -> float | None:
+    """Free VRAM of the selected GPU in MiB, None without a live source.
+
+    force=True skips the short cache (a caller that must see a change)."""
+    global _live_free_cache
+    now = time.monotonic()
+    cached = _live_free_cache
+    if not force and cached is not None and now - cached[0] < _LIVE_FREE_TTL_S:
+        return cached[1]
+    val = _query_live_gpu_free_mib()
+    _live_free_cache = (time.monotonic(), val)
+    return val
+
+
+def _query_live_gpu_free_mib() -> float | None:
     import platform
     if platform.system() != "Windows":
         if _current_gpu_backend() == "cuda":

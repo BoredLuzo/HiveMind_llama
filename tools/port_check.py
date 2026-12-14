@@ -210,7 +210,7 @@ def check(host: str, root: Path = ROOT) -> tuple[str, int, int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     ap.add_argument("--host", default=os.environ.get("HIVEMIND_HOST", "127.0.0.1").strip()
                     or "127.0.0.1")
     args = ap.parse_args(argv)

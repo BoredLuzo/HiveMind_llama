@@ -99,8 +99,11 @@ def _cut_chars(text: str, cap: int) -> str:
 
 
 def _capped(m: dict) -> dict:
+    content = m.get("content")
+    if not isinstance(content, str):
+        return m  # image parts and the like stay as they are
     cap = ASSISTANT_CAP if m.get("role") == "assistant" else USER_CAP
-    return {**m, "content": _cut_chars(m.get("content"), cap)}
+    return {**m, "content": _cut_chars(content, cap)}
 
 
 @dataclasses.dataclass

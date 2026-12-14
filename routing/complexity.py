@@ -14,6 +14,8 @@ async def _check_complexity_with_bias(user_input: str, judge_bias: int) -> str:
         return "simple"
     if judge_bias >= 90:
         return "complex"
+    if pipeline is None:
+        raise RuntimeError("complexity routing is not initialised")
     result = await pipeline._check_complexity(user_input)
     if judge_bias >= 65 and result in ("simple", "trivial"):
         return "complex"

@@ -64,6 +64,26 @@ jobs:
           python tests/test_custom_engine_denylist.py
           python tests/test_linux_install_tools.py
 
+  static:
+    # The fast gates that run before every local commit; all stdlib except ruff.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install ruff (the version in uv.lock)
+        run: pip install -q "ruff==0.17.1"
+      - name: Ruff
+        run: python -m ruff check .
+      - name: No new silent excepts
+        run: python tests/test_no_new_silent_excepts.py
+      - name: Settings docs are current
+        run: python deploy/gen_settings_docs.py --check
+      - name: No personal context, English output
+        run: python tests/test_no_personal_context.py
+
   types:
     # pyright baseline: existing typing debt is frozen; NEW errors fail.
     runs-on: ubuntu-latest

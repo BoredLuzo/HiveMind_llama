@@ -57,7 +57,7 @@ if sys.platform == "win32":
         ]
 
 
-def enabled() -> bool:
+def enabled(_settings_map: dict | None = None) -> bool:
     """Setting-driven (duo_tool_sandbox, default True); Windows job objects only.
 
     POSIX has no job objects: there the sandbox is the process group from
@@ -65,10 +65,22 @@ def enabled() -> bool:
     if not _IS_WIN:
         return False
     try:
-        from settings import load_settings
-        return bool(load_settings().get("duo_tool_sandbox", True))
+        if _settings_map is None:
+            from settings import load_settings
+            _settings_map = load_settings()
+        return bool(_settings_map.get("duo_tool_sandbox", True))
     except (ImportError, AttributeError, TypeError, ValueError):
         return True
+
+
+def _settings_once() -> dict | None:
+    """One settings read for a spawn; None lets each helper fall back."""
+    try:
+        from settings import load_settings
+        s = load_settings()
+    except (ImportError, OSError, TypeError, ValueError):
+        return None
+    return s if isinstance(s, dict) else None
 
 
 def _int_setting(key: str, default: int, _settings_map: dict | None = None) -> int:
@@ -259,8 +271,7 @@ def confine_and_start(proc) -> "ToolJob | None":
         return job
     handle = _proc_handle(proc)
     try:
-        resumed = handle is not None and \
-            getattr(ctypes, "WinDLL")("ntdll").NtResumeProcess(_wt.HANDLE(handle)) == 0
+        resumed = handle is not None and _ntdll().NtResumeProcess(handle) == 0
     except OSError:
         resumed = False
     if resumed:
@@ -273,6 +284,14 @@ def confine_and_start(proc) -> "ToolJob | None":
     except OSError as exc:  # already gone
         sys.stderr.write(f"[SANDBOX] kill of a held process failed: {exc}\n")
     return None
+
+
+@functools.lru_cache(maxsize=1)
+def _ntdll():
+    n = getattr(ctypes, "WinDLL")("ntdll")
+    n.NtResumeProcess.restype = _wt.LONG  # NTSTATUS
+    n.NtResumeProcess.argtypes = [_wt.HANDLE]
+    return n
 
 
 @functools.lru_cache(maxsize=1)
@@ -325,9 +344,9 @@ class ToolJob:
 
     @classmethod
     def confine(cls, proc) -> "ToolJob | None":
-
-
-        if not enabled():
+        # one settings read per spawn (it used to be three)
+        _s = _settings_once()
+        if not enabled(_s):
             return None
         ph = _proc_handle(proc)
         if ph is None:
@@ -339,11 +358,11 @@ class ToolJob:
                 return None
             info = _EXT_LIMIT_INFO()
             info.BasicLimitInformation.LimitFlags |= _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            _mem_mb = _int_setting("duo_tool_sandbox_max_mem_mb", _DEFAULT_MAX_MEM_MB)
+            _mem_mb = _int_setting("duo_tool_sandbox_max_mem_mb", _DEFAULT_MAX_MEM_MB, _s)
             if _mem_mb > 0:
                 info.JobMemoryLimit = int(_mem_mb) * 1024 * 1024
                 info.BasicLimitInformation.LimitFlags |= _JOB_OBJECT_LIMIT_JOB_MEMORY
-            _max_procs = _int_setting("duo_tool_sandbox_max_procs", _DEFAULT_MAX_PROCS)
+            _max_procs = _int_setting("duo_tool_sandbox_max_procs", _DEFAULT_MAX_PROCS, _s)
             if _max_procs > 0:
                 info.BasicLimitInformation.ActiveProcessLimit = int(_max_procs)
                 info.BasicLimitInformation.LimitFlags |= _JOB_OBJECT_LIMIT_ACTIVE_PROCESS

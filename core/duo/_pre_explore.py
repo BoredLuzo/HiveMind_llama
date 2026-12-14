@@ -1080,7 +1080,9 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
         "_duo_pinned": _duo_pinned,
     })
 
-async def _phase_pre_explore(ctx, state: dict):
+# One phase of ~1,400 lines: pyright gives up on it ("too complex to analyze")
+# and checks the rest of the module. Splitting it is its own refactor.
+async def _phase_pre_explore(ctx, state: dict):  # pyright: ignore[reportGeneralTypeIssues]
     _ws_str = state["_ws_str"]
     _duo_seen_web_queries = state["_duo_seen_web_queries"]
     exec_mdl = state["exec_mdl"]

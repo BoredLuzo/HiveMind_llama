@@ -20,6 +20,7 @@ Precedence in the resolver:
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import logging
 import re
@@ -396,7 +397,7 @@ class EncoderBackend:
 
     def available(self) -> bool:
         try:
-            import gliner2  # noqa: F401
+            importlib.import_module("gliner2")  # optional extra, not in the type check env
         except (ImportError, OSError) as exc:
             logger.debug("[DECIDER] gliner2 not importable: %s", exc)
             return False
@@ -409,8 +410,8 @@ class EncoderBackend:
             if self._model is not None:
                 return self._model
             try:
-                from gliner2 import AutoExtractor
-            except (ImportError, OSError) as exc:  # missing package or missing libs
+                AutoExtractor = importlib.import_module("gliner2").AutoExtractor
+            except (ImportError, OSError, AttributeError) as exc:  # missing package or missing libs
                 raise DeciderUnavailable(f"gliner2 not installed: {exc}") from exc
             logger.info("[DECIDER] loading %s (CPU, once per process)", self.model_name)
             t0 = time.perf_counter()
