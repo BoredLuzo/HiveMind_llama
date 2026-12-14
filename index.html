@@ -1586,12 +1586,12 @@
       <button class="ghost" onclick="applyAll()">All</button>
     </div>
     <div class="sec-row" style="cursor:pointer" onclick="toggleAgentConfig()">
-      <div class="sec" style="margin:0">Per-Role Agent Cards <span style="font-size:9px;color:var(--tx2);font-weight:400;text-transform:none;letter-spacing:0">(Pipeline &amp; Advanced Overrides)</span></div>
-      <span id="agent-config-arrow" style="font-size:10px;color:#7a8fa8;transition:transform .2s;transform:rotate(-90deg)">&#9660;</span>
+      <div class="sec" style="margin:0">Agent Configuration</div>
+      <span id="agent-config-arrow" style="font-size:10px;color:#7a8fa8;transition:transform .2s">&#9660;</span>
     </div>
     <!-- FIX: loading indicator directly in HTML, replaced by JS -->
-    <div id="agent-config-body" style="display:none">
-      <div class="fld-hint" style="margin:6px 0 8px">For Agentic / Code mode, pick Model, Context, and Reasoning Effort in the <b>Code</b> panel above. Expand these cards only for Pipeline roles or per-role temperature / token overrides.</div>
+    <div id="agent-config-body">
+      <div class="fld-hint" style="margin:6px 0 8px">Direct and the pipeline roles take their model, temperature and tokens from these cards. For Agentic / Code mode, the model, context and reasoning effort are set in the <b>Code</b> panel above.</div>
       <div id="agent-cards"><div class="loading-msg">Loading agents...</div></div>
     </div>
 

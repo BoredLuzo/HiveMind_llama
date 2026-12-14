@@ -24,6 +24,7 @@ says before a run what would stop it, and saved chats can be renamed.
 - **Copy buttons:** a prompt, an answer and a thinking block show a small copy icon (two squares) while the mouse is on them; it turns into a tick for a moment after copying. Before, prompts and answers had a "Copy" label that was always there, and thinking could not be copied.
 
 ### Fixed
+- **Agent cards are open again:** the Agents tab shows the agent cards without a click, as in 1.8.0. A pre-release build had folded them away, so the Direct model, temperature and tokens could not be found.
 - **Desktop shortcut after an update (Windows):** an update only refreshes a shortcut that already starts this install. Before, updating a second copy of HiveMind pointed the user's HiveMind shortcut at that copy, and the shortcut broke when the copy was deleted.
 - **llama.cpp CPU build (Windows):** the download looked for the old file name and never found the CPU build; it now finds `win-cpu-x64`.
 - **Routing:** a slash between two words ("pros/cons", "read/write") no longer counts as a file path.

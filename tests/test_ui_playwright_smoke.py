@@ -676,6 +676,12 @@ def main() -> int:
                     if not is_on:
                         bad_tabs.append(tab)
                 check("2. tabs_switch: all 8 sidebar tabs activate #p-<tab>.on", not bad_tabs, f"bad={bad_tabs}")
+                page.click('.tab[data-p="agents"]')
+                direct_card = page.evaluate("""() => {
+                    const sel = document.querySelector('#agent-cards .acard[data-agent="direct"] select');
+                    return !!sel && sel.offsetParent !== null; }""")
+                check("2b. the Direct agent card (its model) is visible in the Agents tab without a click",
+                      direct_card, repr(direct_card))
 
                 # 3. sidebar_effort_dropdown
                 page.click('.tab[data-p="agents"]')
