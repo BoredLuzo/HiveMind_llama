@@ -422,7 +422,7 @@ function startAgent(name, model, role, isRepair) {
   _copyAnsBtn.className = 'msg-copy-btn msg-copy-ans';
   _copyAnsBtn.type = 'button';
   _copyAnsBtn.title = 'Copy answer';
-  _copyAnsBtn.setAttribute('aria-label', 'Copy answer');
+  if (_copyAnsBtn.setAttribute) _copyAnsBtn.setAttribute('aria-label', 'Copy answer');
   _copyAnsBtn.textContent = 'Copy';
   _speakWrap.appendChild(_copyAnsBtn);
   var _speakBtn = document.createElement('button');
@@ -622,7 +622,7 @@ function startDuoAgent(role, label, model, roundInfo) {
   _copyAnsBtn.className = 'msg-copy-btn msg-copy-ans';
   _copyAnsBtn.type = 'button';
   _copyAnsBtn.title = 'Copy answer';
-  _copyAnsBtn.setAttribute('aria-label', 'Copy answer');
+  if (_copyAnsBtn.setAttribute) _copyAnsBtn.setAttribute('aria-label', 'Copy answer');
   _copyAnsBtn.textContent = 'Copy';
   _speakWrap.appendChild(_copyAnsBtn);
   var _speakBtn = document.createElement('button');

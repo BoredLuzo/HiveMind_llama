@@ -918,7 +918,7 @@ async function loadChat(chatId, live) {
         _stCopy.type = 'button';
         _stCopy.className = 'msg-copy-btn msg-copy-ans';
         _stCopy.title = 'Copy answer';
-        _stCopy.setAttribute('aria-label', 'Copy answer');
+        if (_stCopy.setAttribute) _stCopy.setAttribute('aria-label', 'Copy answer');
         _stCopy.textContent = 'Copy';
         _stFoot.appendChild(_stCopy);
         wrap.appendChild(_stFoot);

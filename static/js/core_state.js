@@ -307,7 +307,7 @@ function addUserMsg(text, imgs, ts) {
   copyBtn.type = 'button';
   copyBtn.className = 'msg-copy-btn msg-copy-user';
   copyBtn.title = 'Copy prompt';
-  copyBtn.setAttribute('aria-label', 'Copy prompt');
+  if (copyBtn.setAttribute) copyBtn.setAttribute('aria-label', 'Copy prompt');
   copyBtn.textContent = 'Copy';
   foot.appendChild(copyBtn);
   d.appendChild(foot);
