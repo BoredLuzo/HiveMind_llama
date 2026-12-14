@@ -89,7 +89,8 @@ goto stt_done
 :do_stt
 echo  [1/2] Speech to text - engine + model: %MODEL%
 echo.
-if exist "requirements-voice.txt" "%PY%" -c "import soundfile, numpy" >nul 2>&1
+if not exist "requirements-voice.txt" goto fetch_stt
+"%PY%" -c "import soundfile, numpy" >nul 2>&1
 if errorlevel 1 goto install_voice_deps
 goto fetch_stt
 :install_voice_deps
@@ -104,7 +105,7 @@ if not errorlevel 1 (
 )
 :fetch_stt
 "%PY%" deploy\fetch_whisper.py --model "%MODEL%"
-if errorlevel 1 goto stt_fail
+if errorlevel 1 echo   [WARN] Speech-to-text download failed - retry via Settings -^> Voice.
 echo.
 
 :stt_done
@@ -184,17 +185,6 @@ echo          token is in place.
 echo.
 if "%DOWOOF%"=="1" goto do_woof
 goto summary
-
-:stt_fail
-echo.
-echo  [ERROR] Speech-to-text download failed. Check the network, or use the
-echo          Download button in Settings -^> Voice.
-echo.
-if not defined HIVEMIND_NO_PAUSE (
-    echo  Press any key to continue...
-    pause >nul
-)
-exit /b 1
 
 :show_help
 echo.

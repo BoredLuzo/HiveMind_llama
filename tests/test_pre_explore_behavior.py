@@ -10,6 +10,7 @@ runner. This suite drives the remaining pure helpers:
   * _partitions_from_window: top-dir grouping, size-desc order, chunking
   * _get_analysis_window: memo hit, TTL-window cap eviction
   * _window_params / _rebuild_tree_ctx_from_window
+  * the phase sections: shared locals written back on every exit
 """
 import asyncio
 import sys
@@ -118,5 +119,64 @@ check("tree rebuild swaps the window body under the marker, empty window no-op",
       and "stale.py" not in rebuilt and "core/a.py" in rebuilt
       and untouched_empty == "tree",
       f" ({rebuilt!r}/{untouched_empty!r})")
+
+
+# ── phase sections share their locals through sc ───────────────────────────
+class _Slot:
+    model, port, is_running = "explorer", 0, False
+
+
+class _Lsm:
+    _slots = [_Slot()]
+
+    async def ensure_loaded(self, model, num_ctx=0):
+        return 8123
+
+
+class _Ctx:
+    def __init__(self, fail_at=None):
+        self.sent, self.fail_at = [], fail_at
+
+    async def emit(self, data):
+        if self.fail_at and self.fail_at in data.get("content", ""):
+            raise RuntimeError("emit failed")
+        self.sent.append(data)
+        return data
+
+
+def _bridge_sc():
+    sc = dict.fromkeys(PE._PE_SHARED)
+    sc.update(_lsm2=_Lsm(), _use_parallel=True, _worker_slots=[],
+              _workers_were_loaded=False, _xexplore_mdl="explorer",
+              _xopts={"num_ctx": 4096}, _xport=0)
+    return sc
+
+
+async def _bridge_scenario():
+    ctx, sc = _Ctx(), _bridge_sc()
+    async for _ in PE._pe_bridge(ctx, {}, sc):
+        pass
+    await sc["_xemit_bridge"]({"type": "status", "content": "queued"})
+    sc["_xq_gate"]["open"] = False
+    await sc["_xemit_bridge"]({"type": "status", "content": "dropped"})
+    queued = sc["_xq"].qsize()
+
+    failing, sc_fail = _Ctx(fail_at="falling back"), _bridge_sc()
+    raised = False
+    try:
+        async for _ in PE._pe_bridge(failing, {}, sc_fail):
+            pass
+    except RuntimeError:
+        raised = True
+    return sc, queued, raised, sc_fail
+
+
+sc, queued, raised, sc_fail = asyncio.run(_bridge_scenario())
+check("bridge section: no workers falls back to one explorer, gate stops the queue",
+      sc["_use_parallel"] is False and sc["_xport"] == 8123 and queued == 1,
+      f" ({sc['_use_parallel']}/{sc['_xport']}/{queued})")
+check("a section that fails mid-way still writes back what it changed",
+      raised and sc_fail["_use_parallel"] is False,
+      f" ({raised}/{sc_fail['_use_parallel']})")
 
 sys.exit(h.finish("pre_explore_behavior"))

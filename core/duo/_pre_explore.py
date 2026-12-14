@@ -1,5 +1,5 @@
 from __future__ import annotations
-import asyncio, hashlib, json, logging, re, time
+import asyncio, contextlib, hashlib, json, logging, re, time
 from pathlib import Path
 
 logger = logging.getLogger("hivemind.duo")
@@ -1080,9 +1080,1481 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
         "_duo_pinned": _duo_pinned,
     })
 
-# One phase of ~1,400 lines: pyright gives up on it ("too complex to analyze")
-# and checks the rest of the module. Splitting it is its own refactor.
-async def _phase_pre_explore(ctx, state: dict):  # pyright: ignore[reportGeneralTypeIssues]
+# Locals the sections of _phase_pre_explore share (None until one sets them).
+_PE_SHARED = (
+    "_contracts_raw",
+    "_default_multi_worker_parallel",
+    "_duo_pre_explore_user_explicit",
+    "_effective_max_files",
+    "_exec_tc",
+    "_explore_ctx",
+    "_explore_error",
+    "_lsm2",
+    "_lsm_workers",
+    "_parallel_explore_ran",
+    "_partitions",
+    "_plan_tracker",
+    "_planned_workers",
+    "_pre_explore_msgs",
+    "_resume_data",
+    "_static_map_task",
+    "_touched_paths",
+    "_tree_ctx",
+    "_use_parallel",
+    "_worker_cfgs",
+    "_worker_slots",
+    "_workers_were_loaded",
+    "_ws_str",
+    "_x_thinking_override",
+    "_x_timeout_s",
+    "_xctx",
+    "_xemit_bridge",
+    "_xexplore_cfg",
+    "_xexplore_mdl",
+    "_xexplore_t",
+    "_xmax",
+    "_xmsgs",
+    "_xopts",
+    "_xparallel_results",
+    "_xport",
+    "_xq",
+    "_xq_gate",
+    "exec_mdl",
+)
+
+
+async def _pe_load_workers(ctx, state: dict, sc: dict):
+    """Pick parallel or sequential pre-explore, load the explorer and the worker pool.
+
+    Part of _phase_pre_explore. sc holds the phase's shared locals: they
+    are read at the start and written back on every exit."""
+    _default_multi_worker_parallel = sc["_default_multi_worker_parallel"]
+    _explore_ctx = sc["_explore_ctx"]
+    _lsm2 = sc["_lsm2"]
+    _lsm_workers = sc["_lsm_workers"]
+    _planned_workers = sc["_planned_workers"]
+    _use_parallel = sc["_use_parallel"]
+    _worker_cfgs = sc["_worker_cfgs"]
+    _worker_slots = sc["_worker_slots"]
+    _workers_were_loaded = sc["_workers_were_loaded"]
+    _xctx = sc["_xctx"]
+    _xexplore_cfg = sc["_xexplore_cfg"]
+    _xexplore_mdl = sc["_xexplore_mdl"]
+    _xexplore_t = sc["_xexplore_t"]
+    _xopts = sc["_xopts"]
+    _xport = sc["_xport"]
+    exec_mdl = sc["exec_mdl"]
+    try:
+        from backend.llama_server_manager import manager as _lsm2
+
+        # ── Parallel vs. sequential pre-explore — BEFORE the port lookup ─
+        #
+        # USER-TOGGLE: duo_parallel_preexplore = true/false (from the UI toggle).
+        _raw_worker_cfgs = _xexplore_cfg.get("workers") or []
+        _worker_cfgs = [
+            w for w in _raw_worker_cfgs
+            if isinstance(w, dict) and str(w.get("model") or "").strip()
+        ]
+        _parallel_setting = bool(ctx.duo_config.parallel_preexplore)
+        _use_parallel = bool(_parallel_setting and _worker_cfgs)
+        if _parallel_setting and not _worker_cfgs:
+            yield await ctx.emit({"type": "status",
+                "content": "⚠️ Parallel pre-explore active, but no workers configured — falling back to sequential"})
+
+        _skip_xexplore_load = (
+            _use_parallel
+            and bool(_worker_cfgs)
+            and _xexplore_mdl == exec_mdl
+        )
+        if _skip_xexplore_load:
+            _xport = 0
+        else:
+            _xport = next(
+                (_sl.port for _sl in _lsm2._slots if _sl.model == _xexplore_mdl and _sl.is_running),
+                None
+            )
+            if _xport is None:
+                yield await ctx.emit({"type": "status", "content": f"⏳ Pre-Explore: loading {_xexplore_mdl} into VRAM…"})
+                _xexplore_load_timeout = 150.0
+                try:
+                    _xport = await asyncio.wait_for(
+                        _lsm2.ensure_loaded(_xexplore_mdl, num_ctx=_xopts.get("num_ctx", 4096)),
+                        timeout=_xexplore_load_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    logger.error(
+                        "[Pre-Explore] ensure_loaded timeout (%.0fs) for %s - pre-explore aborted",
+                        _xexplore_load_timeout, _xexplore_mdl,
+                    )
+                    yield await ctx.emit({"type": "status",
+                        "content": f"⛔ Pre-Explore: model {_xexplore_mdl.split(':')[0]} not responding "
+                                   f"after {int(_xexplore_load_timeout)}s — pre-explore skipped."})
+                    try:
+                        await _lsm2.evict(_xexplore_mdl)
+                    except Exception as _exc_s:
+                        logger.debug("[PRE-EXPLORE] suppressed error at L1191: %s", _exc_s)
+                    _explore_ctx = ""
+                    _xport = None
+            else:
+                yield await ctx.emit({"type": "status", "content": f"⚡ Pre-Explore: using pinned {_xexplore_mdl} (port {_xport})"})
+
+        _xexplore_t = time.time()
+
+        if _xexplore_mdl != exec_mdl:
+            yield await ctx.emit({"type": "status",
+                "content": f"🔍 Exploration agent: {_xexplore_mdl} (override for pre-explore)"})
+
+        # exploration_agent.workers = [{"model": "qwen3.5:2b", "ctx": 4096}, ...]
+        # Fallback: single model (_xexplore_mdl / _xport) as before.
+        # {"model":"qwen3.5:2b"}, {"model":"qwen3.5:2b"} → :2b + :2b#2 (same GGUF, 2 ports)
+        _worker_slots: list[dict] = []
+        _workers_were_loaded: bool = False
+        if _worker_cfgs and _use_parallel:
+            from backend.llama_server_manager import manager as _lsm_workers
+            from backend.llama_vram_table import vram_of_with_ctx as _vram_ctx
+            _worker_fail_reasons: dict[str, str] = {}
+            _planned_workers: list[dict] = []
+            _worker_bases = {(w.get("model") or "").strip().rsplit("#", 1)[0] for w in _worker_cfgs if w.get("model")}
+            _ve_loaded = await _lsm_workers.list_loaded()
+            _ve_loaded_names = [
+                str(s.get("name") or s.get("model") or "")
+                for s in _ve_loaded
+            ]
+            logger.info(
+                "[PRE-EXPLORE-VOREVICT] loaded=%s worker_bases=%s",
+                _ve_loaded_names, sorted(_worker_bases),
+            )
+            _running_non_worker = []
+            for _sl in _lsm_workers._slots:
+                if not (_sl.is_running and _sl.model):
+                    continue
+                _sl_base = str(_sl.model).rsplit("#", 1)[0]
+                if _sl_base in _worker_bases:
+                    continue
+                _running_non_worker.append(str(_sl.model))
+
+            _evict_models = sorted(set(_running_non_worker))
+            for _m in _evict_models:
+                logger.info(
+                    "[PRE-EXPLORE-VOREVICT] evicting slot '%s' (not in worker_bases)",
+                    _m,
+                )
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": f"⏳ Pre-Explore: evicting {_m} for worker VRAM…",
+                })
+                try:
+                    await _lsm_workers.evict(_m)
+                except Exception as _exc_s:
+                    logger.debug("[PRE-EXPLORE] suppressed error at L1245: %s", _exc_s)
+            logger.info(
+                "[PRE-EXPLORE-VOREVICT] done — %d slot(s) evicted",
+                len(_evict_models),
+            )
+
+            _budget_gb = ctx.vram_budget
+            _pinned_other_gb = 0.0
+            for _sl in _lsm_workers._slots:
+                if not (_sl.is_running and _sl.pinned and _sl.model):
+                    continue
+                _sl_base = str(_sl.model).rsplit("#", 1)[0]
+                if _sl_base in _worker_bases:
+                    continue
+                _sl_ctx = int(getattr(_sl, "_num_ctx", 0) or 4096)
+                _pinned_other_gb += float(_vram_ctx(str(_sl.model), _sl_ctx))
+
+            _headroom_gb = max(0.0, _budget_gb - _pinned_other_gb)
+            _worker_cfgs_valid = [w for w in _worker_cfgs if (w.get("model") or "").strip()]
+            _requested_workers = len(_worker_cfgs_valid)
+            _selected_cfgs: list[dict] = []
+            _cap_skipped_cfgs: list[dict] = []
+            _selected_gb = 0.0
+            for _wc in _worker_cfgs_valid:
+                _mdl = (_wc.get("model") or "").strip()
+                if not _mdl:
+                    continue
+                _ctx = int(_wc.get("ctx") or _xctx)
+                _need_gb = float(_vram_ctx(_mdl, _ctx))
+                if _selected_cfgs and (_selected_gb + _need_gb) > _headroom_gb:
+                    _cap_skipped_cfgs.append({"model": _mdl, "ctx": _ctx, "need_gb": _need_gb})
+                    continue
+                _selected_cfgs.append(_wc)
+                _selected_gb += _need_gb
+
+            if _selected_cfgs and len(_selected_cfgs) < _requested_workers:
+                _cap_msg = (
+                    f"ℹ️ Worker cap active: {len(_selected_cfgs)} instead of {_requested_workers} "
+                    f"(headroom ~{_headroom_gb:.1f}GB, planned ~{_selected_gb:.1f}GB)"
+                )
+                yield await ctx.emit({
+                    "type": "status",
+                    "content": _cap_msg,
+                })
+                yield await ctx.emit({
+                    "type": "worker_pool_state",
+                    "phase": "cap",
+                    "target_workers": _requested_workers,
+                    "active_workers": len(_selected_cfgs),
+                    "missing": [
+                        {
+                            "model": str(_cw.get("model") or "?"),
+                            "reason": (
+                                f"Worker cap/VRAM: needs ~{float(_cw.get('need_gb') or 0.0):.1f}GB, "
+                                f"headroom ~{_headroom_gb:.1f}GB"
+                            ),
+                        }
+                        for _cw in _cap_skipped_cfgs
+                    ],
+                })
+            _worker_cfgs = _selected_cfgs if _selected_cfgs else _worker_cfgs
+
+            yield await ctx.emit({"type": "status",
+                "content": f"⏳ Pre-Explore: loading {len(_worker_cfgs)} worker slot(s)…"})
+            _wmdl_seen: dict[str, int] = {}
+            _n_worker_cfgs = len([w for w in _worker_cfgs if (w.get("model") or "").strip()])
+            # PARALLEL-DEFAULT (WORKER-N_PARALLEL-FIX 355):
+            # - 1 worker (single-worker fallback): ceil(parts/1) = parts -> at least 2,
+            #
+            # own full KV cache).
+            _default_n_parallel = 1
+            _default_multi_worker_parallel = 1  # WORKER-N_PARALLEL-FIX 355
+            for _wi, _wc in enumerate(_worker_cfgs):
+                _wmdl_base = (_wc.get("model") or "").strip()
+                _wctx = int(_wc.get("ctx") or _xctx)
+                if not _wc.get("ctx"):
+                    _wctx = max(_wctx, 16384)
+
+                _has_parallel_override = _wc.get("parallel") is not None
+                if _has_parallel_override:
+                    _wn_parallel = int(_wc.get("parallel") or 1)
+                else:
+                    _wn_parallel = (
+                        _default_multi_worker_parallel
+                        if _n_worker_cfgs > 1
+                        else _default_n_parallel
+                    )
+                if not _wmdl_base:
+                    continue
+                # Auto-alias: second "qwen3.5:2b" → "qwen3.5:2b#2", third → "#3" etc.
+                _wmdl_seen[_wmdl_base] = _wmdl_seen.get(_wmdl_base, 0) + 1
+                _wmdl = _wmdl_base if _wmdl_seen[_wmdl_base] == 1 else f"{_wmdl_base}#{_wmdl_seen[_wmdl_base]}"
+                _planned_workers.append({
+                    "worker_index": _wi,
+                    "model": _wmdl,
+                    "num_ctx": _wctx,
+                    "n_parallel": _wn_parallel,
+                    "parallel_override": bool(_has_parallel_override),
+                })
+                try:
+                    yield await ctx.emit({"type": "status",
+                        "content": f"⏳ Pre-Explore: loading worker {_wi}: {_wmdl} (ctx={_wctx})…"})
+                    _wport = await asyncio.wait_for(
+                        _lsm_workers.ensure_loaded(_wmdl, num_ctx=_wctx, n_parallel=_wn_parallel, pin=True),
+                        timeout=150.0,
+                    )
+                    # Post-check: verify the slot actually came up
+                    _ws_loaded_post = await _lsm_workers.list_loaded()
+                    _ws_loaded_names_post = {
+                        str(s.get("name") or s.get("model") or "")
+                        for s in _ws_loaded_post
+                    }
+                    _wmdl_base_check = _wmdl.rsplit("#", 1)[0]
+                    if not any(_wmdl_base_check in n for n in _ws_loaded_names_post):
+                        logger.warning(
+                            "[PRE-EXPLORE] Worker '%s' not confirmed in loaded "
+                            "slots after ensure_loaded — slot may have failed to start. "
+                            "Loaded: %s",
+                            _wmdl, sorted(_ws_loaded_names_post),
+                        )
+                    _worker_slots.append({"model": _wmdl, "port": _wport, "n_parallel": _wn_parallel, "num_ctx": _wctx})
+                    _alias_hint = f" [alias → same GGUF as {_wmdl_base}]" if "#" in _wmdl else ""
+                    yield await ctx.emit({"type": "status",
+                        "content": f"  ✓ Worker {_wi}: {_wmdl} (port {_wport}, ctx={_wctx}, parallel={_wn_parallel}){_alias_hint}"})
+                except Exception as _we:
+                    logger.warning("Worker slot %s (%s) could not be loaded: %s",
+                                   _wi, _wmdl, _we)
+                    _wreason = str(_we)[:220]
+                    _worker_fail_reasons[_wmdl] = f"load: {_wreason}"
+                    # ── GRACEFUL WORKER FALLBACK ──────────────────────────────
+                    _WORKER_FALLBACK_ORDER = [
+                        "granite-4.1:3b", "granite4:1b",
+                        "qwen3.5:4b", "qwen3.5:0.8b",
+                    ]
+                    _fallback_loaded = False
+                    for _fb_mdl in _WORKER_FALLBACK_ORDER:
+                        if _fb_mdl == _wmdl_base:
+                            continue
+                        from backend.llama_models import resolve_model_path as _rmp
+                        _fb_path = _rmp(_fb_mdl)
+                        if not _fb_path:
+                            continue
+                        if ".ollama" in str(_fb_path).replace("\\", "/"):
+                            continue
+                        yield await ctx.emit({"type": "status",
+                            "content": f"  🔄 Worker fallback: {_wmdl} failed → trying {_fb_mdl}…"})
+                        try:
+                            _fb_port = await asyncio.wait_for(
+                                _lsm_workers.ensure_loaded(_fb_mdl, num_ctx=_wctx, n_parallel=_wn_parallel, pin=True),
+                                timeout=150.0,
+                            )
+                            _worker_slots.append({"model": _fb_mdl, "port": _fb_port, "n_parallel": _wn_parallel, "num_ctx": _wctx})
+                            yield await ctx.emit({"type": "status",
+                                "content": f"  ✓ Worker fallback loaded: {_fb_mdl} (port {_fb_port}, ctx={_wctx})"})
+                            _fallback_loaded = True
+                            break
+                        except Exception as _fb_exc:
+                            logger.warning("Worker fallback %s also failed: %s", _fb_mdl, _fb_exc)
+                            continue
+                    if not _fallback_loaded:
+                        yield await ctx.emit({
+                            "type": "worker_slot_failed",
+                            "phase": "load",
+                            "worker_index": _wi,
+                            "model": _wmdl,
+                            "ctx": _wctx,
+                            "parallel": _wn_parallel,
+                            "reason": _wreason,
+                        })
+                        yield await ctx.emit({"type": "status",
+                            "content": f"⚠️ Worker {_wi} could not start: {_wmdl} — {_wreason}"})
+            if _worker_slots:
+                # in Pass-2 check → ensure_loaded cascade. Now 1.5s.
+                await asyncio.sleep(1.5)
+                _refreshed: list[dict] = []
+                for _ws in list(_worker_slots):
+                    _ws_base = _ws["model"].rsplit("#", 1)[0]
+                    _ws_cfg  = next(
+                        (c for c in _worker_cfgs if (c.get("model") or "").strip() == _ws_base),
+                        {}
+                    )
+                    _ws_ctx        = int(_ws.get("num_ctx") or _ws_cfg.get("ctx") or _xctx)
+                    _ws_n_parallel = _ws.get("n_parallel", 1)
+                    _ws_port       = int(_ws.get("port", 0) or 0)
+                    try:
+                        # Cascade off. Now: 3 attempts × 0.4s = 1.2s patience.
+                        if _ws_port > 0 and await _p2_alive(_ws_port, _lsm_workers):
+                            _refreshed.append({
+                                "model": _ws["model"],
+                                "port": _ws_port,
+                                "n_parallel": _ws_n_parallel,
+                                "num_ctx": _ws_ctx,
+                            })
+                            continue
+
+                        _rport = await _lsm_workers.ensure_loaded(
+                            _ws["model"],
+                            num_ctx=_ws_ctx,
+                            n_parallel=_ws_n_parallel,
+                            pin=True,
+                        )
+                        _refreshed.append({
+                            "model": _ws["model"],
+                            "port": _rport,
+                            "n_parallel": _ws_n_parallel,
+                            "num_ctx": _ws_ctx,
+                        })
+                        yield await ctx.emit({
+                            "type": "status",
+                            "content": f"  🔄 Worker {_ws['model']} reloaded (port {_ws_port}→{_rport})",
+                        })
+                    except Exception as _re_verify_exc:
+                        logger.warning("Worker re-verify failed (%s): %s - slot will be skipped",
+                                       _ws["model"], _re_verify_exc)
+                        _rv_reason = str(_re_verify_exc)[:220]
+                        _worker_fail_reasons[str(_ws["model"])] = f"reverify: {_rv_reason}"
+                        yield await ctx.emit({
+                            "type": "worker_slot_failed",
+                            "phase": "reverify",
+                            "model": _ws["model"],
+                            "port": int(_ws.get("port", 0) or 0),
+                            "reason": _rv_reason,
+                        })
+                        yield await ctx.emit({"type": "status",
+                            "content": f"⚠️ Worker re-verify failed: {_ws['model']} — {_rv_reason}"})
+                _final: list[dict] = []
+                _seen_ports: set[int] = set()
+                for _rs in _refreshed:
+                    _rport = int(_rs.get("port", 0) or 0)
+                    if _rport in _seen_ports:
+                        continue
+                    if await _port_alive_with_retry(_rport, _lsm_workers, tries=5):
+                        _final.append(_rs)
+                        _seen_ports.add(_rport)
+                    else:
+                        logger.warning(
+                            "STALE-PORT-GUARD Pass3: port %d (%s) dead — removed",
+                            _rs["port"], _rs["model"]
+                        )
+                        _worker_fail_reasons[str(_rs["model"])] = "pass3_stale: port dead after re-verify"
+                        yield await ctx.emit({
+                            "type": "worker_slot_failed",
+                            "phase": "pass3_stale",
+                            "model": _rs["model"],
+                            "port": int(_rs.get("port", 0) or 0),
+                            "reason": "Port dead after re-verify",
+                        })
+                        yield await ctx.emit({"type": "status",
+                            "content": f"⚠️ STALE-PORT-GUARD: port {_rs['port']} ({_rs['model']}) dead — removed"})
+                _worker_slots = _final
+
+            if _planned_workers:
+                _active_models = {str(_ws.get("model")) for _ws in _worker_slots}
+                _missing_plans = [
+                    _pw for _pw in _planned_workers
+                    if str(_pw.get("model")) not in _active_models
+                ]
+                if _missing_plans:
+                    yield await ctx.emit({
+                        "type": "status",
+                        "content": (
+                            f"↻ Worker recovery: {len(_missing_plans)} missing slot(s) — "
+                            "second load attempt (deferred)"
+                        ),
+                    })
+                    for _mp in _missing_plans:
+                        _mp_model = str(_mp.get("model") or "?")
+                        _mp_ctx = int(_mp.get("num_ctx") or _xctx)
+                        _mp_parallel = int(_mp.get("n_parallel") or 1)
+                        if not _mp.get("parallel_override"):
+                            _mp_parallel = 1
+                        _mp_parallel = max(1, _mp_parallel)
+                        try:
+                            await asyncio.sleep(0.35)
+                            _mp_port = await _lsm_workers.ensure_loaded(
+                                _mp_model,
+                                num_ctx=_mp_ctx,
+                                n_parallel=_mp_parallel,
+                                pin=True,
+                            )
+                            if _mp_port <= 0 or not await _lsm_workers._port_alive(_mp_port):
+                                raise RuntimeError(f"Port {_mp_port} not reachable")
+                            _worker_slots.append({
+                                "model": _mp_model,
+                                "port": _mp_port,
+                                "n_parallel": _mp_parallel,
+                                "num_ctx": _mp_ctx,
+                            })
+                            _worker_fail_reasons.pop(_mp_model, None)
+                            yield await ctx.emit({
+                                "type": "status",
+                                "content": (
+                                    f"  ✓ Worker recovery: {_mp_model} "
+                                    f"(port {_mp_port}, ctx={_mp_ctx}, parallel={_mp_parallel})"
+                                ),
+                            })
+                        except Exception as _dre:
+                            _dr_reason = str(_dre)[:220]
+                            _worker_fail_reasons[_mp_model] = f"deferred_load: {_dr_reason}"
+                            yield await ctx.emit({
+                                "type": "worker_slot_failed",
+                                "phase": "deferred_load",
+                                "worker_index": int(_mp.get("worker_index") or 0),
+                                "model": _mp_model,
+                                "ctx": _mp_ctx,
+                                "parallel": _mp_parallel,
+                                "reason": _dr_reason,
+                            })
+                            yield await ctx.emit({
+                                "type": "status",
+                                "content": f"⚠️ Worker recovery failed: {_mp_model} — {_dr_reason}",
+                            })
+
+                if _worker_slots:
+                    _final_live: list[dict] = []
+                    _seen_ports_live: set[int] = set()
+                    for _ws_live in _worker_slots:
+                        _ws_port_live = int(_ws_live.get("port", 0) or 0)
+                        if _ws_port_live <= 0 or _ws_port_live in _seen_ports_live:
+                            continue
+                        # False-negative problem as in passes 2+3. 3×0.4s are enough.
+                        # FIX-PASS4: 3×0.4s=1.2s → 5×0.5s=2.5s — align with
+                        _p4_ok = False
+                        for _p4a in range(5):
+                            if await _lsm_workers._port_alive(_ws_port_live):
+                                _p4_ok = True
+                                break
+                            if _p4a < 4:
+                                await asyncio.sleep(0.5)
+                        if _p4_ok:
+                            _final_live.append(_ws_live)
+                            _seen_ports_live.add(_ws_port_live)
+                        else:
+                            _ws_model_live = str(_ws_live.get("model") or "?")
+                            _worker_fail_reasons[_ws_model_live] = (
+                                f"pass4_stale: port {_ws_port_live} dead after deferred load"
+                            )
+                            yield await ctx.emit({
+                                "type": "worker_slot_failed",
+                                "phase": "pass4_stale",
+                                "model": _ws_model_live,
+                                "port": _ws_port_live,
+                                "reason": "Port dead after deferred load",
+                            })
+                    _worker_slots = _final_live
+
+            if _planned_workers:
+                _active_models_final = {str(_ws.get("model")) for _ws in _worker_slots}
+                _missing_final = []
+                for _pw in _planned_workers:
+                    _pw_model = str(_pw.get("model") or "?")
+                    if _pw_model in _active_models_final:
+                        continue
+                    _missing_final.append({
+                        "model": _pw_model,
+                        "reason": _worker_fail_reasons.get(_pw_model, "Worker not available"),
+                    })
+
+                yield await ctx.emit({
+                    "type": "worker_pool_state",
+                    "phase": "final",
+                    "target_workers": len(_planned_workers),
+                    "active_workers": len(_worker_slots),
+                    "missing": _missing_final,
+                })
+
+                if _missing_final:
+                    _brief = "; ".join(
+                        f"{m['model']}: {str(m.get('reason') or '')[:90]}"
+                        for m in _missing_final[:2]
+                    )
+                    if len(_missing_final) > 2:
+                        _brief += f"; +{len(_missing_final) - 2} weitere"
+                    yield await ctx.emit({
+                        "type": "status",
+                        "content": (
+                            f"ℹ️ Worker pool degraded: {len(_worker_slots)}/{len(_planned_workers)} active"
+                            + (f" — {_brief}" if _brief else "")
+                        ),
+                    })
+                else:
+                    yield await ctx.emit({
+                        "type": "status",
+                        "content": f"✅ Worker pool stable: {len(_worker_slots)}/{len(_planned_workers)} active",
+                    })
+    finally:
+        sc.update({
+            "_default_multi_worker_parallel": _default_multi_worker_parallel,
+            "_explore_ctx": _explore_ctx,
+            "_lsm2": _lsm2,
+            "_lsm_workers": _lsm_workers,
+            "_planned_workers": _planned_workers,
+            "_use_parallel": _use_parallel,
+            "_worker_cfgs": _worker_cfgs,
+            "_worker_slots": _worker_slots,
+            "_workers_were_loaded": _workers_were_loaded,
+            "_xctx": _xctx,
+            "_xexplore_cfg": _xexplore_cfg,
+            "_xexplore_mdl": _xexplore_mdl,
+            "_xexplore_t": _xexplore_t,
+            "_xopts": _xopts,
+            "_xport": _xport,
+            "exec_mdl": exec_mdl,
+        })
+
+
+async def _pe_bridge(ctx, state: dict, sc: dict):
+    """Fall back to one explorer when no worker started; set up the event bridge.
+
+    Part of _phase_pre_explore. sc holds the phase's shared locals: they
+    are read at the start and written back on every exit."""
+    _lsm2 = sc["_lsm2"]
+    _use_parallel = sc["_use_parallel"]
+    _worker_slots = sc["_worker_slots"]
+    _workers_were_loaded = sc["_workers_were_loaded"]
+    _xemit_bridge = sc["_xemit_bridge"]
+    _xexplore_mdl = sc["_xexplore_mdl"]
+    _xopts = sc["_xopts"]
+    _xport = sc["_xport"]
+    _xq = sc["_xq"]
+    _xq_gate = sc["_xq_gate"]
+    try:
+        if _use_parallel and not _worker_slots:
+            _use_parallel = False
+            yield await ctx.emit({
+                "type": "status",
+                "content": "Parallel pre-explore active, but no workers started; falling back to sequential",
+            })
+            if _xport is None or _xport == 0:
+                _xport = next(
+                    (_sl.port for _sl in _lsm2._slots if _sl.model == _xexplore_mdl and _sl.is_running),
+                    None
+                )
+                if _xport is None:
+                    try:
+                        yield await ctx.emit({"type": "status",
+                            "content": f"⏳ Pre-Explore (seq): loading {_xexplore_mdl} after worker flap…"})
+                        _xport = await asyncio.wait_for(
+                            _lsm2.ensure_loaded(_xexplore_mdl, num_ctx=_xopts.get("num_ctx", 4096)),
+                            timeout=150.0,
+                        )
+                    except Exception as _reload_err:
+                        logger.warning("Explorer reload after worker flap failed: %s", _reload_err)
+                        _xport = None
+
+        if _worker_slots:
+            _workers_were_loaded = True
+        _xq: asyncio.Queue = asyncio.Queue(maxsize=100)
+        _xq_gate = {"open": True}  # BUG-2 FIX: consumer active? (shared with the sections)
+
+        async def _xemit_bridge(data: dict) -> str:
+            _etype = data.get("type", "?")
+            logger.info("[BRIDGE] ctx.emit: type=%s label=%s", _etype, data.get("label", data.get("content", "")[:40]))
+            s = f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+            if not _xq_gate["open"]:
+                logger.warning("[BRIDGE] DROPPED — _xq_open=False")
+                return s
+            try:
+                await asyncio.wait_for(_xq.put(s), timeout=2.0)
+            except (asyncio.TimeoutError, asyncio.QueueFull):
+                logger.warning("[BRIDGE] DROPPED — queue full: type=%s", _etype)
+            return s
+
+    finally:
+        sc.update({
+            "_lsm2": _lsm2,
+            "_use_parallel": _use_parallel,
+            "_worker_slots": _worker_slots,
+            "_workers_were_loaded": _workers_were_loaded,
+            "_xemit_bridge": _xemit_bridge,
+            "_xexplore_mdl": _xexplore_mdl,
+            "_xopts": _xopts,
+            "_xport": _xport,
+            "_xq": _xq,
+            "_xq_gate": _xq_gate,
+        })
+
+
+async def _pe_run_parallel(ctx, state: dict, sc: dict):
+    """Parallel pre-explore over tree partitions (with its single-model fallback).
+
+    Part of _phase_pre_explore. sc holds the phase's shared locals: they
+    are read at the start and written back on every exit."""
+    _contracts_raw = sc["_contracts_raw"]
+    _default_multi_worker_parallel = sc["_default_multi_worker_parallel"]
+    _effective_max_files = sc["_effective_max_files"]
+    _explore_ctx = sc["_explore_ctx"]
+    _explore_error = sc["_explore_error"]
+    _lsm2 = sc["_lsm2"]
+    _lsm_workers = sc["_lsm_workers"]
+    _parallel_explore_ran = sc["_parallel_explore_ran"]
+    _partitions = sc["_partitions"]
+    _plan_tracker = sc["_plan_tracker"]
+    _planned_workers = sc["_planned_workers"]
+    _pre_explore_msgs = sc["_pre_explore_msgs"]
+    _resume_data = sc["_resume_data"]
+    _static_map_task = sc["_static_map_task"]
+    _touched_paths = sc["_touched_paths"]
+    _tree_ctx = sc["_tree_ctx"]
+    _use_parallel = sc["_use_parallel"]
+    _worker_cfgs = sc["_worker_cfgs"]
+    _worker_slots = sc["_worker_slots"]
+    _workers_were_loaded = sc["_workers_were_loaded"]
+    _ws_str = sc["_ws_str"]
+    _x_thinking_override = sc["_x_thinking_override"]
+    _x_timeout_s = sc["_x_timeout_s"]
+    _xctx = sc["_xctx"]
+    _xemit_bridge = sc["_xemit_bridge"]
+    _xexplore_mdl = sc["_xexplore_mdl"]
+    _xexplore_t = sc["_xexplore_t"]
+    _xmax = sc["_xmax"]
+    _xmsgs = sc["_xmsgs"]
+    _xopts = sc["_xopts"]
+    _xparallel_results = sc["_xparallel_results"]
+    _xport = sc["_xport"]
+    _xq = sc["_xq"]
+    _xq_gate = sc["_xq_gate"]
+    exec_mdl = sc["exec_mdl"]
+    try:
+        if _use_parallel:
+            # ── PARALLEL: split the tree into partitions ───────────
+            import math as _math  # MATH-IMPORT-FIX-356: _math.ceil in AUTO-PARTITION-COUNT-FIX
+            _pmax_files  = int(ctx.settings.get("duo_partition_max_files", 30))
+
+            # IDEAL-PART-SIZE-EARLY: budget computation BEFORE partition_tree_async,
+            _n_workers_hint   = len(_worker_slots) if _worker_slots else 1
+            _slot_ctxs        = [int(_ws.get("num_ctx") or _ws.get("ctx") or _xctx) for _ws in (_worker_slots or [])]
+            _min_slot_ctx     = min(_slot_ctxs) if _slot_ctxs else _xctx
+            _slot_n_parallel  = max(1, int((_worker_slots or [{}])[0].get("n_parallel", 1) or 1))
+            _pctx_eff_est     = max(2048, _min_slot_ctx // _slot_n_parallel)
+            _guard_budget     = int(_pctx_eff_est * 3.5 * 0.82)
+            _sys_overhead     = 4200   # Sys-Prompt + Tree + Contract-Write (chars)
+            _round_overhead   = 900
+            _pread_target     = 2500
+            # 2500 → budget/overhead = 54577/3400 = 16 → min(duo_partition_max_files=12, 16) = 12.
+            _budget_for_reads = max(0, _guard_budget - _sys_overhead)
+            _ideal_part_size  = max(2, min(_pmax_files, int(_budget_for_reads / (_pread_target + _round_overhead))))
+            _effective_max_files = min(_pmax_files, _ideal_part_size)
+
+            _wmax, _wdepth = _window_params(ctx)
+            _window_paths = await _get_analysis_window(_ws_str, _wmax, _wdepth)
+            if _tree_ctx:
+                _partitions = await partition_tree_async(_tree_ctx,
+                                             max_files_per_partition=_effective_max_files,
+                                             workspace_root=_ws_str,
+                                             preselect_paths=_window_paths)
+            else:
+                # Build the PageRank-selected analysis window (full walk + ranking,
+                _walk_parts: list[dict] = []
+                if _window_paths:
+                    _walk_parts = _partitions_from_window(_window_paths, _effective_max_files)
+                else:
+                    try:
+                        # F4 (deep audit 2026-11-07): the full-tree os.walk is
+                        # sync I/O — run it on a worker thread, never on the loop.
+                        _walk_parts = await asyncio.to_thread(
+                            _walk_code_partitions, _ws_str, _effective_max_files)
+                    except Exception:
+                        _walk_parts = []
+                _partitions = _walk_parts if _walk_parts else [{"paths": [], "catch_all": True, "label": "__root__"}]
+
+            _root_parts = [
+                p for p in _partitions
+                if str(p.get("label","")).lower() == "__root__"
+            ]
+            for _rp in _root_parts:
+                if len(_rp.get("paths", [])) < 3:
+                    _non_root = [p for p in _partitions if p is not _rp]
+                    if _non_root:
+                        _best = max(_non_root, key=lambda p: len(p.get("paths", [])))
+                        _seen = set(_best.get("paths", []))
+                        for _fp in _rp.get("paths", []):
+                            if _fp not in _seen:
+                                _best.setdefault("paths", []).append(_fp)
+                        _partitions = _non_root
+
+            #   overhead  = ~1200 Token (System-Prompt + Tree + Contract-Write)
+            #   ideal_files = (kv_tokens - overhead) / avg_file
+            _total_files_hint = sum(len(p.get("paths", [])) for p in _partitions)
+            _n_parts_cfg = max(
+                _n_workers_hint,
+                _math.ceil(_total_files_hint / max(1, _ideal_part_size)),
+            )
+            _n_parts_cfg = min(_n_parts_cfg, max(1, _total_files_hint))
+            logger.debug(
+                "[pre_explore] ctx=%d n_par=%d guard=%d ideal_part=%d n_parts=%d total_files=%d",
+                _min_slot_ctx, _slot_n_parallel, _guard_budget, _ideal_part_size, _n_parts_cfg, _total_files_hint,
+            )
+
+            try:
+                _files_per_worker = max((len(p.get("paths", [])) for p in _partitions), default=0)
+                _file_based_timeout = int(_files_per_worker * 30 + 240)
+                _dynamic_timeout_real = max(480, _file_based_timeout)
+                _x_timeout_s = max(
+                    int(ctx.settings.get("duo_pre_explore_timeout_seconds", 600) or 600),
+                    _dynamic_timeout_real,
+                )
+                _x_timeout_s = max(60, min(3600, _x_timeout_s))
+            except (TypeError, ValueError, ZeroDivisionError) as _exc_s:
+                logger.debug("[PRE-EXPLORE] real timeout calc skipped: %s", _exc_s)
+            if len(_partitions) > _n_parts_cfg:
+                _partitions = _merge_down(_partitions, _n_parts_cfg)
+
+            if len(_partitions) < 2:
+                if not _partitions:
+                    _use_parallel = False
+                    yield await ctx.emit({"type": "parallel_cancelled",
+                                      "reason": "No partitions — empty workspace"})
+                else:
+                    _use_parallel = False
+                    yield await ctx.emit({"type": "status",
+                        "content": "🔍 Pre-Explore: 1 partition — single-worker mode"})
+            else:
+                _shared = [p for p in _partitions if p["is_shared"]]
+                _normal_all = [p for p in _partitions if not p["is_shared"]]
+
+                _requested_parts = max(1, int(_n_parts_cfg or 1))
+                _normal_before_split = len(_normal_all)
+                _split_seq = 0
+
+                while _normal_all and len(_normal_all) < _requested_parts:
+                    _split_done = False
+                    _candidate_indices = sorted(
+                        range(len(_normal_all)),
+                        key=lambda _i: len(_normal_all[_i].get("paths", [])),
+                        reverse=True,
+                    )
+                    for _largest_idx in _candidate_indices:
+                        _src = _normal_all[_largest_idx]
+                        _src_paths = list(dict.fromkeys(_src.get("paths", [])))
+                        if len(_src_paths) <= 3:
+                            continue
+                        _a_paths, _b_paths = _split_paths_by_parent(_src_paths)
+                        if not _a_paths or not _b_paths:
+                            continue
+                        _split_seq += 1
+                        _base_label = str(_src.get("label", "partition"))
+                        _a = {**_src, "label": f"{_base_label}-s{_split_seq}a", "paths": _a_paths, "is_shared": False}
+                        _b = {**_src, "label": f"{_base_label}-s{_split_seq}b", "paths": _b_paths, "is_shared": False}
+                        _normal_all[_largest_idx:_largest_idx + 1] = [_a, _b]
+                        _split_done = True
+                        break
+                    if not _split_done:
+                        break
+                if len(_normal_all) > _normal_before_split:
+                    yield await ctx.emit({
+                        "type": "status",
+                        "content": (
+                            f"⚙️ Pre-Explore split: partitions {_normal_before_split}→{len(_normal_all)} "
+                            f"(requested: {_requested_parts})"
+                        ),
+                    })
+
+                _worker_ports = {
+                    int(_ws.get("port", 0) or 0)
+                    for _ws in (_worker_slots or [])
+                    if int(_ws.get("port", 0) or 0) > 0
+                }
+                _n_workers_eff = len(_worker_ports) if _worker_ports else max(1, len(_worker_slots or []))
+                _n_parts_eff = len(_normal_all)
+                if _n_parts_cfg < _n_parts_eff:
+                    yield await ctx.emit({
+                        "type": "status",
+                        "content": (
+                            f"⚙️ Queue-first active: {_n_parts_eff} normal partitions in queue "
+                            f"(cfg={_n_parts_cfg}, active workers={_n_workers_eff})"
+                        ),
+                    })
+                if _shared and _normal_all:
+                    _shared_files: list[str] = []
+                    for _sp in _shared:
+                        _shared_files.extend(_sp.get("paths", []))
+                    if _shared_files:
+                        _n_norm = len(_normal_all)
+                        for _sfi, _sfp in enumerate(_shared_files):
+                            _target = _normal_all[_sfi % _n_norm]
+                            _target.setdefault("paths", []).append(_sfp)
+                        _shared = []
+                _partitions = _shared + list(_normal_all)
+
+                # DEDUP-BEFORE-SHAPE-FIX: Dedupe VOR pre_explore_partition_shape senden.
+                _seen_partition_paths: set[str] = set()
+                _dedup_partitions: list[dict] = []
+                _dedup_removed = 0
+                for _pp in _partitions:
+                    _pp_unique: list[str] = []
+                    for _fp in _pp.get("paths", []):
+                        _norm_fp = str(_fp or "").replace("\\", "/").lower()
+                        if not _norm_fp:
+                            continue
+                        if _norm_fp in _seen_partition_paths:
+                            _dedup_removed += 1
+                            continue
+                        _seen_partition_paths.add(_norm_fp)
+                        _pp_unique.append(_fp)
+                    if _pp_unique:
+                        _dedup_partitions.append({**_pp, "paths": _pp_unique})
+                _partitions = _dedup_partitions
+                if _dedup_removed > 0:
+                    yield await ctx.emit({
+                        "type": "status",
+                        "content": f"🧹 Pre-Explore Dedupe: {_dedup_removed} duplicate file mapping(s) removed",
+                    })
+
+                _worker_degraded = max(0, len(_planned_workers) - len(_worker_slots)) if _planned_workers else 0
+                _normal_all_dedup = [p for p in _partitions if not p.get("is_shared")]
+                yield await ctx.emit({
+                    "type": "pre_explore_partition_shape",
+                    "mode": "parallel",
+                    "shared_count": len(_shared),
+                    "normal_count": len(_normal_all_dedup),
+                    "configured_partitions": int(_n_parts_cfg),
+                    "effective_partitions": len(_partitions),
+                    "queue_first": True,
+                    "worker_target": len(_planned_workers) if _planned_workers else len(_worker_slots),
+                    "worker_active": len(_worker_slots),
+                    "worker_degraded": _worker_degraded,
+                    "active_worker_ports": sorted(list(_worker_ports)),
+                    "selected_labels": [str(p.get("label", "?")) for p in _partitions],
+                })
+
+                # AUTO-TUNE PARALLEL CORRECTION:
+                #
+                # QUEUE-FIRST-AUTO-TUNE-FIX 356: in queue-first mode (more partitions than
+                _n_workers_final = max(1, len(_worker_slots))
+                _parts_per_worker_final = max(1, _math.ceil(_n_parts_eff / _n_workers_final))
+                _queue_first_mode = _n_parts_eff > _n_workers_final
+                _default_multi_worker_parallel = sc["_default_multi_worker_parallel"] or 1
+                if not _queue_first_mode and _parts_per_worker_final != _default_multi_worker_parallel:
+                    _default_multi_worker_parallel = _parts_per_worker_final
+                    for _wsidx, _ws in enumerate(list(_worker_slots)):
+                        if _ws.get("n_parallel", 1) < _parts_per_worker_final:
+                            try:
+                                _ws_base = _ws["model"].rsplit("#", 1)[0]
+                                _ws_cfg_match = next(
+                                    (c for c in _worker_cfgs if (c.get("model") or "").strip() == _ws_base), {}
+                                )
+                                _ws_ctx2 = int(_ws_cfg_match.get("ctx") or _xctx)
+                                # Physical request overflow: clamp to 1 when ctx < 8192.
+                                _at_n_parallel_clamped = (
+                                    1 if _ws_ctx2 < 8192 else _parts_per_worker_final
+                                )
+                                _rport2 = await _lsm_workers.ensure_loaded(
+                                    _ws["model"], num_ctx=_ws_ctx2,
+                                    n_parallel=_at_n_parallel_clamped, pin=True,
+                                )
+                                _worker_slots[_wsidx] = {**_ws, "port": _rport2, "n_parallel": _at_n_parallel_clamped}
+                                _at_parallel_note = " [ctx-clamped→1]" if _at_n_parallel_clamped < _parts_per_worker_final else ""
+                                yield await ctx.emit({"type": "status",
+                                    "content": f"  ↑ Worker {_ws['model']} parallel {_ws.get('n_parallel',1)}→{_at_n_parallel_clamped} (auto-tune{_at_parallel_note})"})
+                            except Exception as _at_err:
+                                logger.warning("Auto-tune parallel reload failed (%s): %s", _ws["model"], _at_err)
+
+                _pre_files_total = sum(len(p.get("paths", [])) for p in _partitions)
+                _pre_files_unique = len({
+                    _fp
+                    for _p in _partitions
+                    for _fp in _p.get("paths", [])
+                })
+                yield await ctx.emit({
+                    "type": "pre_explore_info",
+                    "mode": "parallel",
+                    "n_partitions": len(_partitions),
+                    "n_files_total": _pre_files_total,
+                    "n_files_unique": _pre_files_unique,
+                    "workers": [
+                        {
+                            "model": str(_ws.get("model", "?")),
+                            "port": int(_ws.get("port", 0) or 0),
+                            "n_parallel": int(_ws.get("n_parallel", 1) or 1),
+                        }
+                        for _ws in _worker_slots
+                    ],
+                    "labels": [str(p.get("label", "?")) for p in _partitions],
+                })
+
+                yield await ctx.emit({"type": "status",
+                    "content": f"🔀 Parallel pre-explore: {len(_partitions)} partitions "
+                               f"({', '.join(p['label'] for p in _partitions)})"})
+
+                _xpartial_results: list[dict] = []
+
+                async def _xparallel_task():
+                    _task_ok = False
+                    try:
+                        _result = await asyncio.wait_for(
+                            _run_parallel_pre_explore(
+                                exec_mdl          = _xexplore_mdl,
+                                worker_slots      = _worker_slots,
+                                partitions        = _partitions,
+                                xopts             = {**_xopts, "_preexplore_max_tools": _xmax},
+                                xport             = _xport,
+                                workspace         = _ws_str,
+                                tree_ctx          = _tree_ctx,
+                                user_input        = ctx.user_input,
+                                aborted_fn        = ctx.aborted,
+                                emit_fn           = _xemit_bridge,
+                                settings_dict     = ctx.settings,
+                                thinking_override = _x_thinking_override,
+                                results_sink      = _xpartial_results,
+                            ),
+                        timeout=_x_timeout_s,
+                        )
+                        _task_ok = True
+                        return _result
+                    finally:
+                        for _ws_unpin in _worker_slots:
+                            try:
+                                await _lsm_workers.unpin(_ws_unpin["model"])
+                            except Exception as _exc_s:
+                                logger.debug("[PRE-EXPLORE] suppressed error at L1963: %s", _exc_s)
+                        if not _task_ok:
+                            try:
+                                _exec_base_fin = exec_mdl.rsplit("#", 1)[0] if "#" in exec_mdl else exec_mdl
+                                for _ws_fin in _worker_slots:
+                                    _wm_fin = str(_ws_fin.get("model", "") or "")
+                                    _wm_base_fin = _wm_fin.rsplit("#", 1)[0] if "#" in _wm_fin else _wm_fin
+                                    if _wm_base_fin != _exec_base_fin:
+                                        await _lsm_workers.evict(_wm_fin)
+                            except Exception as _evict_exc:
+                                logger.warning("Worker-evict after parallel failure failed: %s", _evict_exc)
+                        _xq_put_sentinel(_xq)
+
+                _static_map_task = _maybe_start_static_map_task(
+                    ctx, state, _partitions, _ws_str, _static_map_task,
+                )
+
+                _xtask = asyncio.create_task(_xparallel_task())
+                try:
+                    while True:
+                        _xitem = await _xq.get()
+                        if _xitem is None:
+                            break
+                        yield _xitem
+                    while not _xq.empty():
+                        _xdrain = _xq.get_nowait()
+                        if _xdrain is not None:
+                            yield _xdrain
+                except (GeneratorExit, asyncio.CancelledError):
+                    _xtask.cancel()
+                    if _static_map_task is not None and not _static_map_task.done():
+                        _static_map_task.cancel()
+                    raise
+                _xparallel_results: list = []
+                _xmsgs = []            # pre-init — prevents NameError on timeout
+                try:
+                    _explore_ctx, _, _xparallel_results, _xmsgs = await _xtask
+                    logger.info("[PRE-EXPLORE-PARALLEL-RESULT] _explore_ctx=%r, _xmsgs=%d items",
+                                   (_explore_ctx or "")[:120], len(_xmsgs) if isinstance(_xmsgs, list) else 0)
+                except BaseException as _pxe:
+                    if isinstance(_pxe, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+                        raise
+                    import traceback as _tb_pxe
+                    _pxe_dur = time.time() - _xexplore_t
+                    _pxe_msg = str(_pxe) or "(empty — asyncio.TimeoutError has no default message)"
+                    _pxe_n_parts = len(_partitions) if _partitions else 0
+                    logger.warning(
+                        "[PRE-EXPLORE-PARALLEL-EXCEPTION] type=%s duration=%.0fs timeout=%ds "
+                        "partitions=%d workers=%d model=%s msg=%s\n%s",
+                        type(_pxe).__name__, _pxe_dur, _x_timeout_s,
+                        _pxe_n_parts, len(_worker_slots), _xexplore_mdl,
+                        _pxe_msg, _tb_pxe.format_exc(),
+                    )
+                    if isinstance(_pxe, asyncio.TimeoutError):
+                        _explore_ctx = (
+                            f"[Pre-Explore timeout guard after {_x_timeout_s}s — "
+                            "using partial context only]"
+                        )
+                        # S2: Partial recovery — preserve real completed worker results
+                        # from _xpartial_results; fall back to partition metadata only
+                        # for partitions whose workers did not finish before timeout.
+                        if _xpartial_results:
+                            from hive_functions.pre_explore.context import _build_explore_ctx as _bec_partial
+                            _partial_real_ctx = _bec_partial(_xpartial_results)
+                            _xparallel_results = list(_xpartial_results)
+                            if _partial_real_ctx:
+                                _explore_ctx = _explore_ctx + "\n\n" + _partial_real_ctx
+                        _done_labels = {str(_r.get("label") or "") for _r in _xpartial_results}
+                        _missing_parts = [_p for _p in (_partitions or []) if _p.get("label", "?") not in _done_labels]
+                        if _missing_parts:
+                            _pctx_lines = ["## Codebase Architecture Map (partial — timeout recovery)\n"]
+                            for _p in _missing_parts:
+                                _plabel = _p.get("label", "?")
+                                _ppaths = _p.get("paths", [])
+                                _pctx_lines.append(f"### [3] {_plabel} ⚡ TOUCHED")
+                                _pctx_lines.append(f"  Role: {_plabel} partition (partial — worker timed out)")
+                                _pctx_lines.append(f"  Exports: (unknown)")
+                                _pctx_lines.append(f"  Files: {len(_ppaths)}")
+                                _pctx_lines.append("")
+                                _pctx_lines.append("```toml")
+                                _pctx_lines.append("[contract]")
+                                _pctx_lines.append(f'partition = "{_plabel}"')
+                                _pctx_lines.append(f'role = "{_plabel} partition (partial — worker timed out)"')
+                                _pctx_lines.append(f'files_read = {json.dumps([str(Path(fp).as_posix()) for fp in _ppaths[:20]])}')
+                                _pctx_lines.append('exports = []')
+                                _pctx_lines.append('touched_by_task = "yes"')
+                                _pctx_lines.append('complexity_score = 0.5')
+                                _pctx_lines.append("```")
+                                _pctx_lines.append("")
+                            _explore_ctx = _explore_ctx + "\n\n" + "\n".join(_pctx_lines)
+                        if _partitions:
+                            for _p in _partitions:
+                                for _fp in _p.get("paths", []):
+                                    _touched_paths.add(str(_fp).replace("\\", "/").lower())
+                            logger.info(
+                                "[PRE-EXPLORE] Timeout recovery: %d finished worker(s), %d timed-out partition(s)",
+                                len(_xpartial_results), len(_missing_parts),
+                            )
+                        yield await ctx.emit({
+                            "type": "status",
+                            "content": (
+                                f"⏱️ Parallel Pre-Explore time budget reached ({_x_timeout_s}s) — "
+                                "continuing with partial context"
+                            ),
+                        })
+                        _xmsgs = _xmsgs if isinstance(_xmsgs, list) else []
+                    else:
+                        logger.warning(
+                            "Parallel pre-explore failed (%s) - falling back to sequential.",
+                            _pxe,
+                        )
+                        yield await ctx.emit({
+                            "type": "status",
+                            "content": f"⚠️ Parallel pre-explore failed ({str(_pxe)[:90]}) — fallback: sequential",
+                        })
+
+                        import socket as _sock_fb
+                        _fb_model = _xexplore_mdl
+                        if _fb_model == exec_mdl:
+                            _small_fallbacks = ["lfm2.5:8b-a1b", "qwen3.5:2b-ud", "qwen3.5:2b-d", "qwen3.5:2b", "qwen3.5:0.8b", "granite4:1b"]
+                            for _sf in _small_fallbacks:
+                                if _sf in ctx.models_cache:
+                                    _fb_model = _sf
+                                    break
+
+                        _fb_port = 0
+                        for _wsfb in _worker_slots:
+                            _candidate_port = int(_wsfb.get("port", 0) or 0)
+                            if _candidate_port <= 0:
+                                continue
+                            try:
+                                with _sock_fb.create_connection(("127.0.0.1", _candidate_port), timeout=0.5):
+                                    _fb_model = str(_wsfb.get("model") or _xexplore_mdl)
+                                    _fb_port = _candidate_port
+                                    break
+                            except OSError:
+                                continue
+
+                        if _fb_port <= 0:
+                            _fb_model = _xexplore_mdl
+                            _fb_port = int(_xport or 0)
+
+                        if _fb_port <= 0:
+                            _fb_port = await _lsm2.ensure_loaded(
+                            _fb_model,
+                            num_ctx=_xopts.get("num_ctx", 4096),
+                            n_parallel=2)
+
+
+                        if _fb_port is None or _fb_port == 0:
+                            _explore_error = f"Pre-explore: no valid port for {_fb_model}"
+                            logger.warning("[PRE-EXPLORE-FALLBACK] %s", _explore_error)
+                            _explore_ctx = ""
+                            yield await ctx.emit({"type": "status", "content": f"⛔ Pre-Explore: model {_fb_model.split(':')[0]} has no valid port — skipped."})
+                            state["_ws_str"] = _ws_str
+                            state["_explore_ctx"] = _explore_ctx
+                            state["_tree_ctx"] = _tree_ctx
+                            state["_resume_data"] = _resume_data
+                            state["_plan_tracker"] = _plan_tracker
+                            state["_contracts_raw"] = _contracts_raw
+                            state["_pre_explore_msgs"] = _pre_explore_msgs
+                            state["_use_parallel"] = _use_parallel
+                            state["_worker_slots"] = _worker_slots
+                            state["_workers_were_loaded"] = _workers_were_loaded
+                            state["_xexplore_mdl"] = _xexplore_mdl
+                            state["_touched_paths"] = _touched_paths
+                            sc["_pe_return"] = True  # ends the whole phase
+                            return
+                        _explore_ctx, _, _, _xmsgs = await run_pre_explore(
+                            model           = _fb_model,
+                            port            = _fb_port,
+                            partitions      = _partitions,
+                            workspace       = _ws_str,
+                            tree_ctx        = _tree_ctx,
+                            user_input      = ctx.user_input,
+                            worker_slots    = None,
+                            parallel        = False,
+                            max_tool_rounds = _xmax,
+                            pctx            = int(_xopts.get("num_ctx", 0)),
+                            aborted_fn      = ctx.aborted,
+                            emit_fn         = _xemit_bridge,
+                            thinking_override = _x_thinking_override,
+                            llm_read_timeout = float(_xopts.get("_llm_read_timeout_s", 300.0) or 300.0),
+                        )
+                _xq_gate["open"] = False
+                _parallel_explore_ran = True
+
+        #
+        #
+    finally:
+        sc.update({
+            "_contracts_raw": _contracts_raw,
+            "_default_multi_worker_parallel": _default_multi_worker_parallel,
+            "_effective_max_files": _effective_max_files,
+            "_explore_ctx": _explore_ctx,
+            "_explore_error": _explore_error,
+            "_lsm2": _lsm2,
+            "_lsm_workers": _lsm_workers,
+            "_parallel_explore_ran": _parallel_explore_ran,
+            "_partitions": _partitions,
+            "_plan_tracker": _plan_tracker,
+            "_planned_workers": _planned_workers,
+            "_pre_explore_msgs": _pre_explore_msgs,
+            "_resume_data": _resume_data,
+            "_static_map_task": _static_map_task,
+            "_touched_paths": _touched_paths,
+            "_tree_ctx": _tree_ctx,
+            "_use_parallel": _use_parallel,
+            "_worker_cfgs": _worker_cfgs,
+            "_worker_slots": _worker_slots,
+            "_workers_were_loaded": _workers_were_loaded,
+            "_ws_str": _ws_str,
+            "_x_thinking_override": _x_thinking_override,
+            "_x_timeout_s": _x_timeout_s,
+            "_xctx": _xctx,
+            "_xemit_bridge": _xemit_bridge,
+            "_xexplore_mdl": _xexplore_mdl,
+            "_xexplore_t": _xexplore_t,
+            "_xmax": _xmax,
+            "_xmsgs": _xmsgs,
+            "_xopts": _xopts,
+            "_xparallel_results": _xparallel_results,
+            "_xport": _xport,
+            "_xq": _xq,
+            "_xq_gate": _xq_gate,
+            "exec_mdl": exec_mdl,
+        })
+
+
+async def _pe_run_sequential(ctx, state: dict, sc: dict):
+    """Sequential pre-explore with one explorer model.
+
+    Part of _phase_pre_explore. sc holds the phase's shared locals: they
+    are read at the start and written back on every exit."""
+    _duo_pre_explore_user_explicit = sc["_duo_pre_explore_user_explicit"]
+    _effective_max_files = sc["_effective_max_files"]
+    _exec_tc = sc["_exec_tc"]
+    _explore_ctx = sc["_explore_ctx"]
+    _explore_error = sc["_explore_error"]
+    _lsm2 = sc["_lsm2"]
+    _parallel_explore_ran = sc["_parallel_explore_ran"]
+    _partitions = sc["_partitions"]
+    _static_map_task = sc["_static_map_task"]
+    _touched_paths = sc["_touched_paths"]
+    _tree_ctx = sc["_tree_ctx"]
+    _use_parallel = sc["_use_parallel"]
+    _worker_slots = sc["_worker_slots"]
+    _workers_were_loaded = sc["_workers_were_loaded"]
+    _ws_str = sc["_ws_str"]
+    _x_thinking_override = sc["_x_thinking_override"]
+    _x_timeout_s = sc["_x_timeout_s"]
+    _xemit_bridge = sc["_xemit_bridge"]
+    _xexplore_mdl = sc["_xexplore_mdl"]
+    _xmax = sc["_xmax"]
+    _xmsgs = sc["_xmsgs"]
+    _xopts = sc["_xopts"]
+    _xparallel_results = sc["_xparallel_results"]
+    _xport = sc["_xport"]
+    _xq = sc["_xq"]
+    _xq_gate = sc["_xq_gate"]
+    exec_mdl = sc["exec_mdl"]
+    try:
+        if not _use_parallel and (_xport is None or _xport == 0) and not _parallel_explore_ran:
+            if _worker_slots:
+                _first_worker = _worker_slots[0]
+                _xport = int(_first_worker.get("port") or 0)
+                _xexplore_mdl = str(_first_worker.get("model") or _xexplore_mdl)
+                yield await ctx.emit({"type": "status",
+                    "content": f"🔍 Pre-Explore (seq): using worker {_xexplore_mdl} (port {_xport})"})
+            elif _xexplore_mdl != exec_mdl:
+                try:
+                    yield await ctx.emit({"type": "status",
+                        "content": f"⏳ Pre-Explore (seq): lade {_xexplore_mdl}…"})
+                    _xport = await asyncio.wait_for(
+                        _lsm2.ensure_loaded(_xexplore_mdl, num_ctx=_xopts.get("num_ctx", 4096)),
+                        timeout=150.0,
+                    )
+                except asyncio.TimeoutError:
+                    yield await ctx.emit({"type": "status",
+                        "content": f"⛔ Pre-Explore: {_xexplore_mdl} not responding — skipped."})
+                    try:
+                        await _lsm2.evict(_xexplore_mdl)
+                    except Exception as _exc_s:
+                        logger.debug("[PRE-EXPLORE] suppressed error at L2172: %s", _exc_s)
+                    _xport = None
+                except Exception as _lazy_err:
+                    yield await ctx.emit({"type": "status",
+                        "content": f"⚠️ Pre-Explore: model load failed ({str(_lazy_err)[:80]}) — skipped."})
+                    try:
+                        await _lsm2.evict(_xexplore_mdl)
+                    except Exception as _exc_s:
+                        logger.debug("[PRE-EXPLORE] suppressed error at L2180: %s", _exc_s)
+                    _xport = None
+            else:
+                if _duo_pre_explore_user_explicit and _exec_tc:
+                    try:
+                        yield await ctx.emit({"type": "status",
+                            "content": f"⏳ Pre-Explore (seq): loading {_xexplore_mdl} for user-explicit explore…"})
+                        _xport = await asyncio.wait_for(
+                            _lsm2.ensure_loaded(_xexplore_mdl, num_ctx=_xopts.get("num_ctx", 4096)),
+                            timeout=150.0,
+                        )
+                    except asyncio.TimeoutError:
+                        yield await ctx.emit({"type": "status",
+                            "content": f"⛔ Pre-Explore: {_xexplore_mdl.split(':')[0]} not responding after 150s — skipped."})
+                        _xport = None
+                    except Exception as _zone1_err:
+                        yield await ctx.emit({"type": "status",
+                            "content": f"⚠️ Pre-Explore: model load failed ({str(_zone1_err)[:80]}) — skipped."})
+                        _xport = None
+                elif _duo_pre_explore_user_explicit and not _exec_tc:
+                    yield await ctx.emit({"type": "status",
+                        "content": (
+                            f"⚠️ Pre-Explore skipped: {_xexplore_mdl.split(':')[0]} has no "
+                            "tool-call support. Configure an explorer override with a tool-call model "
+                            "(e.g. qwen3:8b or qwen2.5:7b)."
+                        )})
+                    _xport = None
+                else:
+                    yield await ctx.emit({"type": "status",
+                        "content": "ℹ️ Pre-explore skipped (sequential, no explorer override — zone-1 rule)."})
+                    _xport = None
+
+        if not _use_parallel and _xport is not None and _xport > 0:
+            _workers_were_loaded = True
+            yield await ctx.emit({
+                "type": "pre_explore_info",
+                "mode": "sequential",
+                "n_partitions": 1,
+                "workers": [
+                    {
+                        "model": str(_xexplore_mdl),
+                        "port": int(_xport or 0),
+                        "n_parallel": int(
+                            (_worker_slots[0].get("n_parallel", 1) if _worker_slots else 1) or 1
+                        ),
+                    }
+                ],
+                "labels": ["workspace"],
+            })
+
+            _xparallel_results: list = []
+            # SEQ-PARTITION-CLOSURE-FIX: locals().get() in _xloop_task (Closure)
+            if not _partitions:
+                _seq_parts: list[dict] = []
+                _seq_max_files = _effective_max_files or 10
+                _seq_window: list[str] = []
+                try:
+                    _wmax_s, _wdepth_s = _window_params(ctx)
+                    _seq_window = await _get_analysis_window(_ws_str, _wmax_s, _wdepth_s)
+                except Exception:
+                    _seq_window = []
+                if _tree_ctx:
+                    try:
+                        _seq_parts = await partition_tree_async(_tree_ctx,
+                                            max_files_per_partition=max(2, _seq_max_files),
+                                            workspace_root=_ws_str,
+                                            preselect_paths=_seq_window)
+                    except Exception:
+                        _seq_parts = []
+                if not _seq_parts and _seq_window:
+                    _seq_parts = _partitions_from_window(_seq_window, _seq_max_files)
+                if not _seq_parts:
+                    try:
+                        _seq_parts = await asyncio.to_thread(
+                            _walk_code_partitions, _ws_str, max(2, _seq_max_files),
+                        )
+                    except Exception:
+                        _seq_parts = []
+                _partitions = _seq_parts if _seq_parts else [{"paths": [], "catch_all": True, "label": "__root__"}]
+            async def _xloop_task():
+                try:
+                    if _xport is None or _xport == 0:
+                        _explore_error = f"Pre-explore: no valid port for {_xexplore_mdl}"
+                        logger.warning("[PRE-EXPLORE-FALLBACK] %s", _explore_error)
+                        _explore_ctx = ""
+                        await _xq.put(await ctx.emit({"type": "status", "content": f"⛔ Pre-Explore: model {_xexplore_mdl.split(':')[0]} has no valid port — skipped."}))
+                        return "", [], [], []
+                    try:
+                        _n_parts_seq = len(_partitions)
+                        _total_files_seq = sum(len(p.get("paths", [])) for p in _partitions)
+                        _per_file_s = float(ctx.settings.get("duo_pre_explore_timeout_per_file_s", 20.0) or 20.0)
+                        _seq_tm = max(
+                            _x_timeout_s,
+                            int(_total_files_seq * _per_file_s + 120),
+                            int(_n_parts_seq * 90 + 60),
+                        )
+                        _seq_timeout_s = float(max(60, min(3600, _seq_tm)))
+                    except Exception:
+                        _seq_timeout_s = float(_x_timeout_s)
+                    _seq_ctx, _seq_results, _seq_contracts, _seq_msgs = await asyncio.wait_for(
+                        run_pre_explore(
+                            model           = _xexplore_mdl,
+                            port            = _xport,
+                            partitions      = _partitions,
+                            workspace       = _ws_str,
+                            tree_ctx        = _tree_ctx,
+                            user_input      = ctx.user_input,
+                            worker_slots    = None,   # Single-Worker
+                            parallel        = False,
+                            max_tool_rounds = _xmax,
+                            pctx            = int(_xopts.get("num_ctx", 0)),
+                            aborted_fn      = ctx.aborted,
+                            emit_fn         = _xemit_bridge,
+                            thinking_override = _x_thinking_override,
+                            llm_read_timeout = float(_xopts.get("_llm_read_timeout_s", 300.0) or 300.0),
+                        ),
+                        timeout=_seq_timeout_s,
+                    )
+                    return _seq_ctx, _seq_results, _seq_contracts, _seq_msgs
+                finally:
+                    _xq_put_sentinel(_xq)
+
+            _static_map_task = _maybe_start_static_map_task(
+                ctx, state, _partitions, _ws_str, _static_map_task,
+            )
+
+            _xtask = asyncio.create_task(_xloop_task())
+            try:
+                while True:
+                    _xitem = await _xq.get()
+                    if _xitem is None:
+                        break
+                    yield _xitem
+                while not _xq.empty():
+                    _xdrain = _xq.get_nowait()
+                    if _xdrain is not None:
+                        yield _xdrain
+            except (GeneratorExit, asyncio.CancelledError):
+                _xtask.cancel()
+                if _static_map_task is not None and not _static_map_task.done():
+                    _static_map_task.cancel()
+                raise
+            _xmsgs = []
+            _xparallel_results = []    # pre-init — prevents NameError on timeout
+            try:
+                _explore_ctx, _, _xparallel_results, _xmsgs = await _xtask
+            except BaseException as _xe_task:
+                if isinstance(_xe_task, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+                    raise
+                if isinstance(_xe_task, asyncio.TimeoutError):
+                    _explore_ctx = f"[Pre-Explore timeout guard after {_x_timeout_s}s]"
+                    if _partitions:
+                        for _p in _partitions:
+                            for _fp in _p.get("paths", []):
+                                _touched_paths.add(
+                                    str(_fp).replace("\\", "/").lower()
+                                )
+                        logger.info(
+                            "[PRE-EXPLORE] Timeout recovery: marked "
+                            "%d files as touched from %d partition(s)",
+                            len(_touched_paths), len(_partitions),
+                        )
+                    yield await ctx.emit({
+                        "type": "status",
+                        "content": f"⏱️ Pre-Explore time budget reached ({_x_timeout_s}s) — continuing with partial context",
+                    })
+                else:
+                    import traceback as _tb2
+                    logger.error("[PRE-EXPLORE-TASK-ERROR] %s\n%s", _xe_task, _tb2.format_exc())
+                    _explore_error = f"Pre-explore failed: {str(_xe_task)[:80]}"
+                    logger.warning("[PRE-EXPLORE-FALLBACK] %s — coder will start with empty explore_ctx", _explore_error)
+                    _explore_ctx = ""  # empty — no error string, avoids cache-pollution
+                    yield await ctx.emit({"type": "status", "content": f"⚠️ Pre-Explore task error: {str(_xe_task)[:120]}"})
+            finally:
+                _xq_gate["open"] = False
+    finally:
+        sc.update({
+            "_duo_pre_explore_user_explicit": _duo_pre_explore_user_explicit,
+            "_effective_max_files": _effective_max_files,
+            "_exec_tc": _exec_tc,
+            "_explore_ctx": _explore_ctx,
+            "_explore_error": _explore_error,
+            "_lsm2": _lsm2,
+            "_parallel_explore_ran": _parallel_explore_ran,
+            "_partitions": _partitions,
+            "_static_map_task": _static_map_task,
+            "_touched_paths": _touched_paths,
+            "_tree_ctx": _tree_ctx,
+            "_use_parallel": _use_parallel,
+            "_worker_slots": _worker_slots,
+            "_workers_were_loaded": _workers_were_loaded,
+            "_ws_str": _ws_str,
+            "_x_thinking_override": _x_thinking_override,
+            "_x_timeout_s": _x_timeout_s,
+            "_xemit_bridge": _xemit_bridge,
+            "_xexplore_mdl": _xexplore_mdl,
+            "_xmax": _xmax,
+            "_xmsgs": _xmsgs,
+            "_xopts": _xopts,
+            "_xparallel_results": _xparallel_results,
+            "_xport": _xport,
+            "_xq": _xq,
+            "_xq_gate": _xq_gate,
+            "exec_mdl": exec_mdl,
+        })
+
+
+async def _phase_pre_explore(ctx, state: dict):
     _ws_str = state["_ws_str"]
     _duo_seen_web_queries = state["_duo_seen_web_queries"]
     exec_mdl = state["exec_mdl"]
@@ -1148,1224 +2620,23 @@ async def _phase_pre_explore(ctx, state: dict):  # pyright: ignore[reportGeneral
         # phase extraction — recompute it (same source as _phase_pre_explore_prepare).
         _xexplore_cfg = ctx.settings.get("exploration_agent") or {}
 
+        # The phase runs in four sections (one function was too large for the
+        # type checker to follow). _sc carries the locals they share.
+        _sc: dict = {**dict.fromkeys(_PE_SHARED), **locals()}
         try:
-            from backend.llama_server_manager import manager as _lsm2
-
-            # ── Parallel vs. sequential pre-explore — BEFORE the port lookup ─
-            #
-            # USER-TOGGLE: duo_parallel_preexplore = true/false (from the UI toggle).
-            _raw_worker_cfgs = _xexplore_cfg.get("workers") or []
-            _worker_cfgs = [
-                w for w in _raw_worker_cfgs
-                if isinstance(w, dict) and str(w.get("model") or "").strip()
-            ]
-            _parallel_setting = bool(ctx.duo_config.parallel_preexplore)
-            _use_parallel = bool(_parallel_setting and _worker_cfgs)
-            if _parallel_setting and not _worker_cfgs:
-                yield await ctx.emit({"type": "status",
-                    "content": "⚠️ Parallel pre-explore active, but no workers configured — falling back to sequential"})
-
-            _skip_xexplore_load = (
-                _use_parallel
-                and bool(_worker_cfgs)
-                and _xexplore_mdl == exec_mdl
-            )
-            if _skip_xexplore_load:
-                _xport = 0
-            else:
-                _xport = next(
-                    (_sl.port for _sl in _lsm2._slots if _sl.model == _xexplore_mdl and _sl.is_running),
-                    None
-                )
-                if _xport is None:
-                    yield await ctx.emit({"type": "status", "content": f"⏳ Pre-Explore: loading {_xexplore_mdl} into VRAM…"})
-                    _xexplore_load_timeout = 150.0
-                    try:
-                        _xport = await asyncio.wait_for(
-                            _lsm2.ensure_loaded(_xexplore_mdl, num_ctx=_xopts.get("num_ctx", 4096)),
-                            timeout=_xexplore_load_timeout,
-                        )
-                    except asyncio.TimeoutError:
-                        logger.error(
-                            "[Pre-Explore] ensure_loaded timeout (%.0fs) for %s - pre-explore aborted",
-                            _xexplore_load_timeout, _xexplore_mdl,
-                        )
-                        yield await ctx.emit({"type": "status",
-                            "content": f"⛔ Pre-Explore: model {_xexplore_mdl.split(':')[0]} not responding "
-                                       f"after {int(_xexplore_load_timeout)}s — pre-explore skipped."})
-                        try:
-                            await _lsm2.evict(_xexplore_mdl)
-                        except Exception as _exc_s:
-                            logger.debug("[PRE-EXPLORE] suppressed error at L1191: %s", _exc_s)
-                        _explore_ctx = ""
-                        _xport = None
-                else:
-                    yield await ctx.emit({"type": "status", "content": f"⚡ Pre-Explore: using pinned {_xexplore_mdl} (port {_xport})"})
-
-            _xexplore_t = time.time()
-
-            if _xexplore_mdl != exec_mdl:
-                yield await ctx.emit({"type": "status",
-                    "content": f"🔍 Exploration agent: {_xexplore_mdl} (override for pre-explore)"})
-
-            # exploration_agent.workers = [{"model": "qwen3.5:2b", "ctx": 4096}, ...]
-            # Fallback: single model (_xexplore_mdl / _xport) as before.
-            # {"model":"qwen3.5:2b"}, {"model":"qwen3.5:2b"} → :2b + :2b#2 (same GGUF, 2 ports)
-            _worker_slots: list[dict] = []
-            _workers_were_loaded: bool = False
-            if _worker_cfgs and _use_parallel:
-                from backend.llama_server_manager import manager as _lsm_workers
-                from backend.llama_vram_table import vram_of_with_ctx as _vram_ctx
-                _worker_fail_reasons: dict[str, str] = {}
-                _planned_workers: list[dict] = []
-                _worker_bases = {(w.get("model") or "").strip().rsplit("#", 1)[0] for w in _worker_cfgs if w.get("model")}
-                _ve_loaded = await _lsm_workers.list_loaded()
-                _ve_loaded_names = [
-                    str(s.get("name") or s.get("model") or "")
-                    for s in _ve_loaded
-                ]
-                logger.info(
-                    "[PRE-EXPLORE-VOREVICT] loaded=%s worker_bases=%s",
-                    _ve_loaded_names, sorted(_worker_bases),
-                )
-                _running_non_worker = []
-                for _sl in _lsm_workers._slots:
-                    if not (_sl.is_running and _sl.model):
-                        continue
-                    _sl_base = str(_sl.model).rsplit("#", 1)[0]
-                    if _sl_base in _worker_bases:
-                        continue
-                    _running_non_worker.append(str(_sl.model))
-
-                _evict_models = sorted(set(_running_non_worker))
-                for _m in _evict_models:
-                    logger.info(
-                        "[PRE-EXPLORE-VOREVICT] evicting slot '%s' (not in worker_bases)",
-                        _m,
-                    )
-                    yield await ctx.emit({
-                        "type": "status",
-                        "content": f"⏳ Pre-Explore: evicting {_m} for worker VRAM…",
-                    })
-                    try:
-                        await _lsm_workers.evict(_m)
-                    except Exception as _exc_s:
-                        logger.debug("[PRE-EXPLORE] suppressed error at L1245: %s", _exc_s)
-                logger.info(
-                    "[PRE-EXPLORE-VOREVICT] done — %d slot(s) evicted",
-                    len(_evict_models),
-                )
-
-                _budget_gb = ctx.vram_budget
-                _pinned_other_gb = 0.0
-                for _sl in _lsm_workers._slots:
-                    if not (_sl.is_running and _sl.pinned and _sl.model):
-                        continue
-                    _sl_base = str(_sl.model).rsplit("#", 1)[0]
-                    if _sl_base in _worker_bases:
-                        continue
-                    _sl_ctx = int(getattr(_sl, "_num_ctx", 0) or 4096)
-                    _pinned_other_gb += float(_vram_ctx(str(_sl.model), _sl_ctx))
-
-                _headroom_gb = max(0.0, _budget_gb - _pinned_other_gb)
-                _worker_cfgs_valid = [w for w in _worker_cfgs if (w.get("model") or "").strip()]
-                _requested_workers = len(_worker_cfgs_valid)
-                _selected_cfgs: list[dict] = []
-                _cap_skipped_cfgs: list[dict] = []
-                _selected_gb = 0.0
-                for _wc in _worker_cfgs_valid:
-                    _mdl = (_wc.get("model") or "").strip()
-                    if not _mdl:
-                        continue
-                    _ctx = int(_wc.get("ctx") or _xctx)
-                    _need_gb = float(_vram_ctx(_mdl, _ctx))
-                    if _selected_cfgs and (_selected_gb + _need_gb) > _headroom_gb:
-                        _cap_skipped_cfgs.append({"model": _mdl, "ctx": _ctx, "need_gb": _need_gb})
-                        continue
-                    _selected_cfgs.append(_wc)
-                    _selected_gb += _need_gb
-
-                if _selected_cfgs and len(_selected_cfgs) < _requested_workers:
-                    _cap_msg = (
-                        f"ℹ️ Worker cap active: {len(_selected_cfgs)} instead of {_requested_workers} "
-                        f"(headroom ~{_headroom_gb:.1f}GB, planned ~{_selected_gb:.1f}GB)"
-                    )
-                    yield await ctx.emit({
-                        "type": "status",
-                        "content": _cap_msg,
-                    })
-                    yield await ctx.emit({
-                        "type": "worker_pool_state",
-                        "phase": "cap",
-                        "target_workers": _requested_workers,
-                        "active_workers": len(_selected_cfgs),
-                        "missing": [
-                            {
-                                "model": str(_cw.get("model") or "?"),
-                                "reason": (
-                                    f"Worker cap/VRAM: needs ~{float(_cw.get('need_gb') or 0.0):.1f}GB, "
-                                    f"headroom ~{_headroom_gb:.1f}GB"
-                                ),
-                            }
-                            for _cw in _cap_skipped_cfgs
-                        ],
-                    })
-                _worker_cfgs = _selected_cfgs if _selected_cfgs else _worker_cfgs
-
-                yield await ctx.emit({"type": "status",
-                    "content": f"⏳ Pre-Explore: loading {len(_worker_cfgs)} worker slot(s)…"})
-                _wmdl_seen: dict[str, int] = {}
-                _n_worker_cfgs = len([w for w in _worker_cfgs if (w.get("model") or "").strip()])
-                # PARALLEL-DEFAULT (WORKER-N_PARALLEL-FIX 355):
-                # - 1 worker (single-worker fallback): ceil(parts/1) = parts -> at least 2,
-                #
-                import math as _math
-                # own full KV cache).
-                _default_n_parallel = 1
-                _default_multi_worker_parallel = 1  # WORKER-N_PARALLEL-FIX 355
-                for _wi, _wc in enumerate(_worker_cfgs):
-                    _wmdl_base = (_wc.get("model") or "").strip()
-                    _wctx = int(_wc.get("ctx") or _xctx)
-                    if not _wc.get("ctx"):
-                        _wctx = max(_wctx, 16384)
-
-                    _has_parallel_override = _wc.get("parallel") is not None
-                    if _has_parallel_override:
-                        _wn_parallel = int(_wc.get("parallel") or 1)
-                    else:
-                        _wn_parallel = (
-                            _default_multi_worker_parallel
-                            if _n_worker_cfgs > 1
-                            else _default_n_parallel
-                        )
-                    if not _wmdl_base:
-                        continue
-                    # Auto-alias: second "qwen3.5:2b" → "qwen3.5:2b#2", third → "#3" etc.
-                    _wmdl_seen[_wmdl_base] = _wmdl_seen.get(_wmdl_base, 0) + 1
-                    _wmdl = _wmdl_base if _wmdl_seen[_wmdl_base] == 1 else f"{_wmdl_base}#{_wmdl_seen[_wmdl_base]}"
-                    _planned_workers.append({
-                        "worker_index": _wi,
-                        "model": _wmdl,
-                        "num_ctx": _wctx,
-                        "n_parallel": _wn_parallel,
-                        "parallel_override": bool(_has_parallel_override),
-                    })
-                    try:
-                        yield await ctx.emit({"type": "status",
-                            "content": f"⏳ Pre-Explore: loading worker {_wi}: {_wmdl} (ctx={_wctx})…"})
-                        _wport = await asyncio.wait_for(
-                            _lsm_workers.ensure_loaded(_wmdl, num_ctx=_wctx, n_parallel=_wn_parallel, pin=True),
-                            timeout=150.0,
-                        )
-                        # Post-check: verify the slot actually came up
-                        _ws_loaded_post = await _lsm_workers.list_loaded()
-                        _ws_loaded_names_post = {
-                            str(s.get("name") or s.get("model") or "")
-                            for s in _ws_loaded_post
-                        }
-                        _wmdl_base_check = _wmdl.rsplit("#", 1)[0]
-                        if not any(_wmdl_base_check in n for n in _ws_loaded_names_post):
-                            logger.warning(
-                                "[PRE-EXPLORE] Worker '%s' not confirmed in loaded "
-                                "slots after ensure_loaded — slot may have failed to start. "
-                                "Loaded: %s",
-                                _wmdl, sorted(_ws_loaded_names_post),
-                            )
-                        _worker_slots.append({"model": _wmdl, "port": _wport, "n_parallel": _wn_parallel, "num_ctx": _wctx})
-                        _alias_hint = f" [alias → same GGUF as {_wmdl_base}]" if "#" in _wmdl else ""
-                        yield await ctx.emit({"type": "status",
-                            "content": f"  ✓ Worker {_wi}: {_wmdl} (port {_wport}, ctx={_wctx}, parallel={_wn_parallel}){_alias_hint}"})
-                    except Exception as _we:
-                        logger.warning("Worker slot %s (%s) could not be loaded: %s",
-                                       _wi, _wmdl, _we)
-                        _wreason = str(_we)[:220]
-                        _worker_fail_reasons[_wmdl] = f"load: {_wreason}"
-                        # ── GRACEFUL WORKER FALLBACK ──────────────────────────────
-                        _WORKER_FALLBACK_ORDER = [
-                            "granite-4.1:3b", "granite4:1b",
-                            "qwen3.5:4b", "qwen3.5:0.8b",
-                        ]
-                        _fallback_loaded = False
-                        for _fb_mdl in _WORKER_FALLBACK_ORDER:
-                            if _fb_mdl == _wmdl_base:
-                                continue
-                            from backend.llama_models import resolve_model_path as _rmp
-                            _fb_path = _rmp(_fb_mdl)
-                            if not _fb_path:
-                                continue
-                            if ".ollama" in str(_fb_path).replace("\\", "/"):
-                                continue
-                            yield await ctx.emit({"type": "status",
-                                "content": f"  🔄 Worker fallback: {_wmdl} failed → trying {_fb_mdl}…"})
-                            try:
-                                _fb_port = await asyncio.wait_for(
-                                    _lsm_workers.ensure_loaded(_fb_mdl, num_ctx=_wctx, n_parallel=_wn_parallel, pin=True),
-                                    timeout=150.0,
-                                )
-                                _worker_slots.append({"model": _fb_mdl, "port": _fb_port, "n_parallel": _wn_parallel, "num_ctx": _wctx})
-                                yield await ctx.emit({"type": "status",
-                                    "content": f"  ✓ Worker fallback loaded: {_fb_mdl} (port {_fb_port}, ctx={_wctx})"})
-                                _fallback_loaded = True
-                                break
-                            except Exception as _fb_exc:
-                                logger.warning("Worker fallback %s also failed: %s", _fb_mdl, _fb_exc)
-                                continue
-                        if not _fallback_loaded:
-                            yield await ctx.emit({
-                                "type": "worker_slot_failed",
-                                "phase": "load",
-                                "worker_index": _wi,
-                                "model": _wmdl,
-                                "ctx": _wctx,
-                                "parallel": _wn_parallel,
-                                "reason": _wreason,
-                            })
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⚠️ Worker {_wi} could not start: {_wmdl} — {_wreason}"})
-                if _worker_slots:
-                    # in Pass-2 check → ensure_loaded cascade. Now 1.5s.
-                    await asyncio.sleep(1.5)
-                    _refreshed: list[dict] = []
-                    for _ws in list(_worker_slots):
-                        _ws_base = _ws["model"].rsplit("#", 1)[0]
-                        _ws_cfg  = next(
-                            (c for c in _worker_cfgs if (c.get("model") or "").strip() == _ws_base),
-                            {}
-                        )
-                        _ws_ctx        = int(_ws.get("num_ctx") or _ws_cfg.get("ctx") or _xctx)
-                        _ws_n_parallel = _ws.get("n_parallel", 1)
-                        _ws_port       = int(_ws.get("port", 0) or 0)
-                        try:
-                            # Cascade off. Now: 3 attempts × 0.4s = 1.2s patience.
-                            if _ws_port > 0 and await _p2_alive(_ws_port, _lsm_workers):
-                                _refreshed.append({
-                                    "model": _ws["model"],
-                                    "port": _ws_port,
-                                    "n_parallel": _ws_n_parallel,
-                                    "num_ctx": _ws_ctx,
-                                })
-                                continue
-
-                            _rport = await _lsm_workers.ensure_loaded(
-                                _ws["model"],
-                                num_ctx=_ws_ctx,
-                                n_parallel=_ws_n_parallel,
-                                pin=True,
-                            )
-                            _refreshed.append({
-                                "model": _ws["model"],
-                                "port": _rport,
-                                "n_parallel": _ws_n_parallel,
-                                "num_ctx": _ws_ctx,
-                            })
-                            yield await ctx.emit({
-                                "type": "status",
-                                "content": f"  🔄 Worker {_ws['model']} reloaded (port {_ws_port}→{_rport})",
-                            })
-                        except Exception as _re_verify_exc:
-                            logger.warning("Worker re-verify failed (%s): %s - slot will be skipped",
-                                           _ws["model"], _re_verify_exc)
-                            _rv_reason = str(_re_verify_exc)[:220]
-                            _worker_fail_reasons[str(_ws["model"])] = f"reverify: {_rv_reason}"
-                            yield await ctx.emit({
-                                "type": "worker_slot_failed",
-                                "phase": "reverify",
-                                "model": _ws["model"],
-                                "port": int(_ws.get("port", 0) or 0),
-                                "reason": _rv_reason,
-                            })
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⚠️ Worker re-verify failed: {_ws['model']} — {_rv_reason}"})
-                    _final: list[dict] = []
-                    _seen_ports: set[int] = set()
-                    for _rs in _refreshed:
-                        _rport = int(_rs.get("port", 0) or 0)
-                        if _rport in _seen_ports:
-                            continue
-                        if await _port_alive_with_retry(_rport, _lsm_workers, tries=5):
-                            _final.append(_rs)
-                            _seen_ports.add(_rport)
-                        else:
-                            logger.warning(
-                                "STALE-PORT-GUARD Pass3: port %d (%s) dead — removed",
-                                _rs["port"], _rs["model"]
-                            )
-                            _worker_fail_reasons[str(_rs["model"])] = "pass3_stale: port dead after re-verify"
-                            yield await ctx.emit({
-                                "type": "worker_slot_failed",
-                                "phase": "pass3_stale",
-                                "model": _rs["model"],
-                                "port": int(_rs.get("port", 0) or 0),
-                                "reason": "Port dead after re-verify",
-                            })
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⚠️ STALE-PORT-GUARD: port {_rs['port']} ({_rs['model']}) dead — removed"})
-                    _worker_slots = _final
-
-                if _planned_workers:
-                    _active_models = {str(_ws.get("model")) for _ws in _worker_slots}
-                    _missing_plans = [
-                        _pw for _pw in _planned_workers
-                        if str(_pw.get("model")) not in _active_models
-                    ]
-                    if _missing_plans:
-                        yield await ctx.emit({
-                            "type": "status",
-                            "content": (
-                                f"↻ Worker recovery: {len(_missing_plans)} missing slot(s) — "
-                                "second load attempt (deferred)"
-                            ),
-                        })
-                        for _mp in _missing_plans:
-                            _mp_model = str(_mp.get("model") or "?")
-                            _mp_ctx = int(_mp.get("num_ctx") or _xctx)
-                            _mp_parallel = int(_mp.get("n_parallel") or 1)
-                            if not _mp.get("parallel_override"):
-                                _mp_parallel = 1
-                            _mp_parallel = max(1, _mp_parallel)
-                            try:
-                                await asyncio.sleep(0.35)
-                                _mp_port = await _lsm_workers.ensure_loaded(
-                                    _mp_model,
-                                    num_ctx=_mp_ctx,
-                                    n_parallel=_mp_parallel,
-                                    pin=True,
-                                )
-                                if _mp_port <= 0 or not await _lsm_workers._port_alive(_mp_port):
-                                    raise RuntimeError(f"Port {_mp_port} not reachable")
-                                _worker_slots.append({
-                                    "model": _mp_model,
-                                    "port": _mp_port,
-                                    "n_parallel": _mp_parallel,
-                                    "num_ctx": _mp_ctx,
-                                })
-                                _worker_fail_reasons.pop(_mp_model, None)
-                                yield await ctx.emit({
-                                    "type": "status",
-                                    "content": (
-                                        f"  ✓ Worker recovery: {_mp_model} "
-                                        f"(port {_mp_port}, ctx={_mp_ctx}, parallel={_mp_parallel})"
-                                    ),
-                                })
-                            except Exception as _dre:
-                                _dr_reason = str(_dre)[:220]
-                                _worker_fail_reasons[_mp_model] = f"deferred_load: {_dr_reason}"
-                                yield await ctx.emit({
-                                    "type": "worker_slot_failed",
-                                    "phase": "deferred_load",
-                                    "worker_index": int(_mp.get("worker_index") or 0),
-                                    "model": _mp_model,
-                                    "ctx": _mp_ctx,
-                                    "parallel": _mp_parallel,
-                                    "reason": _dr_reason,
-                                })
-                                yield await ctx.emit({
-                                    "type": "status",
-                                    "content": f"⚠️ Worker recovery failed: {_mp_model} — {_dr_reason}",
-                                })
-
-                    if _worker_slots:
-                        _final_live: list[dict] = []
-                        _seen_ports_live: set[int] = set()
-                        for _ws_live in _worker_slots:
-                            _ws_port_live = int(_ws_live.get("port", 0) or 0)
-                            if _ws_port_live <= 0 or _ws_port_live in _seen_ports_live:
-                                continue
-                            # False-negative problem as in passes 2+3. 3×0.4s are enough.
-                            # FIX-PASS4: 3×0.4s=1.2s → 5×0.5s=2.5s — align with
-                            _p4_ok = False
-                            for _p4a in range(5):
-                                if await _lsm_workers._port_alive(_ws_port_live):
-                                    _p4_ok = True
-                                    break
-                                if _p4a < 4:
-                                    await asyncio.sleep(0.5)
-                            if _p4_ok:
-                                _final_live.append(_ws_live)
-                                _seen_ports_live.add(_ws_port_live)
-                            else:
-                                _ws_model_live = str(_ws_live.get("model") or "?")
-                                _worker_fail_reasons[_ws_model_live] = (
-                                    f"pass4_stale: port {_ws_port_live} dead after deferred load"
-                                )
-                                yield await ctx.emit({
-                                    "type": "worker_slot_failed",
-                                    "phase": "pass4_stale",
-                                    "model": _ws_model_live,
-                                    "port": _ws_port_live,
-                                    "reason": "Port dead after deferred load",
-                                })
-                        _worker_slots = _final_live
-
-                if _planned_workers:
-                    _active_models_final = {str(_ws.get("model")) for _ws in _worker_slots}
-                    _missing_final = []
-                    for _pw in _planned_workers:
-                        _pw_model = str(_pw.get("model") or "?")
-                        if _pw_model in _active_models_final:
-                            continue
-                        _missing_final.append({
-                            "model": _pw_model,
-                            "reason": _worker_fail_reasons.get(_pw_model, "Worker not available"),
-                        })
-
-                    yield await ctx.emit({
-                        "type": "worker_pool_state",
-                        "phase": "final",
-                        "target_workers": len(_planned_workers),
-                        "active_workers": len(_worker_slots),
-                        "missing": _missing_final,
-                    })
-
-                    if _missing_final:
-                        _brief = "; ".join(
-                            f"{m['model']}: {str(m.get('reason') or '')[:90]}"
-                            for m in _missing_final[:2]
-                        )
-                        if len(_missing_final) > 2:
-                            _brief += f"; +{len(_missing_final) - 2} weitere"
-                        yield await ctx.emit({
-                            "type": "status",
-                            "content": (
-                                f"ℹ️ Worker pool degraded: {len(_worker_slots)}/{len(_planned_workers)} active"
-                                + (f" — {_brief}" if _brief else "")
-                            ),
-                        })
-                    else:
-                        yield await ctx.emit({
-                            "type": "status",
-                            "content": f"✅ Worker pool stable: {len(_worker_slots)}/{len(_planned_workers)} active",
-                        })
-            if _use_parallel and not _worker_slots:
-                _use_parallel = False
-                yield await ctx.emit({
-                    "type": "status",
-                    "content": "Parallel pre-explore active, but no workers started; falling back to sequential",
-                })
-                if _xport is None or _xport == 0:
-                    _xport = next(
-                        (_sl.port for _sl in _lsm2._slots if _sl.model == _xexplore_mdl and _sl.is_running),
-                        None
-                    )
-                    if _xport is None:
-                        try:
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⏳ Pre-Explore (seq): loading {_xexplore_mdl} after worker flap…"})
-                            _xport = await asyncio.wait_for(
-                                _lsm2.ensure_loaded(_xexplore_mdl, num_ctx=_xopts.get("num_ctx", 4096)),
-                                timeout=150.0,
-                            )
-                        except Exception as _reload_err:
-                            logger.warning("Explorer reload after worker flap failed: %s", _reload_err)
-                            _xport = None
-
-            if _worker_slots:
-                _workers_were_loaded = True
-            _xq: asyncio.Queue = asyncio.Queue(maxsize=100)
-            _xq_open: bool = True  # BUG-2 FIX: flag — consumer active?
-
-            async def _xemit_bridge(data: dict) -> str:
-                _etype = data.get("type", "?")
-                logger.info("[BRIDGE] ctx.emit: type=%s label=%s", _etype, data.get("label", data.get("content", "")[:40]))
-                s = f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
-                if not _xq_open:
-                    logger.warning("[BRIDGE] DROPPED — _xq_open=False")
-                    return s
-                try:
-                    await asyncio.wait_for(_xq.put(s), timeout=2.0)
-                except (asyncio.TimeoutError, asyncio.QueueFull):
-                    logger.warning("[BRIDGE] DROPPED — queue full: type=%s", _etype)
-                return s
-
-            if _use_parallel:
-                # ── PARALLEL: split the tree into partitions ───────────
-                import math as _math  # MATH-IMPORT-FIX-356: _math.ceil in AUTO-PARTITION-COUNT-FIX
-                _pmax_files  = int(ctx.settings.get("duo_partition_max_files", 30))
-
-                # IDEAL-PART-SIZE-EARLY: budget computation BEFORE partition_tree_async,
-                _n_workers_hint   = len(_worker_slots) if _worker_slots else 1
-                _slot_ctxs        = [int(_ws.get("num_ctx") or _ws.get("ctx") or _xctx) for _ws in (_worker_slots or [])]
-                _min_slot_ctx     = min(_slot_ctxs) if _slot_ctxs else _xctx
-                _slot_n_parallel  = max(1, int((_worker_slots or [{}])[0].get("n_parallel", 1) or 1))
-                _pctx_eff_est     = max(2048, _min_slot_ctx // _slot_n_parallel)
-                _guard_budget     = int(_pctx_eff_est * 3.5 * 0.82)
-                _sys_overhead     = 4200   # Sys-Prompt + Tree + Contract-Write (chars)
-                _round_overhead   = 900
-                _pread_target     = 2500
-                # 2500 → budget/overhead = 54577/3400 = 16 → min(duo_partition_max_files=12, 16) = 12.
-                _budget_for_reads = max(0, _guard_budget - _sys_overhead)
-                _ideal_part_size  = max(2, min(_pmax_files, int(_budget_for_reads / (_pread_target + _round_overhead))))
-                _effective_max_files = min(_pmax_files, _ideal_part_size)
-
-                _wmax, _wdepth = _window_params(ctx)
-                _window_paths = await _get_analysis_window(_ws_str, _wmax, _wdepth)
-                if _tree_ctx:
-                    _partitions = await partition_tree_async(_tree_ctx,
-                                                 max_files_per_partition=_effective_max_files,
-                                                 workspace_root=_ws_str,
-                                                 preselect_paths=_window_paths)
-                else:
-                    # Build the PageRank-selected analysis window (full walk + ranking,
-                    _walk_parts: list[dict] = []
-                    if _window_paths:
-                        _walk_parts = _partitions_from_window(_window_paths, _effective_max_files)
-                    else:
-                        try:
-                            # F4 (deep audit 2026-11-07): the full-tree os.walk is
-                            # sync I/O — run it on a worker thread, never on the loop.
-                            _walk_parts = await asyncio.to_thread(
-                                _walk_code_partitions, _ws_str, _effective_max_files)
-                        except Exception:
-                            _walk_parts = []
-                    _partitions = _walk_parts if _walk_parts else [{"paths": [], "catch_all": True, "label": "__root__"}]
-
-                _root_parts = [
-                    p for p in _partitions
-                    if str(p.get("label","")).lower() == "__root__"
-                ]
-                for _rp in _root_parts:
-                    if len(_rp.get("paths", [])) < 3:
-                        _non_root = [p for p in _partitions if p is not _rp]
-                        if _non_root:
-                            _best = max(_non_root, key=lambda p: len(p.get("paths", [])))
-                            _seen = set(_best.get("paths", []))
-                            for _fp in _rp.get("paths", []):
-                                if _fp not in _seen:
-                                    _best.setdefault("paths", []).append(_fp)
-                            _partitions = _non_root
-
-                #   overhead  = ~1200 Token (System-Prompt + Tree + Contract-Write)
-                #   ideal_files = (kv_tokens - overhead) / avg_file
-                _total_files_hint = sum(len(p.get("paths", [])) for p in _partitions)
-                _n_parts_cfg = max(
-                    _n_workers_hint,
-                    _math.ceil(_total_files_hint / max(1, _ideal_part_size)),
-                )
-                _n_parts_cfg = min(_n_parts_cfg, max(1, _total_files_hint))
-                logger.debug(
-                    "[pre_explore] ctx=%d n_par=%d guard=%d ideal_part=%d n_parts=%d total_files=%d",
-                    _min_slot_ctx, _slot_n_parallel, _guard_budget, _ideal_part_size, _n_parts_cfg, _total_files_hint,
-                )
-
-                try:
-                    _files_per_worker = max((len(p.get("paths", [])) for p in _partitions), default=0)
-                    _file_based_timeout = int(_files_per_worker * 30 + 240)
-                    _dynamic_timeout_real = max(480, _file_based_timeout)
-                    _x_timeout_s = max(
-                        int(ctx.settings.get("duo_pre_explore_timeout_seconds", 600) or 600),
-                        _dynamic_timeout_real,
-                    )
-                    _x_timeout_s = max(60, min(3600, _x_timeout_s))
-                except (TypeError, ValueError, ZeroDivisionError) as _exc_s:
-                    logger.debug("[PRE-EXPLORE] real timeout calc skipped: %s", _exc_s)
-                if len(_partitions) > _n_parts_cfg:
-                    _partitions = _merge_down(_partitions, _n_parts_cfg)
-
-                if len(_partitions) < 2:
-                    if not _partitions:
-                        _use_parallel = False
-                        yield await ctx.emit({"type": "parallel_cancelled",
-                                          "reason": "No partitions — empty workspace"})
-                    else:
-                        _use_parallel = False
-                        yield await ctx.emit({"type": "status",
-                            "content": "🔍 Pre-Explore: 1 partition — single-worker mode"})
-                else:
-                    _shared = [p for p in _partitions if p["is_shared"]]
-                    _normal_all = [p for p in _partitions if not p["is_shared"]]
-
-                    _requested_parts = max(1, int(_n_parts_cfg or 1))
-                    _normal_before_split = len(_normal_all)
-                    _split_seq = 0
-
-                    while _normal_all and len(_normal_all) < _requested_parts:
-                        _split_done = False
-                        _candidate_indices = sorted(
-                            range(len(_normal_all)),
-                            key=lambda _i: len(_normal_all[_i].get("paths", [])),
-                            reverse=True,
-                        )
-                        for _largest_idx in _candidate_indices:
-                            _src = _normal_all[_largest_idx]
-                            _src_paths = list(dict.fromkeys(_src.get("paths", [])))
-                            if len(_src_paths) <= 3:
-                                continue
-                            _a_paths, _b_paths = _split_paths_by_parent(_src_paths)
-                            if not _a_paths or not _b_paths:
-                                continue
-                            _split_seq += 1
-                            _base_label = str(_src.get("label", "partition"))
-                            _a = {**_src, "label": f"{_base_label}-s{_split_seq}a", "paths": _a_paths, "is_shared": False}
-                            _b = {**_src, "label": f"{_base_label}-s{_split_seq}b", "paths": _b_paths, "is_shared": False}
-                            _normal_all[_largest_idx:_largest_idx + 1] = [_a, _b]
-                            _split_done = True
-                            break
-                        if not _split_done:
-                            break
-                    if len(_normal_all) > _normal_before_split:
-                        yield await ctx.emit({
-                            "type": "status",
-                            "content": (
-                                f"⚙️ Pre-Explore split: partitions {_normal_before_split}→{len(_normal_all)} "
-                                f"(requested: {_requested_parts})"
-                            ),
-                        })
-
-                    _worker_ports = {
-                        int(_ws.get("port", 0) or 0)
-                        for _ws in (_worker_slots or [])
-                        if int(_ws.get("port", 0) or 0) > 0
-                    }
-                    _n_workers_eff = len(_worker_ports) if _worker_ports else max(1, len(_worker_slots or []))
-                    _n_parts_eff = len(_normal_all)
-                    if _n_parts_cfg < _n_parts_eff:
-                        yield await ctx.emit({
-                            "type": "status",
-                            "content": (
-                                f"⚙️ Queue-first active: {_n_parts_eff} normal partitions in queue "
-                                f"(cfg={_n_parts_cfg}, active workers={_n_workers_eff})"
-                            ),
-                        })
-                    if _shared and _normal_all:
-                        _shared_files: list[str] = []
-                        for _sp in _shared:
-                            _shared_files.extend(_sp.get("paths", []))
-                        if _shared_files:
-                            _n_norm = len(_normal_all)
-                            for _sfi, _sfp in enumerate(_shared_files):
-                                _target = _normal_all[_sfi % _n_norm]
-                                _target.setdefault("paths", []).append(_sfp)
-                            _shared = []
-                    _partitions = _shared + list(_normal_all)
-
-                    # DEDUP-BEFORE-SHAPE-FIX: Dedupe VOR pre_explore_partition_shape senden.
-                    _seen_partition_paths: set[str] = set()
-                    _dedup_partitions: list[dict] = []
-                    _dedup_removed = 0
-                    for _pp in _partitions:
-                        _pp_unique: list[str] = []
-                        for _fp in _pp.get("paths", []):
-                            _norm_fp = str(_fp or "").replace("\\", "/").lower()
-                            if not _norm_fp:
-                                continue
-                            if _norm_fp in _seen_partition_paths:
-                                _dedup_removed += 1
-                                continue
-                            _seen_partition_paths.add(_norm_fp)
-                            _pp_unique.append(_fp)
-                        if _pp_unique:
-                            _dedup_partitions.append({**_pp, "paths": _pp_unique})
-                    _partitions = _dedup_partitions
-                    if _dedup_removed > 0:
-                        yield await ctx.emit({
-                            "type": "status",
-                            "content": f"🧹 Pre-Explore Dedupe: {_dedup_removed} duplicate file mapping(s) removed",
-                        })
-
-                    _worker_degraded = max(0, len(_planned_workers) - len(_worker_slots)) if _planned_workers else 0
-                    _normal_all_dedup = [p for p in _partitions if not p.get("is_shared")]
-                    yield await ctx.emit({
-                        "type": "pre_explore_partition_shape",
-                        "mode": "parallel",
-                        "shared_count": len(_shared),
-                        "normal_count": len(_normal_all_dedup),
-                        "configured_partitions": int(_n_parts_cfg),
-                        "effective_partitions": len(_partitions),
-                        "queue_first": True,
-                        "worker_target": len(_planned_workers) if _planned_workers else len(_worker_slots),
-                        "worker_active": len(_worker_slots),
-                        "worker_degraded": _worker_degraded,
-                        "active_worker_ports": sorted(list(_worker_ports)),
-                        "selected_labels": [str(p.get("label", "?")) for p in _partitions],
-                    })
-
-                    # AUTO-TUNE PARALLEL CORRECTION:
-                    #
-                    # QUEUE-FIRST-AUTO-TUNE-FIX 356: in queue-first mode (more partitions than
-                    _n_workers_final = max(1, len(_worker_slots))
-                    _parts_per_worker_final = max(1, _math.ceil(_n_parts_eff / _n_workers_final))
-                    _queue_first_mode = _n_parts_eff > _n_workers_final
-                    _default_multi_worker_parallel = locals().get("_default_multi_worker_parallel", 1)
-                    if not _queue_first_mode and _parts_per_worker_final != _default_multi_worker_parallel:
-                        _default_multi_worker_parallel = _parts_per_worker_final
-                        for _wsidx, _ws in enumerate(list(_worker_slots)):
-                            if _ws.get("n_parallel", 1) < _parts_per_worker_final:
-                                try:
-                                    _ws_base = _ws["model"].rsplit("#", 1)[0]
-                                    _ws_cfg_match = next(
-                                        (c for c in _worker_cfgs if (c.get("model") or "").strip() == _ws_base), {}
-                                    )
-                                    _ws_ctx2 = int(_ws_cfg_match.get("ctx") or _xctx)
-                                    # Physical request overflow: clamp to 1 when ctx < 8192.
-                                    _at_n_parallel_clamped = (
-                                        1 if _ws_ctx2 < 8192 else _parts_per_worker_final
-                                    )
-                                    _rport2 = await _lsm_workers.ensure_loaded(
-                                        _ws["model"], num_ctx=_ws_ctx2,
-                                        n_parallel=_at_n_parallel_clamped, pin=True,
-                                    )
-                                    _worker_slots[_wsidx] = {**_ws, "port": _rport2, "n_parallel": _at_n_parallel_clamped}
-                                    _at_parallel_note = " [ctx-clamped→1]" if _at_n_parallel_clamped < _parts_per_worker_final else ""
-                                    yield await ctx.emit({"type": "status",
-                                        "content": f"  ↑ Worker {_ws['model']} parallel {_ws.get('n_parallel',1)}→{_at_n_parallel_clamped} (auto-tune{_at_parallel_note})"})
-                                except Exception as _at_err:
-                                    logger.warning("Auto-tune parallel reload failed (%s): %s", _ws["model"], _at_err)
-
-                    _pre_files_total = sum(len(p.get("paths", [])) for p in _partitions)
-                    _pre_files_unique = len({
-                        _fp
-                        for _p in _partitions
-                        for _fp in _p.get("paths", [])
-                    })
-                    yield await ctx.emit({
-                        "type": "pre_explore_info",
-                        "mode": "parallel",
-                        "n_partitions": len(_partitions),
-                        "n_files_total": _pre_files_total,
-                        "n_files_unique": _pre_files_unique,
-                        "workers": [
-                            {
-                                "model": str(_ws.get("model", "?")),
-                                "port": int(_ws.get("port", 0) or 0),
-                                "n_parallel": int(_ws.get("n_parallel", 1) or 1),
-                            }
-                            for _ws in _worker_slots
-                        ],
-                        "labels": [str(p.get("label", "?")) for p in _partitions],
-                    })
-
-                    yield await ctx.emit({"type": "status",
-                        "content": f"🔀 Parallel pre-explore: {len(_partitions)} partitions "
-                                   f"({', '.join(p['label'] for p in _partitions)})"})
-
-                    _xpartial_results: list[dict] = []
-
-                    async def _xparallel_task():
-                        _task_ok = False
-                        try:
-                            _result = await asyncio.wait_for(
-                                _run_parallel_pre_explore(
-                                    exec_mdl          = _xexplore_mdl,
-                                    worker_slots      = _worker_slots,
-                                    partitions        = _partitions,
-                                    xopts             = {**_xopts, "_preexplore_max_tools": _xmax},
-                                    xport             = _xport,
-                                    workspace         = _ws_str,
-                                    tree_ctx          = _tree_ctx,
-                                    user_input        = ctx.user_input,
-                                    aborted_fn        = ctx.aborted,
-                                    emit_fn           = _xemit_bridge,
-                                    settings_dict     = ctx.settings,
-                                    thinking_override = _x_thinking_override,
-                                    results_sink      = _xpartial_results,
-                                ),
-                            timeout=_x_timeout_s,
-                            )
-                            _task_ok = True
-                            return _result
-                        finally:
-                            for _ws_unpin in _worker_slots:
-                                try:
-                                    await _lsm_workers.unpin(_ws_unpin["model"])
-                                except Exception as _exc_s:
-                                    logger.debug("[PRE-EXPLORE] suppressed error at L1963: %s", _exc_s)
-                            if not _task_ok:
-                                try:
-                                    _exec_base_fin = exec_mdl.rsplit("#", 1)[0] if "#" in exec_mdl else exec_mdl
-                                    for _ws_fin in _worker_slots:
-                                        _wm_fin = str(_ws_fin.get("model", "") or "")
-                                        _wm_base_fin = _wm_fin.rsplit("#", 1)[0] if "#" in _wm_fin else _wm_fin
-                                        if _wm_base_fin != _exec_base_fin:
-                                            await _lsm_workers.evict(_wm_fin)
-                                except Exception as _evict_exc:
-                                    logger.warning("Worker-evict after parallel failure failed: %s", _evict_exc)
-                            _xq_put_sentinel(_xq)
-
-                    _static_map_task = _maybe_start_static_map_task(
-                        ctx, state, _partitions, _ws_str, _static_map_task,
-                    )
-
-                    _xtask = asyncio.create_task(_xparallel_task())
-                    try:
-                        while True:
-                            _xitem = await _xq.get()
-                            if _xitem is None:
-                                break
-                            yield _xitem
-                        while not _xq.empty():
-                            _xdrain = _xq.get_nowait()
-                            if _xdrain is not None:
-                                yield _xdrain
-                    except (GeneratorExit, asyncio.CancelledError):
-                        _xtask.cancel()
-                        if _static_map_task is not None and not _static_map_task.done():
-                            _static_map_task.cancel()
-                        raise
-                    _xparallel_results: list = []
-                    _xmsgs = []            # pre-init — prevents NameError on timeout
-                    try:
-                        _explore_ctx, _, _xparallel_results, _xmsgs = await _xtask
-                        logger.info("[PRE-EXPLORE-PARALLEL-RESULT] _explore_ctx=%r, _xmsgs=%d items",
-                                       (_explore_ctx or "")[:120], len(_xmsgs) if isinstance(_xmsgs, list) else 0)
-                    except BaseException as _pxe:
-                        if isinstance(_pxe, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
-                            raise
-                        import traceback as _tb_pxe
-                        _pxe_dur = time.time() - _xexplore_t
-                        _pxe_msg = str(_pxe) or "(empty — asyncio.TimeoutError has no default message)"
-                        _pxe_n_parts = len(_partitions) if _partitions else 0
-                        logger.warning(
-                            "[PRE-EXPLORE-PARALLEL-EXCEPTION] type=%s duration=%.0fs timeout=%ds "
-                            "partitions=%d workers=%d model=%s msg=%s\n%s",
-                            type(_pxe).__name__, _pxe_dur, _x_timeout_s,
-                            _pxe_n_parts, len(_worker_slots), _xexplore_mdl,
-                            _pxe_msg, _tb_pxe.format_exc(),
-                        )
-                        if isinstance(_pxe, asyncio.TimeoutError):
-                            _explore_ctx = (
-                                f"[Pre-Explore timeout guard after {_x_timeout_s}s — "
-                                "using partial context only]"
-                            )
-                            # S2: Partial recovery — preserve real completed worker results
-                            # from _xpartial_results; fall back to partition metadata only
-                            # for partitions whose workers did not finish before timeout.
-                            if _xpartial_results:
-                                from hive_functions.pre_explore.contracts import build_explore_context as _bec_partial
-                                _partial_real_ctx, _ = _bec_partial(_xpartial_results)
-                                _xparallel_results = list(_xpartial_results)
-                                if _partial_real_ctx:
-                                    _explore_ctx = _explore_ctx + "\n\n" + _partial_real_ctx
-                            _done_labels = {str(_r.get("partition") or "") for _r in _xpartial_results}
-                            _missing_parts = [_p for _p in (_partitions or []) if _p.get("label", "?") not in _done_labels]
-                            if _missing_parts:
-                                _pctx_lines = ["## Codebase Architecture Map (partial — timeout recovery)\n"]
-                                for _p in _missing_parts:
-                                    _plabel = _p.get("label", "?")
-                                    _ppaths = _p.get("paths", [])
-                                    _pctx_lines.append(f"### [3] {_plabel} ⚡ TOUCHED")
-                                    _pctx_lines.append(f"  Role: {_plabel} partition (partial — worker timed out)")
-                                    _pctx_lines.append(f"  Exports: (unknown)")
-                                    _pctx_lines.append(f"  Files: {len(_ppaths)}")
-                                    _pctx_lines.append("")
-                                    _pctx_lines.append("```toml")
-                                    _pctx_lines.append("[contract]")
-                                    _pctx_lines.append(f'partition = "{_plabel}"')
-                                    _pctx_lines.append(f'role = "{_plabel} partition (partial — worker timed out)"')
-                                    _pctx_lines.append(f'files_read = {json.dumps([str(Path(fp).as_posix()) for fp in _ppaths[:20]])}')
-                                    _pctx_lines.append('exports = []')
-                                    _pctx_lines.append('touched_by_task = "yes"')
-                                    _pctx_lines.append('complexity_score = 0.5')
-                                    _pctx_lines.append("```")
-                                    _pctx_lines.append("")
-                                _explore_ctx = _explore_ctx + "\n\n" + "\n".join(_pctx_lines)
-                            if _partitions:
-                                for _p in _partitions:
-                                    for _fp in _p.get("paths", []):
-                                        _touched_paths.add(str(_fp).replace("\\", "/").lower())
-                                logger.info(
-                                    "[PRE-EXPLORE] Timeout recovery: %d finished worker(s), %d timed-out partition(s)",
-                                    len(_xpartial_results), len(_missing_parts),
-                                )
-                            yield await ctx.emit({
-                                "type": "status",
-                                "content": (
-                                    f"⏱️ Parallel Pre-Explore time budget reached ({_x_timeout_s}s) — "
-                                    "continuing with partial context"
-                                ),
-                            })
-                            _xmsgs = _xmsgs if isinstance(_xmsgs, list) else []
-                        else:
-                            logger.warning(
-                                "Parallel pre-explore failed (%s) - falling back to sequential.",
-                                _pxe,
-                            )
-                            yield await ctx.emit({
-                                "type": "status",
-                                "content": f"⚠️ Parallel pre-explore failed ({str(_pxe)[:90]}) — fallback: sequential",
-                            })
-
-                            import socket as _sock_fb
-                            _fb_model = _xexplore_mdl
-                            if _fb_model == exec_mdl:
-                                _small_fallbacks = ["lfm2.5:8b-a1b", "qwen3.5:2b-ud", "qwen3.5:2b-d", "qwen3.5:2b", "qwen3.5:0.8b", "granite4:1b"]
-                                for _sf in _small_fallbacks:
-                                    if _sf in ctx.models_cache:
-                                        _fb_model = _sf
-                                        break
-
-                            _fb_port = 0
-                            for _wsfb in _worker_slots:
-                                _candidate_port = int(_wsfb.get("port", 0) or 0)
-                                if _candidate_port <= 0:
-                                    continue
-                                try:
-                                    with _sock_fb.create_connection(("127.0.0.1", _candidate_port), timeout=0.5):
-                                        _fb_model = str(_wsfb.get("model") or _xexplore_mdl)
-                                        _fb_port = _candidate_port
-                                        break
-                                except OSError:
-                                    continue
-
-                            if _fb_port <= 0:
-                                _fb_model = _xexplore_mdl
-                                _fb_port = int(_xport or 0)
-
-                            if _fb_port <= 0:
-                                _fb_port = await _lsm2.ensure_loaded(
-                                _fb_model,
-                                num_ctx=_xopts.get("num_ctx", 4096),
-                                n_parallel=2)
-
-
-                            if _fb_port is None or _fb_port == 0:
-                                _explore_error = f"Pre-explore: no valid port for {_fb_model}"
-                                logger.warning("[PRE-EXPLORE-FALLBACK] %s", _explore_error)
-                                _explore_ctx = ""
-                                yield await ctx.emit({"type": "status", "content": f"⛔ Pre-Explore: model {_fb_model.split(':')[0]} has no valid port — skipped."})
-                                state["_ws_str"] = _ws_str
-                                state["_explore_ctx"] = _explore_ctx
-                                state["_tree_ctx"] = _tree_ctx
-                                state["_resume_data"] = _resume_data
-                                state["_plan_tracker"] = _plan_tracker
-                                state["_contracts_raw"] = _contracts_raw
-                                state["_pre_explore_msgs"] = _pre_explore_msgs
-                                state["_use_parallel"] = _use_parallel
-                                state["_worker_slots"] = _worker_slots
-                                state["_workers_were_loaded"] = _workers_were_loaded
-                                state["_xexplore_mdl"] = _xexplore_mdl
-                                state["_touched_paths"] = _touched_paths
-                                return
-                            _explore_ctx, _, _, _xmsgs = await run_pre_explore(
-                                model           = _fb_model,
-                                port            = _fb_port,
-                                partitions      = _partitions,
-                                workspace       = _ws_str,
-                                tree_ctx        = _tree_ctx,
-                                user_input      = ctx.user_input,
-                                worker_slots    = None,
-                                parallel        = False,
-                                max_tool_rounds = _xmax,
-                                pctx            = int(_xopts.get("num_ctx", 0)),
-                                aborted_fn      = ctx.aborted,
-                                emit_fn         = _xemit_bridge,
-                                thinking_override = _x_thinking_override,
-                                llm_read_timeout = float(_xopts.get("_llm_read_timeout_s", 300.0) or 300.0),
-                            )
-                    _xq_open = False
-                    _parallel_explore_ran = True
-
-            #
-            #
-            if not _use_parallel and (_xport is None or _xport == 0) and not _parallel_explore_ran:
-                if _worker_slots:
-                    _first_worker = _worker_slots[0]
-                    _xport = int(_first_worker.get("port") or 0)
-                    _xexplore_mdl = str(_first_worker.get("model") or _xexplore_mdl)
-                    yield await ctx.emit({"type": "status",
-                        "content": f"🔍 Pre-Explore (seq): using worker {_xexplore_mdl} (port {_xport})"})
-                elif _xexplore_mdl != exec_mdl:
-                    try:
-                        yield await ctx.emit({"type": "status",
-                            "content": f"⏳ Pre-Explore (seq): lade {_xexplore_mdl}…"})
-                        _xport = await asyncio.wait_for(
-                            _lsm2.ensure_loaded(_xexplore_mdl, num_ctx=_xopts.get("num_ctx", 4096)),
-                            timeout=150.0,
-                        )
-                    except asyncio.TimeoutError:
-                        yield await ctx.emit({"type": "status",
-                            "content": f"⛔ Pre-Explore: {_xexplore_mdl} not responding — skipped."})
-                        try:
-                            await _lsm2.evict(_xexplore_mdl)
-                        except Exception as _exc_s:
-                            logger.debug("[PRE-EXPLORE] suppressed error at L2172: %s", _exc_s)
-                        _xport = None
-                    except Exception as _lazy_err:
-                        yield await ctx.emit({"type": "status",
-                            "content": f"⚠️ Pre-Explore: model load failed ({str(_lazy_err)[:80]}) — skipped."})
-                        try:
-                            await _lsm2.evict(_xexplore_mdl)
-                        except Exception as _exc_s:
-                            logger.debug("[PRE-EXPLORE] suppressed error at L2180: %s", _exc_s)
-                        _xport = None
-                else:
-                    if _duo_pre_explore_user_explicit and _exec_tc:
-                        try:
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⏳ Pre-Explore (seq): loading {_xexplore_mdl} for user-explicit explore…"})
-                            _xport = await asyncio.wait_for(
-                                _lsm2.ensure_loaded(_xexplore_mdl, num_ctx=_xopts.get("num_ctx", 4096)),
-                                timeout=150.0,
-                            )
-                        except asyncio.TimeoutError:
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⛔ Pre-Explore: {_xexplore_mdl.split(':')[0]} not responding after 150s — skipped."})
-                            _xport = None
-                        except Exception as _zone1_err:
-                            yield await ctx.emit({"type": "status",
-                                "content": f"⚠️ Pre-Explore: model load failed ({str(_zone1_err)[:80]}) — skipped."})
-                            _xport = None
-                    elif _duo_pre_explore_user_explicit and not _exec_tc:
-                        yield await ctx.emit({"type": "status",
-                            "content": (
-                                f"⚠️ Pre-Explore skipped: {_xexplore_mdl.split(':')[0]} has no "
-                                "tool-call support. Configure an explorer override with a tool-call model "
-                                "(e.g. qwen3:8b or qwen2.5:7b)."
-                            )})
-                        _xport = None
-                    else:
-                        yield await ctx.emit({"type": "status",
-                            "content": "ℹ️ Pre-explore skipped (sequential, no explorer override — zone-1 rule)."})
-                        _xport = None
-
-            if not _use_parallel and _xport is not None and _xport > 0:
-                _workers_were_loaded = True
-                yield await ctx.emit({
-                    "type": "pre_explore_info",
-                    "mode": "sequential",
-                    "n_partitions": 1,
-                    "workers": [
-                        {
-                            "model": str(_xexplore_mdl),
-                            "port": int(_xport or 0),
-                            "n_parallel": int(
-                                (_worker_slots[0].get("n_parallel", 1) if _worker_slots else 1) or 1
-                            ),
-                        }
-                    ],
-                    "labels": ["workspace"],
-                })
-
-                _xparallel_results: list = []
-                # SEQ-PARTITION-CLOSURE-FIX: locals().get() in _xloop_task (Closure)
-                if not _partitions:
-                    _seq_parts: list[dict] = []
-                    _seq_max_files = _effective_max_files or 10
-                    _seq_window: list[str] = []
-                    try:
-                        _wmax_s, _wdepth_s = _window_params(ctx)
-                        _seq_window = await _get_analysis_window(_ws_str, _wmax_s, _wdepth_s)
-                    except Exception:
-                        _seq_window = []
-                    if _tree_ctx:
-                        try:
-                            _seq_parts = await partition_tree_async(_tree_ctx,
-                                                max_files_per_partition=max(2, _seq_max_files),
-                                                workspace_root=_ws_str,
-                                                preselect_paths=_seq_window)
-                        except Exception:
-                            _seq_parts = []
-                    if not _seq_parts and _seq_window:
-                        _seq_parts = _partitions_from_window(_seq_window, _seq_max_files)
-                    if not _seq_parts:
-                        try:
-                            _seq_parts = await asyncio.to_thread(
-                                _walk_code_partitions, _ws_str, max(2, _seq_max_files),
-                            )
-                        except Exception:
-                            _seq_parts = []
-                    _partitions = _seq_parts if _seq_parts else [{"paths": [], "catch_all": True, "label": "__root__"}]
-                async def _xloop_task():
-                    try:
-                        if _xport is None or _xport == 0:
-                            _explore_error = f"Pre-explore: no valid port for {_xexplore_mdl}"
-                            logger.warning("[PRE-EXPLORE-FALLBACK] %s", _explore_error)
-                            _explore_ctx = ""
-                            await _xq.put(await ctx.emit({"type": "status", "content": f"⛔ Pre-Explore: model {_xexplore_mdl.split(':')[0]} has no valid port — skipped."}))
-                            return "", [], [], []
-                        try:
-                            _n_parts_seq = len(_partitions)
-                            _total_files_seq = sum(len(p.get("paths", [])) for p in _partitions)
-                            _per_file_s = float(ctx.settings.get("duo_pre_explore_timeout_per_file_s", 20.0) or 20.0)
-                            _seq_tm = max(
-                                _x_timeout_s,
-                                int(_total_files_seq * _per_file_s + 120),
-                                int(_n_parts_seq * 90 + 60),
-                            )
-                            _seq_timeout_s = float(max(60, min(3600, _seq_tm)))
-                        except Exception:
-                            _seq_timeout_s = float(_x_timeout_s)
-                        _seq_ctx, _seq_results, _seq_contracts, _seq_msgs = await asyncio.wait_for(
-                            run_pre_explore(
-                                model           = _xexplore_mdl,
-                                port            = _xport,
-                                partitions      = _partitions,
-                                workspace       = _ws_str,
-                                tree_ctx        = _tree_ctx,
-                                user_input      = ctx.user_input,
-                                worker_slots    = None,   # Single-Worker
-                                parallel        = False,
-                                max_tool_rounds = _xmax,
-                                pctx            = int(_xopts.get("num_ctx", 0)),
-                                aborted_fn      = ctx.aborted,
-                                emit_fn         = _xemit_bridge,
-                                thinking_override = _x_thinking_override,
-                                llm_read_timeout = float(_xopts.get("_llm_read_timeout_s", 300.0) or 300.0),
-                            ),
-                            timeout=_seq_timeout_s,
-                        )
-                        return _seq_ctx, _seq_results, _seq_contracts, _seq_msgs
-                    finally:
-                        _xq_put_sentinel(_xq)
-
-                _static_map_task = _maybe_start_static_map_task(
-                    ctx, state, _partitions, _ws_str, _static_map_task,
-                )
-
-                _xtask = asyncio.create_task(_xloop_task())
-                try:
-                    while True:
-                        _xitem = await _xq.get()
-                        if _xitem is None:
-                            break
-                        yield _xitem
-                    while not _xq.empty():
-                        _xdrain = _xq.get_nowait()
-                        if _xdrain is not None:
-                            yield _xdrain
-                except (GeneratorExit, asyncio.CancelledError):
-                    _xtask.cancel()
-                    if _static_map_task is not None and not _static_map_task.done():
-                        _static_map_task.cancel()
-                    raise
-                _xmsgs = []
-                _xparallel_results = []    # pre-init — prevents NameError on timeout
-                try:
-                    _explore_ctx, _, _xparallel_results, _xmsgs = await _xtask
-                except BaseException as _xe_task:
-                    if isinstance(_xe_task, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
-                        raise
-                    if isinstance(_xe_task, asyncio.TimeoutError):
-                        _explore_ctx = f"[Pre-Explore timeout guard after {_x_timeout_s}s]"
-                        if _partitions:
-                            for _p in _partitions:
-                                for _fp in _p.get("paths", []):
-                                    _touched_paths.add(
-                                        str(_fp).replace("\\", "/").lower()
-                                    )
-                            logger.info(
-                                "[PRE-EXPLORE] Timeout recovery: marked "
-                                "%d files as touched from %d partition(s)",
-                                len(_touched_paths), len(_partitions),
-                            )
-                        yield await ctx.emit({
-                            "type": "status",
-                            "content": f"⏱️ Pre-Explore time budget reached ({_x_timeout_s}s) — continuing with partial context",
-                        })
-                    else:
-                        import traceback as _tb2
-                        logger.error("[PRE-EXPLORE-TASK-ERROR] %s\n%s", _xe_task, _tb2.format_exc())
-                        _explore_error = f"Pre-explore failed: {str(_xe_task)[:80]}"
-                        logger.warning("[PRE-EXPLORE-FALLBACK] %s — coder will start with empty explore_ctx", _explore_error)
-                        _explore_ctx = ""  # empty — no error string, avoids cache-pollution
-                        yield await ctx.emit({"type": "status", "content": f"⚠️ Pre-Explore task error: {str(_xe_task)[:120]}"})
-                finally:
-                    _xq_open = False
+            for _pe_section in (_pe_load_workers, _pe_bridge, _pe_run_parallel, _pe_run_sequential):
+                async with contextlib.aclosing(_pe_section(ctx, state, _sc)) as _pe_events:
+                    async for _ev in _pe_events:
+                        yield _ev
+                if _sc.get("_pe_return"):
+                    return
         except BaseException as _xe:
             if isinstance(_xe, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                 raise
             _explore_error = f"Pre-explore exception: {str(_xe)[:80]}"
             logger.error("[PRE-EXPLORE-FALLBACK] %s", _explore_error)
-            _explore_ctx = ""
+            _sc["_explore_error"] = _explore_error
+            _sc["_explore_ctx"] = ""
             import traceback as _tb
             logger.error("[PRE-EXPLORE-ERROR] Exception in try block: %s\n%s", _xe, _tb.format_exc())
             try:
@@ -2374,14 +2645,16 @@ async def _phase_pre_explore(ctx, state: dict):  # pyright: ignore[reportGeneral
                 logger.debug("[PRE-EXPLORE] suppressed error at L2366: %s", _exc_s)
             yield await ctx.emit({"type": "status", "content": f"⚠️ Pre-Explore error: {str(_xe)[:120]}"})
         finally:
-            if "_lsm_workers" in locals() and locals().get("_worker_slots"):
+            _fin_workers = _sc.get("_worker_slots")
+            _fin_lsm = _sc.get("_lsm_workers")
+            if _fin_lsm is not None and _fin_workers:
                 from backend.llama_manager_utils import _nm as _nm_fin
                 _want_unpin = {
                     _nm_fin(ws.get("model", ""))
-                    for ws in locals()["_worker_slots"]
+                    for ws in _fin_workers
                     if isinstance(ws, dict) and ws.get("model")
                 }
-                for _sl in getattr(locals()["_lsm_workers"], "_slots", ()):
+                for _sl in getattr(_fin_lsm, "_slots", ()):
                     if _sl.pinned and _nm_fin(getattr(_sl, "model", "")) in _want_unpin:
                         _sl.pinned = False
                         if hasattr(_sl, "pinned_at"):
@@ -2393,7 +2666,7 @@ async def _phase_pre_explore(ctx, state: dict):  # pyright: ignore[reportGeneral
             # force_kill_all here on every success was redundant and forced
             # reloads of every model. Keep it as an error-path safety net so
             # zombie workers from a failed explore are still cleaned up.
-            if locals().get("_explore_error"):
+            if _sc.get("_explore_error"):
                 try:
                     from backend.llama_compat import force_kill_all
                     await force_kill_all()
@@ -2401,6 +2674,24 @@ async def _phase_pre_explore(ctx, state: dict):  # pyright: ignore[reportGeneral
                 except Exception as _fke:
                     logger.warning("[PRE-EXPLORE-CLEANUP] force_kill_all failed: %s", _fke)
 
+        # what the sections changed
+        _contracts_raw = _sc["_contracts_raw"]
+        _explore_ctx = _sc["_explore_ctx"]
+        _partitions = _sc["_partitions"]
+        _plan_tracker = _sc["_plan_tracker"]
+        _pre_explore_msgs = _sc["_pre_explore_msgs"]
+        _resume_data = _sc["_resume_data"]
+        _static_map_task = _sc["_static_map_task"]
+        _touched_paths = _sc["_touched_paths"]
+        _tree_ctx = _sc["_tree_ctx"]
+        _use_parallel = _sc["_use_parallel"]
+        _worker_slots = _sc["_worker_slots"]
+        _workers_were_loaded = _sc["_workers_were_loaded"]
+        _ws_str = _sc["_ws_str"]
+        _xexplore_mdl = _sc["_xexplore_mdl"]
+        _xexplore_t = _sc["_xexplore_t"]
+        _xmsgs = _sc["_xmsgs"]
+        _xparallel_results = _sc["_xparallel_results"]
         state.update({
             "_static_map_task": _static_map_task,
             "_explore_ctx": _explore_ctx,
