@@ -25,7 +25,7 @@ Chat history now carries over to the next prompt in both modes, thinking stays r
 
 ## Code Duo
 
-- **Pre-explore timeout.** When parallel workers time out, the partitions they finished are kept. Before, the coder started with no explore context.
+- **Pre-explore timeout.** When the explore runs out of time, the partitions it finished are kept, with parallel workers and with one model. Before, the coder started with no explore context.
 - **Background servers** that print a crash are reported as ended, a running server answers at once, and PowerShell mode gets the PowerShell form of a command.
 - **Coder instructions** no longer disagree about editing pre-explored files without reading them.
 - **Telemetry** lists each tool round's calls, without file contents.

@@ -106,10 +106,11 @@ def _explore_cache_settings_sig() -> str:
             for _w in (_raw_agent.get("workers") or []):
                 if not isinstance(_w, dict):
                     continue
+                # raw values as text: a ctx like "8k" must change the key too
                 _workers.append({
                     "model": str(_w.get("model") or ""),
-                    "ctx": int(_w.get("ctx") or 0) if _w.get("ctx") is not None else 0,
-                    "parallel": int(_w.get("parallel") or 0) if _w.get("parallel") is not None else None,
+                    "ctx": str(_w.get("ctx") or 0),
+                    "parallel": str(_w.get("parallel")),
                 })
             _cfg["exploration_agent"] = {
                 "enabled": bool(_raw_agent.get("enabled", False)),
@@ -118,8 +119,10 @@ def _explore_cache_settings_sig() -> str:
             }
         _cfg_json = json.dumps(_cfg, sort_keys=True, separators=(",", ":"))
         return _hashlib.md5(_cfg_json.encode("utf-8", errors="ignore")).hexdigest()[:12]
-    except Exception:
-        return "0"
+    except Exception as exc:
+        # a shared "0" key would let a settings change reuse old explore results
+        logger.warning("[EXPLORE-CACHE] settings signature failed, cache bypassed: %s", exc)
+        return f"nocache-{time.time_ns()}"
 
 def _explore_cache_key(workspace: str, exec_mdl: str, task: str = "") -> tuple:
     # Voller Task-Hash als stabiler Cache-Key.

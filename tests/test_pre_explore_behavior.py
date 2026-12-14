@@ -11,6 +11,8 @@ runner. This suite drives the remaining pure helpers:
   * _get_analysis_window: memo hit, TTL-window cap eviction
   * _window_params / _rebuild_tree_ctx_from_window
   * the phase sections: shared locals written back on every exit
+  * sequential timeout: budget and the partitions kept
+  * explore cache signature follows raw worker settings
 """
 import asyncio
 import sys
@@ -178,5 +180,36 @@ check("bridge section: no workers falls back to one explorer, gate stops the que
 check("a section that fails mid-way still writes back what it changed",
       raised and sc_fail["_use_parallel"] is False,
       f" ({raised}/{sc_fail['_use_parallel']})")
+
+
+# ── sequential timeout keeps finished partitions ───────────────────────────
+_parts10 = [{"label": "core", "paths": [f"f{i}.py" for i in range(10)]}]
+check("sequential budget grows with files, bad setting falls back to base",
+      PE._seq_explore_timeout(_parts10, {}, 300) == 320.0
+      and PE._seq_explore_timeout(_parts10, {"duo_pre_explore_timeout_per_file_s": "x"}, 300) == 300.0,
+      f" ({PE._seq_explore_timeout(_parts10, {}, 300)})")
+_done = [{"label": "core", "importance": 4,
+          "contract": {"role": "request routing", "touched_by_task": "yes"}},
+         {"label": "docs", "contract": None}]
+_kept = PE._timed_out_explore_ctx(_done, 320)
+check("timeout keeps finished partitions, nothing finished gives the marker",
+      "core" in _kept and "request routing" in _kept and "docs" not in _kept
+      and PE._timed_out_explore_ctx([{"label": "docs", "contract": None}], 320)
+      == "[Pre-Explore timeout guard after 320s]",
+      f" ({_kept[:80]!r})")
+
+import explore.cache as EC  # noqa: E402
+
+
+def _sig(ctx_value):
+    with mock.patch.object(EC, "settings", {"exploration_agent": {
+            "workers": [{"model": "m", "ctx": ctx_value}]}}):
+        return EC._explore_cache_settings_sig()
+
+
+check("cache signature changes with a worker ctx written as text",
+      _sig("8k") != _sig("16k") and "0" not in (_sig("8k"), _sig(8192))
+      and _sig(8192) == _sig(8192),
+      f" ({_sig('8k')}/{_sig('16k')})")
 
 sys.exit(h.finish("pre_explore_behavior"))

@@ -20,6 +20,7 @@ from core.duo._portcheck import _p2_alive, _port_alive_with_retry
 from core.duo_helpers import _RE_FILE_EXT, _inject_no_think_directive  # noqa: F401 (_RE_FILE_EXT used below)
 from core.duo_helpers import _run_parallel_pre_explore
 from hive_functions.pre_explore import run_pre_explore
+from hive_functions.pre_explore.context import _build_explore_ctx
 
 
 def _xq_put_sentinel(q: asyncio.Queue) -> None:
@@ -190,6 +191,26 @@ async def _rebuild_tree_ctx_from_window(
         idx = _m.start() if _m else len(tree_ctx)
     header = tree_ctx[:idx].rstrip()
     return (header + "\n" + body) if header else body
+
+
+def _seq_explore_timeout(partitions: list[dict], settings: dict, base_s: float) -> float:
+    """Time budget of a sequential pre-explore: base, per file and per partition."""
+    try:
+        per_file_s = float(settings.get("duo_pre_explore_timeout_per_file_s", 20.0) or 20.0)
+        n_files = sum(len(p.get("paths", [])) for p in partitions)
+        budget = max(base_s, int(n_files * per_file_s + 120), int(len(partitions) * 90 + 60))
+        return float(max(60, min(3600, budget)))
+    except (TypeError, ValueError, AttributeError) as exc:
+        logger.warning("[PRE-EXPLORE] sequential timeout calc failed, using %ss: %s", base_s, exc)
+        return float(base_s)
+
+
+def _timed_out_explore_ctx(finished: list[dict], timeout_s: float) -> str:
+    """Explore context after a timeout: the partitions that finished, else a marker."""
+    with_contract = [r for r in finished if r.get("contract")]
+    if with_contract:   # a result without a contract builds only a heading
+        return _build_explore_ctx(with_contract)
+    return f"[Pre-Explore timeout guard after {timeout_s:.0f}s]"
 
 
 def _validate_explore_plan(
@@ -402,7 +423,8 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
                 max_files = int(ctx.settings.get("duo_tree_scout_max_files", _MAX_TREE_FILES)),
                 enabled   = bool(ctx.settings.get("duo_tree_scout_enabled", True)),
             )
-        except Exception:
+        except Exception as _fb_err:
+            logger.warning("[PRE-EXPLORE] tree scout failed, exploring without a workspace tree: %s", _fb_err)
             _tree_ctx = ""
     if not _explore_ctx and _ws_str and not _resume_data:
         try:
@@ -717,7 +739,8 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
                     "skip list_dir/find_files unless exploring unknown subdirectories.",
                 ),
             }
-    except Exception:
+    except Exception as _fb_err:
+        logger.warning("[PRE-EXPLORE] tree scout failed, exploring without a workspace tree: %s", _fb_err)
         _tree_ctx = ""
 
     # PATCH-3: contract memory — prior knowledge from the last run.
@@ -1029,7 +1052,8 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
             _plan_tracker = build_tracker_from_contracts(_contracts_raw, workspace=_ws_str)
             if _plan_tracker and _plan_tracker.total == 0:
                 _plan_tracker = None
-        except Exception:
+        except Exception as _fb_err:
+            logger.warning("[PRE-EXPLORE] plan tracker from contracts failed, running without one: %s", _fb_err)
             _plan_tracker = None
     # CONTRACT-MERGE: merge freshly parsed contracts with persisted
     # contracts from .context.json. New partitions added, existing
@@ -1069,7 +1093,8 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
         try:
             from core.plan_tracker import PlanTracker
             _plan_tracker = PlanTracker([{"step": 1, "file": "?", "action": (ctx.user_input or "")[:80]}])
-        except Exception:
+        except Exception as _fb_err:
+            logger.warning("[PRE-EXPLORE] fallback plan tracker failed, running without one: %s", _fb_err)
             _plan_tracker = None
     state.update({
         "_explore_ctx": _explore_ctx,
@@ -1803,7 +1828,8 @@ async def _pe_run_parallel(ctx, state: dict, sc: dict):
                         # sync I/O — run it on a worker thread, never on the loop.
                         _walk_parts = await asyncio.to_thread(
                             _walk_code_partitions, _ws_str, _effective_max_files)
-                    except Exception:
+                    except Exception as _fb_err:
+                        logger.warning("[PRE-EXPLORE] file-walk partitioning failed: %s", _fb_err)
                         _walk_parts = []
                 _partitions = _walk_parts if _walk_parts else [{"paths": [], "catch_all": True, "label": "__root__"}]
 
@@ -2118,8 +2144,7 @@ async def _pe_run_parallel(ctx, state: dict, sc: dict):
                         # from _xpartial_results; fall back to partition metadata only
                         # for partitions whose workers did not finish before timeout.
                         if _xpartial_results:
-                            from hive_functions.pre_explore.context import _build_explore_ctx as _bec_partial
-                            _partial_real_ctx = _bec_partial(_xpartial_results)
+                            _partial_real_ctx = _build_explore_ctx([r for r in _xpartial_results if r.get("contract")])
                             _xparallel_results = list(_xpartial_results)
                             if _partial_real_ctx:
                                 _explore_ctx = _explore_ctx + "\n\n" + _partial_real_ctx
@@ -2406,7 +2431,8 @@ async def _pe_run_sequential(ctx, state: dict, sc: dict):
                 try:
                     _wmax_s, _wdepth_s = _window_params(ctx)
                     _seq_window = await _get_analysis_window(_ws_str, _wmax_s, _wdepth_s)
-                except Exception:
+                except Exception as _fb_err:
+                    logger.warning("[PRE-EXPLORE] analysis window failed for sequential partitions: %s", _fb_err)
                     _seq_window = []
                 if _tree_ctx:
                     try:
@@ -2414,7 +2440,8 @@ async def _pe_run_sequential(ctx, state: dict, sc: dict):
                                             max_files_per_partition=max(2, _seq_max_files),
                                             workspace_root=_ws_str,
                                             preselect_paths=_seq_window)
-                    except Exception:
+                    except Exception as _fb_err:
+                        logger.warning("[PRE-EXPLORE] tree partitioning failed for sequential explore: %s", _fb_err)
                         _seq_parts = []
                 if not _seq_parts and _seq_window:
                     _seq_parts = _partitions_from_window(_seq_window, _seq_max_files)
@@ -2423,29 +2450,21 @@ async def _pe_run_sequential(ctx, state: dict, sc: dict):
                         _seq_parts = await asyncio.to_thread(
                             _walk_code_partitions, _ws_str, max(2, _seq_max_files),
                         )
-                    except Exception:
+                    except Exception as _fb_err:
+                        logger.warning("[PRE-EXPLORE] file-walk partitioning failed for sequential explore: %s", _fb_err)
                         _seq_parts = []
                 _partitions = _seq_parts if _seq_parts else [{"paths": [], "catch_all": True, "label": "__root__"}]
+            _seq_timeout_s = _seq_explore_timeout(_partitions, ctx.settings, _x_timeout_s)
+            _seq_finished: list[dict] = []   # partitions done, kept on timeout
+
             async def _xloop_task():
+                nonlocal _explore_error
                 try:
                     if _xport is None or _xport == 0:
                         _explore_error = f"Pre-explore: no valid port for {_xexplore_mdl}"
                         logger.warning("[PRE-EXPLORE-FALLBACK] %s", _explore_error)
-                        _explore_ctx = ""
                         await _xq.put(await ctx.emit({"type": "status", "content": f"⛔ Pre-Explore: model {_xexplore_mdl.split(':')[0]} has no valid port — skipped."}))
                         return "", [], [], []
-                    try:
-                        _n_parts_seq = len(_partitions)
-                        _total_files_seq = sum(len(p.get("paths", [])) for p in _partitions)
-                        _per_file_s = float(ctx.settings.get("duo_pre_explore_timeout_per_file_s", 20.0) or 20.0)
-                        _seq_tm = max(
-                            _x_timeout_s,
-                            int(_total_files_seq * _per_file_s + 120),
-                            int(_n_parts_seq * 90 + 60),
-                        )
-                        _seq_timeout_s = float(max(60, min(3600, _seq_tm)))
-                    except Exception:
-                        _seq_timeout_s = float(_x_timeout_s)
                     _seq_ctx, _seq_results, _seq_contracts, _seq_msgs = await asyncio.wait_for(
                         run_pre_explore(
                             model           = _xexplore_mdl,
@@ -2456,6 +2475,7 @@ async def _pe_run_sequential(ctx, state: dict, sc: dict):
                             user_input      = ctx.user_input,
                             worker_slots    = None,   # Single-Worker
                             parallel        = False,
+                            results_sink    = _seq_finished,
                             max_tool_rounds = _xmax,
                             pctx            = int(_xopts.get("num_ctx", 0)),
                             aborted_fn      = ctx.aborted,
@@ -2497,7 +2517,8 @@ async def _pe_run_sequential(ctx, state: dict, sc: dict):
                 if isinstance(_xe_task, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                     raise
                 if isinstance(_xe_task, asyncio.TimeoutError):
-                    _explore_ctx = f"[Pre-Explore timeout guard after {_x_timeout_s}s]"
+                    _explore_ctx = _timed_out_explore_ctx(_seq_finished, _seq_timeout_s)
+                    _xparallel_results = list(_seq_finished)
                     if _partitions:
                         for _p in _partitions:
                             for _fp in _p.get("paths", []):
@@ -2511,7 +2532,11 @@ async def _pe_run_sequential(ctx, state: dict, sc: dict):
                         )
                     yield await ctx.emit({
                         "type": "status",
-                        "content": f"⏱️ Pre-Explore time budget reached ({_x_timeout_s}s) — continuing with partial context",
+                        "content": (
+                            f"⏱️ Pre-Explore time budget reached ({_seq_timeout_s:.0f}s) — "
+                            + (f"keeping {len(_seq_finished)}/{len(_partitions)} finished partition(s)"
+                               if _seq_finished else "continuing without explore context")
+                        ),
                     })
                 else:
                     import traceback as _tb2

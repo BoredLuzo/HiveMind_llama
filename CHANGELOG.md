@@ -17,6 +17,8 @@ and fast models no longer outrun the chat.
 
 ### Fixed
 - **Pre-explore timeout:** when parallel workers time out, the partitions they finished are kept and only the rest get a placeholder. Before, this recovery failed on an import, and the coder started with no explore context.
+- **Pre-explore timeout with one model:** the sequential explore keeps the partitions it finished too, and the status names the real time budget and how many partitions were kept. Before, a timeout dropped all of them while the status said "continuing with partial context".
+- **Pre-explore fallbacks are logged:** a failed workspace tree, partitioning or plan tracker writes a warning instead of falling back without a trace. A worker context written as text (for example `8k`) no longer makes every explore cache entry share one key.
 - **Voice setup (Windows):** a failed speech-to-text download warns and the setup goes on, as on Linux. Before, `setup_voice.bat` stopped there.
 - **Scrolling past thinking:** scrolling up through the chat, an open thinking block or a long tool output that slid under the mouse took the wheel and scrolled itself instead of the chat. Such a box now gets the wheel only when you move the mouse onto it.
 - **Compression and thinking:** the size checks count the model's thinking. One step that thought for 120k tokens looked like a few hundred, so the compression put it back whole and the next prompt had 157k tokens. A full compression now drops a thinking block that loops and cuts long thinking to its last part, with the same limit as tool output. Normal rounds and the unchanged tail of a partial compression are not touched, so the cache is reused as before.
