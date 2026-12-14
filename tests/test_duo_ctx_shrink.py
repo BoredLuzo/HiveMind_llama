@@ -109,7 +109,9 @@ with _patched(_dec, _ev, _est_fake()):
 check("normal compress: decision carried out",
       _r.compress_ok is True and _r.guard_decision is _COMPRESS)
 check("normal compress: only the mask attempt runs (masks 0), no events",
-      len(_ev.calls) == 1 and _ev.calls[0]["target_token_budget"] == 6000
+      len(_ev.calls) == 1
+      and _ev.calls[0]["target_token_budget"] == max(
+          int(10000 * M._EVICT_HARD_FLOOR_PCT), int(6000 * M._MASK_HEADROOM_FACTOR))
       and _r.events == [] and _r.masked_n == 0)
 check("normal compress: est/guard untouched",
       _r.est_tokens == 7000 and _r.guard_tokens == 7000)
@@ -184,8 +186,9 @@ def _ev_mask(**kw):
 
 with _patched(_FakeDecide(_COMPRESS), _ev_mask, _est_fake(500)):
     _r = _run()
-check("mask: budget is the compress threshold, floor the _EVICT constant",
-      _seen.get("target_token_budget") == 6000
+check("mask: budget leaves headroom below compress threshold, floor the _EVICT constant",
+      _seen.get("target_token_budget") == max(
+          int(10000 * M._EVICT_HARD_FLOOR_PCT), int(6000 * M._MASK_HEADROOM_FACTOR))
       and _seen.get("hard_floor_tokens") == int(10000 * M._EVICT_HARD_FLOOR_PCT))
 check("mask clears compression when guard drops under threshold",
       _r.compress_ok is False and _r.masked_n == 4)

@@ -17,7 +17,7 @@ Chat history now carries over to the next prompt in both modes, thinking stays r
 
 ## Chat and saved chats
 
-- **Code blocks** have a head with the language and a Copy button, also in saved chats; code in a known language is colored like in the code panel.
+- **Code blocks** have a head with the language and a Copy button, also in saved chats; code in a known language is colored like in the code panel. Prompts and full answers have a Copy button too, and scrolling up shows a floating **↓ Latest** button.
 - **Fast streaming.** Answers at 150 tokens per second or more keep up with the stream, finished paragraphs stay put and can be selected.
 - **Saved chats** keep each prompt's time, the agent's thinking block, the "files changed" card and working clicks after a reload.
 - **Scrolling** stays with the chat when a thinking block or tool output slides under the mouse.
@@ -34,6 +34,8 @@ Chat history now carries over to the next prompt in both modes, thinking stays r
 
 - **Faster local requests.** Requests to a local engine skip loading the system certificates (about 0.3 s each).
 - **Fewer repeated probes.** Python lookup, sandbox settings, VRAM probes, `llama-server --help` and the llama.cpp architecture check are cached.
+- **LSP before cold `pyright`.** Writes and edits query the warm LSP server first and only fall back to cold `pyright` when LSP did not handle the file.
+- **Better KV-cache reuse.** Pre-explore workers reuse their prompt cache across tool rounds, Direct chat keeps `messages[0]` stable across turns, and observation masking frees headroom below the compression threshold.
 
 ## Telegram
 

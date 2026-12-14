@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from pathlib import Path
 import asyncio
 import json
@@ -115,7 +116,12 @@ async def _pyright_lint_result(cmd_prefix: list[str], p: "Path", workspace: "Pat
     return f"\n{head}:\n{body}"
 
 
+_DEFER_AUTO_LINT: ContextVar[bool] = ContextVar("_defer_auto_lint", default=False)
+
+
 async def _auto_lint_result(p: "Path", workspace: "Path") -> str:
+    if _DEFER_AUTO_LINT.get():
+        return ""
 
 
     try:

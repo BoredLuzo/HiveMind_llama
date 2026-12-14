@@ -190,7 +190,9 @@ async def _llm(
 
     payload = {
         "model": model, "messages": ms, "stream": stream,
-        "cache_prompt": False,
+        # Multi-turn partition workers append tool results to the same growing
+        # prefix: keep the KV cache alive across rounds (3-5x less prefill).
+        "cache_prompt": True,
         "temperature": temp, "max_tokens": max_tok, "n_predict": max_tok,
         "repeat_penalty": penalty, "repeat_last_n": 128, "frequency_penalty": 0.1,
         "top_p": top_p, "top_k": top_k, "min_p": min_p,

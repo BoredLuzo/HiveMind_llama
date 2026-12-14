@@ -75,28 +75,22 @@ def _make_messages(pipeline, system, user, images, use_session, use_memory, cach
     _audio_only = bool(audio) and not str(user or "").strip()
     user_labeled = "" if _audio_only else f"[USER]\n{user}"
 
-    # DATE-TRAIL (2026-10-06, live): the seeded history can carry OLD
-    # assistant answers that assert a wrong current date ("October 2026
-    # is more than a year in the future", translated, for tomorrow). History sits
-    # AFTER the system prompt, so a small model weights those turns above
-    # the system-side date note. Two anchors: a system reminder after the
-    # history AND a short line INSIDE the user turn (highest recency -
-    # nothing in the context is nearer to the generation).
+    # DATE-TRAIL (2026-10-06, live; KV-cache fix 2026-12-14): the seeded history
+    # can carry old assistant answers asserting a wrong date. Keep the live date
+    # and time anchor inside the trailing user turn (highest recency) instead of
+    # a separate mid-history system message — normalize_system_messages() folds
+    # extra system messages back into messages[0], which broke Turn-1 -> Turn-2
+    # KV-cache reuse whenever a capability reminder was appended on Turn 2+.
     from datetime import datetime as _dt_trail, timedelta as _td_trail
     _trail_now = _dt_trail.now()
     _today_str = _trail_now.strftime("%Y-%m-%d (%A)")
     _tomorrow_str = (_trail_now + _td_trail(days=1)).strftime("%Y-%m-%d")
-    _date_trail = (
-        "[SYSTEM DATE REMINDER] Today is " + _today_str + ". Assistant "
-        "turns above claiming a different current date are outdated "
-        "context - trust this date, not the history.")
     if not _audio_only:
         user_labeled += (
             "\n\n[System note: today is " + _today_str + "; 'tomorrow' = "
             + _tomorrow_str + "; local time = " + _trail_now.strftime("%H:%M")
             + ". History claiming another current date is "
             "outdated.]")
-    trail_msg = {"role": "system", "content": _date_trail}
 
     user_msg: dict = {"role": "user", "content": user_labeled}
     if images:
@@ -112,7 +106,6 @@ def _make_messages(pipeline, system, user, images, use_session, use_memory, cach
     return [
         {"role": "system", "content": full_sys},
         *sess_msgs,
-        trail_msg,
         user_msg,
     ]
 

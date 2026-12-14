@@ -2423,25 +2423,13 @@ async def _post_dispatch_inline_hooks(
             _read_set.clear()
             _read_signatures.clear()
 
-    if name in ("write_file", "edit_file", "patch_file", "replace_lines", "write_file_append", "lsp_format"):
+    if name in ("write_file", "edit_file", "patch_file", "replace_lines", "write_file_append", "edit_ast", "lsp_format"):
         if not _result.startswith("[TOOL_ERROR") and args.get("path"):
-            try:
-                import json as _json_call
-                _call_chars = len(_json_call.dumps(args, ensure_ascii=False))
-                _diff = get_transaction().diff_for(
-                    _inline_resolve_path(workspace, args["path"]),
-                    call_chars=_call_chars,
-                )
-                if _diff:
-                    _result += UI_DIFF_HEAD + "```diff\n" + _diff + "\n```"
-            except Exception as _e:
-                logger.debug("[TOOLS] post-write diff skipped: %s", _e)
-            # POST-WRITE-LSP (2026-10-31): attach compact diagnostics
-            # LSP-FIRST (2026-11-08): the LSP result wins when it ran;
-            # otherwise the file_ops lint block stays as the fallback.
-            # Silent by design - a broken/missing server must never turn
-            # a successful write into a tool error.
+            # POST-WRITE-LSP (2026-10-31) / TRUE LSP-FIRST (2026-12-14):
+            # Run the warm LSP server BEFORE cold pyright/py_compile fallback.
+            # When LSP handles the file, no cold subprocess is spawned at all.
             if name != "lsp_format":
+                _lsp_handled = False
                 try:
                     from tools.handlers.lsp import (
                         auto_diagnostics_block as _lsp_auto,
@@ -2453,10 +2441,33 @@ async def _post_dispatch_inline_hooks(
                         await asyncio.sleep(0)
                     _lsp_note, _lsp_handled = await _lsp_auto(
                         workspace, args["path"], return_status=True)
-                    _result = _lsp_merge(_result, _lsp_note, _lsp_handled)
+                    if _lsp_handled:
+                        _result = _lsp_merge(_result, _lsp_note, True)
                 except (ImportError, OSError, RuntimeError, ValueError,
                         AttributeError, TypeError):
-                    pass
+                    _lsp_handled = False
+                if not _lsp_handled and name != "write_file_append":
+                    try:
+                        from tools.handlers.linting import _auto_lint_result as _fb_auto_lint
+                        _fb_lint = await _fb_auto_lint(
+                            _inline_resolve_path(workspace, args["path"]), workspace)
+                        if _fb_lint:
+                            _result = _result + _fb_lint
+                    except (ImportError, OSError, RuntimeError, ValueError,
+                            AttributeError, TypeError):
+                        pass
+            if name != "edit_ast":
+                try:
+                    import json as _json_call
+                    _call_chars = len(_json_call.dumps(args, ensure_ascii=False))
+                    _diff = get_transaction().diff_for(
+                        _inline_resolve_path(workspace, args["path"]),
+                        call_chars=_call_chars,
+                    )
+                    if _diff:
+                        _result += UI_DIFF_HEAD + "```diff\n" + _diff + "\n```"
+                except Exception as _e:
+                    logger.debug("[TOOLS] post-write diff skipped: %s", _e)
             # AUTO-TEST-ON-EDIT (G#2 lever, 2026-11-11): opt-in
             # (duo_auto_test_on_edit, default False) same-turn run of the
             # testmap-mapped tests for the edited file. Bounded (timeout +
@@ -2475,22 +2486,8 @@ async def _post_dispatch_inline_hooks(
                         ValueError):
                     pass  # auto_test_note never raises by design
     elif name == "apply_patch" and not _result.startswith("[TOOL_ERROR") and _ap_targets:
-        try:
-            import json as _json_call_ap
-            _call_chars_ap = len(_json_call_ap.dumps(args, ensure_ascii=False))
-            _ap_diffs = [
-                _d for _ap_fp in _ap_targets
-                for _d in [get_transaction().diff_for(
-                    _inline_resolve_path(workspace, _ap_fp),
-                    call_chars=_call_chars_ap,
-                )]
-                if _d
-            ]
-            if _ap_diffs:
-                _result += UI_DIFF_HEAD + "```diff\n" + "\n".join(_ap_diffs) + "\n```"
-        except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
-            _ap_diffs = []
         if _ap_live_targets:
+            _ap_unhandled: list[str] = list(_ap_live_targets[:4])
             try:
                 from tools.handlers.lsp import (
                     auto_diagnostics_block as _lsp_auto,
@@ -2510,7 +2507,10 @@ async def _post_dispatch_inline_hooks(
                     _lsp_auto(workspace, _ap_live, return_status=True)
                     for _ap_live in _ap_live_targets[:4]
                 ))
-                _all_lsp_handled = bool(_ap_lsp_results) and all(_h for _, _h in _ap_lsp_results)
+                _ap_unhandled = [
+                    _fp for _fp, (_, _h) in zip(_ap_live_targets[:4], _ap_lsp_results) if not _h
+                ]
+                _all_lsp_handled = bool(_ap_lsp_results) and not _ap_unhandled
                 _lsp_notes = "\n\n".join(_n for _n, _ in _ap_lsp_results if _n)
                 if _all_lsp_handled:
                     _result = _lsp_merge(_result, _lsp_notes, True)
@@ -2519,6 +2519,33 @@ async def _post_dispatch_inline_hooks(
             except (ImportError, OSError, RuntimeError, ValueError,
                     AttributeError, TypeError):
                 pass
+            if _ap_unhandled:
+                try:
+                    from tools.handlers.linting import _auto_lint_result as _fb_auto_lint
+                    _fb_ap_lint = ""
+                    for _ufp in _ap_unhandled:
+                        _fb_ap_lint += await _fb_auto_lint(
+                            _inline_resolve_path(workspace, _ufp), workspace)
+                    if _fb_ap_lint:
+                        _result = _result + _fb_ap_lint
+                except (ImportError, OSError, RuntimeError, ValueError,
+                        AttributeError, TypeError):
+                    pass
+        try:
+            import json as _json_call_ap
+            _call_chars_ap = len(_json_call_ap.dumps(args, ensure_ascii=False))
+            _ap_diffs = [
+                _d for _ap_fp in _ap_targets
+                for _d in [get_transaction().diff_for(
+                    _inline_resolve_path(workspace, _ap_fp),
+                    call_chars=_call_chars_ap,
+                )]
+                if _d
+            ]
+            if _ap_diffs:
+                _result += UI_DIFF_HEAD + "```diff\n" + "\n".join(_ap_diffs) + "\n```"
+        except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+            _ap_diffs = []
 
     if name in ("run_bash", "install_package") and not _result.startswith("[TOOL_ERROR"):
         _cmd_low = str((args or {}).get("cmd", "") or "").lower()
@@ -2740,9 +2767,17 @@ async def _run_inline_tool(
                 logger.debug("[LSP] pre-patch exists check skipped: %s", _pre_ap_err)
 
         _tok = _dispatch_active_cv.set(True)
+        _lint_tok = None
+        if name in ("write_file", "edit_file", "patch_file", "replace_lines",
+                    "write_file_append", "edit_ast", "apply_patch"):
+            from tools.handlers.linting import _DEFER_AUTO_LINT as _defer_lint_cv
+            _lint_tok = _defer_lint_cv.set(True)
         try:
             _result = await handler(args or {}, workspace, workspace_lock)
         finally:
+            if _lint_tok is not None:
+                from tools.handlers.linting import _DEFER_AUTO_LINT as _defer_lint_cv
+                _defer_lint_cv.reset(_lint_tok)
             _dispatch_active_cv.reset(_tok)
 
         return await _post_dispatch_inline_hooks(

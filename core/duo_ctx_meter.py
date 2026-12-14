@@ -30,6 +30,10 @@ from utils.token import (
 
 logger = logging.getLogger("hivemind.duo")
 
+# Masking aims 20% below compress_threshold (clamped above hard_floor_tokens)
+# so subsequent rounds reuse the KV cache instead of re-busting every 1-2 rounds.
+_MASK_HEADROOM_FACTOR = 0.80
+
 
 @dataclasses.dataclass
 class _CtxMeterResult:
@@ -251,13 +255,18 @@ def _ctx_shrink_round(
     # compress_ok, so the LLM compression below only
     # fires when masking alone was not enough.
     # Settings toggle: duo_mask_before_compress.
+    # MASK-HEADROOM (2026-12-14): mask down to 80% of compress_threshold
+    # (clamped above hard_floor_tokens) so subsequent rounds reuse the KV cache
+    # instead of crossing the threshold and re-busting the prefix every 1-2 rounds.
     if res.compress_ok and mask_enabled:
+        _mask_floor = int(dtool_ctx * _EVICT_HARD_FLOOR_PCT)
+        _mask_target = max(_mask_floor, int(compress_threshold * _MASK_HEADROOM_FACTOR))
         try:
             res.masked_n = _evict_stale_tool_outputs(
                 messages=dtool_msgs,
                 lru=tool_ctx_lru,
-                target_token_budget=int(compress_threshold),
-                hard_floor_tokens=int(dtool_ctx * _EVICT_HARD_FLOOR_PCT),
+                target_token_budget=_mask_target,
+                hard_floor_tokens=_mask_floor,
                 protect_paths=recent_focus_paths,
                 cache_horizon=cache_horizon,
                 evicted_paths_out=evicted_paths_out,
