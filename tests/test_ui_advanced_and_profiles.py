@@ -596,6 +596,9 @@ function mkMockEl(tag) {
   const el = {
     tagName: tag, className: '', dataset: {}, style: {}, children: [], isConnected: true,
     _html: '', _tc: '',
+    get childNodes() { return this.children; },
+    get lastChild() { return this.children[this.children.length - 1]; },
+    insertAdjacentHTML(_pos, html) { this.children.push({ html }); },
     set innerHTML(v) { this._html = v; },
     get innerHTML() { return this._html; },
     set textContent(v) { this._tc = v; },
@@ -614,7 +617,7 @@ const bodyEl = mkMockEl('div');
 global.document = {
   createElement: mkMockEl,
   getElementById: (id) => (id === 'ab-t1' ? bodyEl : null),
-  body: { classList: { contains: () => false } },
+  body: { classList: { contains: (c) => c === 'code-panel-open' } },
 };
 // Stream 10 chunks before any rAF runs -> must coalesce to 1 rAF and 0 sync _cpAddOrUpdateFile calls
 const chunks = ['{"path":"src/', 'app.py","content":"', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];

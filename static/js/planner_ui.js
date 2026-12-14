@@ -514,6 +514,26 @@ function _togglePcrHdr(hdr) {
 // CHAT-CLICKS (2026-12-13): a saved chat comes back as HTML without its
 // handlers, so thinking blocks, tool output and tool details were dead after
 // a reload. One listener on the chat toggles live and restored ones alike.
+function _toggleFilesSummary(head) {
+  var fs = head.closest('.files-summary');
+  if (!fs || !fs.querySelector('.fs-list')) return;
+  var open = fs.classList.toggle('expanded');
+  head.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function _openFilesSummaryRow(row) {
+  var p = row.getAttribute('data-fs-path') || '';
+  var key = p && typeof _cpFindEntry === 'function' ? _cpFindEntry(p) : null;
+  if (!key) return;
+  var entry = _cpFiles[key];
+  if (entry) {
+    entry.pinnedCallId = null;
+    entry.view = (typeof _cpLastView !== 'undefined' && _cpLastView) ? _cpLastView : 'file';
+  }
+  _cpShowFile(key);
+  toggleCodePanel(true);
+}
+
 function _wireChatClicks() {
   var c = document.getElementById('chat');
   if (!c || c._clicksWired) return;
@@ -521,10 +541,16 @@ function _wireChatClicks() {
   c.addEventListener('click', function(e) {
     var el = e.target && e.target.closest ? e.target : null;
     if (!el) return;
+    var copy = el.closest('.coder-code-copy');
+    if (copy && c.contains(copy)) { _mdCopyCode(copy); return; }
     var hdr = el.closest('.think-hdr');
     if (hdr && c.contains(hdr)) { _toggleThinkBlock(hdr.parentElement); return; }
     var pcr = el.closest('.pcr-hdr');
     if (pcr && c.contains(pcr)) { _togglePcrHdr(pcr); return; }
+    var fsHead = el.closest('.fs-head');
+    if (fsHead && c.contains(fsHead)) { _toggleFilesSummary(fsHead); return; }
+    var fsRow = el.closest('.fs-row');
+    if (fsRow && c.contains(fsRow)) { _openFilesSummaryRow(fsRow); return; }
     // a live chip handles its own click; a restored one shows its details here
     var chip = el.closest('.tool-call-chip');
     var extra = chip && c.contains(chip) && chip.closest('.tool-call-row');
@@ -534,7 +560,9 @@ function _wireChatClicks() {
   c.addEventListener('keydown', function(e) {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     var pcr = e.target && e.target.closest && e.target.closest('.pcr-hdr');
-    if (pcr && c.contains(pcr)) { e.preventDefault(); _togglePcrHdr(pcr); }
+    if (pcr && c.contains(pcr)) { e.preventDefault(); _togglePcrHdr(pcr); return; }
+    var fsHead = e.target && e.target.closest && e.target.closest('.fs-head');
+    if (fsHead && c.contains(fsHead)) { e.preventDefault(); _toggleFilesSummary(fsHead); }
   });
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _wireChatClicks);

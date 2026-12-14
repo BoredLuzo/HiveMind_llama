@@ -540,7 +540,7 @@ var _ANSWER_CHROME_SEL = [
   '.think-block', '.think-body', '.planner-think-block',
   '.amsg-foot', '.msg-speak', '.duo-verdict', '.critic-box', '.img-desc-box',
   '.budget-bar', '.ctx-cut', '.files-summary', '.status-txt', '.pload',
-  '.steer-note', '.fc-preview', '.repair-badge',
+  '.steer-note', '.fc-preview', '.repair-badge', '.coder-code-head',
   'details', 'pre', 'code', '.pre-call-reasoning'
 ].join(',');
 
@@ -578,7 +578,7 @@ var _HISTORY_CHROME_SEL = [
   '.think-block', '.think-body', '.planner-think-block', '.pre-call-reasoning',
   '.amsg-foot', '.msg-speak', '.duo-verdict', '.critic-box', '.img-desc-box',
   '.budget-bar', '.ctx-cut', '.files-summary', '.status-txt', '.pload',
-  '.steer-note', '.fc-preview', '.repair-badge', 'details'
+  '.steer-note', '.fc-preview', '.repair-badge', '.coder-code-head', 'details'
 ].join(',');
 
 function _historyTextOnly(bodyEl) {

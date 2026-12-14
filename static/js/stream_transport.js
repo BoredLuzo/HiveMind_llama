@@ -30,13 +30,15 @@ function _tokenFlushLoop() {
   // LIVE-MD: streaming text goes into the live-markdown buffer (body._liveRaw),
   // rendered at the end of the frame by _liveMdRender. Segments are reset by
   // _createThinkBlock, tool_call, tool_result (like the old _textRun).
+  // QUEUE-DRAIN (2026-12-14): every frame takes the whole queue. A per-frame
+  // cap fell behind above ~180 tok/s and the answer trailed the stream.
   var count = 0;
   var qIdx = 0;
   var tid = S.curAgent.tid;
   var thinkBlockEl = document.getElementById('tk-' + tid);
   var thinkBodyEl  = document.getElementById('thb-' + tid);
   var tktEl        = thinkBodyEl ? document.getElementById('tkt-' + tid) : null;
-  while (qIdx < _tokenQueue.length && count < _TOKEN_PER_FRAME) {
+  while (qIdx < _tokenQueue.length) {
     var _chunk = _tokenQueue[qIdx++];
     // Think-block routing (same logic as before)
     var combined = (S.curAgent._thinkBuf || '') + _chunk;
@@ -94,15 +96,11 @@ function _tokenFlushLoop() {
     }
     count++;
   }
-  _tokenQueue = (qIdx >= _tokenQueue.length) ? [] : _tokenQueue.slice(qIdx);
+  _tokenQueue = [];
 
   if (count > 0) {
     scrollBtmIfNearBottom(120);
     if (body._liveDirty) { body._liveDirty = false; _liveMdRender(body); }
-  }
-
-  if (_tokenQueue.length > 0) {
-    _tokenRafId = requestAnimationFrame(_tokenFlushLoop);
   }
 }
 
@@ -147,8 +145,8 @@ function doneAgent(elapsed) {
   if (_tokenQueue.length > 0) {
     var _body = document.getElementById('ab-' + S.curAgent.tid) || S.curAgent.body;
     if (_body) {
-      while (_tokenQueue.length > 0) {
-        var _t = _tokenQueue.shift();
+      for (var _qi = 0; _qi < _tokenQueue.length; _qi++) {
+        var _t = _tokenQueue[_qi];
         if (S.curAgent._inThink) {
           S.curAgent._thinkBuf = (S.curAgent._thinkBuf || '') + _t;
         } else {

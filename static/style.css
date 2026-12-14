@@ -1530,6 +1530,22 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
   background: rgba(32,176,160,.11); border: 1px solid rgba(32,176,160,.22);
   border-radius: 4px; padding: 1px 5px; color: #80d8c8;
 }
+.coder-md-text .coder-code-wrap { margin: 8px 0; }
+.coder-md-text .coder-code-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; color: var(--tx2);
+  background: rgba(11,13,16,.8); border: 1px solid var(--b2); border-bottom: 0;
+  border-radius: 6px 6px 0 0; padding: 3px 6px 3px 10px;
+}
+.coder-md-text .coder-code-lang { text-transform: lowercase; letter-spacing: .02em; }
+.coder-md-text .coder-code-copy {
+  margin-left: auto; background: transparent; border: 1px solid var(--b2); border-radius: 4px;
+  color: inherit; font: inherit; padding: 1px 7px; cursor: pointer;
+}
+.coder-md-text .coder-code-copy:hover { color: var(--txh); border-color: rgba(32,176,160,.45); }
+.coder-md-text .coder-code-copy.copied { color: #4cc38a; border-color: rgba(76,195,138,.5); }
+.coder-md-text .coder-code-wrap > .coder-code-block { margin: 0; border-radius: 0 0 6px 6px; }
+.coder-md-text .coder-md-plain { white-space: pre-wrap; }
 .coder-md-text .coder-code-block {
   display: block; margin: 8px 0;
   font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.55;

@@ -301,7 +301,7 @@ def test_frontend_history_extractor_and_header_rate() -> None:
         "_autosaveChatMessage uses _historyTextOnly(abody) for content",
         "_historyTextOnly(abody)" in autosave_fn
         and "content: _cleanContent" in autosave_fn
-        and "html: abody.innerHTML" in autosave_fn
+        and "abody.innerHTML" in autosave_fn
         and "content: abody.textContent" not in autosave_fn,
     )
 

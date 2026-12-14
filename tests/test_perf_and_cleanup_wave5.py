@@ -423,8 +423,8 @@ check("routers.chats avoids Create fallback on _save_chat->None and routers.git 
       asyncio.run(_test_chats_and_git_router()))
 
 md_src = (ROOT / "static" / "js" / "markdown.js").read_text(encoding="utf-8")
-check("markdown.js trailing timer clears _liveDirty and resets _liveMdTick",
-      "body._liveDirty = false;" in md_src and "_liveMdTick = 0;" in md_src)
+check("markdown.js trailing timer clears _liveDirty",
+      "body._liveDirty = false;" in md_src)
 
 # Check openai_compat narrowed excepts include httpx.HTTPError, RuntimeError, AttributeError
 

@@ -207,6 +207,7 @@ SUITES = [
     ("thinking_compression",   "tests/test_thinking_compression.py",            60),
     ("review_fixes",           "tests/test_review_fixes.py",                    120),
     ("speed_render_fixes",     "tests/test_speed_render_fixes.py",              60),
+    ("chat_code_and_stream",   "tests/test_chat_code_and_stream.py",            60),
     ("history_reinject",       "tests/test_history_reinject.py",                60),
     ("pre_explore_globals",  "tests/test_pre_explore_globals.py",     25),
     ("installer_coreutils", "tests/test_installer_coreutils.py",      20),

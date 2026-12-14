@@ -413,11 +413,13 @@ function _wireSavedChips(scope) {
     row.dataset.savedWired = '1';
     chip.addEventListener('click', function(ev) {
       ev.preventDefault(); ev.stopPropagation();
-      var e = _cpFiles[tp];
+      // the row may carry a relative path while the panel key is absolute
+      var key = _cpFindEntry(tp);
+      var e = key && _cpFiles[key];
       if (!e) return;
       var d = (e.diffs || []).filter(function(x){ return x.id === pid; })[0];
       if (d) { e.pinnedCallId = d.id; e.view = 'diff'; }
-      _cpShowFile(tp);
+      _cpShowFile(key);
       toggleCodePanel(true);
     });
   });
@@ -515,11 +517,31 @@ function renderRunStatsLine(stats, footEl) {
   foot.insertBefore(sp, foot.firstChild);
 }
 
+// The agent's own thinking block sits next to .abody, not inside it. It is
+// saved in front of the answer html, so a reload shows it inside the body
+// (like inline thinking blocks). Live ids are dropped from the copy.
+function _savedThinkHtml(el) {
+  var tb = el.querySelector(':scope > .think-block');
+  var tbody = tb && tb.querySelector('.think-body');
+  if (!tbody || !tbody.textContent.trim()) return '';
+  var clone = tb.cloneNode(true);
+  clone.removeAttribute('id');
+  clone.style.removeProperty('display');
+  if (!clone.getAttribute('style')) clone.removeAttribute('style');
+  clone.classList.remove('live');
+  clone.querySelectorAll('[id]').forEach(function(x) { x.removeAttribute('id'); });
+  return clone.outerHTML;
+}
+
 function _autosaveChatMessage() {
   // Collect current chat DOM as messages and store in S.currentChatMessages
   const msgs = [];
-  document.querySelectorAll('#chat .msg').forEach(function(el) {
-    if (el.classList.contains('msg-user')) {
+  document.querySelectorAll('#chat .msg, #chat > .files-summary').forEach(function(el) {
+    if (el.classList.contains('files-summary')) {
+      // FILES-SUMMARY (2026-12-14): the "files changed" card is a UI-only part
+      msgs.push({role: 'assistant', agent: 'Files', part: true,
+                 content: (el.textContent || '').trim(), html: el.outerHTML, ts: Date.now()});
+    } else if (el.classList.contains('msg-user')) {
       const bubble = el.querySelector('.bubble');
       // IMAGE RESTORE (2026-10-03): thumbnails persist only when the
       // uploads toggle is ON (files live in workspace .hive_uploads then).
@@ -548,7 +570,7 @@ function _autosaveChatMessage() {
         // CP SNAPSHOT (2026-10-03): persist the code-panel state (diffs per
         // path) so tool chips stay clickable in the LOADED chat too.
         var _stMsg = {role: 'assistant', agent: aname.textContent, content: _cleanContent,
-                      html: abody.innerHTML, ts: Date.now()};
+                      html: _savedThinkHtml(el) + abody.innerHTML, ts: Date.now()};
         // AUDIT (2026-10-24): re-read the structured stats from the footer
         // (dataset stash) — every persist must carry the stats line, not
         // only the first one after the run ended.
@@ -863,7 +885,7 @@ async function loadChat(chatId, live) {
     (chat.messages || []).forEach(function(msg) {
       if (msg.role === 'user') {
         addUserMsg(msg.content, (msg.images || []).map(function(i) { return { preview: i.preview }; }), msg.ts);
-      } else if (msg.agent === 'Run' && msg.part) {
+      } else if ((msg.agent === 'Run' || msg.agent === 'Files') && msg.part) {
         document.getElementById('chat').insertAdjacentHTML('beforeend', _sanitizeChatHtml(msg.html));
       } else if (msg.role === 'assistant') {
         // CHAT-STRUCTUR-FIX (2026-08-07): gespeicherte Live-Struktur wiederherstellen

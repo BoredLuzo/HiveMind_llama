@@ -54,19 +54,69 @@ function _mdInline(s) {
   return _mdShowCode(s, codes);
 }
 
+// Chat code blocks get a small head (language + copy button) and, for a
+// known language, the code panel's highlighter. Anything else stays plain.
+var _MD_HL_LANGS = /^(py|python|js|javascript|jsx|mjs|ts|typescript|tsx|json|sh|bash|shell|zsh|ps1|powershell|rs|rust|go|java|kt|kotlin|c|h|cpp|cc|hpp|cs|csharp|rb|ruby|php|lua|swift|yaml|yml|toml|sql)$/i;
+var _MD_HL_MAX = 200000;
+
+function _mdCodeBlock(lang, code) {
+  code = code.replace(/\n$/, '');
+  var body = (lang && _MD_HL_LANGS.test(lang) && code.length <= _MD_HL_MAX
+              && typeof _cpSyntaxHighlight === 'function')
+    ? _cpSyntaxHighlight(code) : _escHtml(code);
+  return '<div class="coder-code-wrap"><div class="coder-code-head">' +
+    (lang ? '<span class="coder-code-lang">' + _escHtml(lang) + '</span>' : '') +
+    '<button type="button" class="coder-code-copy" title="Copy code">Copy</button></div>' +
+    '<pre class="coder-code-block' + (lang ? ' lang-' + lang : '') + '"><code>' +
+    body + '</code></pre></div>';
+}
+
+function _mdCopyText(txt) {
+  var ta = document.createElement('textarea');
+  ta.value = txt;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+  document.body.appendChild(ta);
+  ta.select();
+  var ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+
+// Copy button click (wired once on #chat, so restored chats work too).
+function _mdCopyCode(btn) {
+  var wrap = btn.closest('.coder-code-wrap');
+  var code = wrap && wrap.querySelector('pre code');
+  if (!code) return;
+  var txt = code.textContent;
+  var done = function () {
+    btn.textContent = 'Copied';
+    btn.classList.add('copied');
+    clearTimeout(btn._copiedT);
+    btn._copiedT = setTimeout(function () {
+      btn.textContent = 'Copy';
+      btn.classList.remove('copied');
+    }, 1200);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done, function () { if (_mdCopyText(txt)) done(); });
+  } else if (_mdCopyText(txt)) {
+    done();
+  }
+}
+
 function _mdRender(text) {
   var s = String(text || '');
   // Fenced code blocks -> placeholders (never processed as markdown)
   var blocks = [];
   s = s.replace(/```(\w*)\n?([\s\S]*?)```/g, function(_, lang, code) {
-    blocks.push('<pre class="coder-code-block' + (lang ? ' lang-' + lang : '') +
-                '"><code>' + _escHtml(code.replace(/\n$/, '')) + '</code></pre>');
+    blocks.push(_mdCodeBlock(lang, code));
     return '\u0000B' + (blocks.length - 1) + '\u0000';
   });
   // a fence still open (the answer is streaming) is code too, not markdown
   s = s.replace(/(^|\n)[ \t]*```(\w*)[^\n]*\n?([\s\S]*)$/, function(_, pre, lang, code) {
-    blocks.push('<pre class="coder-code-block' + (lang ? ' lang-' + lang : '') +
-                '"><code>' + _escHtml(code.replace(/\n$/, '')) + '</code></pre>');
+    blocks.push(_mdCodeBlock(lang, code));
     return pre + '\u0000B' + (blocks.length - 1) + '\u0000';
   });
   var lines = s.split('\n');
@@ -378,9 +428,8 @@ function _applyMdToBody(body) {
 // Tables, code blocks, lists etc. therefore appear live — not only at the
 // end in doneAgent. The buffer is kept as a string in body._liveRaw, the
 // rendered result lives in body._liveEl (<div class="coder-md-text">).
-var _liveMdMaxLen   = 100000;   // above this: pause live rendering (plain text)
-var _liveMdThrottle = 25000;    // above this: re-render only every 2nd frame
-var _liveMdTick     = 0;
+var _liveMdMaxLen   = 100000;   // an active block longer than this streams as plain text
+var _liveMdThrottle = 25000;    // an active block longer than this paints at half the rate
 // PERF (2026-10-23): _mdRender re-parses the WHOLE accumulated answer and
 // rebuilds the bubble DOM on every call — quadratic over one answer at up to
 // 60 fps. Streaming paint at ~8 fps is indistinguishable; finalize always
@@ -401,6 +450,8 @@ function _liveMdReset(body) {
   body._liveEl  = null;
   body._textRun = null;
   body._liveDirty = false;
+  body._liveDone = 0;   // raw chars already painted as finished blocks
+  body._liveDoneN = 0;  // the nodes they became in body._liveEl
 }
 
 function _liveMdAppend(body, text) {
@@ -409,28 +460,56 @@ function _liveMdAppend(body, text) {
   body._liveDirty = true;
 }
 
+// INCREMENTAL LIVE-MD (2026-12-14): _mdRender ends every block at a blank
+// line, so text up to the last blank line outside a code fence renders the
+// same on its own. It is painted once and kept; each paint only rebuilds the
+// active tail. Finished blocks keep their DOM and any text selection in them.
+function _liveMdCut(raw, from) {
+  var cut = raw.lastIndexOf('\n\n');
+  if (cut < from) return from;
+  var fences = raw.slice(from, cut).split('```').length - 1;
+  return (fences % 2) ? from : cut + 2;
+}
+
+function _liveMdPaint(body, raw, force) {
+  var el = body._liveEl;
+  if (!el) {
+    el = body._liveEl = document.createElement('div');
+    el.className = 'coder-md-text';
+    body.appendChild(el);
+    body._liveDone = 0;
+    body._liveDoneN = 0;
+  }
+  while (el.childNodes.length > (body._liveDoneN || 0)) el.removeChild(el.lastChild);
+  var done = body._liveDone || 0;
+  var cut = _liveMdCut(raw, done);
+  if (cut > done) {
+    el.insertAdjacentHTML('beforeend', _mdRender(raw.slice(done, cut)));
+    body._liveDone = done = cut;
+    body._liveDoneN = el.childNodes.length;
+  }
+  var tail = raw.slice(done);
+  if (!tail) return;
+  if (tail.length > _liveMdMaxLen && !force) {
+    // a huge active block streams as plain text; the final paint renders it
+    var plain = document.createElement('div');
+    plain.className = 'coder-md-plain';
+    plain.textContent = tail;
+    el.appendChild(plain);
+    return;
+  }
+  el.insertAdjacentHTML('beforeend', _mdRender(tail));
+}
+
 function _liveMdRender(body, force) {
   if (!body) return;
   if (force && _liveMdTrailT) { clearTimeout(_liveMdTrailT); _liveMdTrailT = null; }
   var raw = _liveMdRawOf(body);
   if (!raw && !body._liveEl) return;  // nothing to render, no element to create
-  if (raw.length > _liveMdMaxLen && !force) {
-    // performance: stream very long answers as plain text,
-    // the final markdown is done by doneAgent (force).
-    if (!body._liveEl) {
-      body._liveEl = document.createElement('div');
-      body._liveEl.className = 'coder-md-text';
-      body.appendChild(body._liveEl);
-    }
-    body._liveEl.textContent = raw;
-    return;
-  }
-  if (raw.length > _liveMdThrottle && !force && (_liveMdTick++ & 1)) {
-    return;  // only render every 2nd frame
-  }
   if (!force) {
+    var _minMs = (raw.length - (body._liveDone || 0) > _liveMdThrottle) ? 2 * _liveMdMinMs : _liveMdMinMs;
     var _nowMs = Date.now();
-    if (_nowMs - _liveMdLastAt < _liveMdMinMs) {
+    if (_nowMs - _liveMdLastAt < _minMs) {
       // Trailing paint: the flush loop stops once the queue drains, so a
       // skipped tail must render itself when the gate opens (doneAgent's
       // force render only covers run end).
@@ -439,25 +518,18 @@ function _liveMdRender(body, force) {
           _liveMdTrailT = null;
           body._liveDirty = false;
           _liveMdLastAt = 0;
-          _liveMdTick = 0;
           _liveMdRender(body, false);
-        }, _liveMdMinMs);
+        }, _minMs);
       }
       return;
     }
     _liveMdLastAt = _nowMs;
   }
-  if (!body._liveEl) {
-    body._liveEl = document.createElement('div');
-    body._liveEl.className = 'coder-md-text';
-    body.appendChild(body._liveEl);
-  }
-  body._liveEl.innerHTML = _mdRender(raw);
+  _liveMdPaint(body, raw, force);
 }
 
 var _tokenQueue = [];
 var _tokenRafId = null;
-var _TOKEN_PER_FRAME = 3;  // Tokens per frame (~180/s at 60fps)
 
 // Flush all pending text tokens synchronously — call before tool_call/tool_result
 // rendering so mid-sentence text is committed before the tool chip appears.

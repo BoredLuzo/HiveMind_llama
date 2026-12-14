@@ -1930,33 +1930,7 @@ var EVENT_HANDLERS = {
       + '</div>'
       + (_rowsHtml ? '<div class="fs-list">' + _rowsHtml + '</div>' : '');
 
-    var _head = _fs.querySelector('.fs-head');
-    if (_head && _files.length) {
-      var _toggleList = function() {
-        var _open = _fs.classList.toggle('expanded');
-        _head.setAttribute('aria-expanded', _open ? 'true' : 'false');
-      };
-      _head.addEventListener('click', _toggleList);
-      _head.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _toggleList(); }
-      });
-    }
-    _fs.querySelectorAll('.fs-row').forEach(function(rowBtn) {
-      rowBtn.addEventListener('click', function() {
-        var _p = rowBtn.getAttribute('data-fs-path') || '';
-        if (!_p || typeof _cpFindEntry !== 'function') return;
-        var _key = _cpFindEntry(_p);
-        if (_key) {
-          var _entry = _cpFiles[_key];
-          if (_entry) {
-            _entry.pinnedCallId = null;
-            _entry.view = (typeof _cpLastView !== 'undefined' && _cpLastView) ? _cpLastView : 'file';
-          }
-          _cpShowFile(_key);
-          toggleCodePanel(true);
-        }
-      });
-    });
+    // head toggle and row clicks: _wireChatClicks (planner_ui.js), also after a reload
 
     document.getElementById('chat').appendChild(_fs);
     scrollBtmIfNearBottom(120);

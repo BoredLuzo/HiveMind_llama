@@ -1254,6 +1254,93 @@ def main() -> int:
                 check("8h. thinking, tool output and tool details toggle live and after a reload, once per click",
                       clicks == {"liveClosed": True, "noInlineHandler": True, "thinkOpened": True, "outputClosed": True,
                                  "outputReopenedByKey": True, "detailsShown": True}, repr(clicks))
+                # code blocks: copy live, and after the sanitizer
+                code = page.evaluate("""async () => {
+                    const got = [];
+                    Object.defineProperty(navigator, 'clipboard', {configurable: true,
+                        value: {writeText: (t) => { got.push(t); return Promise.resolve(); }}});
+                    const c = document.getElementById('chat');
+                    const html = _mdRender('```python\\ndef f():\\n    return \\'<b>\\'\\n```');
+                    const live = document.createElement('div'); live.className = 'coder-md-text';
+                    live.innerHTML = html; c.appendChild(live);
+                    live.querySelector('.coder-code-copy').click();
+                    await new Promise(r => setTimeout(r, 0));
+                    const out = {liveText: got[0], liveLabel: live.querySelector('.coder-code-copy').textContent};
+                    const saved = document.createElement('div'); saved.className = 'coder-md-text';
+                    saved.innerHTML = _sanitizeChatHtml(html); c.appendChild(saved);
+                    out.savedSpans = saved.querySelectorAll('pre code span[style]').length;
+                    saved.querySelector('.coder-code-copy').click();
+                    await new Promise(r => setTimeout(r, 0));
+                    out.savedText = got[1];
+                    out.savedLabel = saved.querySelector('.coder-code-copy').textContent;
+                    live.remove(); saved.remove();
+                    return out;
+                }""")
+                check("8i. a code block copies its code, live and after the sanitizer",
+                      code == {"liveText": "def f():\n    return '<b>'", "liveLabel": "Copied", "savedSpans": 4,
+                               "savedText": "def f():\n    return '<b>'", "savedLabel": "Copied"}, repr(code))
+                # live markdown keeps finished blocks while the tail streams
+                inc = page.evaluate("""() => {
+                    const body = document.createElement('div');
+                    document.getElementById('chat').appendChild(body);
+                    _liveMdReset(body);
+                    const full = 'First paragraph.\\n\\n```js\\nlet a = 1;\\n\\nlet b = 2;\\n```\\n\\nLast **line**';
+                    let first = null, kept = true;
+                    for (let i = 1; i <= full.length; i += 7) {
+                        body._liveRaw = full.slice(0, i);
+                        _liveMdRender(body, true);
+                        const f = body._liveEl.firstChild;
+                        if (first && f !== first) kept = false;
+                        if (!first && body._liveDone > 0) first = f;
+                    }
+                    body._liveRaw = full; _liveMdRender(body, true);
+                    const res = {kept, hasFirst: !!first, same: body._liveEl.innerHTML === _mdRender(full)};
+                    body.remove();
+                    return res;
+                }""")
+                check("8i. live markdown keeps finished blocks and ends like a full render",
+                      inc == {"kept": True, "hasFirst": True, "same": True}, repr(inc))
+                # the agent's thinking block and the files card survive save and load
+                saved_msgs = page.evaluate("""() => {
+                    const c = document.getElementById('chat'); c.innerHTML = '';
+                    const wrap = document.createElement('div'); wrap.className = 'msg ablock';
+                    wrap.innerHTML = '<div class="ahdr"><span class="aname">Answer</span></div>';
+                    const tb = _buildAgentThinkBlock('smk-save'); tb.style.display = '';
+                    tb.classList.remove('live'); tb.querySelector('.think-body').textContent = 'weighing it';
+                    const body = document.createElement('div'); body.className = 'abody';
+                    body.innerHTML = '<div class="coder-md-text">' + _mdRender('Done.\\n```py\\nx = 1\\n```') + '</div>';
+                    wrap.appendChild(tb); wrap.appendChild(body); c.appendChild(wrap);
+                    EVENT_HANDLERS.files_summary({files: [{path: 'src/a.py', op: 'edited', lines_added: 2, lines_removed: 1}],
+                                                  n_files: 1});
+                    _autosaveChatMessage();
+                    return S.currentChatMessages;
+                }""")
+                answer = next((m for m in saved_msgs if m.get("agent") == "Answer"), {})
+                check("8i. the saved answer text has no code head, the files card saves as a part",
+                      "x = 1" in answer.get("content", "") and "Copy" not in answer.get("content", "")
+                      and any(m.get("agent") == "Files" and m.get("part") for m in saved_msgs),
+                      repr(saved_msgs)[:400])
+                payloads["chat_details"]["chat-d"] = {"id": "chat-d", "title": "Saved blocks", "workspace": "",
+                                                      "rev": 1, "messages": saved_msgs}
+                page.evaluate("loadChat('chat-d')")
+                page.wait_for_function("() => S.currentChatId === 'chat-d'", timeout=5000)
+                restored = page.evaluate("""() => {
+                    const c = document.getElementById('chat');
+                    const tb = c.querySelector('.abody .think-block'), fs = c.querySelector('#chat > .files-summary');
+                    if (!tb || !fs) return {tb: !!tb, fs: !!fs};
+                    const out = {tb: true, fs: true, text: tb.querySelector('.think-body').textContent,
+                                 noIds: !tb.id && !tb.querySelector('[id]')};
+                    const was = tb.classList.contains('open');
+                    tb.querySelector('.think-hdr').click(); out.thinkToggled = tb.classList.contains('open') !== was;
+                    const fsWas = fs.classList.contains('expanded');
+                    fs.querySelector('.fs-head').click(); out.filesToggled = fs.classList.contains('expanded') !== fsWas;
+                    fs.querySelector('.fs-head').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+                    out.filesBackByKey = fs.classList.contains('expanded') === fsWas;
+                    return out;
+                }""")
+                check("8i. after a reload the thinking block and the files card are back and still toggle",
+                      restored == {"tb": True, "fs": True, "text": "weighing it", "noIds": True, "thinkToggled": True,
+                                   "filesToggled": True, "filesBackByKey": True}, repr(restored))
 
                 with lock:
                     unmocked = list(unexpected_routes)

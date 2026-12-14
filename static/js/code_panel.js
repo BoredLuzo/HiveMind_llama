@@ -251,15 +251,25 @@ function _tgSchedulePanelStream(st) {
     _tgPanelRafId = null;
     _tgPanelRafIsTimer = false;
     if (!_tgPanelDirty && !_tgPendingCards.size) return;
-    _tgPanelDirty = false;
     var cards = Array.from(_tgPendingCards);
-    _tgPendingCards.clear();
     for (var i = 0; i < cards.length; i++) {
-      var c = cards[i];
-      if (c && _tgCards[c.idx] === c) {
-        _tgSyncCardMeta(c);
-        _tgPanelStream(c);
-      }
+      if (cards[i] && _tgCards[cards[i].idx] === cards[i]) _tgSyncCardMeta(cards[i]);
+    }
+    // PANEL-GATE (2026-12-14): reading the args buffer costs O(buffer) per
+    // pass. Do it only with the panel open and once per render window; the
+    // cards stay pending, and opening the panel catches up (_tgPanelCatchUp).
+    if (!document.body.classList.contains('code-panel-open')) return;
+    var _wait = _TG_PANEL_RENDER_MS - (Date.now() - _tgPanelLastRender);
+    if (_wait > 0) {
+      _tgPanelRafIsTimer = true;
+      _tgPanelRafId = setTimeout(_run, _wait);
+      return;
+    }
+    _tgPanelDirty = false;
+    _tgPendingCards.clear();
+    for (var j = 0; j < cards.length; j++) {
+      var c = cards[j];
+      if (c && _tgCards[c.idx] === c) _tgPanelStream(c);
     }
   };
   if (typeof requestAnimationFrame === 'function') {
@@ -268,6 +278,20 @@ function _tgSchedulePanelStream(st) {
   } else {
     _tgPanelRafIsTimer = true;
     _tgPanelRafId = setTimeout(_run, 16);
+  }
+}
+
+function _tgPanelCatchUp() {
+  // The panel just opened: paint every live card's buffer once.
+  _tgCancelPanelRaf();
+  _tgPanelDirty = false;
+  _tgPendingCards.clear();
+  for (var k in _tgCards) {
+    var st = _tgCards[k];
+    if (!st) continue;
+    _tgPanelLastRender = 0;
+    _tgSyncCardMeta(st);
+    _tgPanelStream(st);
   }
 }
 
@@ -506,6 +530,7 @@ function toggleCodePanel(forceOpen) {
   document.body.classList.toggle('code-panel-open', open);
   var btn = document.getElementById('h-code-btn');
   if (btn) btn.classList.toggle('active', open);
+  if (open && !_wasOpen) _tgPanelCatchUp();
   // LIVE-JUMP (2026-09-21): opening the panel while a write/edit streams
   // jumps straight to the streaming file. Chip clicks are exempt — they
   // call _cpShowFile right before opening (fresh timestamp).
