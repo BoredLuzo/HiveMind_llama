@@ -534,6 +534,7 @@ SUITES = [
     ("git_redesign", "tests/test_git_redesign.py", 45),
     ("github_errors_and_telegram_181", "tests/test_github_errors_and_telegram_181.py", 30),
     ("run_preflight", "tests/test_run_preflight.py", 30),
+    ("desktop_shortcut", "tests/test_desktop_shortcut.py", 120),
 
 ]
 

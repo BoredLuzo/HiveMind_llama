@@ -28,9 +28,11 @@ if not "%~1"=="" set "SC_NAME=%~1"
 :sc_name_done
 
 REM ---- Real Desktop folder (OneDrive-aware) ----
-set "HM_DESKTOP="
+set "HM_DESKTOP=%HIVEMIND_DESKTOP_DIR%"
+if defined HM_DESKTOP goto desktop_known
 for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "$d=[Environment]::GetFolderPath('Desktop'); if(-not $d){$d=Join-Path $env:USERPROFILE 'Desktop'}; Write-Output $d"`) do set "HM_DESKTOP=%%D"
 if not defined HM_DESKTOP set "HM_DESKTOP=%USERPROFILE%\Desktop"
+:desktop_known
 if not exist "%HM_DESKTOP%\" mkdir "%HM_DESKTOP%" 2>nul
 
 REM ---- Paths (passed to PowerShell via env vars: spaces/parentheses safe) ----
@@ -55,8 +57,9 @@ echo  Shortcut      : %HM_LNK%
 echo  Icon          : %HM_ICON%
 echo.
 :write_shortcut
-
-powershell -NoProfile -ExecutionPolicy ByPass -Command "$sh = New-Object -ComObject WScript.Shell; $s = $sh.CreateShortcut($env:HM_LNK); $s.TargetPath = $env:HM_TARGET; $s.WorkingDirectory = $env:HM_WORKDIR; if ($env:HM_ICON_ARG) { $s.IconLocation = $env:HM_ICON_ARG }; $s.Description = 'HiveMind - local multi-agent AI coding assistant'; $s.Save()"
+REM --quiet is the update's refresh: it only rewrites a shortcut that already
+REM starts THIS install, never creates one or takes over another install's.
+powershell -NoProfile -ExecutionPolicy ByPass -Command "$sh = New-Object -ComObject WScript.Shell; if ($env:QUIET -and (-not (Test-Path -LiteralPath $env:HM_LNK) -or $sh.CreateShortcut($env:HM_LNK).TargetPath -ne $env:HM_TARGET)) { exit 0 }; $s = $sh.CreateShortcut($env:HM_LNK); $s.TargetPath = $env:HM_TARGET; $s.WorkingDirectory = $env:HM_WORKDIR; if ($env:HM_ICON_ARG) { $s.IconLocation = $env:HM_ICON_ARG }; $s.Description = 'HiveMind - local multi-agent AI coding assistant'; $s.Save()"
 if errorlevel 1 (
     if defined QUIET exit /b 1
     echo.

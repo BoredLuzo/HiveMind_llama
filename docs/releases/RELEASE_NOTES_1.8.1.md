@@ -28,6 +28,7 @@ The model can work with git and GitHub on its own when you let it, the chat says
 
 ## Fixes
 
+- **Desktop shortcut (Windows):** an update only refreshes the shortcut of its own install and no longer takes over the one of another HiveMind folder.
 - **llama.cpp CPU build (Windows)** is found again under its current file name.
 - **Routing** no longer takes "pros/cons" for a file path.
 - **Pre-explore** sends tool results in the format the model expects.
