@@ -911,11 +911,18 @@ async function loadChat(chatId, live) {
         wrap.appendChild(hdr);
         wrap.appendChild(abody);
         // RUN-STATS (2026-10-23): the saved per-answer stats line comes back
-        // with the chat — same muted footer as live.
+        // with the chat — same muted footer as live, plus the Copy button.
+        var _stFoot = document.createElement('div');
+        _stFoot.className = 'amsg-foot';
+        var _stCopy = document.createElement('button');
+        _stCopy.type = 'button';
+        _stCopy.className = 'msg-copy-btn msg-copy-ans';
+        _stCopy.title = 'Copy answer';
+        _stCopy.setAttribute('aria-label', 'Copy answer');
+        _stCopy.textContent = 'Copy';
+        _stFoot.appendChild(_stCopy);
+        wrap.appendChild(_stFoot);
         if (msg.stats && typeof renderRunStatsLine === 'function') {
-          var _stFoot = document.createElement('div');
-          _stFoot.className = 'amsg-foot';
-          wrap.appendChild(_stFoot);
           renderRunStatsLine(msg.stats, _stFoot);
         }
         c.appendChild(wrap);

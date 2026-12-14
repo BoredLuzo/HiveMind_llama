@@ -116,7 +116,7 @@ _HTML_CHROME_CLASSES = frozenset({
     "think-block", "think-body", "planner-think-block", "pre-call-reasoning",
     "amsg-foot", "msg-speak", "duo-verdict", "critic-box", "img-desc-box",
     "budget-bar", "ctx-cut", "files-summary", "status-txt", "pload",
-    "steer-note", "fc-preview", "repair-badge", "coder-code-head",
+    "steer-note", "fc-preview", "repair-badge", "coder-code-head", "msg-copy-btn", "umsg-foot",
 })
 _HTML_SKIP_TAGS = frozenset({"details", "script", "style"})
 _HTML_VOID_TAGS = frozenset({

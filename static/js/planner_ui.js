@@ -418,6 +418,13 @@ function startAgent(name, model, role, isRepair) {
   var _speakWrap = document.createElement('div');
   _speakWrap.className = 'amsg-foot';
   _speakWrap.id = 'foot-' + tid;
+  var _copyAnsBtn = document.createElement('button');
+  _copyAnsBtn.className = 'msg-copy-btn msg-copy-ans';
+  _copyAnsBtn.type = 'button';
+  _copyAnsBtn.title = 'Copy answer';
+  _copyAnsBtn.setAttribute('aria-label', 'Copy answer');
+  _copyAnsBtn.textContent = 'Copy';
+  _speakWrap.appendChild(_copyAnsBtn);
   var _speakBtn = document.createElement('button');
   _speakBtn.className = 'msg-speak';
   _speakBtn.type = 'button';
@@ -543,6 +550,8 @@ function _wireChatClicks() {
     if (!el) return;
     var copy = el.closest('.coder-code-copy');
     if (copy && c.contains(copy)) { _mdCopyCode(copy); return; }
+    var msgCopy = el.closest('.msg-copy-btn');
+    if (msgCopy && c.contains(msgCopy)) { _mdCopyMsg(msgCopy); return; }
     var hdr = el.closest('.think-hdr');
     if (hdr && c.contains(hdr)) { _toggleThinkBlock(hdr.parentElement); return; }
     var pcr = el.closest('.pcr-hdr');
@@ -609,6 +618,13 @@ function startDuoAgent(role, label, model, roundInfo) {
   var _speakWrap = document.createElement('div');
   _speakWrap.className = 'amsg-foot';
   _speakWrap.id = 'foot-' + tid;
+  var _copyAnsBtn = document.createElement('button');
+  _copyAnsBtn.className = 'msg-copy-btn msg-copy-ans';
+  _copyAnsBtn.type = 'button';
+  _copyAnsBtn.title = 'Copy answer';
+  _copyAnsBtn.setAttribute('aria-label', 'Copy answer');
+  _copyAnsBtn.textContent = 'Copy';
+  _speakWrap.appendChild(_copyAnsBtn);
   var _speakBtn = document.createElement('button');
   _speakBtn.className = 'msg-speak';
   _speakBtn.type = 'button';

@@ -12,6 +12,7 @@ function scrollBtm() {
         _scrollRafId = null;
         const c = document.getElementById('chat');
         if (c) c.scrollTop = c.scrollHeight;
+        _updateJumpBtmBtn();
       });
     });
   }
@@ -24,6 +25,24 @@ function scrollBtm() {
 // died permanently the first time a single render grew past the threshold.
 
 var _chatFollow = true;
+
+function _updateJumpBtmBtn() {
+  var btn = document.getElementById('chat-jump-btm');
+  if (!btn) return;
+  var c = document.getElementById('chat');
+  var show = !_chatFollow && !!c && (c.scrollHeight - (c.scrollTop + c.clientHeight) > 80);
+  btn.classList.toggle('show', show);
+}
+
+function jumpChatToBottom() {
+  var c = document.getElementById('chat');
+  _chatFollow = true;
+  _updateJumpBtmBtn();
+  if (!c) return;
+  c._progScrollGuard = true;
+  c.scrollTop = c.scrollHeight;
+  c._progScrollTarget = c.scrollTop;
+}
 
 function _chatEnsureFollowListener() {
   var c = document.getElementById('chat');
@@ -42,6 +61,7 @@ function _chatEnsureFollowListener() {
     } else if (dist > 60) {
       _chatFollow = false;
     }
+    _updateJumpBtmBtn();
   }, { passive: true });
   c.addEventListener('wheel', function(e) {
     if (!e || e.deltaY >= 0) return;
@@ -49,6 +69,7 @@ function _chatEnsureFollowListener() {
     if (_inner && _inner.scrollTop > 0) return;
     _chatFollow = false;
     c._userUpTs = Date.now();
+    _updateJumpBtmBtn();
   }, { passive: true });
   // SCROLL-LATCH (2026-12-12): scrolling up through the chat, an open
   // thinking block (or a long tool output) slid under the still pointer and
@@ -81,7 +102,7 @@ function _chatEnsureFollowListener() {
     var to = Math.max(0, Math.min(c.scrollHeight - c.clientHeight, from + e.deltaY * step));
     c._wheelRedirTs = now;
     c._wheelRedirTo = to;
-    if (e.deltaY < 0) { _chatFollow = false; c._userUpTs = now; }
+    if (e.deltaY < 0) { _chatFollow = false; c._userUpTs = now; _updateJumpBtmBtn(); }
     c.scrollTo({ top: to, behavior: 'smooth' });
   }, { passive: false, capture: true });
 }
@@ -122,6 +143,7 @@ function scrollBtmIfNearBottom(thresholdPx) {
         c._progScrollGuard = true;
         c.scrollTop = c.scrollHeight;
         c._progScrollTarget = c.scrollTop;
+        _updateJumpBtmBtn();
       });
     });
   }

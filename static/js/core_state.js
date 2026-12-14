@@ -301,8 +301,19 @@ function addUserMsg(text, imgs, ts) {
   bubble.className = 'bubble';
   bubble.textContent = text;
   d.appendChild(bubble);
+  const foot = document.createElement('div');
+  foot.className = 'umsg-foot';
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'msg-copy-btn msg-copy-user';
+  copyBtn.title = 'Copy prompt';
+  copyBtn.setAttribute('aria-label', 'Copy prompt');
+  copyBtn.textContent = 'Copy';
+  foot.appendChild(copyBtn);
+  d.appendChild(foot);
   c.appendChild(d);
   _chatFollow = true;
+  if (typeof _updateJumpBtmBtn === 'function') _updateJumpBtmBtn();
   scrollBtmIfNearBottom(120);
 }
 

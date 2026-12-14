@@ -1341,6 +1341,43 @@ def main() -> int:
                 check("8i. after a reload the thinking block and the files card are back and still toggle",
                       restored == {"tb": True, "fs": True, "text": "weighing it", "noIds": True, "thinkToggled": True,
                                    "filesToggled": True, "filesBackByKey": True}, repr(restored))
+                polish = page.evaluate("""async () => {
+                    let copied = [];
+                    const origClip = navigator.clipboard;
+                    Object.defineProperty(navigator, 'clipboard', {
+                        configurable: true,
+                        value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } }
+                    });
+                    const c = document.getElementById('chat');
+                    addUserMsg('My exact prompt', []);
+                    c.querySelector('.msg-copy-user').click();
+                    const ansBtn = c.querySelector('.msg-copy-ans');
+                    if (ansBtn) ansBtn.click();
+                    await new Promise(r => setTimeout(r, 20));
+                    _autosaveChatMessage();
+                    const savedUser = S.currentChatMessages.find(m => m.role === 'user');
+                    // Jump-to-bottom button: overflow #chat, scroll up, verify .show, click it
+                    const spacer = document.createElement('div');
+                    spacer.style.height = '2400px'; spacer.style.flexShrink = '0';
+                    c.appendChild(spacer);
+                    c.scrollTop = 0; _chatFollow = false; _updateJumpBtmBtn();
+                    const btn = document.getElementById('chat-jump-btm');
+                    const shown = !!(btn && btn.classList.contains('show'));
+                    if (btn) btn.click();
+                    const hiddenAfter = !!(btn && !btn.classList.contains('show'));
+                    const followAfter = _chatFollow === true;
+                    spacer.remove();
+                    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: origClip });
+                    return {
+                        userCopied: copied[0] === 'My exact prompt',
+                        savedUserClean: savedUser && savedUser.content === 'My exact prompt',
+                        ansCopied: copied.length >= 2 && copied[1].includes('x = 1') && !copied[1].includes('weighing it'),
+                        shown, hiddenAfter, followAfter
+                    };
+                }""")
+                check("8i. jump-to-bottom button and prompt/answer copy buttons work cleanly",
+                      polish == {"userCopied": True, "savedUserClean": True, "ansCopied": True,
+                                 "shown": True, "hiddenAfter": True, "followAfter": True}, repr(polish))
 
                 with lock:
                     unmocked = list(unexpected_routes)

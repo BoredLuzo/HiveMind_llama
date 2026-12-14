@@ -84,18 +84,14 @@ function _mdCopyText(txt) {
   return ok;
 }
 
-// Copy button click (wired once on #chat, so restored chats work too).
-function _mdCopyCode(btn) {
-  var wrap = btn.closest('.coder-code-wrap');
-  var code = wrap && wrap.querySelector('pre code');
-  if (!code) return;
-  var txt = code.textContent;
+function _mdCopyValue(txt, btn) {
+  var orig = btn.dataset.copyLabel || 'Copy';
   var done = function () {
     btn.textContent = 'Copied';
     btn.classList.add('copied');
     clearTimeout(btn._copiedT);
     btn._copiedT = setTimeout(function () {
-      btn.textContent = 'Copy';
+      btn.textContent = orig;
       btn.classList.remove('copied');
     }, 1200);
   };
@@ -104,6 +100,33 @@ function _mdCopyCode(btn) {
   } else if (_mdCopyText(txt)) {
     done();
   }
+}
+
+// Copy button click (wired once on #chat, so restored chats work too).
+function _mdCopyCode(btn) {
+  var wrap = btn.closest('.coder-code-wrap');
+  var code = wrap && wrap.querySelector('pre code');
+  if (!code) return;
+  _mdCopyValue(code.textContent, btn);
+}
+
+// Prompt and answer Copy buttons (wired once on #chat).
+function _mdCopyMsg(btn) {
+  var txt = '';
+  if (btn.classList.contains('msg-copy-user')) {
+    var bubble = btn.closest('.msg-user');
+    bubble = bubble && bubble.querySelector('.bubble');
+    txt = bubble ? bubble.textContent : '';
+  } else {
+    var ablock = btn.closest('.ablock');
+    var abody = ablock && (ablock.querySelector('.abody') || ablock.querySelector('.duo-coder .abody') || ablock.querySelector('.duo-critic .abody'));
+    if (abody) {
+      txt = (typeof _historyTextOnly === 'function') ? _historyTextOnly(abody) : abody.textContent.trim();
+      if (!txt) txt = abody.textContent.trim();
+    }
+  }
+  if (!txt) return;
+  _mdCopyValue(txt, btn);
 }
 
 function _mdRender(text) {
