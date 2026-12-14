@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-14
+
+Chat history carries over to the next prompt in both modes, thinking stays
+readable and under control, code in the chat has a head and a Copy button,
+and fast models no longer outrun the chat.
+
 ### Added
 - **Chat history per mode:** Tools & Optionals has a Chat history row for Direct and one for Agentic, each shown in its mode. Off, auto (Direct 35 %, Agentic 10 % of the running model's context) or a share you set; a warning from 70 % / 30 %. The first prompt of the chat stays in as an anchor, then the newest turns.
   - Agentic runs get the earlier prompts as a block marked with date and as earlier instructions, so an old "start with step 0" is not started over. The block stays through every compression. Before, an agentic run saw a few recent turns, and the first compression removed them.
