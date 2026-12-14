@@ -28,7 +28,6 @@ says before a run what would stop it, and saved chats can be renamed.
 - **Code shows while it is written in Direct too:** a `write_file` or `edit_file` call in Direct chat streams its code into the chat card and the code panel while the model writes it, as in Agentic mode. Before, the code only appeared when the call was finished.
 - **Reasoning before a write is formatted at once:** the text the model writes before a write or edit call becomes its Reasoning box as soon as the call's code starts, not only when the whole call has arrived. Before, it stood there as plain text for the whole write.
 - **Code panel close button:** the × stays at the right edge of the code panel when many file tabs are open; before, you had to scroll the tab row to reach it.
-- **Agent cards are open again:** the Agents tab shows the agent cards without a click, as in 1.8.0. A pre-release build had folded them away, so the Direct model, temperature and tokens could not be found.
 - **Desktop shortcut after an update (Windows):** an update only refreshes a shortcut that already starts this install. Before, updating a second copy of HiveMind pointed the user's HiveMind shortcut at that copy, and the shortcut broke when the copy was deleted.
 - **llama.cpp CPU build (Windows):** the download looked for the old file name and never found the CPU build; it now finds `win-cpu-x64`.
 - **Routing:** a slash between two words ("pros/cons", "read/write") no longer counts as a file path.

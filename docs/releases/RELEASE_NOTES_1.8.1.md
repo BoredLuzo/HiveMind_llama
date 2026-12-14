@@ -30,7 +30,7 @@ The model can work with git and GitHub on its own when you let it, the chat says
 
 - **Answer budgets.** Direct gets 4096 output tokens instead of 600 (it cut answers at about 450 words), the synthesizer 2048, the refiner 900. Old default values are raised once on update; values you set stay.
 - **Code shows while it is written** in Direct too, and the text before a write is formatted as Reasoning at once.
-- **Agent cards** are open in the Agents tab again, and the code panel's × stays reachable with many tabs.
+- **Code panel:** the × stays reachable when many file tabs are open.
 - **Desktop shortcut (Windows):** an update only refreshes the shortcut of its own install.
 - **llama.cpp CPU build (Windows)** is found again under its current file name.
 - **Routing** no longer takes "pros/cons" for a file path.
