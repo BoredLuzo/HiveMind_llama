@@ -280,6 +280,9 @@ const trHandler = sliceHandler('tool_result');
 // open/closed state of a thinking block (Configs -> Chat view -> Thinking blocks)
 const thinkPrefFns = appSrc.slice(appSrc.indexOf('function _thinkBlockPref()'),
                                   appSrc.indexOf('function _toggleThinkBlock(tb)'));
+// the Reasoning callout for text written before a tool call
+const preCallFn = appSrc.slice(appSrc.indexOf('function _boxPreCallReasoning(body)'),
+                               appSrc.indexOf('var EVENT_HANDLERS = {'));
 
 function makeClassList(el) {
   const s = new Set();
@@ -371,6 +374,7 @@ chatEl.appendChild(statusEl);
 
 const fnSrc = `
 ${thinkPrefFns}
+${preCallFn}
 const TEST_EVENT_HANDLERS = {
 ${statusHandler}
 ${resetHandler}

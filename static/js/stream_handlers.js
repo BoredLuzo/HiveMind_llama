@@ -1,5 +1,40 @@
 // stream_handlers.js — SSE event dispatch table (EVENT_HANDLERS) and handleEvent(d)
 
+// Pre-call reasoning: the text the model streamed before a tool call is boxed
+// as a collapsible "Reasoning" callout above the call. Called as soon as the
+// call's arguments start streaming (_toolGenStream) and again when the call
+// arrives; the second time no text is left and nothing happens.
+function _boxPreCallReasoning(body) {
+  var text = (body._liveRaw || (body._textRun && body._textRun.textContent) || '').trim();
+  if (!text) return;
+  var wrap = document.createElement('div');
+  wrap.className = 'pre-call-reasoning open';
+  wrap._raw = text;
+  var hdr = document.createElement('div');
+  hdr.className = 'pcr-hdr';
+  hdr.setAttribute('role', 'button');
+  hdr.setAttribute('tabindex', '0');
+  hdr.setAttribute('aria-expanded', 'true');
+  [['pcr-icon', '\uD83D\uDCAD'], ['pcr-toggle', '\u25be'], ['pcr-label', 'Reasoning'],
+   ['pcr-count', '\u00b7 ' + text.length + ' chars'],
+   ['pcr-summary', text.length > 80 ? text.slice(0, 80) + '\u2026' : text]].forEach(function(p) {
+    var span = document.createElement('span');
+    span.className = p[0];
+    span.textContent = p[1];
+    hdr.appendChild(span);
+  });
+  var pbody = document.createElement('div');
+  pbody.className = 'pcr-body';
+  if (typeof _mdRender === 'function') pbody.innerHTML = _mdRender(text);
+  else pbody.textContent = text;
+  wrap.appendChild(hdr);
+  wrap.appendChild(pbody);
+  // click and Enter/Space: _wireChatClicks (planner_ui.js), also after a reload
+  if (body._liveEl) { body._liveEl.remove(); body._liveEl = null; }
+  _liveMdReset(body);
+  body.appendChild(wrap);
+}
+
 var EVENT_HANDLERS = {
 
   'run_id': function(d) {
@@ -2250,51 +2285,9 @@ var EVENT_HANDLERS = {
     });
     _tcRow.appendChild(_tcChip);
     if (_tcExtra) _tcRow.appendChild(_tcExtra);
-    // Pre-Call Reasoning: keep visible & styled as a collapsible callout above the tool call
-    var _preText = (_tcBody._liveRaw || (_tcBody._textRun && _tcBody._textRun.textContent) || '').trim();
-    if (_preText) {
-      var _preWrap = document.createElement('div');
-      _preWrap.className = 'pre-call-reasoning open';
-      _preWrap._raw = _preText;
-      var _preHdr = document.createElement('div');
-      _preHdr.className = 'pcr-hdr';
-      _preHdr.setAttribute('role', 'button');
-      _preHdr.setAttribute('tabindex', '0');
-      _preHdr.setAttribute('aria-expanded', 'true');
-      var _preIcon = document.createElement('span');
-      _preIcon.className = 'pcr-icon';
-      _preIcon.textContent = '\uD83D\uDCAD';
-      var _preToggle = document.createElement('span');
-      _preToggle.className = 'pcr-toggle';
-      _preToggle.textContent = '\u25be';
-      var _preLabel = document.createElement('span');
-      _preLabel.className = 'pcr-label';
-      _preLabel.textContent = 'Reasoning';
-      var _preCount = document.createElement('span');
-      _preCount.className = 'pcr-count';
-      _preCount.textContent = '\u00b7 ' + _preText.length + ' chars';
-      var _preSummary = document.createElement('span');
-      _preSummary.className = 'pcr-summary';
-      _preSummary.textContent = _preText.length > 80 ? _preText.slice(0,80) + '\u2026' : _preText;
-      var _preBody = document.createElement('div');
-      _preBody.className = 'pcr-body';
-      if (typeof _mdRender === 'function') {
-        _preBody.innerHTML = _mdRender(_preText);
-      } else {
-        _preBody.textContent = _preText;
-      }
-      _preHdr.appendChild(_preIcon);
-      _preHdr.appendChild(_preToggle);
-      _preHdr.appendChild(_preLabel);
-      _preHdr.appendChild(_preCount);
-      _preHdr.appendChild(_preSummary);
-      _preWrap.appendChild(_preHdr);
-      _preWrap.appendChild(_preBody);
-      // click and Enter/Space: _wireChatClicks (planner_ui.js), also after a reload
-    if (_tcBody._liveEl) { _tcBody._liveEl.remove(); _tcBody._liveEl = null; }
-    _liveMdReset(_tcBody);
-    _tcBody.appendChild(_preWrap);
-    }
+    // Text the model wrote before this call becomes its Reasoning callout
+    // (already done when the call's arguments streamed live, see _toolGenStream).
+    _boxPreCallReasoning(_tcBody);
     // Insert AFTER current think-block so chronological order stays [Think] -> [Tool] -> [Result]
     var _tkCurrent = S._thinkBlockId ? document.getElementById(S._thinkBlockId) : null;
     if (_tkCurrent && _tkCurrent.parentNode === _tcBody) {

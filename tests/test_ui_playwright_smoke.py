@@ -886,6 +886,37 @@ def main() -> int:
                     f"dom={stream_dom}, paused={paused_follow}, resumed={resumed_follow}",
                 )
 
+                # 6c. text before a write call becomes "Reasoning" as soon as the
+                # call's code starts streaming, not when the call is finished
+                pcr = page.evaluate("""() => {
+                    EVENT_HANDLERS.agent({content: 'direct', model: 'demo:7b', role: 'Direct'});
+                    EVENT_HANDLERS.token({content: 'I will **write** the file now.'});
+                    EVENT_HANDLERS.tool_gen({name: 'write_file', index: 0, call_id: 'g1', content: '{"path": "a.py", "content": "pri'});
+                    const body = document.getElementById('ab-' + S.curAgent.tid);
+                    const box = body.querySelector('.pre-call-reasoning');
+                    const chip = body.querySelector('.tg-card');
+                    return {box: !!box, label: box ? box.querySelector('.pcr-label').textContent : '',
+                            bold: !!(box && box.querySelector('.pcr-body strong')),
+                            before: !!(box && chip && (box.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING))}; }""")
+                check("6c. reasoning before a write call is boxed when its code starts streaming",
+                      pcr == {"box": True, "label": "Reasoning", "bold": True, "before": True}, repr(pcr))
+                # 6d. the code panel's close button stays reachable with many file tabs
+                cp_close = page.evaluate("""async () => {
+                    toggleCodePanel(true);
+                    for (let i = 0; i < 30; i++) _cpAddOrUpdateFile('src/some_long_module_name_' + i + '.py', 'x', 'write', 'plain');
+                    await new Promise(r => setTimeout(r, 600));  // the panel slides open
+                    const hdr = document.getElementById('code-panel-hdr');
+                    hdr.scrollLeft = 0;
+                    const b = document.getElementById('code-panel-close').getBoundingClientRect();
+                    const h = hdr.getBoundingClientRect();
+                    const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+                    const res = {overflow: hdr.scrollWidth > hdr.clientWidth, inside: b.right <= h.right + 1 && b.left >= h.left,
+                                 onTop: !!hit && hit.id === 'code-panel-close'};
+                    toggleCodePanel(false);
+                    return res; }""")
+                check("6d. code panel close button stays visible and clickable with many tabs",
+                      cp_close == {"overflow": True, "inside": True, "onTop": True}, repr(cp_close))
+
                 # 7. journal_reattach_banner
                 page.evaluate(
                     """() => {

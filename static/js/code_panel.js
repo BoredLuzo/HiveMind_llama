@@ -376,6 +376,10 @@ function _toolGenStream(d) {
       st = null;
     }
     if (!st || !st.row || !st.row.isConnected) {
+      // The text before this call is its reasoning: box it now, not only
+      // when the whole call has arrived.
+      if (typeof _flushTokenQueueSync === 'function') _flushTokenQueueSync();
+      if (typeof _boxPreCallReasoning === 'function') _boxPreCallReasoning(body);
       var row = document.createElement('div');
       row.className = 'tool-call-row';
       row.dataset.tid = S.curAgent.tid;

@@ -89,6 +89,11 @@ def is_context_overflow_body(body: str) -> bool:
         )
 
 
+# Tools whose arguments (the code) stream to the chat and code panel while the
+# model writes them, as in the agentic loop.
+_LIVE_ARG_TOOLS = frozenset({"write_file", "write_file_append", "edit_file"})
+
+
 def retry_backoff(attempt: int, status_code: int = 0) -> float:
     """Delegate retry delay calculation to backend.llama_client."""
     try:
@@ -1048,6 +1053,10 @@ async def iter_tool_loop_post(
                             _tc_live_parts.append(_tc_args)
                         elif _tc_fn_d:
                             _tc_live_parts.append(_tc_fn_d)
+                        if _tc_args and _acc_fn in _LIVE_ARG_TOOLS:
+                            yield {"type": "tool_gen", "name": _acc_fn, "index": _tc_idx,
+                                   "call_id": str((tool_calls_acc.get(_tc_idx) or {}).get("id") or ""),
+                                   "content": _tc_args}
                     _tc_live_txt = "".join(_tc_live_parts)
                     if _st_first is None and (ct or _tc_live_txt or th):
                         _st_first = time.monotonic()
