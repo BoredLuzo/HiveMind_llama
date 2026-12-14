@@ -15,14 +15,22 @@ DEFAULT_AGENT_CFG = {
     # /setModel (phone) or setup_models.bat; existing settings.json
     # files are untouched by this.
     "analyst":     {"model": "", "temperature": 0.3, "max_tokens": 1100, "thinking": False, "thinking_budget": 0},
-    "refiner":     {"model": "",    "temperature": 0.3, "max_tokens": 400, "thinking": False, "thinking_budget": 0},
+    "refiner":     {"model": "",    "temperature": 0.3, "max_tokens": 900, "thinking": False, "thinking_budget": 0},
     "critic":      {"model": "", "temperature": 0.2, "max_tokens": 600, "thinking": False, "thinking_budget": 0},
-    "synthesizer": {"model": "", "temperature": 0.2, "max_tokens": 900, "thinking": False, "thinking_budget": 0},
-    "direct":      {"model": "", "temperature": 0.4, "max_tokens": 600, "thinking": False, "thinking_budget": 0},
+    # Direct and the synthesizer write the answer the user reads: their budget
+    # is for a full answer (with code), not a short note. The refiner rewrites
+    # the analyst's whole output.
+    "synthesizer": {"model": "", "temperature": 0.2, "max_tokens": 2048, "thinking": False, "thinking_budget": 0},
+    "direct":      {"model": "", "temperature": 0.4, "max_tokens": 4096, "thinking": False, "thinking_budget": 0},
     "judge":       {"model": "",   "temperature": 0.1, "max_tokens": 120, "thinking": False, "thinking_budget": 0},
     "duo_coder":   {"model": "", "temperature": None, "max_tokens": 8000, "thinking": False, "thinking_budget": 0},
     "duo_critic":  {"model": "", "temperature": 0.15, "max_tokens": 600, "thinking": False, "thinking_budget": 0},
 }
+
+
+# Answer budgets older versions shipped. A saved value still equal to one of
+# these was never changed by the user and is raised once to the current default.
+OLD_AGENT_MAX_TOKENS = {"refiner": 400, "synthesizer": 900, "direct": 600}
 
 
 DEFAULT_SETTINGS = {

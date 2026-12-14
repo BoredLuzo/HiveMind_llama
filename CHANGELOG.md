@@ -24,6 +24,7 @@ says before a run what would stop it, and saved chats can be renamed.
 - **Copy buttons:** a prompt, an answer and a thinking block show a small copy icon (two squares) while the mouse is on them; it turns into a tick for a moment after copying. Before, prompts and answers had a "Copy" label that was always there, and thinking could not be copied.
 
 ### Fixed
+- **Answer budgets:** Direct gets 4096 output tokens instead of 600, the synthesizer 2048 instead of 900, the refiner 900 instead of 400. Without thinking, Direct cut every answer at about 450 words. A saved budget that is still the old default is raised once on update; one you set yourself stays. The pipeline reads the same budgets as the agent cards.
 - **Code shows while it is written in Direct too:** a `write_file` or `edit_file` call in Direct chat streams its code into the chat card and the code panel while the model writes it, as in Agentic mode. Before, the code only appeared when the call was finished.
 - **Reasoning before a write is formatted at once:** the text the model writes before a write or edit call becomes its Reasoning box as soon as the call's code starts, not only when the whole call has arrived. Before, it stood there as plain text for the whole write.
 - **Code panel close button:** the × stays at the right edge of the code panel when many file tabs are open; before, you had to scroll the tab row to reach it.

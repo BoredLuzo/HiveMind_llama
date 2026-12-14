@@ -20,7 +20,7 @@ CUSTOM_PROMPTS_DIR = Path(__file__).parent / "custom_prompts"
 # DEFAULTS SPLIT (2026-11-05): DEFAULT_SETTINGS/DEFAULT_AGENT_CFG moved to
 # settings_defaults.py (pure data, no I/O) — re-exported here so every
 # existing `from settings import DEFAULT_SETTINGS` keeps working.
-from settings_defaults import DEFAULT_SETTINGS, DEFAULT_AGENT_CFG  # noqa: F401,E402
+from settings_defaults import DEFAULT_SETTINGS, DEFAULT_AGENT_CFG, OLD_AGENT_MAX_TOKENS  # noqa: F401,E402
 
 
 # ── Defaults ─────────────────────────────────────────────────────────────────
@@ -196,6 +196,14 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                 for _ak, _av in DEFAULT_AGENT_CFG.items():
                     if _ak not in _sa:
                         _sa[_ak] = copy.deepcopy(_av)
+                # MIGRATION (1.8.1): answer budgets that are still an old default
+                # (Direct 600 cut every answer at ~450 words) move up once.
+                if not data.get("_agent_budgets_raised"):
+                    for _ak, _old in OLD_AGENT_MAX_TOKENS.items():
+                        _acfg = _sa.get(_ak)
+                        if isinstance(_acfg, dict) and _acfg.get("max_tokens") == _old:
+                            _acfg["max_tokens"] = DEFAULT_AGENT_CFG[_ak]["max_tokens"]
+                    data["_agent_budgets_raised"] = True
                 for _ak, _av in DEFAULT_AGENT_CFG.items():
                     if _ak in _sa and isinstance(_sa[_ak], dict):
                         _sa[_ak].setdefault("model", _av.get("model", ""))

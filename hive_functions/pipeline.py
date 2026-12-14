@@ -119,37 +119,42 @@ class Pipeline:
         self.steps: list[StepResult] = []
 
         overrides = agent_overrides or {}
+        from settings_defaults import DEFAULT_AGENT_CFG
+
+        def _tok(key: str, fallback: int) -> int:
+            # one source for the answer budgets: the settings defaults
+            return int((DEFAULT_AGENT_CFG.get(key) or {}).get("max_tokens") or fallback)
 
         self.agents: dict[str, AgentConfig] = {
             "analyst": AgentConfig(
                 key="analyst", name="Analyst",
                 model=overrides.get("analyst", MODEL_ANALYST),
-                temperature=0.2, max_tokens=900,
+                temperature=0.2, max_tokens=_tok("analyst", 900),
             ),
             "refiner": AgentConfig(
                 key="refiner", name="Refiner",
                 model=overrides.get("refiner", MODEL_REFINER),
-                temperature=0.3, max_tokens=900,  # The refiner processes the full analyst output
+                temperature=0.3, max_tokens=_tok("refiner", 900),  # The refiner processes the full analyst output
             ),
             "critic": AgentConfig(
                 key="critic", name="Kritiker",
                 model=overrides.get("critic", MODEL_CRITIC),
-                temperature=0.2, max_tokens=350,
+                temperature=0.2, max_tokens=_tok("critic", 350),
             ),
             "synthesizer": AgentConfig(
                 key="synthesizer", name="Synthesizer",
                 model=overrides.get("synthesizer", MODEL_SYNTHESIZER),
-                temperature=0.2, max_tokens=800,
+                temperature=0.2, max_tokens=_tok("synthesizer", 800),
             ),
             "direct": AgentConfig(
                 key="direct", name="Answer",
                 model=overrides.get("direct", MODEL_DIRECT),
-                temperature=0.4, max_tokens=600,
+                temperature=0.4, max_tokens=_tok("direct", 600),
             ),
             "judge": AgentConfig(
                 key="judge", name="Judge",
                 model=overrides.get("judge", MODEL_JUDGE),
-                temperature=0.1, max_tokens=120,
+                temperature=0.1, max_tokens=_tok("judge", 120),
             ),
             # ── Duo Mode Agent-Slots ───────────────────────────────────────────
             "vision": AgentConfig(
@@ -165,7 +170,7 @@ class Pipeline:
             "duo_critic": AgentConfig(
                 key="duo_critic", name="Duo-Critic",
                 model=overrides.get("duo_critic", ""),
-                temperature=0.1, max_tokens=400,
+                temperature=0.1, max_tokens=_tok("duo_critic", 400),
             ),
         }
 

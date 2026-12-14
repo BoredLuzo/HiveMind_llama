@@ -536,6 +536,7 @@ SUITES = [
     ("run_preflight", "tests/test_run_preflight.py", 30),
     ("desktop_shortcut", "tests/test_desktop_shortcut.py", 120),
     ("live_tool_args", "tests/test_live_tool_args.py", 30),
+    ("agent_budgets", "tests/test_agent_budgets.py", 30),
 
 ]
 
