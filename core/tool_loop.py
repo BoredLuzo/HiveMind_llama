@@ -2,11 +2,13 @@
 """Unified tool-loop base class for all agent modes."""
 from __future__ import annotations
 from utils.messages import normalize_system_messages
+import asyncio
 import contextlib
 import json
 import json as _json_tc
 import logging
 import re as _re_tc
+import time
 from dataclasses import dataclass, field
 from typing import AsyncGenerator, Callable, Awaitable
 
@@ -708,6 +710,9 @@ class ToolLoop:
             )
             _vi_tok = _tl_reset_vi()
             _round_viewed_images: list[dict] = []
+            _round_t0 = time.monotonic()
+            _round_calls: list[dict] = []
+            _round_chars_raw = 0
             try:
                 for _tc_idx, _tc in enumerate(_tool_calls):
                     _fn = _tc.get("function", {})
@@ -718,6 +723,7 @@ class ToolLoop:
                     if _name and _name not in _known_tool_names:
                         for _tc_u in _tool_calls[_tc_idx:]:
                             _u_name = (_tc_u.get("function") or {}).get("name", "")
+                            _round_calls.append({"tool": str(_u_name or ""), "ok": False})
                             _tool_messages.append({
                                 "role": "tool",
                                 "content": f"[TOOL_ERROR:UNKNOWN_TOOL] Unknown tool '{_u_name}'.",
@@ -743,6 +749,7 @@ class ToolLoop:
                             and _raw_args.strip() not in ("", "{}", "null", "none")):
                         _pending_parse_error = True
                         state.tool_errors += 1
+                        _round_calls.append({"tool": str(_name or ""), "ok": False})
                         _tool_messages.append({
                             "role": "tool",
                             "content": ("[TOOL_ERROR:INVALID_JSON] Tool arguments are "
@@ -796,6 +803,12 @@ class ToolLoop:
 
                     yield await self._emit(_make_tool_result_event(_name, _result))
                     _result = strip_ui_diff(_result)
+                    _round_chars_raw += len(str(_result or ""))
+                    try:
+                        from core.telemetry import call_record as _tl_call_record
+                        _round_calls.append(_tl_call_record(_name, _args, _result))
+                    except ImportError as _cr_err:
+                        _log.debug("[TOOL-LOOP] call_record skipped: %s", _cr_err)
 
                     # ── Error tracking ──
                     _failed = tool_call_failed(_result, _name)
@@ -815,6 +828,27 @@ class ToolLoop:
                 _round_viewed_images = _tl_drain_vi()
             finally:
                 _tl_pvi.reset(_vi_tok)
+
+            if _round_calls:
+                try:
+                    from core import telemetry as _tl_tel
+                    _tl_phase = str(self.cfg.usage_phase or self.cfg.tool_mode or "direct")
+                    await asyncio.to_thread(_tl_tel.append_round, {
+                        "phase": f"{_tl_phase}_tools",
+                        "model": self.cfg.model,
+                        "round": _round,
+                        "port": self._port,
+                        "n_tool_calls": len(_tool_calls),
+                        "tools": ",".join(
+                            str((tc.get("function") or {}).get("name") or "")
+                            for tc in _tool_calls
+                        ) or None,
+                        "tool_chars_raw": _round_chars_raw,
+                        "calls": _round_calls,
+                        "round_ms": int((time.monotonic() - _round_t0) * 1000),
+                    })
+                except (ImportError, OSError, RuntimeError, TypeError, ValueError) as _tel_err:
+                    _log.debug("[TOOL-LOOP] telemetry append skipped: %s", _tel_err)
 
             if _round_viewed_images and not _unknown_tool_abort:
                 _vi_msg = _build_view_image_user_message(_round_viewed_images)

@@ -28,6 +28,9 @@ from tools.handlers import (
     _inline_tool_run_python,
     _inline_tool_git_status,
     _inline_tool_git_commit,
+    _inline_tool_git_branch,
+    _inline_tool_git_push,
+    _inline_tool_git_repo,
     _inline_tool_subagent_research,
     _inline_tool_find_files,
     _inline_tool_run_bash,
@@ -566,7 +569,7 @@ _APPROVAL_TOOLS = frozenset({
     # D3 (2026-11-11): apply_patch writes multiple files per call — gated
     # like the other write tools.
     "apply_patch",
-    "git_commit",
+    "git_commit", "git_branch", "git_push", "git_repo",
     # AUDIT 2026-11-02 (README said "before everything that changes the
     # project"): run_tests executes arbitrary project code, undo_last reverts
     # files, and the browser drives a real page (clicks, form posts). All three
@@ -776,7 +779,24 @@ _EXEC_TOOLS = frozenset({"run_bash", "run_python", "install_package",
                          "start_background", "run_tests"})
 
 
-def _needs_approval(name: str, gated: bool = False) -> bool:
+def _git_model_push_policy() -> str:
+    """Resolve git_model_push_policy ('off' | 'ask' | 'auto', default 'ask')."""
+    try:
+        snap = _run_settings_snapshot.get()
+        if isinstance(snap, dict) and "git_model_push_policy" in snap:
+            raw = str(snap.get("git_model_push_policy") or "ask").strip().lower()
+            return raw if raw in ("off", "ask", "auto") else "ask"
+    except (AttributeError, TypeError, ValueError):
+        pass
+    try:
+        from core.state import settings as _ws_settings
+        raw = str(_ws_settings.get("git_model_push_policy", "ask") or "ask").strip().lower()
+        return raw if raw in ("off", "ask", "auto") else "ask"
+    except (ImportError, AttributeError, TypeError, ValueError):
+        return "ask"
+
+
+def _needs_approval(name: str, gated: bool = False, args: dict | None = None) -> bool:
     """One predicate for both the staged card and the execution-time pause.
 
     USER-CONTROL (live finding 2026-11-03): approval cards follow the user's
@@ -788,6 +808,25 @@ def _needs_approval(name: str, gated: bool = False) -> bool:
     not override the explicit setting. The per-run force (Telegram gateway)
     still wins through _approval_gate_on().
     """
+    _act = str((args or {}).get("action") or "").strip().lower()
+    if name == "git_push" or (name == "git_repo" and (args is None or _act == "create")):
+        _pol = _git_model_push_policy()
+        if _pol == "auto":
+            return False
+        if _pol == "off":
+            return False  # handler immediately returns GIT_PUSH_DISABLED
+        return True
+    if name == "run_bash" and isinstance(args, dict):
+        from tools.handlers.exec_tools import _detect_bash_git_push as _det_bash_push
+        _bp, _bf = _det_bash_push(str(args.get("cmd") or ""))
+        if _bf:
+            return False  # handler immediately returns RUN_BASH_BLOCKED
+        if _bp:
+            _pol = _git_model_push_policy()
+            if _pol == "off":
+                return False  # handler immediately returns RUN_BASH_BLOCKED
+            if _pol == "ask":
+                return True
     return _approval_gate_on() and (gated or name in _APPROVAL_TOOLS)
 
 
@@ -954,6 +993,21 @@ def _approval_preview(args: dict, tool: str = "") -> str:
             p_txt = ", ".join(paths[:5]) + ("..." if len(paths) > 5 else "")
             return _cap_preview(f"{msg} [{p_txt}]" if p_txt else msg)
 
+    if t == "git_push":
+        br = str(args.get("branch") or "current branch").strip()
+        return _cap_preview(f"git push origin ({br})")
+
+    if t == "git_branch":
+        act = str(args.get("action") or "list").strip()
+        nm = str(args.get("name") or "").strip()
+        return _cap_preview(f"git_branch {act} {nm}".strip())
+
+    if t == "git_repo":
+        act = str(args.get("action") or "info").strip()
+        nm = str(args.get("name") or "").strip()
+        vis = "private" if args.get("private", True) else "public"
+        return _cap_preview(f"git_repo {act} {nm} ({vis})" if nm else f"git_repo {act}")
+
     if t == "install_package":
         mgr = str(args.get("manager") or "").strip()
         pkgs = str(args.get("packages") or args.get("package") or "").strip()
@@ -1107,7 +1161,7 @@ async def _check_action_approval(name: str, args: dict, workspace,
     mutating, so the set cannot list them."""
     import logging as _appr_log
     _lg = _appr_log.getLogger("hivemind.tools")
-    if not _needs_approval(name, gated):
+    if not _needs_approval(name, gated, args=args):
         return None
     # NO gate-mode bypass (2026-09-18, live bug): until_finished duo runs set
     # the ask_user gate to "throttled_autonomous" — approvals must still fire
@@ -1593,6 +1647,9 @@ _INLINE_TOOL_HANDLER_MAP = {
     "get_background_output": _inline_tool_get_background_output,
     "stop_background": _inline_tool_stop_background,
     "git_commit": _inline_tool_git_commit,
+    "git_branch": _inline_tool_git_branch,
+    "git_push": _inline_tool_git_push,
+    "git_repo": _inline_tool_git_repo,
     "subagent_research": _inline_tool_subagent_research,
     "get_datetime": _inline_tool_get_datetime,
     "remember": _inline_tool_remember,

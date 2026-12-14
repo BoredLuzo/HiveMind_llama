@@ -2,7 +2,9 @@
 
 How the main pieces of HiveMind fit together, and how context is built, pinned,
 guarded and compressed during a `code_duo` agentic run. Part 1 is the map, the
-rest is the reference. For usage and settings see the [README](../README.md).
+rest is the reference. For usage and settings see the [README](../README.md);
+for tracked architecture debt, known trade-offs, and the post-1.8.0 roadmap see
+[technical_debt.md](technical_debt.md).
 
 ## 1. System Overview
 
@@ -39,10 +41,12 @@ flowchart TD
     LM -.->|"SSE events"| W
 ```
 
-The `routers/` package exposes the HTTP API; orchestration (planning, tool
-loops, critic reviews, chunking) lives in `core/`. `backend/` manages the
-llama-server worker processes within a VRAM budget and streams results back
-to the UI.
+The `routers/` package exposes the HTTP API (including `routers/voice.py` for
+STT/TTS, custom OpenAI-compatible voice engines, and active audio slots);
+orchestration (planning, tool loops, critic reviews, chunking) lives in `core/`.
+`backend/` manages the llama-server worker processes within a VRAM budget and
+streams results back to the modular `static/js/` web UI. `hivemind_gateway/`
+runs the optional Telegram bridge against the same chat sessions.
 
 ## 2. Codebase Understanding
 
@@ -166,9 +170,24 @@ bool(state.get("_contracts_raw"))` in `core/duo_runner.py`.
   (`hive_functions/prompts.py`) plus the rule text `STATIC SYMBOL INDEX ONLY`,
   which orders `read_file` before changing any existing file and reserves
   `write_file` with full content for new files.
-- Real pre-explore content in context: the `DUO_CODER_EXPLORED` template, whose
-  "no read_file needed" shortcut is valid there because the content genuinely
-  is present.
+- Real pre-explore content in context: the `DUO_CODER_EXPLORED` template, which
+  allows editing without a fresh `read_file` only when the lines being changed
+  appear verbatim in the pre-explored context (`core/duo_round_input.py`).
+
+### Per-mode chat history & Direct KV-cache stability
+
+- **Chat history window (`context/history_window.py`):** instead of reading only
+  the last 40 messages, HiveMind selects history per mode against a percentage of
+  the active model's context — Direct defaults to 35% (auto) with optional
+  summarization of older overflow turns, while Agentic defaults to 10% (auto)
+  and injects earlier user prompts as a dated, compression-proof block inside the
+  GOAL pin.
+- **Direct Turn-1 → Turn-2 prefix stability (`context/chat_util.py`):** per-turn
+  date and capability reminders are appended to the trailing user turn instead of
+  mutating `messages[0]`, keeping the system prefix byte-identical across turns.
+- **Post-write diagnostics (`tools/handlers/linting.py`, `tools/runner.py`):**
+  edits query the warm language server (LSP) first and fall back to cold
+  `pyright`/`py_compile` only when LSP did not handle the file.
 
 The write-guard in `tools/runner.py` (section 9) backstops the same rule
 deterministically.
@@ -203,10 +222,14 @@ A forced compression (`trigger=force`) has three causes:
 ### Model selection
 
 First choice is the configured light model (`duo_compress_model`, default `"auto"`
-— selects from installed light models). If it does not fit free VRAM, the coder
-runs the compression instead (on tight VRAM, loading another model can evict
-the coder's KV cache). Opt-in mitigation: enable `duo_partial_compression`
-(off by default) or pin the coder during runs.
+— selects from installed light models). If it does not fit free VRAM alongside
+the coder, a single-slot coder (`n_parallel <= 1`) automatically switches to the
+instant local summary in `auto`/`partial` mode so self-compression does not
+overwrite the coder's KV prefix (`reuse=0%`); explicit `duo_compress_mode="full"`
+or multi-slot coders (`n_parallel >= 2`) still run LLM self-compression.
+Observation masking (`core/duo_ctx_meter.py`) frees 20% headroom below
+`compress_threshold` (`_MASK_HEADROOM_FACTOR = 0.80`) so masking does not
+re-trigger every round or two.
 
 ### Summary generation
 

@@ -718,6 +718,10 @@ class Gateway:
             await self.reply(p.chat_id,
                              await self.bridge.gate_text(arg),
                              reply_to_message_id=p.message_id)
+        elif name == "git":
+            await self.reply(p.chat_id,
+                             await self.bridge.git_text(arg),
+                             reply_to_message_id=p.message_id)
         elif name == "ctx":
             await self.reply(p.chat_id,
                              await self.bridge.ctx_text(arg),
@@ -1204,16 +1208,22 @@ class Gateway:
             return
         # Narrow once: ParsedUpdate.chat_id is str | None.
         _chat_id = p.chat_id if p.chat_id is not None else ""
-        # SLASH-GUARD (2026-11-04): known commands are dispatched before this
-        # method; a prompt that still starts with "/" came from a voice
-        # transcript, an image/document caption or a forgotten command. It
-        # must never start a run (and never be sent to the model as a prompt).
-        if q.startswith("/"):
-            await self.reply(
-                _chat_id,
-                "Unknown command. /help lists the available commands - "
-                "a run never starts with '/'.",
-                reply_to_message_id=p.message_id)
+        # SLASH-GUARD (2026-11-04, extended 2026-12-14): known commands are
+        # dispatched before this method; a prompt starting with "/" or "\cmd"
+        # is a mistyped command and must never start a chat run.
+        if q.startswith("/") or (q.startswith("\\") and len(q) > 1 and q[1].isalpha()):
+            sug = gw_commands.suggest_command(q)
+            if sug:
+                msg_unk = (
+                    f"Unknown command. Did you mean /{sug}? "
+                    "(/help lists the available commands - a run never starts with '/' or '\\')."
+                )
+            else:
+                msg_unk = (
+                    "Unknown command. /help lists the available commands - "
+                    "a run never starts with '/'."
+                )
+            await self.reply(_chat_id, msg_unk, reply_to_message_id=p.message_id)
             return
         # P10 takeover: while a mirrored engine run is active, phone
         # texts belong to that run (approval answers / steering), they
@@ -1473,10 +1483,12 @@ async def process_update(gw: Gateway, raw: dict) -> None:
             # one note for everything that piled up while the PC was away
             if p.kind == "message" and time.time() - gw.stale_noted_at > 60:
                 gw.stale_noted_at = time.time()
+                _age_s = max(0, int(time.time() - float(p.date or time.time())))
                 await gw.reply(
                     p.chat_id,
-                    "⏰ The PC was asleep or offline when you wrote this, so nothing "
-                    "was started. Send it again if you still want it.",
+                    f"⏰ Dropped a stale message ({_age_s}s old, limit {gw.cfg.update_max_age_s}s) — "
+                    "the PC was asleep or offline when you wrote this, so nothing was started. "
+                    "Send it again if you still want it.",
                     reply_to_message_id=p.message_id)
             return
         cmd = gw_commands.command_from_message(p)
@@ -1745,6 +1757,14 @@ async def run() -> int:
         except (HiveUnreachable, OSError, ValueError) as exc:
             log.warning("[HIVE] engine NOT reachable at startup (%s) — runs "
                         "will report offline until it is up", exc)
+
+        if hasattr(api, "set_my_commands"):
+            try:
+                await api.set_my_commands(gw_commands.bot_commands_payload())
+                log.info("[TG] registered native '/' command menu (%d commands)",
+                         len(gw_commands.bot_commands_payload()))
+            except (TelegramApiError, OSError) as exc:
+                log.warning("[TG] setMyCommands skipped: %s", exc)
 
         if kill_switch_active():
             log.warning("kill switch active (gateway.disabled or env) — exiting")

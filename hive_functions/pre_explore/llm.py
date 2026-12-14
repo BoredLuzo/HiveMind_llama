@@ -73,7 +73,12 @@ def _compress_msgs(msgs: list[dict], keep_system: bool = True, keep_tail: int = 
         return msgs
 
     system = [m for m in msgs if m["role"] == "system"] if keep_system else []
-    tail   = [m for m in msgs if m["role"] != "system"][-keep_tail:]
+    non_sys = [m for m in msgs if m["role"] != "system"]
+    tail   = list(non_sys[-keep_tail:])
+    dropped = list(non_sys[:-keep_tail])
+    # Pair integrity: never start the kept tail with an orphaned role="tool" message.
+    while tail and tail[0].get("role") == "tool":
+        dropped.append(tail.pop(0))
 
     # M4 FIX: Cap tail total chars to prevent overflow from very large file-read messages.
     # Each tail message can contain up to MAX_FILE_CHARS (20000+), so 6 tail msgs = 120k chars.
@@ -95,10 +100,11 @@ def _compress_msgs(msgs: list[dict], keep_system: bool = True, keep_tail: int = 
                     "content": _tc[:_remaining_budget] + "\n… [tail trimmed to fit context budget]",
                 })
                 break
+        while _trimmed_tail and _trimmed_tail[0].get("role") == "tool":
+            dropped.append(_trimmed_tail.pop(0))
         tail = _trimmed_tail
 
     # Count files already read from the dropped messages
-    dropped = [m for m in msgs if m["role"] != "system"][:-keep_tail]
     read_paths: list[str] = []
     for m in dropped:
         content = m.get("content") or ""
@@ -176,7 +182,7 @@ async def _llm(
     model, port, messages, *,
     stream=False, temp=0.7, max_tok=1024,
     top_p=1.0, top_k=20, min_p=0.0,
-    penalty=1.0, presence_penalty=1.5,
+    penalty=1.0, presence_penalty=0.0,
     msg_cap=0, emit_tok=None,
     tools=None, thinking=False, thinking_budget=0,
     no_think=False,
@@ -283,7 +289,11 @@ async def _llm(
                         args_parsed = json.loads(args_raw) if isinstance(args_raw, str) else args_raw or {}
                     except (ValueError, TypeError):
                         args_parsed = {}
-                    tool_calls.append({"name": fn.get("name", ""), "args": args_parsed})
+                    tool_calls.append({
+                        "id": str(tc.get("id") or f"call_{len(tool_calls)}"),
+                        "name": fn.get("name", ""),
+                        "args": args_parsed,
+                    })
             return {"content": content, "tool_calls": tool_calls}
 
         except httpx.ConnectError:

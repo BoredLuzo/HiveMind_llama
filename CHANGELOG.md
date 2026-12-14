@@ -1,7 +1,35 @@
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-14
+
+The model can work with git and GitHub on its own when you let it, the chat
+says before a run what would stop it, and saved chats can be renamed.
+
+### Added
+- **Run check in the chat:** before a run starts, the chat shows what would stop it, each with the next step: a model that is missing or cannot start, a coder context that needs more VRAM than the budget, no models installed. The run does not start and the message stays in the input. Things that only surprise (no project folder in a code run, another model used for the chat) show once as a warning and the run starts.
+  - **Try anyway:** the VRAM figure is an estimate, so that card has a button that starts this one run without the VRAM check. Your setting stays as it is, and other runs keep the check.
+- **Model git tools:** besides status and commit, the model can list, create and switch branches (`git_branch`), push (`git_push`) and create a GitHub repository (`git_repo`). Git tab → Model Permissions sets pushing to off, ask (default) or auto; a force push is always refused, also through `run_bash`. With Coder Toolset = Lean the model only gets status and commit.
+- **GitHub errors in plain words:** a wrong or expired token, a missing `repo` scope, a fine-grained token that cannot create repositories, a rate limit, SSO and an existing repository name each say what happened and what to do. Test Connection says what the token can do. A token is only ever sent to github.com.
+- **Saved chats:** a chat can be renamed in the chat head and in Saved Chats, which also show each chat's project folder. "Chat loaded" shows the full name.
+- **Telegram:** the bot's command menu is filled in, a typo such as `/stauts` gets a suggestion, `/git` shows branch, remote and push setting and changes it (`/git off|ask|auto`). Push and repository cards ask on the phone too when `/gate` is off. Ask-the-user cards have Decide yourself and Skip buttons.
+- **Quick Start:** a "Let the model use git" switch and a token hint for classic and fine-grained tokens. The coder toolset step has an "Off (no tools)" option.
+
 ### Changed
+- **Git checkpoints** are saved as hidden refs (`refs/hivemind/checkpoints/`) and no longer add commits to your branch or move `HEAD`. Undo restores them as before. A finished run no longer squashes or pushes checkpoints.
+- **Each project pushes to its own `origin`.** The Fallback Repo URL in the Git tab is only used for a folder without a remote.
+- **Git tab** is grouped into Identity, Automation, Remote & Repository, Model Permissions and Manual Actions, and shows the project folder's remote.
+- **Model problems** in the Quick Start and the Code panel show as a short box with the model's name, the reason and the next step.
+- **Agent map** pills in the header only show in pipeline mode, where they mean something.
+- **Settings search** finds the new git settings and the agent cards by role name.
 - **Copy buttons:** a prompt, an answer and a thinking block show a small copy icon (two squares) while the mouse is on them; it turns into a tick for a moment after copying. Before, prompts and answers had a "Copy" label that was always there, and thinking could not be copied.
+
+### Fixed
+- **llama.cpp CPU build (Windows):** the download looked for the old file name and never found the CPU build; it now finds `win-cpu-x64`.
+- **Routing:** a slash between two words ("pros/cons", "read/write") no longer counts as a file path.
+- **Pre-explore:** tool results are sent in the format the model expects, and a model without a profile is not pushed to change its words with a presence penalty.
+- **Compression with one slot:** a coder that runs alone on its server compresses without an extra model call, so its prompt cache is kept.
+- **Direct chat telemetry** lists each tool round's calls, like Code Duo.
+- **Latest button** stays above the input when the input grows.
 
 ## [1.8.0] - 2026-12-14
 

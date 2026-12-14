@@ -198,6 +198,20 @@ def normalise_planner_source(value) -> str:
 _EXT = (r"rs|py|js|ts|tsx|jsx|css|scss|html|htm|md|txt|csv|xml|ini|cfg|toml|json|yml|yaml|"
         r"sh|bat|ps1|go|c|cpp|h|java|kt|swift|php|rb|cs|lua|sql|vue|svelte|dart")
 
+_PATH_PREFIXES = (
+    r"src|lib|app|apps|tests?|docs?|core|routers?|backend|static|scripts?|"
+    r"deploy|tools?|utils?|configs?|pkg|cmd|internal|components?|pages?|"
+    r"api|bin|etc|var|tmp|opt|usr|home|packages?|modules?|services?|models?"
+)
+_HAS_PATH_RE = re.compile(
+    rf"(?:[a-z]:[\\/]"
+    rf"|\.{1,2}[\\/][\w.-]+"
+    rf"|(?<![\w/])/(?:[\w.-]+/)+[\w.-]+"
+    rf"|[\w.-]+/[\w.-]+/[\w.-]+"
+    rf"|\b(?:{_PATH_PREFIXES})/[\w.-]+"
+    rf"|[\w-]+/[\w.-]+\.(?:{_EXT})\b)"
+)
+
 
 def extract_features(text: str) -> dict:
     """Local, deterministic signals - free and explainable.
@@ -211,7 +225,7 @@ def extract_features(text: str) -> dict:
     return {
         "words": words,
         "has_file_ext": bool(re.search(rf"\.({_EXT})\b", lower)),
-        "has_path": bool(re.search(r"([a-z]:[\\/]|\.{0,2}/[\w.-]+/|[\w-]+/[\w.-]+)", lower)),
+        "has_path": bool(_HAS_PATH_RE.search(lower)),
         "has_line_ref": bool(re.search(r"\b(line|zeile|ln)\s*\d+|\bline\s+\d+", lower)),
         "code_fence": "```" in body,
         # LANG-MATCH (2026-10-16, deliberate exception to the English-only
@@ -251,6 +265,18 @@ def extract_features(text: str) -> dict:
             r"|\b(my|meine[mnrs]?) (web ?)?(page|site|seite)\b",
             lower,
         )),
+        "prose_request": bool(re.search(
+            r"\b(?:write|compose|draft|schreib\w*|verfass\w*)\s+"
+            r"(?:me\s+|mir\s+)?(?:a|an|some|short|brief|funny|quick|ein|eine|einen|kurze[ns]?)\s+"
+            r"(?:poem|story|essay|haiku|joke|song|lyrics|email|e-mail|letter|article|blog(?:\s+post)?|"
+            r"speech|summary|review|gedicht|geschichte|aufsatz|brief|lied|witz|artikel|rede|zusammenfassung)\b",
+            lower,
+        )),
+        "opinion_idiom": bool(re.search(
+            r"\b(?:change my mind|convince me|persuade me|"
+            r"ändere meine meinung|aendere meine meinung|überzeuge mich|ueberzeuge mich)\b",
+            lower,
+        )),
     }
 
 
@@ -264,7 +290,7 @@ def rule_decision(text: str) -> Decision:
     f = extract_features(text)
     named = f["has_file_ext"] or f["has_path"] or f["has_line_ref"] or f["code_fence"]
     code = (named or f.get("code_target", False)) and (f["build_words"] or f["bug_words"])
-    if f["question"] and not named:
+    if not named and (f["question"] or f.get("prose_request") or f.get("opinion_idiom")):
         code = False
     elif f["crash_words"] and f["build_words"]:
         code = True

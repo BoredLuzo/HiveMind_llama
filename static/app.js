@@ -121,7 +121,8 @@ function _wireAppEvents() {
     _autosaveChatMessage();
     if (!S.currentChatMessages || !S.currentChatMessages.length) return;
     const firstUser = S.currentChatMessages.find(function(m){return m.role==='user';});
-    const title = firstUser ? firstUser.content.slice(0, 48) : 'Chat ' + new Date().toLocaleTimeString();
+    const title = (S.currentChatTitle && S.currentChatTitle.trim())
+      || (firstUser ? firstUser.content.slice(0, 48) : 'Chat ' + new Date().toLocaleTimeString());
     const payload = {
       chat_id: S.currentChatId || undefined,
       messages: S.currentChatMessages,

@@ -136,46 +136,436 @@ def _git_auto_push_enabled() -> bool:
         return False
 
 
+def _redact_token(text: str, token: str) -> str:
+    """Scrub raw and URL-encoded forms of *token* from git output/errors."""
+    out = str(text or "")
+    tok = str(token or "")
+    if not tok:
+        return out
+    import urllib.parse as _up
+    for variant in (
+        tok,
+        _up.quote(tok, safe=""),
+        _up.quote(tok),
+        tok.replace("@", "%40"),
+    ):
+        if variant:
+            out = out.replace(variant, "***")
+    return out
+
+
+def _strip_url_creds(url: str) -> str:
+    """Remove embedded user:pass@ from an https:// or http:// URL for display."""
+    u = str(url or "").strip()
+    if u.startswith(("https://", "http://")):
+        scheme, rest = u.split("://", 1)
+        if "@" in rest.split("/", 1)[0]:
+            rest = rest.split("@", 1)[1]
+        return f"{scheme}://{rest}"
+    return u
+
+
+def _github_token_kind(token: str) -> str:
+    t = str(token or "").strip()
+    if t.startswith("github_pat_"):
+        return "fine_grained"
+    if t.startswith("ghp_"):
+        return "classic"
+    return "unknown"
+
+
+def _parse_oauth_scopes(headers: dict) -> list[str]:
+    raw = ""
+    for k, v in (headers or {}).items():
+        if str(k).lower() == "x-oauth-scopes":
+            raw = str(v or "")
+            break
+    return [s.strip() for s in raw.split(",") if s.strip()]
+
+
+def diagnose_github_response(
+    status_code: int,
+    body_text: str,
+    headers: dict | None = None,
+    *,
+    action: str = "access",
+    repo_name: str = "",
+    token: str = "",
+) -> dict:
+    """Translate a GitHub REST API error response into a structured, actionable
+    diagnosis: {'state', 'reason', 'next_step'}. Tokens are always redacted."""
+    import json as _json
+    hdrs = {str(k).lower(): str(v or "") for k, v in (headers or {}).items()}
+    tok_kind = _github_token_kind(token)
+    scopes = _parse_oauth_scopes(hdrs)
+    msg = ""
+    err_bits: list[str] = []
+    try:
+        payload = _json.loads(body_text or "{}")
+        if isinstance(payload, dict):
+            msg = str(payload.get("message") or "").strip()
+            for item in (payload.get("errors") or []):
+                if isinstance(item, dict):
+                    em = str(item.get("message") or item.get("code") or "").strip()
+                    if em:
+                        err_bits.append(em)
+                elif item:
+                    err_bits.append(str(item).strip())
+    except (ValueError, TypeError):
+        msg = str(body_text or "").strip()[:180]
+    msg = _redact_token(msg, token)
+    combined = (msg + " " + " ".join(err_bits)).lower()
+
+    if status_code == 401:
+        return {
+            "state": "token_invalid",
+            "reason": "GitHub rejected the token (HTTP 401: Bad credentials).",
+            "next_step": "The token is expired, revoked, or mistyped. Generate a fresh token on GitHub and paste it in Configs -> Git Integration.",
+        }
+    if status_code in (403, 429) and hdrs.get("x-ratelimit-remaining") == "0":
+        return {
+            "state": "rate_limited",
+            "reason": f"GitHub API rate limit reached (HTTP {status_code}).",
+            "next_step": "Wait for the rate-limit window to reset, or save a GitHub token for a 5,000 req/h quota.",
+        }
+    if status_code == 403 and hdrs.get("x-github-sso"):
+        return {
+            "state": "sso_required",
+            "reason": "Organization requires SAML SSO token authorization (HTTP 403).",
+            "next_step": "Open the token on GitHub -> Configure SSO and authorize the organization.",
+        }
+    if status_code == 403 and action == "create" and (
+        "resource not accessible by personal access token" in combined
+        or tok_kind == "fine_grained"
+    ):
+        return {
+            "state": "fine_grained_cannot_create",
+            "reason": "GitHub refused to create the repository with this fine-grained token (HTTP 403).",
+            "next_step": "A fine-grained token (github_pat_...) can create repositories only with Repository access 'All repositories' and the permission 'Administration: Read and write'. Edit the token on GitHub (Settings -> Developer settings -> Fine-grained tokens), or use a classic token (ghp_...) with the 'repo' scope.",
+        }
+    if status_code == 403 and tok_kind == "classic" and "repo" not in scopes:
+        sc_txt = ", ".join(scopes) if scopes else "none"
+        return {
+            "state": "missing_scope",
+            "reason": f"Classic PAT is missing the 'repo' scope (HTTP 403; current scopes: {sc_txt}).",
+            "next_step": "Edit your Classic PAT on GitHub, check the 'repo' scope, and save the updated token.",
+        }
+    if status_code == 403:
+        acc_perm = hdrs.get("x-accepted-github-permissions", "").strip()
+        extra = f" Required permission: {acc_perm}." if acc_perm else ""
+        return {
+            "state": "no_access",
+            "reason": f"GitHub denied access (HTTP 403: {msg or 'Forbidden'}).",
+            "next_step": f"Check token permissions ('repo' scope for Classic PAT, or Contents: Read & write on this repo for Fine-grained PAT).{extra}",
+        }
+    if status_code == 404:
+        return {
+            "state": "missing_or_invisible",
+            "reason": "Repository not found or hidden from this token (HTTP 404).",
+            "next_step": "Either the repo does not exist yet (use Init / Create repo), or it is private and missing from your fine-grained token's Repository access list.",
+        }
+    if status_code == 422 and "exist" in combined:
+        label = repo_name or "this name"
+        return {
+            "state": "already_exists",
+            "reason": f"Repository '{label}' already exists on this GitHub account (HTTP 422).",
+            "next_step": "Pick a different name, or attach the existing repository URL.",
+        }
+    return {
+        "state": "api_error",
+        "reason": f"GitHub returned HTTP {status_code}: {msg or 'request failed'}.",
+        "next_step": "Check GitHub status or token permissions and retry.",
+    }
+
+
+async def probe_github_token(token: str) -> dict:
+    """Validate a GitHub token via GET /user and report token type, scopes, and
+    whether it can create new personal repositories via POST /user/repos."""
+    tok = str(token or "").strip()
+    if not tok:
+        return {
+            "ok": False,
+            "state": "missing",
+            "token_kind": "none",
+            "login": "",
+            "scopes": [],
+            "can_create_repos": False,
+            "summary": "No GitHub token saved.",
+            "next_step": "Paste a Classic PAT (ghp_... with 'repo' scope) to push or auto-create GitHub repos.",
+        }
+    tok_kind = _github_token_kind(tok)
+    if not github_token_allowed():
+        return {
+            "ok": None,
+            "state": "not_github",
+            "token_kind": tok_kind,
+            "login": "",
+            "scopes": [],
+            "can_create_repos": False,
+            "summary": "The token belongs to the Repository URL's server, not GitHub - not checked.",
+            "next_step": "",
+        }
+    import httpx as _hx
+    try:
+        async with _hx.AsyncClient(timeout=15.0) as _c:
+            r = await _c.get(
+                "https://api.github.com/user",
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {tok}",
+                },
+            )
+    except (_hx.HTTPError, OSError, ValueError) as exc:
+        return {
+            "ok": False,
+            "state": "unreachable",
+            "token_kind": tok_kind,
+            "login": "",
+            "scopes": [],
+            "can_create_repos": False,
+            "summary": f"Could not reach api.github.com: {_redact_token(str(exc)[:120], tok)}",
+            "next_step": "Check your internet connection and retry.",
+        }
+    if r.status_code == 200:
+        try:
+            body = r.json() if isinstance(r.json(), dict) else {}
+        except (ValueError, TypeError):
+            body = {}
+        login = str(body.get("login") or "?")
+        scopes = _parse_oauth_scopes(dict(r.headers))
+        if tok_kind == "fine_grained":
+            return {
+                "ok": True,
+                "state": "ok_fine_grained",
+                "token_kind": tok_kind,
+                "login": login,
+                "scopes": scopes,
+                "can_create_repos": None,
+                "summary": f"Token OK (@{login} · fine-grained token)",
+                "next_step": "Pushing needs 'Contents: Read and write' on the repository. A fine-grained token (github_pat_...) can create repositories only with Repository access 'All repositories' and the permission 'Administration: Read and write'.",
+            }
+        if tok_kind == "classic":
+            if "repo" in scopes:
+                return {
+                    "ok": True,
+                    "state": "ok",
+                    "token_kind": tok_kind,
+                    "login": login,
+                    "scopes": scopes,
+                    "can_create_repos": True,
+                    "summary": f"Token OK (@{login} · classic PAT with 'repo' scope)",
+                    "next_step": "",
+                }
+            return {
+                "ok": False,
+                "state": "missing_scope",
+                "token_kind": tok_kind,
+                "login": login,
+                "scopes": scopes,
+                "can_create_repos": False,
+                "summary": f"Token valid (@{login}), but missing 'repo' scope (scopes: {', '.join(scopes) or 'none'})",
+                "next_step": "Edit your Classic PAT on GitHub -> Settings -> Developer settings -> Tokens (classic) and check 'repo'.",
+            }
+        return {
+            "ok": True,
+            "state": "ok",
+            "token_kind": tok_kind,
+            "login": login,
+            "scopes": scopes,
+            "can_create_repos": True,
+            "summary": f"Token OK (@{login})",
+            "next_step": "",
+        }
+    diag = diagnose_github_response(
+        r.status_code, r.text, dict(r.headers), action="probe", token=tok
+    )
+    return {
+        "ok": False,
+        "state": diag["state"],
+        "token_kind": tok_kind,
+        "login": "",
+        "scopes": _parse_oauth_scopes(dict(r.headers)),
+        "can_create_repos": False,
+        "summary": diag["reason"],
+        "next_step": diag["next_step"],
+    }
+
+
+async def get_workspace_remote_url(workspace: str, remote: str = "origin") -> str:
+    """Return the clean remote URL configured in *workspace* ('' if absent)."""
+    rem = str(remote or "origin").strip()
+    if not rem or rem.startswith("-"):
+        return ""
+    r = await _git_run(workspace, "git", "remote", "get-url", rem, timeout=10)
+    if r.returncode != 0:
+        return ""
+    return _strip_url_creds((r.stdout or "").strip())
+
+
+def _url_host(url: str) -> str:
+    u = _strip_url_creds(url)
+    if "://" not in u:
+        return ""
+    return u.split("://", 1)[1].split("/", 1)[0].split(":", 1)[0].lower()
+
+
+def github_token_allowed() -> bool:
+    """True when the Git panel token belongs to github.com (and may go to its API)."""
+    return _token_host_ok("https://github.com/")
+
+
+def _token_host_ok(remote_url: str) -> bool:
+    """The Git panel token belongs to the host of the configured repository
+    URL (github.com when none is set). It is never sent to another host: a
+    workspace origin elsewhere pushes with git's own credentials."""
+    host = _url_host(remote_url)
+    if not host:
+        return False
+    _repo = str((_load_settings() or {}).get("git_repo_url", "") or "")
+    return host == (_url_host(_repo) or "github.com")
+
+
+def _build_auth_url(remote_url: str, username: str, token: str) -> str:
+    """Build an inline auth URL for ONE git push invocation (never persisted)."""
+    u = _strip_url_creds(remote_url).rstrip("/")
+    if not u:
+        return ""
+    tok = str(token or "").strip()
+    if u.startswith("https://") and tok and _token_host_ok(u):
+        from urllib.parse import quote as _url_quote
+        usr = str(username or "").strip() or "x-access-token"
+        return f"https://{_url_quote(usr, safe='')}:{_url_quote(tok, safe='')}@{u[len('https://'):]}"
+    return u
+
+
 def _push_url() -> str:
-    """Inline push URL for ONE git push invocation. Credentials are never
-    persisted — not in the remote config, not on disk, only passed to the
-    single subprocess. https only; ssh remotes carry their own auth."""
+    """Inline push URL from global git_repo_url (legacy fallback only)."""
     _s = _load_settings() or {}
     _repo = str(_s.get("git_repo_url", "") or "").strip().rstrip("/")
     _user = str(_s.get("git_username", "") or "").strip()
     _token = str(_s.get("git_token", "") or "").strip()
     if not (_repo and _user and _token) or not _repo.startswith("https://"):
         return ""
-    from urllib.parse import quote as _url_quote
-    return f"https://{_url_quote(_user, safe='')}:{_url_quote(_token, safe='')}@{_repo[len('https://'):]}"
+    return _build_auth_url(_repo, _user, _token)
+
 
 async def push_after_commit(workspace: str) -> str:
-    """Auto-push HEAD after a successful hivemind commit. Fires ONLY when the
-    Git panel Auto-Push toggle is on, the credential gate is clear, and
-    repository URL + username + token are configured. Returns a status line
-    ("" = push not enabled — silent by design, same as the commit toggles)."""
+    """Auto-push HEAD after a successful hivemind commit.
+
+    Resolves the current workspace's own `origin` remote first (never pushes
+    workspace A to workspace B's global git_repo_url). Falls back to global
+    `git_repo_url` only when the workspace has no `origin` remote configured.
+    """
     if not _git_auto_push_enabled():
         return ""
     _block = auto_commit_block_reason(workspace)
     if _block:
         return f"ℹ️ auto-push skipped: {_block}"
-    _url = _push_url()
+    _s = _load_settings() or {}
+    _user = str(_s.get("git_username", "") or "").strip()
+    _token = str(_s.get("git_token", "") or "").strip()
+    _ws_remote = await get_workspace_remote_url(workspace, "origin")
+    if _ws_remote:
+        _url = _build_auth_url(_ws_remote, _user, _token)
+    else:
+        _url = _push_url()
     if not _url:
         return ("ℹ️ auto-push skipped: Repository URL / Username / Token "
                 "missing in the Git panel")
     _r = await _git_run(workspace, "git", "push", _url, "HEAD", timeout=120)
-    _s = _load_settings() or {}
-    _token = str(_s.get("git_token", "") or "")
     if _r.returncode == 0:
-        return "✅ auto-pushed HEAD to the configured repository"
-    _err = (_r.stderr or _r.stdout or "").strip()
-    if _token:
-        import urllib.parse as _up
-        _err = _err.replace(_token, "***")
-        _err = _err.replace(_up.quote(_token, safe=""), "***")
-        _err = _err.replace(_up.quote(_token), "***")  # H-audit: url-escaped form in git errors
-        _err = _err.replace(_token.replace("@", "%40"), "***")
+        _disp = _ws_remote or _strip_url_creds(str(_s.get("git_repo_url", "") or ""))
+        return f"✅ auto-pushed HEAD to {_disp or 'origin'}"
+    _err = _redact_token((_r.stderr or _r.stdout or "").strip(), _token)
     return f"❌ auto-push failed: {_err[:200]}"
+
+
+_SAFE_BRANCH_RE = _re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def _valid_branch_name(name: str) -> bool:
+    n = str(name or "").strip()
+    if not n or n.startswith("-") or n.startswith("/") or n.endswith("/") or n.endswith(".lock"):
+        return False
+    if ".." in n or "//" in n or "@{" in n:
+        return False
+    return bool(_SAFE_BRANCH_RE.fullmatch(n))
+
+
+async def exec_git_push(workspace: str, branch: str = "") -> str:
+    """Push a branch to the workspace's own `origin` (never forced) and
+    track it there, like `git push -u origin <branch>`."""
+    _block = auto_commit_block_reason(workspace)
+    if _block:
+        return f"ℹ️ git_push skipped: {_block}"
+    rem = "origin"
+    check = await _git_run(workspace, "git", "rev-parse", "--git-dir", timeout=15)
+    if check.returncode != 0:
+        return f"⚠️ git_push: {workspace} is not a git repository. Use git_repo(action='init') first."
+    ws_url = await get_workspace_remote_url(workspace, rem)
+    if not ws_url:
+        return (
+            "⚠️ git_push: workspace has no 'origin' remote. "
+            "Create one with git_repo(action='create')."
+        )
+    br = str(branch or "").strip()
+    if br:
+        if not _valid_branch_name(br):
+            return f"❌ git_push: invalid branch name '{br}'."
+    else:
+        br_r = await _git_run(workspace, "git", "rev-parse", "--abbrev-ref", "HEAD", timeout=15)
+        br = (br_r.stdout or "").strip() if br_r.returncode == 0 else ""
+        if not br or br == "HEAD":
+            return "⚠️ git_push: detached HEAD — specify a branch name or switch to a branch first."
+    _s = _load_settings() or {}
+    _user = str(_s.get("git_username", "") or "").strip()
+    _token = str(_s.get("git_token", "") or "").strip()
+    auth_url = _build_auth_url(ws_url, _user, _token)
+    r = await _git_run(workspace, "git", "push", auth_url, f"{br}:{br}", timeout=120)
+    if r.returncode != 0:
+        _err = _redact_token((r.stderr or r.stdout or "").strip(), _token)
+        return f"❌ git_push failed: {_err[:300]}"
+    # The push went to a URL, so git updated no tracking ref: set what
+    # `push -u origin` would have set.
+    await _git_run(workspace, "git", "update-ref", f"refs/remotes/{rem}/{br}", br, timeout=15)
+    await _git_run(workspace, "git", "config", f"branch.{br}.remote", rem, timeout=15)
+    await _git_run(workspace, "git", "config", f"branch.{br}.merge", f"refs/heads/{br}", timeout=15)
+    return f"✅ Pushed '{br}' to {rem} ({ws_url})"
+
+
+async def exec_git_branch(
+    workspace: str,
+    action: str = "list",
+    name: str = "",
+    switch: bool = True,
+) -> str:
+    """List, create, or switch local git branches safely (no force/delete)."""
+    check = await _git_run(workspace, "git", "rev-parse", "--git-dir", timeout=15)
+    if check.returncode != 0:
+        return f"⚠️ git_branch: {workspace} is not a git repository."
+    act = str(action or "list").strip().lower()
+    if act == "list":
+        r = await _git_run(workspace, "git", "branch", "--list", "--no-color", "-v", timeout=15)
+        if r.returncode != 0:
+            return f"❌ git_branch list failed: {(r.stderr or '').strip()[:200]}"
+        return (r.stdout or "").strip() or "(no branches yet)"
+    br = str(name or "").strip()
+    if not _valid_branch_name(br):
+        return f"❌ git_branch: invalid branch name '{br}'."
+    # `git switch`, not `git checkout <name>`: checkout falls back to a PATH
+    # of that name and silently overwrites its uncommitted changes.
+    if act == "create":
+        cmd = ("git", "switch", "-c", br) if switch else ("git", "branch", br)
+        r = await _git_run(workspace, *cmd, timeout=30)
+        if r.returncode != 0:
+            return f"❌ git_branch create failed: {(r.stderr or '').strip()[:200]}"
+        return f"✅ Created{' and switched to' if switch else ''} branch '{br}'"
+    if act == "switch":
+        r = await _git_run(workspace, "git", "switch", br, timeout=30)
+        if r.returncode != 0:
+            return f"❌ git_branch switch failed: {(r.stderr or '').strip()[:200]}"
+        return f"✅ Switched to branch '{br}'"
+    return f"⚠️ git_branch: unknown action '{act}' (use create or switch)"
 
 
 async def exec_git_commit(message: str, workspace: str,
@@ -228,8 +618,9 @@ async def exec_git_commit(message: str, workspace: str,
     add_result = await _git_run(workspace, "git", "add", "--", *_existing)
     if add_result.returncode != 0:
         return f"❌ git add failed: {add_result.stderr.strip()}"
+    _subject = (message.splitlines()[0].strip() if message else "")[:100] or "hivemind: update"
     commit_result = await _git_run(
-        workspace, "git", "commit", "-m", message[:72], "--", *_existing)
+        workspace, "git", "commit", "-m", _subject, "--", *_existing)
     if commit_result.returncode != 0:
         _err = commit_result.stderr.strip()
         if "nothing to commit" in _err.lower() or "no changes added" in _err.lower():
@@ -237,18 +628,71 @@ async def exec_git_commit(message: str, workspace: str,
         return f"❌ git commit failed: {_err}"
     hash_result = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
     short_hash = hash_result.stdout.strip()
-    return f"✅ Committed: [{short_hash}] {message[:72]}"
+    return f"✅ Committed: [{short_hash}] {_subject}"
 
 
-# ── 2.1 GIT-CHECKPOINTS (2026-08-24) ─────────────────────────────────────────
-#
-# History policy:
-#                     checkpoint merged (limited, edge case c).
+# ── 2.1 GIT-CHECKPOINTS (hidden snapshot refs under refs/hivemind/checkpoints/) ─
+# Checkpoints are stored as hidden snapshot refs so they NEVER add empty or
+# synthetic commits to HEAD / git log and are NEVER pushed to remotes.
+# Legacy `hivemind: checkpoint:` commits on HEAD remain readable/restorable.
+
+_CHECKPOINT_REF_PREFIX = "refs/hivemind/checkpoints/"
+_MAX_HIDDEN_CHECKPOINTS = 50
+# Checkpoint ref names sort in creation order (newest = last by name). The
+# commit date only has seconds, so several checkpoints in one second could
+# not be ordered by it.
+_CP_SORT = "--sort=-refname"
+_last_cp_stamp = [""]
+
+
+def _checkpoint_stamp() -> str:
+    import time as _time
+    ns = _time.time_ns()
+    stamp = _time.strftime("%Y%m%d-%H%M%S", _time.localtime(ns // 1_000_000_000)) + f"-{ns % 1_000_000_000:09d}"
+    if stamp <= _last_cp_stamp[0]:
+        stamp = _last_cp_stamp[0][:-9] + f"{int(_last_cp_stamp[0][-9:]) + 1:09d}"
+    _last_cp_stamp[0] = stamp
+    return stamp
+
+
+async def _is_hidden_checkpoint_hash(workspace: str, sha: str) -> str | None:
+    """Return the hidden checkpoint refname if *sha* matches a ref under
+    refs/hivemind/checkpoints/, else None."""
+    tgt = str(sha or "").strip().lower()
+    if not tgt:
+        return None
+    r = await _git_run(
+        workspace, "git", "for-each-ref",
+        "--format=%(objectname)%09%(refname)", _CHECKPOINT_REF_PREFIX,
+        timeout=15,
+    )
+    if r.returncode != 0:
+        return None
+    for line in (r.stdout or "").splitlines():
+        obj, _, refname = line.partition("\t")
+        if obj and (obj.lower() == tgt or obj.lower().startswith(tgt)):
+            return refname.strip()
+    return None
+
+
+async def _prune_hidden_checkpoints(workspace: str) -> None:
+    """Keep at most _MAX_HIDDEN_CHECKPOINTS newest hidden checkpoint refs."""
+    r = await _git_run(
+        workspace, "git", "for-each-ref",
+        _CP_SORT, "--format=%(refname)", _CHECKPOINT_REF_PREFIX,
+        timeout=15,
+    )
+    if r.returncode != 0:
+        return
+    refs = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+    for old_ref in refs[_MAX_HIDDEN_CHECKPOINTS:]:
+        await _git_run(workspace, "git", "update-ref", "-d", old_ref, timeout=10)
 
 
 async def exec_git_checkpoint(label: str, workspace: str,
                               files: list[str] | None = None) -> str:
-
+    """Create a hidden snapshot ref under refs/hivemind/checkpoints/ without
+    moving HEAD or adding commits to the branch history."""
     _block = auto_commit_block_reason(workspace)
     if _block:
         return f"ℹ️ checkpoint skipped: {_block}"
@@ -257,53 +701,48 @@ async def exec_git_checkpoint(label: str, workspace: str,
     if check.returncode != 0:
         return ""
     await ensure_commit_identity(workspace)
-    status = await _git_run(workspace, "git", "status", "--porcelain")
     head = await _git_run(workspace, "git", "rev-parse", "--verify", "HEAD")
-    has_head = head.returncode == 0
-    clean = not status.stdout.strip()
+    if head.returncode != 0:
+        return ""
+    head_sha = (head.stdout or "").strip()
+    status = await _git_run(workspace, "git", "status", "--porcelain")
+    msg = f"{_checkpoint_marker()} {label}"[:100]
 
-    if clean and has_head:
-        subj = await _git_run(workspace, "git", "log", "-1", "--pretty=%s")
-        if _is_checkpoint_subject(subj.stdout.strip()):
+    snap_sha = ""
+    if (status.stdout or "").strip():
+        st = await _git_run(workspace, "git", "stash", "create", msg, timeout=30)
+        if st.returncode == 0 and (st.stdout or "").strip():
+            snap_sha = (st.stdout or "").strip()
+    if not snap_sha:
+        ct = await _git_run(
+            workspace, "git", "commit-tree", "HEAD^{tree}",
+            "-p", head_sha, "-m", msg, timeout=15,
+        )
+        if ct.returncode != 0 or not (ct.stdout or "").strip():
             return ""
-        c = await _git_run(workspace, "git", "commit", "--allow-empty",
-                           "-m", f"{_checkpoint_marker()} {label}"[:72])
-        if c.returncode != 0:
-            return ""
-        h = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
-        return f"[checkpoint {h.stdout.strip()}: {label[:50]}]"
+        snap_sha = (ct.stdout or "").strip()
 
-    # DIRTY-REPO GUARD (2026-10-14, security fix): the checkpoint used to run
-    # `git add -A` on a dirty repo - the gravSandbox checkpoint commit
-    # (5a29baa) swept the owner's uncommitted work plus build artifacts into
-    # a run commit. Without an explicit file list from the RUN, a dirty repo
-    # is not ours to commit.
-    if not files:
-        logger.warning(
-            "[git_checkpoint] dirty repo and no run file list - checkpoint "
-            "skipped (would sweep foreign changes): %s", label[:60])
+    slug = _re.sub(r"[^a-zA-Z0-9._-]+", "-", str(label or "cp").strip()).strip("-")[:24] or "cp"
+    refname = f"{_CHECKPOINT_REF_PREFIX}{_checkpoint_stamp()}-{snap_sha[:6]}-{slug}"
+    upd = await _git_run(workspace, "git", "update-ref", refname, snap_sha, timeout=15)
+    if upd.returncode != 0:
         return ""
-    _existing = await _paths_on_disk_or_head(workspace, files)
-    if not _existing:
-        return ""
-    add = await _git_run(workspace, "git", "add", "--", *_existing)
-    if add.returncode != 0:
-        return ""
-    cmd = ["git", "commit", "-m", f"{_checkpoint_marker()} {label}"[:72]]
-    if not has_head:
-        cmd.append("--allow-empty")
-    cmd.extend(["--", *_existing])
-    c = await _git_run(workspace, *cmd)
-    if c.returncode != 0:
-        return ""
-    h = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
-    return f"[checkpoint {h.stdout.strip()}: {label[:50]}]"
+    await _prune_hidden_checkpoints(workspace)
+    return f"[checkpoint {snap_sha[:7]}: {label[:50]}]"
 
 
 async def get_last_checkpoint(workspace: str) -> str | None:
-    """Latest checkpoint commit (full hash) or None."""
-    # The nested _run() here was dead code (never called) and would have run a
-    # different command than the one below. Removed in the 2026-10-27 audit.
+    """Latest checkpoint hash (hidden snapshot ref first, then legacy HEAD commit)."""
+    r_ref = await _git_run(
+        workspace, "git", "for-each-ref",
+        _CP_SORT, "--format=%(objectname)", _CHECKPOINT_REF_PREFIX,
+        timeout=15,
+    )
+    if r_ref.returncode == 0:
+        for line in (r_ref.stdout or "").splitlines():
+            h = line.strip()
+            if h:
+                return h
     r = await _git_run(workspace, "git", "log", "--pretty=%H %s", "-n", "80",
                        timeout=30)
     if r.returncode != 0:
@@ -319,45 +758,96 @@ async def get_last_checkpoint(workspace: str) -> str | None:
 
 
 async def list_checkpoints(workspace: str, limit: int = 20) -> list[dict]:
-    """Checkpoint commits for the D7 review panel, newest first."""
+    """Checkpoint snapshots & legacy commits for the review panel, newest first."""
     try:
         n = max(1, min(100, int(limit or 20)))
     except (TypeError, ValueError):
         n = 20
-    r = await _git_run(workspace, "git", "log",
-                       "--pretty=%H%x09%at%x09%s", "-n", "200", timeout=30)
-    if r.returncode != 0:
-        return []
     marker = _checkpoint_marker()
     marker_low = marker.lower()
     marker_len = len(marker)
+    seen: set[str] = set()
     out: list[dict] = []
-    for line in r.stdout.splitlines():
-        h, _, rest = line.partition("\t")
-        ts, _, subj = rest.partition("\t")
-        if not h or not subj.strip().lower().startswith(marker_low):
-            continue
-        out.append({
-            "hash": h.strip(),
-            "short": h.strip()[:10],
-            "ts": int(ts) if str(ts).isdigit() else 0,
-            "label": subj.strip()[marker_len:].strip()[:120],
-        })
-        if len(out) >= n:
-            break
-    return out
+
+    def _clean_label(subj: str) -> str:
+        s = subj.strip()
+        if s.lower().startswith(marker_low):
+            return s[marker_len:].strip()[:120]
+        # `git stash create` prefixes "On <branch>: <msg>"
+        if ": " in s:
+            _, _, rest_s = s.partition(": ")
+            if rest_s.lower().startswith(marker_low):
+                return rest_s[marker_len:].strip()[:120]
+        return s[:120]
+
+    r_ref = await _git_run(
+        workspace, "git", "for-each-ref",
+        _CP_SORT,
+        "--format=%(objectname)%09%(committerdate:unix)%09%(contents:subject)",
+        _CHECKPOINT_REF_PREFIX,
+        timeout=20,
+    )
+    if r_ref.returncode == 0:
+        for line in (r_ref.stdout or "").splitlines():
+            h, _, rest = line.partition("\t")
+            ts, _, subj = rest.partition("\t")
+            h = h.strip()
+            if not h or h in seen:
+                continue
+            seen.add(h)
+            out.append({
+                "hash": h,
+                "short": h[:10],
+                "ts": int(ts) if str(ts).isdigit() else 0,
+                "label": _clean_label(subj),
+                "kind": "snapshot",
+            })
+
+    r = await _git_run(workspace, "git", "log",
+                       "--pretty=%H%x09%at%x09%s", "-n", "200", timeout=30)
+    if r.returncode == 0:
+        for line in r.stdout.splitlines():
+            h, _, rest = line.partition("\t")
+            ts, _, subj = rest.partition("\t")
+            h = h.strip()
+            if not h or h in seen or not subj.strip().lower().startswith(marker_low):
+                continue
+            seen.add(h)
+            out.append({
+                "hash": h,
+                "short": h[:10],
+                "ts": int(ts) if str(ts).isdigit() else 0,
+                "label": _clean_label(subj),
+                "kind": "legacy",
+            })
+
+    out.sort(key=lambda item: int(item.get("ts") or 0), reverse=True)
+    return out[:n]
 
 
 async def exec_git_restore_checkpoint(workspace: str, target: str) -> str:
-    """Restore tracked files to a specific checkpoint (D7).
+    """Restore tracked files to a specific checkpoint (hidden snapshot ref or legacy commit).
 
-    Only checkpoint commits are accepted. A safety stash snapshot is created
+    Only checkpoint targets are accepted. A safety stash snapshot is created
     first so a restore can never silently destroy uncommitted tracked work;
     untracked files are left in place (documented limitation).
     """
     tgt = str(target or "").strip()
     if not _SHA_RE.fullmatch(tgt):
         return "❌ restore: target must be a 7-40 character git hash"
+    hidden_ref = await _is_hidden_checkpoint_hash(workspace, tgt)
+    if hidden_ref:
+        safety = await _git_run(workspace, "git", "stash", "create",
+                                "checkpoint restore safety snapshot", timeout=30)
+        safety_sha = safety.stdout.strip() if safety.returncode == 0 else ""
+        co = await _git_run(workspace, "git", "checkout", tgt, "--", ".", timeout=60)
+        if co.returncode != 0:
+            return f"❌ restore: checkout failed: {co.stderr.strip()[:300]}"
+        msg = f"restored to checkpoint [{tgt[:7]}] (branch history unchanged)"
+        if safety_sha:
+            msg += (f"; safety snapshot {safety_sha[:10]} "
+                    f"(recover with: git stash apply {safety_sha[:10]})")
+        return msg
     subj = await _git_run(workspace, "git", "show", "-s", "--format=%s", tgt,
                           timeout=15)
     if subj.returncode != 0 or not _is_checkpoint_subject(subj.stdout):
@@ -553,9 +1043,15 @@ async def exec_git_undo_full(workspace: str) -> str:
     _safety = await _git_run(workspace, "git", "stash", "create",
                              "undo_last safety snapshot")
     _safety_sha = _safety.stdout.strip() if _safety.returncode == 0 else ""
-    reset = await _git_run(workspace, "git", "reset", "--hard", cp)
-    if reset.returncode != 0:
-        return f"❌ undo: reset failed: {reset.stderr.strip()}"
+    _is_hidden = bool(await _is_hidden_checkpoint_hash(workspace, cp))
+    if _is_hidden:
+        co = await _git_run(workspace, "git", "checkout", cp, "--", ".")
+        if co.returncode != 0:
+            return f"❌ undo: checkout failed: {co.stderr.strip()}"
+    else:
+        reset = await _git_run(workspace, "git", "reset", "--hard", cp)
+        if reset.returncode != 0:
+            return f"❌ undo: reset failed: {reset.stderr.strip()}"
     # B5 (audit 2026-11-03): the untracked cleanup could not tell a file the
     # run created from one the user had before it — stash create covers
     # tracked changes only, so unlinking destroyed user data. Move them into

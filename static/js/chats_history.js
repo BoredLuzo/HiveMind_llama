@@ -49,6 +49,8 @@ async function newChat() {
   _cpReset();  // PANEL-SCOPE (2026-10-03): a new chat starts with an empty code panel
   S.currentChatId = null;
   S.currentChatWorkspace = '';
+  S._savedChatTitle = '';
+  if (typeof _syncChatTitleInput === 'function') _syncChatTitleInput('');
   S.currentChatMessages = [];
   S._lastDirectRunModel = '';
   if (typeof updateModelsChip === 'function') updateModelsChip();
@@ -68,6 +70,7 @@ function showInfo(txt) {
   div.textContent = txt;
   c.appendChild(div);
   scrollBtmIfNearBottom(120);
+  return div;
 }
 
 // SETTINGS-SAVE-VISIBILITY (2026-09-15): fire-and-forget /settings posts used
@@ -672,20 +675,140 @@ async function persistCurrentChat(silent) {
   }
 }
 
+function _syncChatTitleInput(val) {
+  S.currentChatTitle = String(val || '');
+  var _el = document.getElementById('chat-title-input');
+  if (_el) _el.value = S.currentChatTitle;
+}
+
+function _fmtWorkspaceLabel(ws) {
+  var raw = String(ws || '').trim();
+  if (!raw) return '';
+  var parts = raw.split(/[/\\]+/).filter(Boolean);
+  if (raw.length <= 38 || parts.length <= 2) return raw;
+  return '\u2026/' + parts.slice(-2).join('/');
+}
+
+function _fmtChatLoadedTitle(title) {
+  var t = String(title || '').trim() || 'Untitled';
+  return t.length > 80 ? (t.slice(0, 79) + '\u2026') : t;
+}
+
+function _updateLoadedDividerTitle(chatId, newTitle) {
+  var c = document.getElementById('chat');
+  if (!c || !c.querySelectorAll) return;
+  c.querySelectorAll('.msg.divider[data-chat-loaded-id]').forEach(function(div) {
+    if (String(div.dataset.chatLoadedId || '') === String(chatId)) {
+      div.textContent = 'Chat loaded: ' + _fmtChatLoadedTitle(newTitle);
+    }
+  });
+}
+
+async function renameChat(chatId, newTitle) {
+  var trimmed = String(newTitle || '').trim();
+  if (!trimmed || !chatId) return false;
+  try {
+    var res = await fetch('/chats/' + encodeURIComponent(chatId), {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({title: trimmed})
+    });
+    if (!res.ok) {
+      showStatus('Renaming chat failed.');
+      return false;
+    }
+    var d = await res.json().catch(function() { return {}; });
+    var savedTitle = (d && d.title) ? String(d.title) : trimmed;
+    if (String(chatId) === String(S.currentChatId || '')) {
+      if (d && d.rev) S.currentRev = d.rev;
+      S._savedChatTitle = savedTitle;
+      _syncChatTitleInput(savedTitle);
+      _updateLoadedDividerTitle(chatId, savedTitle);
+    }
+    loadChatHistory();
+    showStatus('Chat renamed: ' + savedTitle);
+    return true;
+  } catch (e) {
+    showStatus('Renaming chat failed: ' + (e && e.message || e));
+    return false;
+  }
+}
+
+async function applyCurrentChatTitle() {
+  var _el = document.getElementById('chat-title-input');
+  var trimmed = String(_el ? _el.value : (S.currentChatTitle || '')).trim();
+  if (S.currentChatId) {
+    if (!trimmed) {
+      showStatus('Chat name cannot be empty.');
+      _syncChatTitleInput(S._savedChatTitle || '');
+      return false;
+    }
+    return await renameChat(S.currentChatId, trimmed);
+  }
+  _syncChatTitleInput(trimmed);
+  showStatus(trimmed ? ('Chat name set: ' + trimmed) : 'Chat name cleared (will use first prompt).');
+  return true;
+}
+
+function _startInlineChatRename(chatId, titleEl, currentTitle) {
+  if (!titleEl || (titleEl.dataset && titleEl.dataset.editing === '1')) return;
+  if (titleEl.dataset) titleEl.dataset.editing = '1';
+  var orig = String(currentTitle || 'Untitled');
+  var inp = document.createElement('input');
+  inp.type = 'text';
+  inp.className = 'chat-hist-title-input';
+  inp.maxLength = 200;
+  inp.value = orig;
+  titleEl.textContent = '';
+  titleEl.appendChild(inp);
+  inp.focus();
+  if (typeof inp.select === 'function') inp.select();
+  inp.addEventListener('click', function(ev) { ev.stopPropagation(); });
+  var _done = false;
+  function _finish(commit) {
+    if (_done) return;
+    _done = true;
+    if (titleEl.dataset) delete titleEl.dataset.editing;
+    var next = String(inp.value || '').trim();
+    if (commit && next && next !== orig) {
+      titleEl.textContent = next;
+      renameChat(chatId, next).then(function(ok) {
+        if (!ok) titleEl.textContent = orig;
+      });
+    } else {
+      titleEl.textContent = orig;
+    }
+  }
+  inp.addEventListener('keydown', function(ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); _finish(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); _finish(false); }
+  });
+  inp.addEventListener('blur', function() { _finish(true); });
+}
+
 async function _persistCurrentChatNow(silent) {
   _autosaveChatMessage();
   if (!S.currentChatMessages.length) return false;
-  // Generate title from first user message (only on creation; existing titles stay)
+  var _titleInp = document.getElementById('chat-title-input');
+  var _customTitle = String(_titleInp ? _titleInp.value : (S.currentChatTitle || '')).trim();
+  // Generate title from first user message (only on creation when no custom name is set)
   const firstUser = S.currentChatMessages.find(function(m){return m.role==='user';});
-  const title = firstUser ? firstUser.content.slice(0, 48) : 'Chat ' + new Date().toLocaleTimeString();
+  const title = _customTitle || (firstUser ? firstUser.content.slice(0, 48) : 'Chat ' + new Date().toLocaleTimeString());
   try {
     if (S.currentChatId) {
-      // Update existing — do not overwrite the title (preserve user-named titles)
+      // Update existing — only send title if the user explicitly changed it in the Chats tab
+      var _putBody = {
+        messages: S.currentChatMessages,
+        workspace: S.currentChatWorkspace || S.workspace || '',
+        base_rev: S.currentRev || 0
+      };
+      var _titleChanged = Boolean(_customTitle && _customTitle !== String(S._savedChatTitle || ''));
+      if (_titleChanged) _putBody.title = _customTitle;
       var _putRes = await fetch('/chats/' + S.currentChatId, {
         method: 'PUT', headers: {'Content-Type': 'application/json'},
         // CHAT-WS-PRESERVE: keep the chat's own workspace (global setting
         // must not re-point an existing chat's run chain).
-        body: JSON.stringify({messages: S.currentChatMessages, workspace: S.currentChatWorkspace || S.workspace || '', base_rev: S.currentRev || 0})
+        body: JSON.stringify(_putBody)
       });
       if (_putRes.status === 409) {
         // SERVER WINS (2026-10-03): adopt the saved messages, keep only
@@ -699,6 +822,12 @@ async function _persistCurrentChatNow(silent) {
       } else if (_putRes.ok) {
         var _pj = await _putRes.json().catch(function () { return {}; });
         if (_pj.rev) S.currentRev = _pj.rev;
+        if (_titleChanged) {
+          var _tSaved = (_pj && _pj.title) ? String(_pj.title) : _customTitle;
+          S._savedChatTitle = _tSaved;
+          _syncChatTitleInput(_tSaved);
+          _updateLoadedDividerTitle(S.currentChatId, _tSaved);
+        }
       }
     } else {
       // Create new
@@ -706,7 +835,13 @@ async function _persistCurrentChatNow(silent) {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({title: title, messages: S.currentChatMessages, workspace: S.workspace || ''})
       })).json();
-      if (r && r.id) { S.currentChatId = r.id; S.currentRev = r.rev || 0; S.currentChatWorkspace = S.workspace || ''; }
+      if (r && r.id) {
+        S.currentChatId = r.id;
+        S.currentRev = r.rev || 0;
+        S.currentChatWorkspace = S.workspace || '';
+        S._savedChatTitle = (r.chat && r.chat.title) ? String(r.chat.title) : title;
+        _syncChatTitleInput(S._savedChatTitle);
+      }
     }
   } catch(e) {
     if (!silent) showStatus('Saving chat failed: ' + e.message);
@@ -768,10 +903,28 @@ function searchChatHistory(q) {
         const prev = document.createElement('div'); prev.className = 'chat-hist-preview';
         prev.textContent = ch.snippet || '';
         const meta = document.createElement('div'); meta.className = 'chat-hist-meta';
-        meta.textContent = (ch.match_in || 'title') + (ch.updated_at ? ' \u00B7 ' + String(ch.updated_at).slice(0, 16) : '');
+        var _sMeta = [ch.match_in || 'title'];
+        var _sWs = _fmtWorkspaceLabel(ch.workspace || '');
+        if (_sWs) _sMeta.push(_sWs);
+        if (ch.updated_at) _sMeta.push(String(ch.updated_at).slice(0, 16));
+        meta.textContent = _sMeta.join(' \u00B7 ');
+        const actions = document.createElement('div'); actions.className = 'chat-hist-actions';
+        const editBtn = document.createElement('button'); editBtn.className = 'chat-hist-edit';
+        editBtn.type = 'button'; editBtn.textContent = '\u270E';
+        editBtn.title = 'Rename chat';
+        if (typeof editBtn.setAttribute === 'function') editBtn.setAttribute('aria-label', 'Rename chat');
+        actions.appendChild(editBtn);
         info.appendChild(title); info.appendChild(prev); info.appendChild(meta);
-        item.appendChild(dot); item.appendChild(info);
-        item.addEventListener('click', function() { loadChat(ch.id); });
+        item.appendChild(dot); item.appendChild(info); item.appendChild(actions);
+        editBtn.addEventListener('click', function(e) {
+          e.stopPropagation();
+          _startInlineChatRename(ch.id, title, ch.title || 'Untitled');
+        });
+        item.addEventListener('click', function(e) {
+          if (title.dataset && title.dataset.editing === '1') return;
+          if (e.target && e.target.closest && e.target.closest('.chat-hist-actions, .chat-hist-title-input')) return;
+          loadChat(ch.id);
+        });
         c.appendChild(item);
       });
     } catch (e) {}
@@ -802,7 +955,11 @@ async function loadChatHistory() {
       const dot  = document.createElement('div'); dot.className = 'chat-hist-dot';
       const info = document.createElement('div'); info.className = 'chat-hist-info';
       const title = document.createElement('div'); title.className = 'chat-hist-title'; title.textContent = ch.title;
-      const prev  = document.createElement('div'); prev.className = 'chat-hist-preview'; prev.textContent = ch.preview;
+      const wsEl  = document.createElement('div');
+      var _wsRaw = String(ch.workspace || '').trim();
+      wsEl.className = 'chat-hist-ws' + (_wsRaw ? '' : ' empty');
+      wsEl.textContent = _wsRaw ? ('\uD83D\uDCC1 ' + _fmtWorkspaceLabel(_wsRaw)) : 'Default workspace';
+      if (_wsRaw) wsEl.title = _wsRaw;
       const meta  = document.createElement('div'); meta.className = 'chat-hist-meta';
       var _msgN = ch.msg_count;
       var _tokN = ch.tokens || 0;
@@ -818,22 +975,35 @@ async function loadChatHistory() {
         bad.textContent = '\u26A0 interrupted';
         meta.appendChild(bad);
       }
+      const actions = document.createElement('div'); actions.className = 'chat-hist-actions';
+      const editBtn = document.createElement('button'); editBtn.className = 'chat-hist-edit';
+      editBtn.type = 'button'; editBtn.textContent = '\u270E';
+      editBtn.title = 'Rename chat';
+      if (typeof editBtn.setAttribute === 'function') editBtn.setAttribute('aria-label', 'Rename chat');
       const del  = document.createElement('button'); del.className = 'chat-hist-del'; del.textContent = '\u00D7';
       del.title = 'Delete chat';
+      actions.appendChild(editBtn);
+      actions.appendChild(del);
 
-      info.appendChild(title); info.appendChild(prev); info.appendChild(meta);
-      item.appendChild(dot); item.appendChild(info); item.appendChild(del);
+      info.appendChild(title); info.appendChild(wsEl); info.appendChild(meta);
+      item.appendChild(dot); item.appendChild(info); item.appendChild(actions);
 
-      (function(chatId) {
+      (function(chatId, chatTitle) {
         item.addEventListener('click', function(e) {
-          if (e.target === del) return;
+          if (title.dataset && title.dataset.editing === '1') return;
+          if (e.target === del || e.target === editBtn) return;
+          if (e.target && e.target.closest && e.target.closest('.chat-hist-actions, .chat-hist-title-input')) return;
           loadChat(chatId);
+        });
+        editBtn.addEventListener('click', function(e) {
+          e.stopPropagation();
+          _startInlineChatRename(chatId, title, chatTitle);
         });
         del.addEventListener('click', function(e) {
           e.stopPropagation();
           deleteChat(chatId);
         });
-      })(ch.id);
+      })(ch.id, ch.title || 'Untitled');
 
       c.appendChild(item);
     });
@@ -858,6 +1028,8 @@ async function loadChat(chatId, live) {
 
     S.currentChatId = chatId;
     S.currentRev = chat.rev || 0;
+    S._savedChatTitle = String(chat.title || '');
+    _syncChatTitleInput(S._savedChatTitle);
     S.currentChatMessages = chat.messages || [];
     setPauseBtnState('idle');
     setStopBtnState('idle');
@@ -933,7 +1105,8 @@ async function loadChat(chatId, live) {
       document.getElementById('chat').appendChild(_bn);
     }
     scrollBtm();
-    showInfo('Chat loaded: ' + chat.title.slice(0,40));
+    var _loadedDiv = showInfo('Chat loaded: ' + _fmtChatLoadedTitle(chat.title));
+    if (_loadedDiv && _loadedDiv.dataset) _loadedDiv.dataset.chatLoadedId = String(chatId);
     loadChatHistory();  // refresh active state
     if (live) return;
     try {
@@ -957,7 +1130,11 @@ async function loadChat(chatId, live) {
 async function deleteChat(chatId) {
   if (!confirm('Delete chat?')) return;
   await fetch('/chats/' + chatId, {method: 'DELETE'});
-  if (S.currentChatId === chatId) S.currentChatId = null;
+  if (S.currentChatId === chatId) {
+    S.currentChatId = null;
+    S._savedChatTitle = '';
+    _syncChatTitleInput('');
+  }
   loadChatHistory();
 }
 

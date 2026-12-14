@@ -12,12 +12,16 @@ import shlex
 from . import _shared
 
 
-_GIT_STATUS_ALLOWED_SUBS = ("status", "diff", "log", "show", "blame")
+_GIT_STATUS_ALLOWED_SUBS = (
+    "status", "diff", "log", "show", "blame",
+    "branch", "remote", "tag", "stash",
+)
 _GIT_STATUS_SAFE_FLAGS = frozenset({
     "--short", "-s", "--stat", "--name-only", "--name-status",
     "--oneline", "--cached", "--staged", "--no-patch", "-w",
     "--porcelain", "--branch", "-b", "--graph", "--decorate",
-    "-p", "--patch",
+    "-p", "--patch", "-v", "--verbose", "-a", "--all",
+    "--list", "-r", "--remotes", "--abbrev-ref",
 })
 _GIT_STATUS_VALUE_FLAGS = frozenset({"-n", "--max-count", "-L"})
 
@@ -63,6 +67,20 @@ def _parse_git_status_cmd(raw_cmd: object) -> tuple[str, list[str]]:
             if ".." not in parts:
                 extra.append(tok)
             i += 1
+    # READ-ONLY: branch/tag/remote/stash take names that WRITE (`branch foo`
+    # creates, `remote set-url` rewires the push target). Only listing forms.
+    flags = [t for t in extra if t.startswith("-")]
+    names = [t for t in extra if not t.startswith("-")]
+    if sub == "branch":
+        return sub, ["git", "branch", "--list", *[f for f in flags if f in ("-a", "--all", "-r", "--remotes", "-v", "--verbose")]]
+    if sub == "tag":
+        return sub, ["git", "tag", "--list", *names[:1]]
+    if sub == "remote":
+        return sub, ["git", "remote", "-v"]
+    if sub == "stash":
+        if names[:1] == ["show"]:
+            return sub, ["git", "stash", "show", "-p", *[n for n in names[1:2] if n.startswith("stash@{")]]
+        return sub, ["git", "stash", "list"]
     if sub == "log":
         has_cap = any(t in ("-n", "--max-count") for t in extra)
         if not has_cap:
@@ -79,7 +97,8 @@ async def _inline_tool_git_status(args: dict, workspace: Path, _workspace_lock: 
             "GIT_UNAVAILABLE",
             "git tools not loaded - git features disabled",
             tool="git_status")
-    cmd, argv = _parse_git_status_cmd(args.get("cmd", "status"))
+    cmd, argv = _parse_git_status_cmd(
+        f"{args.get('cmd') or 'status'} {args.get('args') or ''}".strip())
     r = None
     try:
         r = await asyncio.create_subprocess_exec(
@@ -95,7 +114,16 @@ async def _inline_tool_git_status(args: dict, workspace: Path, _workspace_lock: 
                 f"git {cmd} exited with code {r.returncode}: {stderr_str[:500]}",
                 tool="git_status",
                 details={"cmd": cmd, "exit_code": r.returncode})
-        return (stdout_str or stderr_str)[:4000]
+        out_text = (stdout_str or stderr_str)[:4000]
+        try:
+            from settings import load_settings as _ls_gs
+            from hive_functions.git_tools import _redact_token as _rt_gs
+            _tok_gs = str((_ls_gs() or {}).get("git_token") or "")
+            if _tok_gs:
+                out_text = _rt_gs(out_text, _tok_gs)
+        except (ImportError, OSError, ValueError, TypeError):
+            pass
+        return out_text
     except Exception as e:
         if r is not None and getattr(r, "returncode", 0) is None:
             from tools.sandbox import kill_tree_and_reap as _gs_kill_reap
@@ -225,3 +253,181 @@ async def _inline_tool_git_commit(args: dict, workspace: Path, _workspace_lock: 
             "GIT_COMMIT_FAILED",
             f"git_commit failed: {e}",
             tool="git_commit" )
+
+
+def _current_push_policy() -> str:
+    """Resolve git_model_push_policy ('off' | 'ask' | 'auto', default 'ask')."""
+    try:
+        from tools.runner import _run_settings_snapshot
+        snap = _run_settings_snapshot.get()
+        if isinstance(snap, dict) and "git_model_push_policy" in snap:
+            raw = str(snap.get("git_model_push_policy") or "ask").strip().lower()
+            return raw if raw in ("off", "ask", "auto") else "ask"
+    except (ImportError, AttributeError, TypeError, ValueError):
+        pass
+    try:
+        from settings import load_settings as _ls_pol
+        raw = str((_ls_pol() or {}).get("git_model_push_policy") or "ask").strip().lower()
+        return raw if raw in ("off", "ask", "auto") else "ask"
+    except (ImportError, OSError, TypeError, ValueError):
+        return "ask"
+
+
+async def _inline_tool_git_branch(args: dict, workspace: Path, _workspace_lock: str | None) -> str:
+    """List, create, or switch local git branches safely."""
+    if not _shared._GIT_TOOLS_AVAILABLE:
+        return _tool_error_response("GIT_UNAVAILABLE", "git tools not loaded — git features disabled", tool="git_branch")
+    raw_ws = str(args.get("workspace", "") or "").strip()
+    ws = str(_inline_resolve_path(workspace, raw_ws)) if raw_ws else str(workspace)
+    if err := _inline_check_workspace(Path(ws), _workspace_lock, "git_branch"):
+        return err
+    action = str(args.get("action") or "list").strip().lower()
+    name = str(args.get("name") or "").strip()
+    switch = bool(args.get("switch", True))
+    if action in ("create", "switch") and not name:
+        return _tool_error_response("MISSING_ARG", f"name is required for git_branch action='{action}'", tool="git_branch")
+    try:
+        from hive_functions.git_tools import exec_git_branch
+        return await exec_git_branch(ws, action=action, name=name, switch=switch)
+    except (OSError, ValueError, TypeError, RuntimeError) as e:
+        return _tool_error_response("GIT_BRANCH_FAILED", f"git_branch failed: {e}", tool="git_branch")
+
+
+async def _inline_tool_git_push(args: dict, workspace: Path, _workspace_lock: str | None) -> str:
+    """Push the current branch (or named branch) to the workspace's own remote."""
+    if not _shared._GIT_TOOLS_AVAILABLE:
+        return _tool_error_response("GIT_UNAVAILABLE", "git tools not loaded — git features disabled", tool="git_push")
+    if _current_push_policy() == "off":
+        return _tool_error_response(
+            "GIT_PUSH_DISABLED",
+            "Pushing is turned off by the user (Git panel: 'Model may push and create repos' = Never). Do not retry; tell the user the commit is ready to push.",
+            tool="git_push",
+        )
+    if args.get("force") is True:
+        return _tool_error_response("FORBIDDEN", "Force push is never allowed.", tool="git_push")
+    raw_ws = str(args.get("workspace", "") or "").strip()
+    ws = str(_inline_resolve_path(workspace, raw_ws)) if raw_ws else str(workspace)
+    if err := _inline_check_workspace(Path(ws), _workspace_lock, "git_push"):
+        return err
+    try:
+        from hive_functions.git_tools import exec_git_push
+        return await exec_git_push(ws, branch=str(args.get("branch") or "").strip())
+    except (OSError, ValueError, TypeError, RuntimeError) as e:
+        return _tool_error_response("GIT_PUSH_FAILED", f"git_push failed: {e}", tool="git_push")
+
+
+async def _inline_tool_git_repo(args: dict, workspace: Path, _workspace_lock: str | None) -> str:
+    """git init the workspace, or create a GitHub repo and attach it as origin."""
+    if not _shared._GIT_TOOLS_AVAILABLE:
+        return _tool_error_response("GIT_UNAVAILABLE", "git tools not loaded — git features disabled", tool="git_repo")
+    raw_ws = str(args.get("workspace", "") or "").strip()
+    ws = str(_inline_resolve_path(workspace, raw_ws)) if raw_ws else str(workspace)
+    if err := _inline_check_workspace(Path(ws), _workspace_lock, "git_repo"):
+        return err
+    action = str(args.get("action") or "").strip().lower()
+    from hive_functions.git_tools import (
+        _git_run, _redact_token, _hivemind_install_dir,
+        ensure_commit_identity, get_workspace_remote_url,
+    )
+    from settings import load_settings as _ls_repo
+    _s = _ls_repo() or {}
+    _token = str(_s.get("git_token") or "").strip()
+
+    if action == "init":
+        import os as _os
+        if _os.path.normcase(_os.path.abspath(ws)) == _os.path.normcase(_hivemind_install_dir()):
+            return _tool_error_response(
+                "FORBIDDEN",
+                "Refusing to run git init inside the HiveMind install directory.",
+                tool="git_repo",
+            )
+        default_br = str(args.get("default_branch") or _s.get("git_default_branch") or "main").strip()
+        chk = await _git_run(ws, "git", "rev-parse", "--git-dir", timeout=10)
+        if chk.returncode == 0:
+            return f"Workspace '{ws}' is already a git repository."
+        ir = await _git_run(ws, "git", "init", "-b", default_br, timeout=15)
+        if ir.returncode != 0:
+            return _tool_error_response("GIT_INIT_FAILED", (ir.stderr or "").strip()[:200], tool="git_repo")
+        await ensure_commit_identity(ws)
+        return f"✅ Initialized git repository in '{ws}' (branch: {default_br})"
+
+    if action == "create":
+        if _current_push_policy() == "off":
+            return _tool_error_response(
+                "GIT_PUSH_DISABLED",
+                "Creating repositories is turned off by the user (Git panel: 'Model may push and create repos' = Never). Do not retry.",
+                tool="git_repo",
+            )
+        from hive_functions.git_tools import github_token_allowed
+        if not _token or not github_token_allowed():
+            return _tool_error_response(
+                "GIT_TOKEN_MISSING",
+                "No GitHub token configured in the Git panel — cannot create a GitHub repository.",
+                tool="git_repo",
+            )
+        import os as _os
+        import re as _re
+        if _os.path.normcase(_os.path.abspath(ws)) == _os.path.normcase(_hivemind_install_dir()):
+            return _tool_error_response(
+                "FORBIDDEN",
+                "Refusing to create/attach a repo in the HiveMind install directory.",
+                tool="git_repo",
+            )
+        if await get_workspace_remote_url(ws, "origin"):
+            return _tool_error_response(
+                "ORIGIN_EXISTS",
+                "This workspace already has an 'origin' remote; push there with git_push.",
+                tool="git_repo",
+            )
+        repo_name = str(args.get("name") or "").strip()
+        if not repo_name or not _re.fullmatch(r"[A-Za-z0-9._-]{1,100}", repo_name):
+            return _tool_error_response(
+                "INVALID_ARGUMENT",
+                "name must be 1-100 chars of letters, digits, '.', '_', or '-'.",
+                tool="git_repo",
+            )
+        private = bool(args.get("private", True))
+        desc = str(args.get("description") or "").strip()[:200]
+        import httpx
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {_token}",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                r = await client.post(
+                    "https://api.github.com/user/repos",
+                    headers=headers,
+                    json={"name": repo_name, "private": private, "description": desc, "auto_init": False},
+                )
+            if r.status_code != 201:
+                from hive_functions.git_tools import diagnose_github_response as _diag_gh
+                diag = _diag_gh(
+                    r.status_code, r.text, dict(r.headers),
+                    action="create", repo_name=repo_name, token=_token,
+                )
+                return _tool_error_response(
+                    "GITHUB_CREATE_FAILED",
+                    f"{diag['reason']}\nNext step: {diag['next_step']}",
+                    tool="git_repo",
+                    details={"state": diag["state"], "http_status": r.status_code},
+                )
+            payload = r.json() if isinstance(r.json(), dict) else {}
+            clone_url = str(payload.get("clone_url") or payload.get("html_url") or "").strip()
+            html_url = str(payload.get("html_url") or clone_url).strip()
+            chk = await _git_run(ws, "git", "rev-parse", "--git-dir", timeout=10)
+            if chk.returncode != 0:
+                default_br = str(args.get("default_branch") or _s.get("git_default_branch") or "main").strip()
+                await _git_run(ws, "git", "init", "-b", default_br, timeout=15)
+            await ensure_commit_identity(ws)
+            if clone_url:
+                await _git_run(ws, "git", "remote", "add", "origin", clone_url, timeout=10)
+            return f"✅ Created GitHub repo ({'private' if private else 'public'}): {html_url} and attached as origin"
+        except (OSError, ValueError, TypeError, RuntimeError, httpx.HTTPError) as e:
+            return _tool_error_response("GITHUB_CREATE_FAILED", _redact_token(str(e)[:200], _token), tool="git_repo")
+
+    return _tool_error_response(
+        "INVALID_ARGUMENT",
+        f"Unknown git_repo action '{action}' (use init or create).",
+        tool="git_repo",
+    )

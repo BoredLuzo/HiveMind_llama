@@ -1004,10 +1004,10 @@ function _gitWs() {
 async function testGitConfig() {
   var btn = document.getElementById('git-test-btn');
   var result = document.getElementById('git-test-result');
-  if (btn) btn.textContent = 'Teste...';
+  if (btn) btn.textContent = 'Testing...';
   // GIT-TEST ROUTE FIX (2026-09-22): /git/test never existed (404 x3)
-    // - validation lives at /git/validate.
-    try {
+  // - validation lives at /git/validate.
+  try {
     var res = await fetch('/git/validate', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -1019,21 +1019,41 @@ async function testGitConfig() {
     S._gitRemote = { state: data.remote_state || '', msg: data.remote_msg || '',
                      hint: data.remote_hint || '', valid: !!data.valid,
                      branch: data.branch || '' };
-    var _remoteBad = (data.remote_ok === false);
-    var _remote = '';
-    if (data.remote_state === 'missing_or_invisible') {
-      _remote = ' | ⚠ ' + (data.remote_hint || data.remote_msg || '');
-    } else if (data.remote_msg) {
-      _remote = ' | ' + data.remote_msg;
-    }
+    _refreshGitWsRemote();
     updateAgentGitLine();
+    var lines = [];
+    var tone = 'var(--green)';
     if (data.valid) {
-      if (result) { result.textContent = '\u2713 ' + (data.branch ? ('OK - ' + data.branch) : 'Connection OK') + _remote; result.style.color = _remoteBad ? '#e0a030' : 'var(--green)'; }
+      lines.push('\u2713 Workspace: ' + (data.branch ? ('git repo (' + data.branch + ')') : 'Connection OK'));
     } else {
-      if (result) { result.textContent = '\u2717 ' + (data.reason || 'Error') + _remote; result.style.color = 'var(--red)'; }
+      lines.push('\u2717 Workspace: ' + (data.reason || 'Error'));
+      tone = 'var(--red)';
+    }
+    if (data.token_summary) {
+      var tokIcon = (data.token_ok === false) ? '\u2717 ' : (data.token_next_step ? '\u26A0 ' : '\u2713 ');
+      lines.push(tokIcon + data.token_summary);
+      if (data.token_next_step) lines.push('  Next step: ' + data.token_next_step);
+      if (data.token_ok === false) tone = 'var(--red)';
+      else if (data.token_next_step && tone === 'var(--green)') tone = '#e0a030';
+    }
+    if (data.remote_state === 'missing_or_invisible') {
+      lines.push('\u26A0 Remote: ' + (data.remote_hint || data.remote_msg || ''));
+      if (tone === 'var(--green)') tone = '#e0a030';
+    } else if (data.remote_msg && data.remote_state !== 'not_github') {
+      lines.push((data.remote_ok ? '\u2713 ' : '\u26A0 ') + 'Remote: ' + data.remote_msg);
+      if (data.remote_ok === false && tone === 'var(--green)') tone = '#e0a030';
+    }
+    if (result) {
+      result.style.display = 'block';
+      result.textContent = lines.join('\n');
+      result.style.color = tone;
     }
   } catch(e) {
-    if (result) { result.textContent = '\u2717 Server error'; result.style.color = 'var(--red)'; }
+    if (result) {
+      result.style.display = 'block';
+      result.textContent = '\u2717 Server error';
+      result.style.color = 'var(--red)';
+    }
   }
   if (btn) btn.textContent = 'Test connection';
 }
@@ -1087,9 +1107,13 @@ async function initGitRepo() {
         valid: !!data.repo_valid,
         branch: data.branch || (S._gitRemote ? S._gitRemote.branch : '')
       };
-      updateAgentGitLine();
+      _refreshGitWsRemote();
+    updateAgentGitLine();
       if (data.already_existed) {
-        if (statusEl) { statusEl.textContent = '\u2713 Repo already exists (branch: ' + (data.branch || '?') + ')'; statusEl.style.color = 'var(--green)'; }
+        var _exGm = data.github_msg ? (' | ' + data.github_msg) : '';
+        var _exCol = (data.github_msg && data.github_msg.indexOf('created') === -1 && data.github_msg.indexOf('already exists') === -1)
+          ? '#e0a030' : 'var(--green)';
+        if (statusEl) { statusEl.textContent = '\u2713 Repo already exists (branch: ' + (data.branch || '?') + ')' + _exGm; statusEl.style.color = _exCol; }
       } else if (data.cloned) {
         if (statusEl) { statusEl.textContent = '\u2713 Repo cloned: ' + data.repo; statusEl.style.color = 'var(--green)'; }
       } else if (data.initialized) {
@@ -1108,7 +1132,7 @@ async function initGitRepo() {
   } catch(e) {
     if (statusEl) { statusEl.textContent = '\u2717 Server error: ' + e.message; statusEl.style.color = 'var(--red)'; }
   }
-  if (btn) btn.textContent = 'Create repo';
+  if (btn) btn.textContent = 'Init / Create repo';
 }
 
 async function gitStash(action) {
@@ -1215,6 +1239,25 @@ async function gitReset(hard) {
   }
 }
 
+// "Where pushes go": names the active workspace's own repository.
+function _setGitWsRemoteLine(isRepo, remote) {
+  var el = document.getElementById('git-ws-remote-line');
+  if (!el) return;
+  if (remote) el.textContent = 'This workspace pushes to: ' + remote;
+  else if (isRepo) el.textContent = 'Active workspace: local git repo with no origin remote (uses Fallback Repo URL below, if set).';
+  else el.textContent = 'Active workspace: not a git repository yet \u2014 click Init / Create repo below.';
+}
+
+async function _refreshGitWsRemote() {
+  try {
+    var ws = (typeof _gitWs === 'function') ? _gitWs() : '';
+    var res = await fetch('/git/status' + (ws ? ('?workspace=' + encodeURIComponent(ws)) : ''));
+    if (!res.ok) return;
+    var data = await res.json();
+    _setGitWsRemoteLine(!!data.repo_valid, data.workspace_remote || '');
+  } catch (e) { /* the line stays empty when git status is unavailable */ }
+}
+
 async function loadGitConfig(s) {
   S.duoGitAutocommit = s.duo_git_autocommit || false;
   S.gitRepoUrl = s.git_repo_url || '';
@@ -1247,14 +1290,15 @@ async function loadGitConfig(s) {
   if (tokInp) {
     tokInp.value = '';
     tokInp.placeholder = S.gitTokenSaved
-      ? '••••••••  (token saved — enter a new one to replace)'
+      ? '•••••••• (saved — paste to replace)'
       : 'Personal Access Token';
   }
-  var brInp = document.getElementById('git-branch-inp');
-  if (brInp) brInp.value = S.gitBranch;
+  _refreshGitWsRemote();
   // v0.96.5: Additional git config fields
   var autoPushTog = document.getElementById('git-auto-push-toggle');
   if (autoPushTog) autoPushTog.checked = s.git_auto_push || false;
+  var pushPolSel = document.getElementById('git-model-push-policy');
+  if (pushPolSel) pushPolSel.value = s.git_model_push_policy || 'ask';
   // Telegram gateway master switch (hivemind_gateway veto, 2026-10-05)
   var tgTog = document.getElementById('tg-enabled-toggle');
   if (tgTog) tgTog.checked = s.telegram_gateway_enabled || false;

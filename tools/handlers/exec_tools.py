@@ -454,6 +454,32 @@ async def _inline_tool_run_python(args: dict, workspace: Path, _workspace_lock: 
                 pass
 
 
+# Best effort: also inside `bash -c '...'`, `$(...)` and with a path to git.
+# Force means -f (also in a cluster like -fu), --force*, --mirror or a
+# "+ref" refspec.
+_BASH_GIT_PUSH_RE = re.compile(
+    r"(?:^|[;&|(\n\"'`])\s*(?:env\s+\S+=\S+\s+)*"
+    r"(?:\"[^\"\n]*[\\/]|[^\s;&|\"'`]*[\\/])?git(?:\.exe)?\"?\s+"
+    r"(?:(?:-[cC]\s+\S+|--git-dir(?:=\S+|\s+\S+)|--work-tree(?:=\S+|\s+\S+))\s+)*push\b([^;&|\n]*)",
+    re.IGNORECASE,
+)
+_BASH_FORCE_FLAG_RE = re.compile(
+    r"(?:^|\s)(?:-[a-zA-Z]*f[a-zA-Z]*|--force\S*|--mirror|\+\S+)(?=[\s'\"`)]|$|=)")
+
+
+def _detect_bash_git_push(cmd: str) -> tuple[bool, bool]:
+    """Return (is_git_push, is_force_push) for a shell command string."""
+    text = str(cmd or "")
+    is_push = False
+    is_force = False
+    for m in _BASH_GIT_PUSH_RE.finditer(text):
+        is_push = True
+        tail = m.group(1) or ""
+        if _BASH_FORCE_FLAG_RE.search(tail):
+            is_force = True
+    return is_push, is_force
+
+
 async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: str | None) -> str:
     cmd = str((args or {}).get("cmd", "") or "")
     if not cmd.strip():
@@ -468,6 +494,19 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             "RUN_BASH_BLOCKED",
             f"Command blocked: dangerous pattern '{_bl_hit}' detected. Use safer alternatives.",
             tool="run_bash" , details={"cmd": cmd[:400]})
+    _is_push, _is_force = _detect_bash_git_push(cmd)
+    if _is_force:
+        return _tool_error_response(
+            "RUN_BASH_BLOCKED",
+            "Force push (git push --force / -f) is never allowed.",
+            tool="run_bash", details={"cmd": cmd[:400]})
+    if _is_push:
+        from tools.handlers.git_tools import _current_push_policy as _bash_push_pol
+        if _bash_push_pol() == "off":
+            return _tool_error_response(
+                "RUN_BASH_BLOCKED",
+                "Autonomous git push is disabled (Git Integration -> Model Permissions = Never).",
+                tool="run_bash", details={"cmd": cmd[:400]})
     # A3 (audit 2026-11-03): POSIX has no translation layer. This used to be
     # assigned only inside the win32 block below, so every POSIX run_bash read
     # an unbound name and died as RUN_BASH_EXEC_ERROR.

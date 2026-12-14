@@ -298,6 +298,20 @@ def _evict_condensed_from_read_guard(condensed_files: Iterable | None, ws_str: s
         )
 
 
+def _slot_parallelism(slot) -> int | None:
+    """Return llama-server parallel slot count for *slot*, or None if unknown."""
+    if slot is None:
+        return None
+    for attr in ("n_parallel", "_n_parallel"):
+        val = getattr(slot, attr, None)
+        if val is not None:
+            try:
+                return int(val)
+            except (TypeError, ValueError):
+                pass
+    return 1
+
+
 async def _duo_compress_cycle(ctx, ps):
     exec_mdl = ps.carry["exec_mdl"]
     _call_sigs = ps._call_sigs
@@ -464,6 +478,12 @@ async def _duo_compress_cycle(ctx, ps):
     # silently forget — see docs/architecture.md.
     _comp_mdl = exec_mdl
     _comp_port = _dport
+    _coder_slot_for_comp = None
+    try:
+        from backend.llama_server_manager import manager as _lsm_comp
+        _coder_slot_for_comp = _lsm_comp.get_slot_by_port(_dport)
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError):
+        _coder_slot_for_comp = None
     # LOCAL-ONLY: no LLM compression call happens, so
     # loading a light compressor (up to 240s wait, can
     # evict the coder) would be pure wasted pause.
@@ -479,12 +499,6 @@ async def _duo_compress_cycle(ctx, ps):
             # slower self-compression. If the light
             # model does not fit NEXT TO the coder, the
             # coder compresses itself (default below).
-            _coder_slot_for_comp = None
-            try:
-                _coder_slot_for_comp = _lsm_comp.get_slot_by_port(_dport)
-            except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError):
-                _coder_slot_for_comp = None
-            _coder_slot_id = getattr(_coder_slot_for_comp, "slot_id", None)
             _comp_ctx_try = 16384
             _fit_comp = _lsm_comp.can_fit(
                 _comp_llm_cfg, _comp_ctx_try,
@@ -517,6 +531,20 @@ async def _duo_compress_cycle(ctx, ps):
                 "[COMPRESS-MODEL] light model %s unavailable (%s) - using coder model for compression",
                 _comp_llm_cfg, _cm_err,
             )
+    # SINGLE-SLOT KV-CACHE PROTECTION (2026-12-14): when no separate light
+    # compressor is available and the coder runs on a single llama-server slot
+    # (n_parallel <= 1), sending an LLM summary request to the coder's own port
+    # overwrites its KV prefix (reuse=0% on the next round). Prefer the instant
+    # local summary unless the user explicitly requested full LLM mode.
+    if not _effective_local_only and _comp_port == _dport and _duo_mode != "full":
+        _coder_np = _slot_parallelism(_coder_slot_for_comp)
+        if _coder_np is not None and _coder_np <= 1:
+            _effective_local_only = True
+            logger.info(
+                "[COMPRESS-MODEL] single-slot coder on port %d (n_parallel=%d) with no separate compressor "
+                "— using local summary to preserve coder KV cache",
+                _dport, _coder_np,
+            )
     _mini_retry_done = False  # MINI-SHRINK-RETRY (2026-09-07)
     # COMP-ARGS-ONCE (2026-09-10): shared kwargs for all
     # compression calls this cycle (messages passed per call).
@@ -541,7 +569,7 @@ async def _duo_compress_cycle(ctx, ps):
         max_tool_rounds=_max_tool_rounds,
         compression_mode=_comp_mode,
         cut_index=_comp_cut,
-        local_only=_compress_local_only,
+        local_only=_effective_local_only,
         # WHOLE-TAIL-DROP (2026-10-31): if summary +
         # kept raw tail still exceed the compression
         # threshold, drop the oldest whole tail turns.

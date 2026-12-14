@@ -105,7 +105,7 @@ runs and the release zip are untouched: `.coveragerc`, the helper scripts and
 ## What does not ship
 
 `export-ignore` in `.gitattributes` excludes `tests/`, `scripts/`, `bench/`,
-`docs/releases/`, `docs/architecture.md`, `docs/integrations.md`, screenshots,
+`docs/releases/`, `docs/architecture.md`, `docs/technical_debt.md`, `docs/integrations.md`, screenshots,
 `CONTRIBUTING.md`, dev config/scripts (e.g. `prepush_check.ps1`, `promote_main.bat`,
 `ruff.toml`, `.coveragerc`), and repo dotfiles — the release ZIP ships only the
 runtime app, launchers, and end-user docs (`AGENTS.md` stays included). Internal

@@ -97,7 +97,7 @@ function toggleAgentConfig() {
   if (!body) return;
   var open = body.style.display !== 'none';
   body.style.display = open ? 'none' : 'block';
-  if (arrow) arrow.style.transform = open ? '' : 'rotate(180deg)';
+  if (arrow) arrow.style.transform = open ? 'rotate(-90deg)' : '';
 }
 
 function setJudgeBias(val) {
@@ -721,6 +721,10 @@ const AGENT_COLORS = {
 function renderAgentMap(highlightAgents) {
   const c = document.getElementById('h-agentmap');
   if (!c) return;
+  // The role chips belong to the pipeline: only there do all these roles
+  // run. Other modes show their models in the #h-models chip instead.
+  c.innerHTML = '';
+  if ((S.mode || 'auto') !== 'pipeline') return;
   const order = ['judge','analyst','refiner','critic','synthesizer','direct','vision'];
   // 2-char labels — more readable than 5-char truncation
   const AGENT_SHORT = {
@@ -742,7 +746,6 @@ function renderAgentMap(highlightAgents) {
       .replace('-thinking','⚡')
       .replace('-think','*');
   }
-  c.innerHTML = '';
   order.forEach(function(agent) {
     const info = S.currentAssignments[agent];
     if (!info || !info.model) return;
@@ -1245,6 +1248,7 @@ async function loadSettings() {
     if (dcmEl && S.duoCoderModel) dcmEl.value = S.duoCoderModel;
     var dcrmEl = document.getElementById('duo-critic-model-sel');
     if (dcrmEl) dcrmEl.value = S.duoCriticModel || '';
+    checkDuoModels();
     // COMPRESSION MODEL + FIX FLAGS (2026-09-07)
     S.duoCompressModel = s.duo_compress_model || '';
     S.duoErrorRollup   = s.duo_error_rollup !== false;
@@ -1896,6 +1900,7 @@ function populateDuoModelGroup() {
 function onDuoPlannerModelChange(model) {
   S.duoPlannerModel = model || '';
   postSettings({duo_planner_model: S.duoPlannerModel});
+  checkDuoModels();
   // HINT LIVENESS (2026-10-04, user): the chat image hint reads
   // currentAssignments - keep it in sync here too, or the hint shows the
   // previous planner until the image is re-attached.
@@ -1942,6 +1947,49 @@ function _applyDuoModelChange(agentKey, stateField, settingKey, model, extraPatc
   if (typeof refreshCtxEstimates === 'function') refreshCtxEstimates();
   if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
+  checkDuoModels();
+}
+
+// One check for "can this model start at all?" (files, llama.cpp version,
+// GPU build). Shows each problem as its reason plus the next step; the box
+// stays hidden when every model can start.
+async function showModelProblems(box, names) {
+  if (!box) return;
+  names = (names || []).filter(Boolean);
+  var key = names.join('|');
+  box.dataset.key = key;
+  var problems = {};
+  try {
+    if (names.length) {
+      var q = names.map(function(n) { return 'name=' + encodeURIComponent(n); }).join('&');
+      problems = (await (await fetch('/models/ready?' + q)).json()).problems || {};
+    }
+  } catch (e) { /* only a hint, the run itself reports the problem too */ }
+  if (box.dataset.key !== key) return;  // picked something else meanwhile
+  box.textContent = '';
+  Object.keys(problems).forEach(function(model) {
+    var lines = String(problems[model] || '').split('\n');
+    var item = document.createElement('div');
+    item.className = 'model-problem';
+    var title = document.createElement('div');
+    title.className = 'model-problem-t';
+    title.textContent = '\u26A0 ' + lines[0];
+    item.appendChild(title);
+    var fix = lines.slice(1).join(' ').trim();
+    if (fix) {
+      var fixEl = document.createElement('div');
+      fixEl.className = 'model-problem-fix';
+      fixEl.textContent = fix;
+      item.appendChild(fixEl);
+    }
+    box.appendChild(item);
+  });
+  box.style.display = box.childNodes.length ? 'block' : 'none';
+}
+
+function checkDuoModels() {
+  showModelProblems(document.getElementById('duo-model-problem'),
+    [S.duoCoderModel, S.duoPlannerModel, S.duoAgenticMode ? '' : S.duoCriticModel]);
 }
 
 function onDuoCoderModelChange(model) {
@@ -2136,6 +2184,7 @@ function setModeUI(mode) {
   updateReasoningCardVisibility();
   updateModeDesc();
   updateComplexityVisibility();
+  renderAgentMap();
   if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
 }

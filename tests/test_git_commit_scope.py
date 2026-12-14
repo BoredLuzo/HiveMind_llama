@@ -111,7 +111,10 @@ out = asyncio.run(G.exec_git_checkpoint("cp with deletion", str(repo4),
                                         files=["gone2.txt"]))
 check("3c checkpoint records the deletion", out.startswith("[checkpoint"),
       out[:80])
-check("3d gone2.txt is gone from HEAD", "gone2.txt" not in head_files(repo4))
+_cp_ref = asyncio.run(G.get_last_checkpoint(str(repo4)))
+_cp_tree = git(repo4, "ls-tree", "-r", "--name-only", _cp_ref).stdout.splitlines() if _cp_ref else []
+check("3d gone2.txt is gone from checkpoint tree (without polluting HEAD)",
+      "gone2.txt" not in _cp_tree and "gone2.txt" in head_files(repo4))
 
 print("\n=== _paths_on_disk_or_head (the shared scope filter) ===\n")
 repo5 = make_repo()

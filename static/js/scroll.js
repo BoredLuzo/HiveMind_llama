@@ -111,6 +111,14 @@ function _chatEnsureFollowListener() {
     if (e.deltaY < 0) { _chatFollow = false; c._userUpTs = now; _updateJumpBtmBtn(); }
     c.scrollTo({ top: to, behavior: 'smooth' });
   }, { passive: false, capture: true });
+  if (typeof ResizeObserver === 'function') {
+    try {
+      var _ro = new ResizeObserver(function() {
+        if (!_chatFollow) _updateJumpBtmBtn();
+      });
+      _ro.observe(c);
+    } catch (e) {}
+  }
 }
 
 var _POINTER_MOVE_PX = 4;

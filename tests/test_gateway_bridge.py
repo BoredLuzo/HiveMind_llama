@@ -1597,8 +1597,8 @@ async def t_tg_visibility():
                          "preview": "Soll ich Tests schreiben?",
                          "decision_id": "d9", "kind": "ask"}
     await br.mirror_tick()
-    check("VIS: ask card says NOT the approval gate",
-          any("NOT the approval gate" in m for m in ms.messages))
+    check("VIS: ask card clearly prompts for text or quick option",
+          any("The agent asks" in m and "Reply with any short text" in m for m in ms.messages))
 
 
 # ── GATE FORCE OWNER OVERRIDE (2026-10-07): /gate off lifts the toml ───
@@ -1820,8 +1820,11 @@ async def t_tg_audit():
                           "kind": "ask", "preview": "Postgres or sqlite?",
                           "decision_id": "d8"}
     await br4.mirror_tick()
-    check("ASKBTN: open question has no keyboard",
-          ms4.markups[-1] is None)
+    # open question now offers quick-reply buttons (Decide yourself / Skip)
+    _open_btns = [b for row in ((ms4.markups[-1] or {}).get("inline_keyboard") or []) for b in row]
+    check("ASKBTN: open question offers Decide yourself / Skip quick-reply buttons",
+          any(":auto:" in b.get("callback_data", "") for b in _open_btns)
+          and any(":skip:" in b.get("callback_data", "") for b in _open_btns))
 
 
 def t_429_retry():

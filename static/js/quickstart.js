@@ -53,13 +53,6 @@ function _qsUpdateModeDesc() {
   note.textContent = _QS_MODE_DESCS[sel.value] || _QS_MODE_DESCS.auto;
 }
 
-function _qsUpdateDirectToolsState() {
-  var chk = _qsEl('qs-direct-tools-on');
-  var tier = _qsEl('qs-direct-tools-tier');
-  if (!chk || !tier) return;
-  tier.disabled = !chk.checked;
-}
-
 function _qsRenderEnvSummary() {
   var el = _qsEl('qs-env-summary');
   if (!el) return;
@@ -116,23 +109,12 @@ function qsStepNext() {
 }
 
 // Says before the first run whether the picked models can start on this PC.
-async function _qsCheckModels() {
-  var box = _qsEl('qs-model-problem');
-  if (!box) return;
+function _qsCheckModels() {
   var names = ['qs-direct-model', 'qs-coder-model'].map(function(id) {
     return (_qsEl(id) && _qsEl(id).value) || '';
-  }).filter(Boolean);
+  });
   if (!(S.models || []).length) names = [];  // the box above says what to do
-  var key = names.join('|');
-  box.dataset.key = key;
-  var problems = [];
-  try {
-    var q = names.map(function(n) { return 'name=' + encodeURIComponent(n); }).join('&');
-    if (q) problems = Object.values((await (await fetch('/models/ready?' + q)).json()).problems || {});
-  } catch (e) { /* only a hint, the run itself reports the problem too */ }
-  if (box.dataset.key !== key) return;  // picked something else meanwhile
-  box.textContent = problems.join('\n\n');
-  box.style.display = problems.length ? 'block' : 'none';
+  if (typeof showModelProblems === 'function') showModelProblems(_qsEl('qs-model-problem'), names);
 }
 
 async function qsRescanModels() {
@@ -180,14 +162,20 @@ function qsPickAfterRun(mode) {
   if (cKeep) cKeep.classList.toggle('selected', keep);
 }
 
-// checkpoints only run with the git name + email from Configs, Git Integration
+// git tools and checkpoints need a git name + email (typed here or saved in Configs)
 function _qsUpdateGitHint() {
   var box = _qsEl('qs-git-checkpoints');
+  var tools = _qsEl('qs-git-tools');
   var hint = _qsEl('qs-git-hint');
   if (!hint) return;
   var s = S._lastSettings || {};
-  var hasIdentity = !!(String(s.git_username || '').trim() && String(s.git_email || '').trim());
-  hint.style.display = (box && box.checked && !hasIdentity) ? 'block' : 'none';
+  var uEl = _qsEl('qs-git-username');
+  var eEl = _qsEl('qs-git-email');
+  var u = uEl ? String(uEl.value || '').trim() : String(s.git_username || '').trim();
+  var e = eEl ? String(eEl.value || '').trim() : String(s.git_email || '').trim();
+  var hasIdentity = !!(u && e);
+  var wantsGit = (box && box.checked) || (tools && tools.checked);
+  hint.style.display = (wantsGit && !hasIdentity) ? 'block' : 'none';
 }
 
 function openQuickStartModal(isFirstRun) {
@@ -207,8 +195,14 @@ function openQuickStartModal(isFirstRun) {
   var curWs = (s.workspace || S.workspace || '').toString().trim();
   var curDirectWs = s.direct_workspace_mode || 'temp';
   var curCoderTier = s.duo_coder_tool_tier || 'core';
-  var curDirectToolsOn = (s.direct_tools_enabled !== false);
-  var curDirectToolsTier = s.direct_tools_tier || 'research';
+  // One select: "Off" stands for direct_tools_enabled = false.
+  var curDirectToolsTier = (s.direct_tools_enabled === false) ? 'off' : (s.direct_tools_tier || 'readonly');
+  var curGitTools = String(s.git_tools_enabled === undefined ? 'auto' : s.git_tools_enabled).toLowerCase();
+  var gitToolsOff = ['false', '0', 'off', 'no', 'never'].indexOf(curGitTools) >= 0;
+  // "auto" (the default) means on as soon as any git credential is saved.
+  var gitHasCreds = ['git_repo_url', 'git_username', 'git_email'].some(function(k) {
+    return String(s[k] || '').trim();
+  }) || !!s.git_token_saved;
   var curLowVram = (s.ui_low_vram_app_window === true);
   var curStt = (s.stt_enabled === true);
   var curTts = (s.tts_enabled === true);
@@ -220,10 +214,14 @@ function openQuickStartModal(isFirstRun) {
   var curThinkBlocks = ['auto', 'open', 'closed'].indexOf(s.ui_thinking_blocks) >= 0 ? s.ui_thinking_blocks : 'auto';
 
   _qsInitial = {
+    git_tools_off: gitToolsOff,
+    direct_tools_tier: curDirectToolsTier,
     vram_budget_gb: curVram,
     direct_model: curDirect,
     coder_model: curCoder,
-    workspace: curWs
+    workspace: curWs,
+    git_username: String(s.git_username || '').trim(),
+    git_email: String(s.git_email || '').trim()
   };
 
   var vramEl = _qsEl('qs-vram-gb');
@@ -255,6 +253,21 @@ function openQuickStartModal(isFirstRun) {
   qsPickAfterRun(curAfterRun);
   var gitCpEl = _qsEl('qs-git-checkpoints');
   if (gitCpEl) gitCpEl.checked = curGitCp;
+  var gitToolsEl = _qsEl('qs-git-tools');
+  if (gitToolsEl) gitToolsEl.checked = !gitToolsOff && (gitHasCreds || curGitTools === 'true');
+  var gitUserEl = _qsEl('qs-git-username');
+  if (gitUserEl) gitUserEl.value = String(s.git_username || '').trim();
+  var gitEmailEl = _qsEl('qs-git-email');
+  if (gitEmailEl) gitEmailEl.value = String(s.git_email || '').trim();
+  var gitPolEl = _qsEl('qs-git-push-policy');
+  if (gitPolEl) gitPolEl.value = s.git_model_push_policy || 'ask';
+  var gitTokEl = _qsEl('qs-git-token');
+  if (gitTokEl) {
+    gitTokEl.value = '';
+    gitTokEl.placeholder = s.git_token_saved
+      ? '•••••••• (saved - paste to replace)'
+      : 'Optional - only to push/create on GitHub';
+  }
   _qsUpdateGitHint();
   var thinkBlocksEl = _qsEl('qs-thinking-blocks');
   if (thinkBlocksEl) thinkBlocksEl.value = curThinkBlocks;
@@ -272,12 +285,8 @@ function openQuickStartModal(isFirstRun) {
   var ctierEl = _qsEl('qs-coder-tier');
   if (ctierEl) ctierEl.value = curCoderTier;
 
-  var dtOnEl = _qsEl('qs-direct-tools-on');
-  if (dtOnEl) dtOnEl.checked = curDirectToolsOn;
-
   var dtTierEl = _qsEl('qs-direct-tools-tier');
   if (dtTierEl) dtTierEl.value = curDirectToolsTier;
-  _qsUpdateDirectToolsState();
 
   var statusEl = _qsEl('qs-status');
   if (statusEl) {
@@ -317,8 +326,8 @@ async function saveQuickStartSettings() {
     var wsVal = ((_qsEl('qs-workspace') && _qsEl('qs-workspace').value) || '').trim();
     var directWsVal = (_qsEl('qs-direct-ws-mode') && _qsEl('qs-direct-ws-mode').value) || 'temp';
     var coderTierVal = (_qsEl('qs-coder-tier') && _qsEl('qs-coder-tier').value) || 'core';
-    var directToolsOn = !!(_qsEl('qs-direct-tools-on') && _qsEl('qs-direct-tools-on').checked);
-    var directToolsTier = (_qsEl('qs-direct-tools-tier') && _qsEl('qs-direct-tools-tier').value) || 'research';
+    var directToolsTier = (_qsEl('qs-direct-tools-tier') && _qsEl('qs-direct-tools-tier').value) || 'readonly';
+    var gitToolsOn = !!(_qsEl('qs-git-tools') && _qsEl('qs-git-tools').checked);
     var lowVramApp = !!(_qsEl('qs-browser-lowvram') && _qsEl('qs-browser-lowvram').checked);
     var sttOn = !!(_qsEl('qs-stt-enabled') && _qsEl('qs-stt-enabled').checked);
     var ttsOn = !!(_qsEl('qs-tts-enabled') && _qsEl('qs-tts-enabled').checked);
@@ -330,13 +339,17 @@ async function saveQuickStartSettings() {
     var coderModel = (_qsEl('qs-coder-model') && _qsEl('qs-coder-model').value) || '';
     var vramRaw = parseFloat((_qsEl('qs-vram-gb') && _qsEl('qs-vram-gb').value) || '');
 
+    var gitUserVal = ((_qsEl('qs-git-username') && _qsEl('qs-git-username').value) || '').trim();
+    var gitEmailVal = ((_qsEl('qs-git-email') && _qsEl('qs-git-email').value) || '').trim();
+    var gitPushPol = (_qsEl('qs-git-push-policy') && _qsEl('qs-git-push-policy').value) || 'ask';
+    var gitTokVal = ((_qsEl('qs-git-token') && _qsEl('qs-git-token').value) || '').trim();
+
     var patch = {
       mode: modeVal,
       direct_workspace_mode: directWsVal,
       duo_coder_tool_tier: coderTierVal,
       duo_action_approval_enabled: !!(_qsEl('qs-approval') && _qsEl('qs-approval').checked),
-      direct_tools_enabled: directToolsOn,
-      direct_tools_tier: directToolsTier,
+      direct_tools_enabled: directToolsTier !== 'off',
       ui_low_vram_app_window: lowVramApp,
       stt_enabled: sttOn,
       tts_enabled: ttsOn,
@@ -345,9 +358,32 @@ async function saveQuickStartSettings() {
       ui_thinking_blocks: thinkBlocks,
       duo_coder_after_run: afterRun,
       duo_git_checkpoints: !!(_qsEl('qs-git-checkpoints') && _qsEl('qs-git-checkpoints').checked),
+      git_model_push_policy: gitPushPol,
       desktop_notifications: !!(_qsEl('qs-desktop-notify') && _qsEl('qs-desktop-notify').checked),
       ui_quickstart_done: true
     };
+    if (gitUserVal || gitUserVal !== (_qsInitial.git_username || '')) {
+      patch.git_username = gitUserVal;
+    }
+    if (gitEmailVal || gitEmailVal !== (_qsInitial.git_email || '')) {
+      patch.git_email = gitEmailVal;
+    }
+    if (gitTokVal) {
+      patch.git_token = gitTokVal;
+    }
+    // "Off" keeps the last tier, so switching tools on again restores it.
+    if (directToolsTier !== 'off') {
+      patch.direct_tools_tier = directToolsTier;
+    }
+    // "auto" turns git on once a credential exists, so only an explicit
+    // choice is saved: on after "off", or off where auto would switch it on.
+    var gitCredsAfter = !!(gitUserVal || gitEmailVal || gitTokVal || (S._lastSettings || {}).git_token_saved
+      || String((S._lastSettings || {}).git_repo_url || '').trim());
+    if (gitToolsOn && _qsInitial.git_tools_off) {
+      patch.git_tools_enabled = 'true';
+    } else if (!gitToolsOn && !_qsInitial.git_tools_off && gitCredsAfter) {
+      patch.git_tools_enabled = 'false';
+    }
     if (S.settingsRev !== undefined && S.settingsRev !== null) {
       patch.ui_rev = S.settingsRev;
     }

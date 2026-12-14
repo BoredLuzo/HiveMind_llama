@@ -75,6 +75,8 @@ if _node:
         _extract_fn(_app_js, "function _createThinkBlock()"),
         _extract_fn(_app_js, "function _thinkBlockPref()"),
         _extract_fn(_app_js, "function _thinkBlockStarted(tb)"),
+        "var _MSG_COPY_ICON = '';",
+        _extract_fn(_app_js, "function _msgCopyBtn(kind, title)"),
     ])
 
     _harness_js = r"""

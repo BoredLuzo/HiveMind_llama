@@ -93,6 +93,8 @@ COMMAND_SPEC: dict[str, dict] = {
                  "extra": ("/gate off - never ask, also in the run that is working now",
                            "/gate on - ask in phone and browser runs",
                            "/gate ask|deny - only phone runs: ask, or refuse at once")},
+    "git":      {"usage": "/git [ask|auto|off]", "group": "env",
+                 "desc": "show workspace git remote & model push policy, or set it"},
     "cron":     {"usage": "/cron <add|list|del|run> ...", "group": "sched",
                  "desc": "scheduled agent runs"},
     "purge":    {"usage": "/purge", "group": "power",
@@ -116,8 +118,8 @@ _EXTRA = (
     "\n"
     "- APPROVALS & QUESTIONS -\n"
     "🛡 Approval card: the full command is shown.\n"
-    "Reply 1 (allow once) / 2 (always this file or\n"
-    "exact call) / 3 (deny), or tap Stop asking.\n"
+    "Reply 1 (allow once) / 3 (deny) - on phone runs\n"
+    "also 2 (always this file or call) - or tap a button.\n"
     "\n"
     "❓ Agent question: reply with free text -\n"
     "your answer goes straight back into the agent.\n"
@@ -224,3 +226,31 @@ def wants_arg_first(name: str) -> bool:
 
 def is_cancel(text: str) -> bool:
     return str(text or "").strip().lower() in CANCEL_WORDS
+
+
+def bot_commands_payload() -> list[dict[str, str]]:
+    """Build the Telegram setMyCommands payload from COMMAND_SPEC."""
+    out: list[dict[str, str]] = []
+    for name, spec in COMMAND_SPEC.items():
+        if name == "pair":
+            continue
+        cmd = str(name).strip().lower()
+        desc = str(spec.get("desc") or cmd).strip()[:256]
+        if cmd and desc:
+            out.append({"command": cmd, "description": desc})
+    return out
+
+
+def suggest_command(raw_text: str) -> str | None:
+    """Suggest the closest known command for a mistyped '/...' or '\\...' input."""
+    import difflib
+    t = str(raw_text or "").strip()
+    if not t:
+        return None
+    if t[0] in ("/", "\\"):
+        t = t[1:]
+    head = t.split(None, 1)[0].split("@", 1)[0].strip().lower()
+    if not head:
+        return None
+    matches = difflib.get_close_matches(head, list(COMMAND_WHITELIST.keys()), n=1, cutoff=0.6)
+    return matches[0] if matches else None

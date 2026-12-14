@@ -103,6 +103,10 @@ class TelegramApi:
         before storing it). Never called by the poll loop."""
         return await self._call("getMe")
 
+    async def set_my_commands(self, commands: list[dict[str, str]]) -> dict:
+        """setMyCommands — register the native Telegram '/' command menu."""
+        return await self._call("setMyCommands", commands=commands)
+
     async def get_updates(self, offset: int, timeout_s: int,
                           allowed_updates: list[str] | None = None) -> list:
         """offset=-1 drops the backlog (returns only the newest update)."""

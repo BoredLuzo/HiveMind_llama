@@ -34,7 +34,7 @@ async def _duo_run_finalize(ctx, ps):
     after the runner's sync.
     """
     from core.duo.preflight import (
-        _auto_commit_chunk, _auto_push_after_commit, _git_checkpoints_enabled,
+        _auto_commit_chunk, _auto_push_after_commit,
     )
     from context.resume import _load_resume_block, _write_resume_block
     from infra.ask_user_governor import cleanup_governor as _cleanup_governor
@@ -85,27 +85,6 @@ async def _duo_run_finalize(ctx, ps):
             _push_out = await _auto_push_after_commit(ps._ws_str)
             if _push_out:
                 yield await ctx.emit({"type": "status", "content": _push_out})
-    elif (_git_checkpoints_enabled(ctx)
-          and not ctx.duo_config.git_autocommit
-          and ctx.duo_stop_reason in ("completed", "graceful_stop")
-          and ps._ws_str):
-        try:
-            from hive_functions.git_tools import exec_git_squash_checkpoints as _sq
-            # NO prefix read here anymore (2026-11-03): consolidate_only
-            # builds its own "<prefix> checkpoint: session consolidated (N
-            # checkpoints)" marker message; the `message` argument is only
-            # used by the run-file fold path.
-            _sq_out = await _sq("checkpoint consolidation",
-                                ps._ws_str, consolidate_only=True)
-            if _sq_out:
-                yield await ctx.emit({"type": "status", "content": _sq_out})
-            if _sq_out and _sq_out.startswith("✅"):
-                _push_out = await _auto_push_after_commit(ps._ws_str)
-                if _push_out:
-                    yield await ctx.emit({"type": "status", "content": _push_out})
-        except (ImportError, OSError, RuntimeError, ValueError, KeyError,
-                AttributeError) as _sq_err:
-            logger.debug("[GIT-CONSOLIDATE] skipped: %s", _sq_err)
     # AUDIT-FIX D2: resume safety net — on every non-complete stop
     # (abort/timeout/hard_stop/loop) write a resume block, so the
     # next start can continue. Only if none exists yet.

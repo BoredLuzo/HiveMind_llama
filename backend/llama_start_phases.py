@@ -836,7 +836,7 @@ def _try_drop_external_drafter(self, slot, cmd: list[str], model: str,
     if (fit.ok or "--model-draft" not in cmd or draft_save_mib <= 0.0):
         return fit, moe_cache_used, False
     from . import llama_config as _llama_cfg
-    if not _llama_cfg.VRAM_PREFLIGHT_GATE:
+    if not _llama_cfg.vram_gate_on():
         return fit, moe_cache_used, False
     # Keep the drafter when the full context still fits with reduced margin.
     fit_red = self.can_fit(
@@ -2177,13 +2177,13 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
     if not _fit.ok:
         _fit = self.can_fit(model, num_ctx, exclude_slot_id=slot.slot_id,
                             extra_needed_mib=_moe_cache_used)
-    if (not _fit.ok and _llama_cfg.VRAM_PREFLIGHT_GATE
+    if (not _fit.ok and _llama_cfg.vram_gate_on()
             and "--moe-cache-mib" in cmd):
         _fit, _moe_cache_used = _try_trim_moe_cache_mib(
             self, slot, cmd, model, num_ctx, _fit, _moe_cache_used,
         )
     if (not _fit.ok and ub_delta_mib > 0 and ub_eff > ub_base
-            and _llama_cfg.VRAM_PREFLIGHT_GATE):
+            and _llama_cfg.vram_gate_on()):
         _fit_base = self.can_fit(
             model, num_ctx, exclude_slot_id=slot.slot_id,
             extra_needed_mib=max(0.0, float(_moe_cache_used) - float(ub_delta_mib)),
@@ -2213,7 +2213,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
             if _new_lm:
                 _load_mode = _new_lm
     _active_moe_count = None
-    if not _fit.ok and _llama_cfg.VRAM_PREFLIGHT_GATE and ("--n-cpu-moe" in cmd or "--override-tensor" in cmd):
+    if not _fit.ok and _llama_cfg.vram_gate_on() and ("--n-cpu-moe" in cmd or "--override-tensor" in cmd):
         _fit, _moe_cache_used, ub_delta_mib, _active_moe_count = _auto_step_moe_cpu_offload(
             self, slot, cmd, model, gguf_path, num_ctx,
             _fit, _moe_cache_used, ub_base, ub_eff, ub_src, ub_delta_mib,
@@ -2420,7 +2420,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                     "[PRE-FLIGHT] VRAM reclaimed after wait - refit %s @ctx=%d: %s",
                     model, num_ctx, "OK" if _fit.ok else "BLOCK",
                 )
-            if not _fit.ok and not _llama_cfg.VRAM_PREFLIGHT_GATE:
+            if not _fit.ok and not _llama_cfg.vram_gate_on():
                 # GATE-DISABLED (2026-10-11, settings vram_preflight_gate):
                 # the estimate can be wrong for foreign models - attempt the
                 # load anyway; real OOM crashes fall into the generic retry
@@ -2429,7 +2429,7 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                     "[PRE-FLIGHT] gate disabled - attempting load of %s @ctx=%d "
                     "although the estimate says it does not fit (needed=%dMiB, free=%dMiB)",
                     model, num_ctx, int(_fit.needed_mib), int(_fit.free_mib))
-            if not _fit.ok and _llama_cfg.VRAM_PREFLIGHT_GATE:
+            if not _fit.ok and _llama_cfg.vram_gate_on():
                 logger.warning(
                     "[PRE-FLIGHT-BLOCK] %s @ctx=%d: external_usage_est=%d MiB "
                     "fixed_cost_dominant=%s needed=%dMiB free=%dMiB (source: %s)",

@@ -124,6 +124,16 @@ async def _ws_reject_reason(request: Request, body: dict | None = None) -> str |
     return None
 
 
+async def _workspace_origin_url(ws_override: str | None = None) -> str:
+    """Return the workspace's own 'origin' remote URL with any embedded creds stripped."""
+    ws = _resolve_ws(ws_override)
+    try:
+        from hive_functions.git_tools import get_workspace_remote_url
+        return await get_workspace_remote_url(ws, "origin")
+    except (ImportError, OSError, subprocess.SubprocessError, ValueError):
+        return ""
+
+
 @router.get("/status")
 async def git_status_ep(request: Request):
     if not _state._GIT_TOOLS_AVAILABLE:
@@ -133,7 +143,9 @@ async def git_status_ep(request: Request):
         return JSONResponse(
             {"error": f"workspace does not exist on this machine: {_bad_ws}"},
             status_code=400)
-    valid, branch, branches = await asyncio.to_thread(_validate_git_repo, _ws_from_query(request))
+    _ws_q = _ws_from_query(request)
+    valid, branch, branches = await asyncio.to_thread(_validate_git_repo, _ws_q)
+    ws_remote = await _workspace_origin_url(_ws_q) if valid else ""
     cfg = _get_git_config()
     has_credentials = bool(settings.get("git_username") or settings.get("git_token"))
     return {
@@ -141,6 +153,7 @@ async def git_status_ep(request: Request):
         "repo_valid": valid,
         "branch": branch,
         "branches": branches,
+        "workspace_remote": ws_remote,
         "config": cfg,
     }
 
@@ -158,8 +171,16 @@ async def get_git_config_ep(request: Request):
             {"error": f"workspace does not exist on this machine: {_bad_ws}"},
             status_code=400)
     cfg = _get_git_config()
-    valid, branch, branches = await asyncio.to_thread(_validate_git_repo, _ws_from_query(request))
-    return {"valid": valid, "config": cfg, "branch": branch, "branches": branches}
+    _ws_q = _ws_from_query(request)
+    valid, branch, branches = await asyncio.to_thread(_validate_git_repo, _ws_q)
+    ws_remote = await _workspace_origin_url(_ws_q) if valid else ""
+    return {
+        "valid": valid,
+        "config": cfg,
+        "branch": branch,
+        "branches": branches,
+        "workspace_remote": ws_remote,
+    }
 
 
 @router.post("/config")
@@ -266,7 +287,8 @@ async def _github_repo_state(repo_url: str, token: str) -> tuple[str, str]:
     if not _owner or not _name:
         return "not_github", "remote is not a github.com URL"
     _headers = {"Accept": "application/vnd.github+json"}
-    if token:
+    from hive_functions.git_tools import github_token_allowed
+    if token and github_token_allowed():
         _headers["Authorization"] = "Bearer " + token
     try:
         async with _hx.AsyncClient(timeout=15.0) as _c:
@@ -300,7 +322,8 @@ async def _github_ensure_repo(remote_url: str, token: str) -> tuple[bool, str]:
     _owner, _name = _gh_owner_name(remote_url)
     if not _owner:
         return False, ""
-    if not token:
+    from hive_functions.git_tools import github_token_allowed
+    if not token or not github_token_allowed():
         return False, "no github token saved - Create repo cannot reach GitHub"
     _state, _msg = await _github_repo_state(remote_url, token)
     if _state == "ok":
@@ -318,16 +341,12 @@ async def _github_ensure_repo(remote_url: str, token: str) -> tuple[bool, str]:
                                       "auto_init": False})
             if _cr.status_code == 201:
                 return True, "github repo created"
-            # 422-ALREADY-EXISTS (2026-10-25 audit): GitHub puts "name already
-            # exists" into errors[], not the top-level message - check the
-            # whole body or the precise hint never fires.
-            _body = str(_cr.text or "")[:300]
-            if _cr.status_code == 422 and "exist" in _body.lower():
-                return False, ("repo already exists but this token cannot see it - "
-                               "add it to the fine-grained token's repository list")
-            _msg = str((_cr.json() or {}).get("message", ""))[:140] if _cr.text else ""
-            return False, ("github repo NOT created (HTTP " + str(_cr.status_code)
-                           + ": " + _msg + ") - check token permissions")
+            from hive_functions.git_tools import diagnose_github_response as _diag_gh
+            _diag = _diag_gh(
+                _cr.status_code, str(_cr.text or ""), dict(_cr.headers),
+                action="create", repo_name=str(_name or ""), token=token,
+            )
+            return False, f"{_diag['reason']} {_diag['next_step']}"
     except Exception as _e:
         return False, "github create failed: " + str(_e)[:120]
 
@@ -350,18 +369,32 @@ async def validate_git_ep(request: Request):
     # GIT-TRANSPARENCY (2026-10-25): remote_state is machine-readable so
     # the UI can name the exact next step instead of one yellow blob.
     _remote_state, _remote_msg = "not_github", _GH_STATE_HINTS["not_github"]
-    _repo_url = str(settings.get("git_repo_url", "") or "")
+    ws_remote = await _workspace_origin_url(_ws) if valid else ""
+    _repo_url = ws_remote or str(settings.get("git_repo_url", "") or "")
+    _tok = str(settings.get("git_token", "") or "").strip()
     if valid and _repo_url:
-        _remote_state, _remote_msg = await _github_repo_state(
-            _repo_url, str(settings.get("git_token", "") or ""))
+        _remote_state, _remote_msg = await _github_repo_state(_repo_url, _tok)
+    _tok_info: dict = {}
+    if _tok:
+        try:
+            from hive_functions.git_tools import probe_github_token as _probe_tok
+            _tok_info = await _probe_tok(_tok)
+        except (ImportError, OSError, ValueError):
+            _tok_info = {}
     return {
         "valid": fully_valid,
         "branch": branch,
         "branches": branches,
+        "workspace_remote": ws_remote,
         "remote_ok": _remote_state == "ok",
         "remote_msg": _remote_msg,
         "remote_state": _remote_state,
         "remote_hint": _GH_STATE_HINTS.get(_remote_state, _remote_msg),
+        "token_ok": _tok_info.get("ok") if _tok_info else None,
+        "token_state": _tok_info.get("state", ""),
+        "token_summary": _tok_info.get("summary", ""),
+        "token_next_step": _tok_info.get("next_step", ""),
+        "can_create_repos": _tok_info.get("can_create_repos"),
         "reason": "" if fully_valid else ("No git repo" if not valid else "Credentials missing"),
     }
 

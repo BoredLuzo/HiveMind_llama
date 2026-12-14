@@ -341,6 +341,13 @@ class _BridgeCommandsMixin:
         _eff_m = str(ov.get("reasoning_effort") or (_rs or {}).get("reasoning_effort") or "auto")
         _eff_p = str(ov.get("planner_reasoning_effort") or (_rs or {}).get("planner_reasoning_effort") or "auto")
         _eff_txt = _eff_m + (f" · planner: {_eff_p}" if _eff_p != "auto" else "")
+        _git_pol = str((_rs or {}).get("git_model_push_policy") or "ask").strip().lower()
+        _mirror_on = bool((_rs or {}).get("telegram_mirror_enabled"))
+        _stale_s = int(getattr(self.cfg, "update_max_age_s", 60) or 60)
+        import time as _t_st
+        _now_st = _t_st.time()
+        _up_s = max(0, int(_now_st - float(getattr(self, "_proc_start", _now_st) or _now_st)))
+        _up_txt = f"{_up_s // 3600}h {(_up_s % 3600) // 60}m" if _up_s >= 3600 else f"{_up_s // 60}m"
         return (
             "📡 Gateway status\n"
             "\n"
@@ -355,11 +362,56 @@ class _BridgeCommandsMixin:
             f"phone restrict: {restr_txt}\n"
             f"thinking (/verbose): {'on' if self.verbose else 'off'}\n"
             f"{_routing}\n"
+            f"git push policy (/git): {_git_pol}\n"
+            f"mirror: {'on' if _mirror_on else 'off'} · stale window: {_stale_s}s · uptime: {_up_txt}\n"
             "\n"
             f"{gate_line}\n"
             f"engine: {getattr(self.ms, 'engine_version', '?')}\n"
             "\n"
             f"{active_txt}")
+
+    async def git_text(self, arg: str) -> str:
+        """Show workspace git remote & push policy, or set git_model_push_policy."""
+        a = (arg or "").strip().lower()
+        if a in ("ask", "auto", "off"):
+            try:
+                r = await self.hive.set_setting("git_model_push_policy", a)
+            except (HiveUnreachable, OSError) as exc:
+                return f"🔌 could not set git push policy: {exc}"
+            if getattr(r, "status_code", 200) >= 300:
+                return f"❌ git push policy not changed (HTTP {r.status_code})"
+            desc = {
+                "ask": "model asks before git_push / git_repo create (recommended).",
+                "auto": "model may push and create GitHub repos without asking.",
+                "off": "model push & repo creation blocked (local git only).",
+            }[a]
+            return f"🌿 Git push policy: {a} — {desc}"
+        if a:
+            return "❌ /git [ask|auto|off]"
+        try:
+            s = await self.hive.settings()
+        except (HiveUnreachable, OSError) as exc:
+            return f"❌ Engine unreachable: {exc}"
+        pol = str((s or {}).get("git_model_push_policy") or "ask").strip().lower()
+        ws_path = str((self._tg_chat() or {}).get("workspace") or (s or {}).get("workspace") or "").strip()
+        branch = "-"
+        remote = "(none)"
+        try:
+            gs_fn = getattr(self.hive, "git_status", None)
+            if gs_fn:
+                gs = await gs_fn(ws_path)
+                if isinstance(gs, dict):
+                    branch = str(gs.get("branch") or "-")
+                    remote = str(gs.get("workspace_remote") or "(none — local only)")
+        except (HiveUnreachable, OSError, ValueError):
+            remote = "(unavailable)"
+        return (
+            "🌿 Git status\n"
+            f"branch: {branch}\n"
+            f"origin: {remote}\n"
+            f"model push policy: {pol}\n"
+            "Change with: /git ask | /git auto | /git off"
+        )
 
     def toggle_verbose(self) -> str:
         self.verbose = not self.verbose

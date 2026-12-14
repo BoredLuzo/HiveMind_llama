@@ -424,6 +424,10 @@ def _make_handler(
                 self._send_json({"problems": payloads.get("problems", {})})
                 return
 
+            if path == "/run/preflight":
+                self._send_json({"problems": payloads.get("preflight", [])})
+                return
+
             if path == "/run/journal":
                 qs = urllib.parse.parse_qs(parsed.query)
                 rid = (qs.get("run_id") or [""])[0]
@@ -458,6 +462,12 @@ def _make_handler(
                 self._send_json({"ok": True, "checkpoints": []})
                 return
 
+            if path == "/git/status":
+                self._send_json({"has_credentials": False, "repo_valid": True, "branch": "main",
+                                 "branches": ["main"], "workspace_remote": "https://github.com/demo/app.git",
+                                 "config": {}})
+                return
+
             if path == "/vram/log":
                 self._send_json({"log": ""})
                 return
@@ -478,6 +488,7 @@ def _make_handler(
                 requested_paths.append(f"POST {path}")
 
             if path == "/stream":
+                payloads["stream_body"] = json.loads(body or b"{}")
                 events = [
                     {"type": "run_id", "run_id": "smoke-run-1"},
                     {"type": "complexity", "complexity": "direct", "mode": "direct"},
@@ -752,21 +763,71 @@ def main() -> int:
                 fs_input = page.locator("#fs-overlay input")
                 fs_input.fill("effort")
                 fs_rows = page.locator("#fs-overlay .fs-row").count()
+                page.wait_for_function("(document.getElementById('git-ws-remote-line')||{}).textContent", timeout=4000)
+                git_line = page.evaluate("document.getElementById('git-ws-remote-line').textContent")
+                amap_counts = page.evaluate("""() => {
+                    S.currentAssignments = Object.assign({}, S.currentAssignments,
+                        {analyst: {model: 'a-model'}, synthesizer: {model: 's-model'}});
+                    setModeUI('code_duo'); const code = document.querySelectorAll('#h-agentmap .amap-chip').length;
+                    setModeUI('pipeline'); const pipe = document.querySelectorAll('#h-agentmap .amap-chip').length;
+                    setModeUI('code_duo'); return [code, pipe];
+                }""")
+                fs_found = {}
+                for _q in ("keep awake", "repository url", "notifications", "chat name", "model may push",
+                           "fallback repo", "git identity", "auto-push", "duo coder"):
+                    fs_input.fill(_q)
+                    fs_found[_q] = page.locator("#fs-overlay .fs-row").count() >= 1
                 page.keyboard.press("Escape")
                 fs_closed = page.evaluate("document.getElementById('fs-overlay')?.style.display === 'none'")
                 check(
                     "5. adv_drawer_and_feature_search: loads/filters schema rows & Ctrl+K search opens/closes",
-                    rows_all >= 3 and rows_filtered == 1 and fs_rows >= 1 and fs_closed,
-                    f"rows={rows_all}->{rows_filtered}, fs_rows={fs_rows}, fs_closed={fs_closed}",
+                    rows_all >= 3 and rows_filtered == 1 and fs_rows >= 1 and fs_closed
+                    and all(fs_found.values()) and git_line == "This workspace pushes to: https://github.com/demo/app.git"
+                    and amap_counts[0] == 0 and amap_counts[1] >= 2,
+                    f"rows={rows_all}->{rows_filtered}, fs_rows={fs_rows}, fs_closed={fs_closed}, found={fs_found}, git={git_line!r}, amap={amap_counts}",
                 )
 
-                # 6. stream_and_sticky_scroll (await double rAF after scrollBtmIfNearBottom)
+                # 5b. run check: a blocking problem keeps the run and the message,
+                # a warning shows once and the run starts
+                payloads["preflight"] = [{"level": "error", "title": "The model x is not in your models folder.",
+                                          "fix": "Run setup_models.bat to download it."}]
                 page.fill("#input", "Smoke test streaming message")
                 page.click("#send")
+                page.wait_for_selector("#chat .run-check.blocking", timeout=4000)
+                pf_block = page.evaluate("""() => ({ input: document.getElementById('input').value,
+                    streaming: !!S.streaming, user: !!document.querySelector('#chat .msg-user'),
+                    text: document.querySelector('#chat .run-check').innerText })""")
+                pf_no_skip = page.evaluate("!document.querySelector('#chat .run-check-skip')")
+                page.evaluate("document.querySelectorAll('#chat .run-check').forEach(e => e.remove())")
+                check("5b. run check: an error is shown in the chat, the run does not start and the message stays",
+                      pf_block["input"] == "Smoke test streaming message" and not pf_block["streaming"]
+                      and not pf_block["user"] and "cannot start" in pf_block["text"]
+                      and "setup_models.bat" in pf_block["text"] and pf_no_skip, repr(pf_block)[:300])
+                payloads["preflight"] = [{"level": "warn", "title": "No project folder is set.", "fix": "Pick one."}]
+                pf_warn = page.evaluate("""async () => {
+                    const first = await _runCheckBlocks(), second = await _runCheckBlocks();
+                    const n = document.querySelectorAll('#chat .run-check:not(.blocking)').length;
+                    document.querySelectorAll('#chat .run-check').forEach(e => e.remove());
+                    return [first, second, n]; }""")
+                check("5b. run check: a warning does not stop the run and is shown once", pf_warn == [False, False, 1],
+                      repr(pf_warn))
+
+                # 6. stream_and_sticky_scroll (await double rAF after scrollBtmIfNearBottom);
+                # the run starts with "Try anyway" on a VRAM estimate
+                payloads["preflight"] = [{"level": "error", "title": "The coder's context needs about 9.8 GB VRAM.",
+                                          "fix": "Lower the coder context.", "skippable": True}]
+                page.click("#send")
+                page.wait_for_selector("#chat .run-check-skip", timeout=4000)
+                page.click("#chat .run-check-skip")
                 page.wait_for_function(
                     "() => !S.streaming && document.querySelectorAll('#chat .ablock').length >= 1",
                     timeout=8000,
                 )
+                payloads["preflight"] = []
+                check("5b. run check: 'Try anyway' starts the run with the VRAM gate off for that run",
+                      (payloads.get("stream_body") or {}).get("vram_preflight_gate") is False
+                      and not page.evaluate("!!document.querySelector('#chat .run-check')"),
+                      repr((payloads.get("stream_body") or {}).get("vram_preflight_gate")))
                 stream_dom = page.evaluate(
                     """() => {
                       const chat = document.getElementById('chat');
@@ -1004,17 +1065,29 @@ def main() -> int:
                       repr(boxes)[:300])
 
                 # 8f. the first-run guide
-                payloads["problems"] = {"coder:14b": "coder:14b cannot start.\nUpdate llama.cpp."}
+                payloads["problems"] = {"coder:14b": "Your llama.cpp (b5000) does not support coder:14b yet.\n"
+                                                     "Close HiveMind, run update_llama.bat and start HiveMind again."}
                 page.evaluate("S._lastSettings.mode = 'chat'; openQuickStartModal(true); qsSetStep(2)")
-                warned = seen("coder:14b cannot start.")
+                warned = seen("does not support coder:14b yet")
+                qs_problem = page.evaluate("""() => [...document.querySelectorAll('#qs-model-problem .model-problem')]
+                    .map(p => [p.querySelector('.model-problem-t').textContent, p.querySelector('.model-problem-fix').textContent])""")
+                code_problem = page.evaluate("""async () => {
+                    S.duoCoderModel = 'coder:14b'; checkDuoModels();
+                    const box = document.getElementById('duo-model-problem');
+                    for (let i = 0; i < 40 && box.style.display === 'none'; i++) await new Promise(r => setTimeout(r, 50));
+                    return box.style.display !== 'none' && box.textContent.includes('update_llama.bat');
+                }""")
                 payloads["problems"] = {}
                 page.select_option("#qs-coder-model", "demo:7b")
-                check("8f. quickstart: a model that cannot start is named, another pick clears it",
-                      warned and seen("coder:14b cannot start.", False))
+                check("8f. model check: reason and next step, in the Quick Start and the Code panel; another pick clears it",
+                      warned and qs_problem and qs_problem[0][0].startswith("\u26a0 Your llama.cpp")
+                      and "update_llama.bat" in qs_problem[0][1] and code_problem
+                      and seen("does not support coder:14b yet", False), repr((qs_problem, code_problem)))
                 qs_loaded = page.evaluate("""() => ({
                     afterRun: document.getElementById('qs-after-run-evict').checked ? 'evict' : 'keep',
                     gitCp: document.getElementById('qs-git-checkpoints').checked,
-                    notify: document.getElementById('qs-desktop-notify').checked })""")
+                    notify: document.getElementById('qs-desktop-notify').checked,
+                    gitTools: document.getElementById('qs-git-tools').checked })""")
                 page.click("#qs-after-run-card-keep")
                 page.evaluate("qsSetStep(4)")
                 qs_think_loaded = page.eval_on_selector("#qs-thinking-blocks", "el => el.value")
@@ -1023,7 +1096,14 @@ def main() -> int:
                 page.evaluate("qsSetStep(3)")
                 page.check("#qs-approval")
                 page.check("#qs-git-checkpoints")
+                page.check("#qs-git-tools")
                 git_hint = page.is_visible("#qs-git-hint")
+                page.fill("#qs-git-username", "demo-dev")
+                page.fill("#qs-git-email", "demo@example.com")
+                git_hint_cleared = not page.is_visible("#qs-git-hint")
+                page.select_option("#qs-git-push-policy", "auto")
+                page.evaluate("qsSetStep(5)")
+                page.select_option("#qs-direct-tools-tier", "off")
                 page.evaluate("saveQuickStartSettings()")
                 page.wait_for_function("document.getElementById('quickstart-modal').style.display === 'none'", timeout=5000)
                 saved_qs = payloads.get("saved", {})
@@ -1031,12 +1111,20 @@ def main() -> int:
                       saved_qs.get("mode") == "auto" and saved_qs.get("duo_action_approval_enabled") is True
                       and saved_qs.get("duo_coder_model") == "demo:7b", repr(saved_qs)[:300])
                 check("8f. quickstart: unload, git checkpoints and notifications load and save; checkpoints warn without a git identity",
-                      qs_loaded == {"afterRun": "evict", "gitCp": False, "notify": True} and git_hint
+                      qs_loaded == {"afterRun": "evict", "gitCp": False, "notify": True, "gitTools": False}
+                      and git_hint and git_hint_cleared
                       and saved_qs.get("duo_coder_after_run") == "keep"
                       and saved_qs.get("duo_git_checkpoints") is True
+                      and saved_qs.get("git_username") == "demo-dev"
+                      and saved_qs.get("git_email") == "demo@example.com"
+                      and saved_qs.get("git_model_push_policy") == "auto"
                       and saved_qs.get("desktop_notifications") is False,
-                      repr((qs_loaded, git_hint, {k: saved_qs.get(k) for k in
-                            ("duo_coder_after_run", "duo_git_checkpoints", "desktop_notifications")})))
+                      repr((qs_loaded, git_hint, git_hint_cleared, {k: saved_qs.get(k) for k in
+                            ("duo_coder_after_run", "duo_git_checkpoints", "git_username", "git_email", "git_model_push_policy", "desktop_notifications")})))
+                check("8f. quickstart: git tools ride on the default once an identity is saved; Off turns direct tools off",
+                      "git_tools_enabled" not in saved_qs and saved_qs.get("direct_tools_enabled") is False
+                      and "direct_tools_tier" not in saved_qs,
+                      repr({k: saved_qs.get(k, "-") for k in ("git_tools_enabled", "direct_tools_enabled", "direct_tools_tier")}))
                 check("8f. quickstart: shows the saved Thinking blocks choice and saves a new one",
                       qs_think_loaded == "closed" and saved_qs.get("ui_thinking_blocks") == "open",
                       repr((qs_think_loaded, saved_qs.get("ui_thinking_blocks"))))

@@ -79,12 +79,13 @@ try:
 finally:
     D.git_tools_enabled = _orig
 
-check("gate off removes exactly git_status + git_commit",
-      _names_on2 - _names_off == {"git_status", "git_commit"},
+_ALL_GIT = {"git_status", "git_commit", "git_branch", "git_push", "git_repo"}
+check("gate off removes exactly all 5 git tools",
+      _names_on2 - _names_off == _ALL_GIT,
       f" ({sorted(_names_on2 - _names_off)})")
 check("gate off keeps every other tool",
-      _names_off <= _names_on2 and len(_names_on2) - len(_names_off) == 2)
-check("gate on keeps both git tools", {"git_status", "git_commit"} <= _names_on2)
+      _names_off <= _names_on2 and len(_names_on2) - len(_names_off) == len(_ALL_GIT))
+check("gate on keeps all git tools", _ALL_GIT <= _names_on2)
 
 # ── (c) allow-lists & additive git opt-in ───────────────────────────────────
 for _m in ("duo_full", "tool_agent", "direct_full", "critic_verify"):
@@ -158,7 +159,7 @@ check("app.js syncs the toggle and shows no-credentials warning",
       and "No credentials \\u2014 effective: OFF" in _js
       and "updateGitToolsUI();" in _js)
 check("Config tab Git Integration card stays intact",
-      'id="git-autocommit-cfg-toggle"' in _html and 'id="git-branch-inp"' in _html)
+      'id="git-autocommit-cfg-toggle"' in _html and 'id="git-default-branch-inp"' in _html)
 import re as _re                                                   # noqa: E402
 _m = _re.search(r'app\.js\?v=(\d{8})-(\d+)', _html)
 check("app.js cache buster bumped", _m is not None and (_m.group(1), int(_m.group(2))) >= ("20261112", 1),

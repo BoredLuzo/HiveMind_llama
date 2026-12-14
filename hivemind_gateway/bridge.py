@@ -520,16 +520,25 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
     ) -> str:
         """Compute callback card_did synchronously before send_message."""
         if kind == "ask":
-            if ui_mirror:
-                ask_low = preview.lower()
-                if "yes" in ask_low and "no" in ask_low and (
-                    "confirm" in ask_low or "reply with" in ask_low
-                ):
-                    return _fit_card_did_token(
-                        "ask", rid, ("yes", "no", "later"), decision_id
-                    )
-            return ""
+            return _fit_card_did_token(
+                "ask", rid, ("yes", "no", "later", "auto", "skip"), decision_id
+            )
         return _fit_card_did_token("appr", rid, ("1", "2", "3"), decision_id)
+
+    async def _resolve_card_message(
+        self, msg_id: object, orig_text: str, badge: str
+    ) -> None:
+        """Strip inline buttons from a resolved approval/ask card and stamp its outcome."""
+        if not msg_id or not hasattr(self.ms, "edit_message"):
+            return
+        base = (orig_text or "").strip()[:3600]
+        new_text = f"{base}\n\n{badge}".strip() if base else badge
+        try:
+            await self.ms.edit_message(
+                msg_id, new_text, reply_markup={"inline_keyboard": []}
+            )
+        except (TelegramApiError, OSError, AttributeError, TypeError):
+            pass
 
     async def _send_approval_or_ask_card(
         self,
@@ -548,56 +557,63 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             did_tok = self._compute_card_did(
                 rid, decision_id, preview, kind=kind, ui_mirror=ui_mirror
             )
+        self._last_sent_card: dict[str, object] = {}
         if kind == "ask":
-            if ui_mirror:
-                ask_low = preview.lower()
-                if "yes" in ask_low and "no" in ask_low and (
-                    "confirm" in ask_low or "reply with" in ask_low
-                ):
-                    await self.ms.send_message(
-                        f"❓ The agent asks (run {rid})\n\n"
-                        f"{preview}\n\n"
-                        "Buttons below - or type your own answer as "
-                        "text (e.g. 'yes, but skip the force flag').\n"
-                        "(This is the agent's own question - NOT the "
-                        "approval gate.)",
-                        reply_markup={"inline_keyboard": [
-                            [{"text": "✅ Yes",
-                              "callback_data": _card_cb_data("ask", rid, "yes", did_tok)},
-                             {"text": "⛔ No",
-                              "callback_data": _card_cb_data("ask", rid, "no", did_tok)}],
-                            [{"text": "⏳ Later",
-                              "callback_data": _card_cb_data("ask", rid, "later", did_tok)}],
-                        ]},
-                    )
-                    return did_tok
-                await self.ms.send_message(
-                    f"❓ The agent asks (run {rid})\n\n"
-                    f"{preview}\n\n"
-                    "Reply with your answer as text - it goes "
-                    "straight back to the agent.\n"
-                    "(This is the agent's own question - NOT the "
-                    "approval gate.)",
-                )
-                return ""
-            await self.ms.send_message(
-                f"❓ The agent asks (run {rid})\n\n"
-                f"{question[:2500]}\n\n"
-                "Reply with your answer as text - it goes straight back to "
-                "the agent. /stop aborts.\n"
-                "(This is the agent's own question - NOT the approval gate.)",
+            q_text = (question or preview)[:2500]
+            ask_low = q_text.lower()
+            is_yes_no = (
+                "yes" in ask_low
+                and "no" in ask_low
+                and ("confirm" in ask_low or "reply with" in ask_low)
             )
-            return ""
-        keep = ("📄 Always this file" if tool in WRITE_TOOLS else "🔁 Always this exact call")
+            if is_yes_no:
+                plain = (
+                    f"❓ The agent asks (run {rid})\n\n"
+                    f"{q_text}\n\n"
+                    "💬 Tap a button below, or reply with your own text."
+                )
+                kb = {"inline_keyboard": [
+                    [{"text": "✅ Yes",
+                      "callback_data": _card_cb_data("ask", rid, "yes", did_tok)},
+                     {"text": "⛔ No",
+                      "callback_data": _card_cb_data("ask", rid, "no", did_tok)}],
+                    [{"text": "⏳ Later",
+                      "callback_data": _card_cb_data("ask", rid, "later", did_tok)},
+                     {"text": "➡️ Decide yourself",
+                      "callback_data": _card_cb_data("ask", rid, "auto", did_tok)}],
+                ]}
+            else:
+                plain = (
+                    f"❓ The agent asks (run {rid})\n\n"
+                    f"{q_text}\n\n"
+                    "💬 Reply with any short text to answer, or tap a quick option below. (/stop aborts)"
+                )
+                kb = {"inline_keyboard": [
+                    [{"text": "➡️ Decide yourself",
+                      "callback_data": _card_cb_data("ask", rid, "auto", did_tok)},
+                     {"text": "⏭ Skip this step",
+                      "callback_data": _card_cb_data("ask", rid, "skip", did_tok)}],
+                ]}
+            sent = await self.ms.send_message(plain, reply_markup=kb)
+            if isinstance(sent, dict) and sent.get("message_id"):
+                self._last_sent_card = {"rid": rid, "msg_id": sent["message_id"], "text": plain}
+            return did_tok
         title = tool_title(tool)
         preview = preview[:2500]
         head = "🛡 Approval needed" + (" (browser run)" if ui_mirror else "")
-        foot = ("Tap a button, or reply 1 (once) / 3 (deny)." if ui_mirror else
-                "Tap a button, or reply 1 (once) / 2 (always this) / 3 (deny).")
-        await self._send_html(
-            f"<b>{head}</b>\n{escape(title)}\n<pre>{escape(preview, quote=False)}</pre>\n{foot}",
-            f"{head}\n{title}\n\n{preview}\n\n{foot}",
-            reply_markup={"inline_keyboard": [
+        if tool in ("git_push", "git_repo"):
+            foot = "Tap Approve or Deny (or reply 1 / 3). Change push policy anytime with /git."
+            kb = {"inline_keyboard": [
+                [{"text": "✅ Approve",
+                  "callback_data": _card_cb_data("appr", rid, "1", did_tok)},
+                 {"text": "⛔ Deny",
+                  "callback_data": _card_cb_data("appr", rid, "3", did_tok)}],
+            ]}
+        else:
+            keep = ("📄 Always this file" if tool in WRITE_TOOLS else "🔁 Always this exact call")
+            foot = ("Tap a button, or reply 1 (once) / 3 (deny)." if ui_mirror else
+                    "Tap a button, or reply 1 (once) / 2 (always this) / 3 (deny).")
+            kb = {"inline_keyboard": [
                 [{"text": "✅ Once",
                   "callback_data": _card_cb_data("appr", rid, "1", did_tok)},
                  {"text": "⛔ Deny",
@@ -605,8 +621,15 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                 [{"text": keep,
                   "callback_data": _card_cb_data("appr", rid, "2", did_tok)}],
                 [{"text": "🔓 Stop asking", "callback_data": "gate:off"}],
-            ]},
+            ]}
+        plain = f"{head}\n{title}\n\n{preview}\n\n{foot}"
+        sent = await self._send_html(
+            f"<b>{head}</b>\n{escape(title)}\n<pre>{escape(preview, quote=False)}</pre>\n{foot}",
+            plain,
+            reply_markup=kb,
         )
+        if isinstance(sent, dict) and sent.get("message_id"):
+            self._last_sent_card = {"rid": rid, "msg_id": sent["message_id"], "text": plain}
         return did_tok
 
     def _effective_approval_mode(self, engine_settings: dict) -> str:
@@ -679,6 +702,13 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             # TOAST-HONESTY (2026-10-06): nonce mismatch - the card was
             # replaced by a newer one; the engine dropped this answer.
             return "ℹ️ That card is outdated (a newer one replaced it) - nothing changed."
+        badge = (
+            f"✅ Answered: {t[:120]}" if _is_ask else
+            "✅ Approved (once)" if t == "1" else
+            "📁 Approved (always this chat)" if t == "2" else
+            "⛔ Denied"
+        )
+        await self._resolve_card_message(oa.get("msg_id"), str(oa.get("msg_text") or ""), badge)
         if _is_ask:
             return "✅ Answer delivered - the run continues."
         return ("✅ allowed (once) - the run continues."
@@ -703,6 +733,15 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             mode = self._effective_approval_mode(s)
             if mode == "off" and s.get("duo_action_approval_enabled"):
                 mode = "ask"  # the engine-wide gate asks for every run
+            _ev_tool = str(ev.get("tool") or "")
+            _ev_prev = str(ev.get("preview") or "").lower()
+            _is_git_push_card = (
+                _ev_tool in ("git_push", "git_repo")
+                or (_ev_tool == "run_bash" and "git push" in _ev_prev)
+            )
+            if (mode == "off" and _is_git_push_card
+                    and str(s.get("git_model_push_policy") or "ask").strip().lower() == "ask"):
+                mode = "ask"
         except (HiveUnreachable, HTTPError, OSError, ValueError, AttributeError) as exc:
             self._log_note(f"approval policy not readable, keeping {mode}: {exc}")
         if mode not in ("deny", "off"):
@@ -766,6 +805,10 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                 rid, decision_id, tool, preview,
                 kind=kind, question=question, ui_mirror=False, did_tok=did_tok,
             )
+            _lsc = getattr(self, "_last_sent_card", None) or {}
+            if _lsc.get("rid") == rid and self._open_own_approval is not None:
+                self._open_own_approval["msg_id"] = _lsc.get("msg_id")
+                self._open_own_approval["msg_text"] = _lsc.get("text", "")
             _sent_card = True
         finally:
             if not _sent_card and (self._open_own_approval or {}).get("sig") == _sig:

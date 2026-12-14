@@ -455,6 +455,18 @@ async def prefetch_stats():
     }
 
 
+@router.get("/run/preflight")
+async def run_preflight_ep(mode: str = "", workspace: str = "", skip: str = ""):
+    """{problems: [{level, title, fix, skippable}]} for a run in *mode* with the current setup."""
+    from backend.llama_models import list_available_models
+    from core.run_preflight import run_preflight
+    problems = await _asyncio.to_thread(
+        lambda: run_preflight(dict(settings), mode or str(settings.get("mode") or "auto"),
+                              workspace, list(list_available_models() or []),
+                              {s for s in skip.split(",") if s}))
+    return {"problems": problems}
+
+
 @router.get("/workspace/placeholder")
 async def get_placeholder_workspace_info():
     """Return path and current contents of the built-in placeholder workspace."""

@@ -151,21 +151,50 @@ _INLINE_CODING_TOOLS = [
     {"type": "function", "function": {
         "name": "git_status",
         "description": (
-            "USE WHEN: checking git state before committing or reviewing what changed. "
-            "cmd='status' -> modified/staged/untracked files; 'diff' -> unstaged changes; "
-            "'log' -> recent commits; 'show' -> one commit's details. Read-only."
+            "Read-only git info: status, diff, log, show, blame (needs a path), "
+            "branch, tag, remote, stash."
         ),
         "parameters": {"type": "object", "properties": {
-            "cmd": {"type": "string", "enum": ["status", "diff", "log", "show"]}
+            "cmd": {"type": "string", "enum": [
+                "status", "diff", "log", "show", "blame", "branch", "tag", "remote", "stash",
+            ]},
+            "args": {"type": "string", "description": "Optional flags or path, e.g. '--staged', '-n 10', 'src/app.py'"}
         }, "required": ["cmd"]}
     }},
     {"type": "function", "function": {
         "name": "git_commit", "description": "Scoped git commit for files modified in this run (never sweeps the whole index).",
         "parameters": {"type": "object", "properties": {
-            "message": {"type": "string", "description": "Concise one-line commit message (max 72 chars)"},
+            "message": {"type": "string", "description": "Concise one-line commit message (max 100 chars)"},
             "paths": {"type": "array", "items": {"type": "string"}, "description": "Workspace-relative paths changed in this run"},
             "workspace": {"type": "string", "description": "Git repo root (omit: workspace)"}
         }, "required": ["message", "paths"]}
+    }},
+    {"type": "function", "function": {
+        "name": "git_branch",
+        "description": "Create a local branch and switch to it, or switch to an existing one. Uncommitted changes stay.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["create", "switch"]},
+            "name": {"type": "string", "description": "Branch name"}
+        }, "required": ["action", "name"]}
+    }},
+    {"type": "function", "function": {
+        "name": "git_push",
+        "description": "Push the current branch to the workspace's origin and track it. Never forces. The user may be asked first.",
+        "parameters": {"type": "object", "properties": {
+            "branch": {"type": "string", "description": "Other local branch to push (omit: current)"}
+        }, "required": []}
+    }},
+    {"type": "function", "function": {
+        "name": "git_repo",
+        "description": (
+            "init: make the workspace a git repo. create: new GitHub repo attached as origin "
+            "(only when there is no origin; the user may be asked first)."
+        ),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["init", "create"]},
+            "name": {"type": "string", "description": "Repository name (create)"},
+            "private": {"type": "boolean", "description": "Default true"}
+        }, "required": ["action"]}
     }},
     {"type": "function", "function": {
         "name": "write_file_append",
@@ -625,7 +654,7 @@ _TOOL_SUBSETS: dict[str, set[str]] = {
     "run": {"run_bash", "run_python", "install_package", "start_background",
             "stop_background", "get_background_output"},
     "test": {"run_tests"},
-    "git": {"git_status", "git_commit"},
+    "git": {"git_status", "git_commit", "git_branch", "git_push", "git_repo"},
     "task": {"task_complete", "ask_user"},
     "browser": {"browser"},
 }
@@ -689,7 +718,9 @@ def _tool_names_for_mode(
     else:
         allowed.difference_update(_WEB_TOOL_NAMES)
     if include_git is True:
-        if mode in _GIT_OPT_IN_MODES:
+        if mode in _GIT_LEAN_MODES:
+            allowed.update(("git_status", "git_commit"))
+        elif mode in _GIT_OPT_IN_MODES:
             allowed.update(_GIT_TOOL_NAMES)
         elif mode in _GIT_READ_OPT_IN_MODES:
             allowed.add("git_status")
@@ -715,13 +746,16 @@ def _tool_names_for_mode(
 #   With credentials => "false" keeps them off; "auto"/"true" turns them on.
 # read-only "background"/research tools are deliberately NOT gated (they work
 # without any configured service).
-_GIT_TOOL_NAMES = ("git_status", "git_commit")
+_GIT_TOOL_NAMES = ("git_status", "git_commit", "git_branch", "git_push", "git_repo")
 _GIT_CREDENTIAL_KEYS = ("git_repo_url", "git_username", "git_email", "git_token")
 _GIT_OPT_IN_MODES = frozenset({
     "duo_lean", "duo_core", "duo_full", "direct_full",
     "tool_agent", "mcp_agent", "openai_agent",
 })
 _GIT_READ_OPT_IN_MODES = frozenset({"direct_research", "direct_python"})
+# The lean tier is for small models: status and commit only, no branch,
+# push or repo tools to choose between.
+_GIT_LEAN_MODES = frozenset({"duo_lean"})
 
 
 def has_git_credentials(settings: dict | None = None) -> bool:

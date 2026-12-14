@@ -142,6 +142,18 @@ def call_record(name: str, args, result) -> dict:
         elif name == "git_status":
             rec["dirty"] = sum(1 for ln in res.splitlines() if ln[:3].strip() and ln[:2] in (
                 " M", "M ", "MM", "A ", "AM", " D", "D ", "??", "R ", "RM", "UU"))
+        elif name == "git_push":
+            rec["remote"] = _short(a.get("remote") or "origin")
+            if a.get("branch"):
+                rec["branch"] = _short(a.get("branch"))
+        elif name == "git_branch":
+            rec["action"] = _short(a.get("action") or "list")
+            if a.get("name"):
+                rec["name"] = _short(a.get("name"))
+        elif name == "git_repo":
+            rec["action"] = _short(a.get("action") or "info")
+            if a.get("name"):
+                rec["name"] = _short(a.get("name"))
         elif path:
             rec["path"] = _short(path)
         rec["ok"] = ok

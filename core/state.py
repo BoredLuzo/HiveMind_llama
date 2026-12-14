@@ -185,6 +185,7 @@ exec_git_status_detailed: Any = None
 _GIT_CONFIG_KEYS = [
     "git_repo_url", "git_username", "git_email", "git_token",
     "git_default_branch", "git_commit_prefix", "git_auto_push",
+    "git_model_push_policy",
 ]
 
 

@@ -338,6 +338,9 @@ async def _run_stream_locked(
     _run_settings = dict(settings)
     if model_overrides:
         _run_settings.update(model_overrides)
+    if (model_overrides or {}).get("vram_preflight_gate") is False:
+        from backend.llama_config import skip_vram_gate_for_run
+        skip_vram_gate_for_run()   # the loader's gate; the coder guard reads _run_settings
     if (
         not (model_overrides and str(model_overrides.get("direct_model") or "").strip())
         and str(((_run_settings.get("agents") or {}).get("direct") or {}).get("model") or "").strip()

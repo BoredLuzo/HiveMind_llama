@@ -225,6 +225,14 @@ def test_fetchers_hardening() -> None:
               picked is not None and picked["name"] == "llama-b12001-bin-win-cuda-12.4-x64.zip",
               f"got {picked}")
 
+        cpu_rels = [{"tag_name": "b13269", "assets": [
+            {"name": f"llama-b13269-bin-{fl._OS_TAG}-cpu-arm64.zip"},
+            {"name": f"llama-b13269-bin-{fl._OS_TAG}-cpu-x64.zip"},
+            {"name": "llama-b13269-bin-ubuntu-x64.tar.gz"}]}]
+        cpu_pick, _ = fl._pick_asset(cpu_rels, fl.ASSET_REGEX["cpu"])
+        check("fetch_llamacpp: the CPU build is found under its current name (win-cpu-x64 / ubuntu-x64)",
+              cpu_pick is not None and "arm64" not in cpu_pick["name"], f"got {cpu_pick}")
+
         class _FakeSmiRes:
             def __init__(self, stdout: str):
                 self.stdout = stdout

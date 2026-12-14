@@ -224,6 +224,10 @@ async def _duo_dtool_setup(ctx, ps):
                         break
                     _explore_history_capped.insert(0, m)
                     _budget -= _msg_len
+                while (_explore_history_capped
+                       and isinstance(_explore_history_capped[0], dict)
+                       and _explore_history_capped[0].get("role") == "tool"):
+                    _explore_history_capped.pop(0)
                 _explore_history = _explore_history_capped
         _explore_trimmed = len(_explore_history) < len(_explore_history_full)
         _already_read_header = (

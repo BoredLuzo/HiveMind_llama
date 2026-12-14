@@ -113,6 +113,8 @@ let S = {
   soulEvolveModel: '',
   // Chat history
   currentChatId: null,
+  currentChatTitle: '',
+  _savedChatTitle: '',
   currentChatMessages: [],
   chatAutosave: true,
   imagePersist: false,
@@ -222,15 +224,15 @@ let S = {
 };
 
 const AGENT_META = {
-  analyst:     {label:'Analyst',    role:'Breaks the problem into core components and assumptions', cls:'ca', color:'#4878c0'},
-  refiner:     {label:'Refiner',    role:'Fixes constraints from the critic output', cls:'cr', color:'#3a9960'},
-  critic:      {label:'Critic',     role:'Returns tune constraints (ERR/MISS/FIX/CONTRA)', cls:'cc', color:'#b04040'},
-  synthesizer: {label:'Synthesizer',role:'Integrates all perspectives into the final answer', cls:'cs', color:'#e09030'},
-  direct:      {label:'Direct',     role:'Answers without pipeline (simple mode)', cls:'cd', color:'#8858c0'},
-  judge:       {label:'Judge',      role:'Assesses complexity internally (not shown)', cls:'',  color:'#7a8fa8'},
-  intent:      {label:'Intent',     role:'Detects memory / evolve / tool-calls from natural language', cls:'', color:'#20b0a0'},
-  duo_coder:   {label:'Duo-Coder',  role:'Writes code / agentic coding (tool-calls + thinking)', cls:'', color:'#20b0a0'},
-  duo_critic:  {label:'Duo-Critic', role:'Reviews code in duo mode (TUNE format)', cls:'', color:'#b04040'},
+  analyst:     {label:'Analyst',            scope:'Pipeline',       role:'Breaks the problem into core components and assumptions', cls:'ca', color:'#4878c0'},
+  refiner:     {label:'Refiner',            scope:'Pipeline',       role:'Fixes constraints from the critic output', cls:'cr', color:'#3a9960'},
+  critic:      {label:'Critic',             scope:'Pipeline',       role:'Returns tune constraints (ERR/MISS/FIX/CONTRA)', cls:'cc', color:'#b04040'},
+  synthesizer: {label:'Synthesizer',        scope:'Pipeline',       role:'Integrates all perspectives into the final answer', cls:'cs', color:'#e09030'},
+  direct:      {label:'Direct',             scope:'Direct Chat',    role:'Answers without pipeline (direct chat mode)', cls:'cd', color:'#8858c0'},
+  judge:       {label:'Judge',              scope:'Auto Mode',      role:'Assesses complexity internally (not shown)', cls:'',  color:'#7a8fa8'},
+  intent:      {label:'Intent',             scope:'Optional',       role:'Detects memory / evolve / tool-calls from natural language', cls:'', color:'#20b0a0'},
+  duo_coder:   {label:'Coder',              scope:'Code / Agentic', role:'Agentic & Code-Duo coder (model, context & effort are controlled in the Code panel above)', cls:'', color:'#20b0a0'},
+  duo_critic:  {label:'Critic (Critic-Duo)',scope:'Critic-Duo',     role:'Reviews code when Critic-Duo mode is active', cls:'', color:'#b04040'},
 };
 
 function agentColor(name) {

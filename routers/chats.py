@@ -281,6 +281,7 @@ def _sweep_orphan_blob_dirs(existing_cids: set[str] | None = None) -> None:
 _RE_CHAT_ID_PATTERN = re.compile(r"_([a-f0-9\-]{4,64})\.json$")
 _CHAT_JSON_LIMIT = 200 * 1024 * 1024  # 200 MB emergency brake per save
 _CHATS_INDEX_NAME = ".chats_index.cache"  # NOT .json: keeps session *.json globs clean
+_CHATS_INDEX_VERSION = 2  # v2 adds workspace to cached chat metadata
 _chat_save_locks: dict = {}
 _chat_save_locks_guard = threading.Lock()
 _blob_size_cache: dict[str, tuple[int, int]] = {}
@@ -296,7 +297,7 @@ def _load_chats_index(sessions_dir: Path) -> dict[str, dict]:
         if not idx_path.is_file():
             return {}
         raw = json.loads(idx_path.read_text(encoding="utf-8"))
-        if isinstance(raw, dict) and raw.get("version") == 1 and isinstance(raw.get("entries"), dict):
+        if isinstance(raw, dict) and raw.get("version") == _CHATS_INDEX_VERSION and isinstance(raw.get("entries"), dict):
             return {
                 str(k): v
                 for k, v in raw["entries"].items()
@@ -312,7 +313,7 @@ def _save_chats_index(sessions_dir: Path, entries: dict[str, dict]) -> None:
     idx_path = sessions_dir / _CHATS_INDEX_NAME
     tmp = sessions_dir / ".chats_index.tmp"
     try:
-        payload = json.dumps({"version": 1, "entries": entries}, ensure_ascii=False)
+        payload = json.dumps({"version": _CHATS_INDEX_VERSION, "entries": entries}, ensure_ascii=False)
         tmp.write_text(payload, encoding="utf-8")
         _replace_with_retry(tmp, idx_path)
     except (OSError, ValueError, TypeError) as exc:
@@ -346,7 +347,7 @@ def _ensure_cache():
     with _cache_lock:
         if _cache_loaded:
             return
-        _META = {"id", "title", "created_at", "updated_at"}
+        _META = {"id", "title", "created_at", "updated_at", "workspace"}
         result = {}
         disk_cids: set[str] = set()
         old_entries = _load_chats_index(_state._SESSIONS_DIR)
@@ -386,6 +387,21 @@ def _ensure_cache():
                     continue
                 data = json.loads(Path(entry.path).read_text(encoding="utf-8"))
                 meta = {k: v for k, v in data.items() if k in _META}
+                _ws_val = str(meta.get("workspace") or "").strip()
+                if not _ws_val:
+                    for _sc in (
+                        Path(entry.path).with_suffix(".context.json"),
+                        _state._SESSIONS_DIR / f"standalone_{cid}.context.json",
+                    ):
+                        try:
+                            if _sc.is_file():
+                                _sc_data = json.loads(_sc.read_text(encoding="utf-8"))
+                                if isinstance(_sc_data, dict) and _sc_data.get("workspace"):
+                                    _ws_val = str(_sc_data["workspace"]).strip()
+                                    break
+                        except (OSError, ValueError, TypeError):
+                            pass
+                meta["workspace"] = _ws_val
                 _msgs = data.get("messages", [])
                 meta["_msg_count"] = _user_msg_count(_msgs)
                 meta["_tokens"] = _chat_tokens(_msgs)
@@ -530,6 +546,7 @@ def _save_chat(chat_id: str, chat: dict, base_rev: int | None = None) -> dict | 
             "title": stored.get("title", "Untitled"),
             "created_at": stored.get("created_at", ""),
             "updated_at": stored.get("updated_at", ""),
+            "workspace": str(stored.get("workspace") or ""),
             "_msg_count": _user_msg_count(_msgs),
             "_tokens": _chat_tokens(_msgs),
             "_preview": _last[:80] if isinstance(_last, str) else "",
@@ -754,6 +771,7 @@ async def list_chats():
             "title": c.get("title", "Untitled"),
             "created_at": c.get("created_at", ""),
             "updated_at": c.get("updated_at", ""),
+            "workspace": str(c.get("workspace") or ""),
             "msg_count": c.get("_msg_count", 0),
             "tokens": c.get("_tokens", 0),
             "preview": c.get("_preview", ""),
@@ -772,7 +790,7 @@ async def create_chat(req: Request):
     now = datetime.now().isoformat(timespec="seconds")
     chat = {
         "id": cid,
-        "title": data.get("title", "New Chat"),
+        "title": str(data.get("title") or "").strip()[:200] or "New Chat",
         "created_at": now,
         "updated_at": now,
         "messages": data.get("messages", []),
@@ -927,8 +945,10 @@ async def search_chats(q: str = "", limit: int = 20):
             except (OSError, ValueError):
                 continue
             title = str(data.get("title") or "")
+            ws_str = str(data.get("workspace") or "")
             if _q in title.lower():
                 hits.append({"id": cid, "title": title,
+                             "workspace": ws_str,
                              "updated_at": data.get("updated_at", ""),
                              "match_in": "title", "snippet": title[:120]})
                 continue
@@ -942,6 +962,7 @@ async def search_chats(q: str = "", limit: int = 20):
                 if pos >= 0:
                     start = max(0, pos - 40)
                     hits.append({"id": cid, "title": title or "Untitled",
+                                 "workspace": ws_str,
                                  "updated_at": data.get("updated_at", ""),
                                  "match_in": "messages",
                                  "snippet": ("…" if start > 0 else "")
@@ -989,6 +1010,11 @@ async def update_chat(chat_id: str, req: Request):
     # (routers/config.py), which rejects dead paths. A silent cross-project
     # switch here poisons the whole chat (GET /chats/{id} serves the json
     # value into the run resolver). Same contract: empty string clears.
+    if "title" in data:
+        _raw_title = str(data.get("title") or "").strip()
+        if not _raw_title:
+            return JSONResponse({"error": "Chat title cannot be empty"}, status_code=400)
+        data["title"] = _raw_title[:200]
     if "workspace" in data:
         _ws_raw = str(data.get("workspace") or "").strip()
         if _ws_raw:
@@ -1027,7 +1053,8 @@ async def update_chat(chat_id: str, req: Request):
                     chat["_tokens"] = _chat_tokens(_msgs)
                     _last = _msgs[-1].get("content", "") if _msgs else ""
                     chat["_preview"] = _last[:80] if isinstance(_last, str) else ""
-                chat["updated_at"] = now
+                if "messages" in data or "workspace" in data or not chat.get("updated_at"):
+                    chat["updated_at"] = now
             return _save_chat(chat_id, chat, data.get("base_rev"))
 
     _saved = await asyncio.to_thread(_locked_update)
@@ -1055,7 +1082,10 @@ async def update_chat(chat_id: str, req: Request):
                     c.pop("workspace", None)
             _mutate_chat_context(chat_id, _mut)
         await asyncio.to_thread(_sync_ctx_ws)
-    return {"ok": True, "rev": (_saved or {}).get("rev")}
+    resp = {"ok": True, "rev": (_saved or {}).get("rev")}
+    if "title" in data:
+        resp["title"] = data["title"]
+    return resp
 
 
 @router.delete("/{chat_id}")

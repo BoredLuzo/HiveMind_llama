@@ -31,11 +31,22 @@ function renderAgentCards(agents) {
     // Header
     const hdr = document.createElement('div');
     hdr.className = 'acard-hdr';
+    const scopePill = m.scope
+      ? '<span class="acard-scope" style="font-size:8px;padding:1px 5px;border-radius:3px;border:1px solid rgba(122,143,168,.3);color:var(--tx2);font-family:\'IBM Plex Mono\',monospace;text-transform:uppercase;letter-spacing:.05em;flex-shrink:0">' + m.scope + '</span>'
+      : '';
     hdr.innerHTML =
       '<div style="width:7px;height:7px;border-radius:50%;flex-shrink:0;background:' + color + '"></div>' +
       '<div class="acard-name" style="color:' + color + '">' + m.label + '</div>' +
+      scopePill +
       '<div class="acard-role">' + m.role + '</div>';
     div.appendChild(hdr);
+    if (key === 'duo_coder') {
+      const note = document.createElement('div');
+      note.className = 'fld-hint';
+      note.style.cssText = 'margin:2px 0 6px;padding:4px 6px;border-radius:4px;background:rgba(224,144,48,.08);border:1px solid rgba(224,144,48,.22);color:#e0b060';
+      note.textContent = '\u2139 Agentic Model, Context, and Reasoning Effort are set in the Code panel above \u2014 sliders here are advanced overrides only.';
+      div.appendChild(note);
+    }
 
     // Model dropdown
     const modLbl = document.createElement('div');

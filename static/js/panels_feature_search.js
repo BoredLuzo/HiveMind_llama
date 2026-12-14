@@ -109,7 +109,7 @@
     _push('agents', 'Websearch (SearXNG)', document.getElementById('duo-websearch-toggle'), 'Tools & Optionals', null,
       'duo_websearch_enabled duo_websearch_timeout_seconds searxng_host websearch check host');
     _push('agents', 'Git Tools', document.getElementById('git-tools-toggle'), 'Tools & Optionals', null,
-      'git_tools_enabled git_status git_commit credentials');
+      'git_tools_enabled git_status git_commit git_branch git_push git_repo credentials');
     _push('agents', 'Research subagent', document.getElementById('subagent-lite-toggle'), 'Tools & Optionals', null,
       'subagent research delegate model ladder ctx subagent_lite_enabled');
     _push('agents', 'Sandbox tool spawns', document.getElementById('tool-sandbox-toggle'), 'Tools & Optionals', null,
@@ -121,8 +121,27 @@
       'ui_quickstart_done quickstart quick start setup onboarding wizard guide first run');
     _push('configs', 'MCP client timeout', null, 'MCP', null,
       'mcp_client_timeout_s timeout seconds server call');
-    _push('configs', 'Git default branch', null, 'Git', null,
-      'git_default_branch branch main push');
+    _push('configs', 'Git default branch and commit prefix', document.getElementById('git-default-branch-inp'), 'Git', null,
+      'git_default_branch git_commit_prefix branch main prefix commit message');
+    _push('configs', 'Git model permissions: push & create repositories', document.getElementById('git-model-push-policy'), 'Git', null,
+      'git_model_push_policy git_push git_repo model may push create repos permissions policy autonomous approval ask auto off never');
+    _push('configs', 'Git identity: name and email', document.getElementById('git-username'), 'Git', null,
+      'git_username git_email identity author name email username');
+    _push('configs', 'Git fallback repo URL and GitHub token', document.getElementById('git-repo-url'), 'Git', null,
+      'git_repo_url git_token repository url fallback repo remote origin credentials token pat github');
+    _push('configs', 'Git checkpoints, auto-commit and auto-push', document.getElementById('git-checkpoints-cfg-toggle'), 'Git', null,
+      'duo_git_checkpoints duo_git_autocommit git_auto_push checkpoints snapshot undo auto-commit autocommit auto-push autopush');
+    _push('configs', 'Git manual actions (stash, reset, restore checkpoint)', document.getElementById('git-ops-status'), 'Git', null,
+      'stash pop reset soft hard view changes diff restore checkpoint manual');
+    _push('configs', 'Keep PC awake during runs', document.getElementById('keepawake-toggle'), 'Energy', null,
+      'keep_awake_during_run keep awake sleep standby energy');
+    _push('configs', 'Windows notifications', document.getElementById('h-quickstart-btn'), 'Quick Start',
+      function() { if (typeof openQuickStartModal === 'function') openQuickStartModal(false); },
+      'desktop_notifications notifications notify toast windows message');
+    _push('agents', 'Direct Chat workspace access', document.getElementById('direct-ws-wrap'), 'Tools & Optionals', null,
+      'direct_workspace_mode workspace access temp isolated unlocked direct folder');
+    _push('chats', 'Chat name / rename chat', document.getElementById('chat-title-input'), 'Chats', null,
+      'chat title name rename label');
 
     // NAMING ROUND (2026-10-05, user): generic row texts ("Active") get the
     // enclosing card/section title as prefix; duplicate labels are deduped;
@@ -252,7 +271,7 @@
                   .replace(/\s+/g, ' ').trim();
           if (t.length >= 3) fields.push(t.toLowerCase().slice(0, 40));
         });
-        var kw = 'agent ' + nm + ' ' + fields.join(' ')
+        var kw = 'agent ' + nm + ' ' + (card.getAttribute('data-agent') || '').replace(/_/g, ' ') + ' ' + fields.join(' ')
                + ' ctx context temperature temp output-budget budget tokens tok model thinking vision';
         _push(pid, nm + ' (model, ctx, temp, budget)', card, 'Agent card', null, kw);
       });
@@ -401,7 +420,10 @@
     var hits = (_fsIndex || []).filter(function(i) {
       if (!q) return true;
       var hay = i.kw || ((i.label + ' ' + i.kind).toLowerCase());
-      return terms.some(function(t) { return hay.indexOf(t) >= 0; });
+      if (terms.some(function(t) { return hay.indexOf(t) >= 0; })) return true;
+      // several words: a hit when every word is there ("keep awake")
+      var words = q.split(/\s+/);
+      return words.length > 1 && words.every(function(w) { return hay.indexOf(w) >= 0; });
     });
     if (!hits.length) {
       _fsList.innerHTML = '<div class="fs-empty">No matching feature.</div>';

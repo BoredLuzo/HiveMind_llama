@@ -1437,6 +1437,77 @@ async function _retryLastPromptNewChat() {
   sendMsg();
 }
 
+// RUN CHECK: before a run, what would stop it (the run does not start and the
+// message stays in the input) or surprise the user (shown once, the run
+// starts). A VRAM error is only an estimate: "Try anyway" sends this one
+// run with the VRAM gate off (core/run_preflight.py).
+async function _runCheckBlocks() {
+  var problems = [];
+  try {
+    var ws = (typeof _gitWs === 'function') ? _gitWs() : (S.workspace || '');
+    var r = await fetch('/run/preflight?mode=' + encodeURIComponent(S.mode || 'auto')
+      + '&workspace=' + encodeURIComponent(ws)
+      + '&skip=' + encodeURIComponent(Object.keys(S.skippedAgents || {}).filter(function(k) {
+        return S.skippedAgents[k]; }).join(',')));
+    if (r.ok) problems = (await r.json()).problems || [];
+  } catch (e) { return false; }  // the run itself still reports its problems
+  var errors = problems.filter(function(p) { return p.level === 'error'; });
+  var key = JSON.stringify(problems);
+  if (!problems.length || (!errors.length && key === S._runCheckShown)) return false;
+  S._runCheckShown = errors.length ? '' : key;
+  _renderRunCheck(problems, errors.length > 0,
+                  errors.length > 0 && errors.every(function(p) { return p.skippable; }));
+  return errors.length > 0;
+}
+
+function _renderRunCheck(problems, blocking, canSkip) {
+  var card = document.createElement('div');
+  card.className = 'run-check' + (blocking ? ' blocking' : '');
+  var head = document.createElement('div');
+  head.className = 'run-check-h';
+  head.textContent = blocking ? '\u26D4 This run cannot start yet' : '\u26A0 Before this run';
+  card.appendChild(head);
+  problems.forEach(function(p) {
+    var item = document.createElement('div');
+    item.className = 'model-problem' + (p.level === 'error' ? ' error' : '');
+    var t = document.createElement('div');
+    t.className = 'model-problem-t';
+    t.textContent = p.title;
+    item.appendChild(t);
+    if (p.fix) {
+      var f = document.createElement('div');
+      f.className = 'model-problem-fix';
+      f.textContent = p.fix;
+      item.appendChild(f);
+    }
+    card.appendChild(item);
+  });
+  if (blocking) {
+    var foot = document.createElement('div');
+    foot.className = 'run-check-foot';
+    var note = document.createElement('span');
+    note.textContent = canSkip
+      ? 'The VRAM figure is an estimate. Your message is still in the input field.'
+      : 'Your message is still in the input field: fix this and press send again.';
+    foot.appendChild(note);
+    if (canSkip) {
+      var btn = document.createElement('button');
+      btn.className = 'btn run-check-skip';
+      btn.textContent = 'Try anyway';
+      btn.title = 'Start this run without the VRAM check. If the model really does not fit, the load fails or runs slowly.';
+      btn.onclick = function() {
+        card.remove();
+        S._skipVramGateOnce = true;
+        sendMsg();
+      };
+      foot.appendChild(btn);
+    }
+    card.appendChild(foot);
+  }
+  document.getElementById('chat').appendChild(card);
+  card.scrollIntoView({block: 'end', behavior: 'smooth'});
+}
+
 async function sendMsg() {
   if (S.agentPaused) { resumeWithAnswer(); return; }
   const inp = document.getElementById('input');
@@ -1450,6 +1521,17 @@ async function sendMsg() {
     inp.value = ''; inp.style.height = 'auto';
     _updateSendState();
     return;
+  }
+  const skipVramGate = !!S._skipVramGateOnce;
+  S._skipVramGateOnce = false;
+  if (!skipVramGate) {
+    if (S._runCheckRunning) return;
+    S._runCheckRunning = true;
+    try {
+      if (await _runCheckBlocks()) return;
+    } finally {
+      S._runCheckRunning = false;
+    }
   }
 
   const imgs = S.pendingImgs.slice();
@@ -1628,6 +1710,7 @@ async function sendMsg() {
         direct_tools_enabled: S.directToolsEnabled !== false,
         direct_tools_tier: S.directToolsTier || 'readonly',
         direct_workspace_mode: S.directWorkspaceMode || 'temp',
+        vram_preflight_gate: skipVramGate ? false : undefined,
         duo_coder_tool_tier: S.duoCoderToolTier || 'core',
         duo_websearch_enabled: !!S.duoWebsearch,
         subagent_lite_enabled: S.subagentLite !== false,

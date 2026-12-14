@@ -529,6 +529,11 @@ SUITES = [
     ("duo_compress_failure_paths", "tests/test_duo_compress_failure_paths.py", 30),
     ("browser_executor_lifecycle", "tests/test_browser_executor_lifecycle.py", 30),
     ("voice_engine_lifecycle", "tests/test_voice_engine_lifecycle.py", 30),
+    ("chat_rename_and_workspace", "tests/test_chat_rename_and_workspace.py", 30),
+    ("quality_and_cache_pack", "tests/test_quality_and_cache_pack.py", 30),
+    ("git_redesign", "tests/test_git_redesign.py", 45),
+    ("github_errors_and_telegram_181", "tests/test_github_errors_and_telegram_181.py", 30),
+    ("run_preflight", "tests/test_run_preflight.py", 30),
 
 ]
 

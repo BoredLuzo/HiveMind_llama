@@ -7,6 +7,7 @@ import logging
 import os
 import platform
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -233,6 +234,17 @@ CTX_CHECKPOINTS = int(os.environ.get("HIVEMIND_CTX_CHECKPOINTS", "4") or 4)
 # does not fit. False = attempt the load anyway and let real failures
 # drive the ctx cascade. Synced from settings "vram_preflight_gate".
 VRAM_PREFLIGHT_GATE = True
+# One run may skip the gate ("Try anyway" on the chat's run check) without
+# changing the setting: set in that run's task, so other runs keep the gate.
+_VRAM_GATE_SKIPPED_FOR_RUN: ContextVar[bool] = ContextVar("vram_gate_skipped_for_run", default=False)
+
+
+def vram_gate_on() -> bool:
+    return VRAM_PREFLIGHT_GATE and not _VRAM_GATE_SKIPPED_FOR_RUN.get()
+
+
+def skip_vram_gate_for_run() -> None:
+    _VRAM_GATE_SKIPPED_FOR_RUN.set(True)
 
 # Prompt-processing chunk (--ubatch-size). Higher = faster prefill for MoE with
 # CPU expert offloading, but larger VRAM compute buffer. Runtime-overridable via

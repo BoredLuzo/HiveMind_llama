@@ -88,7 +88,7 @@ from core.version import HIVEMIND_VERSION
 # version from THIS file (Select-String, first match) before applying a zip.
 # The literal below is text only — core/version.py stays the executable
 # source. Keep it in sync; test_split_audit_fixes (h2) pins the match.
-# HIVEMIND_VERSION = "1.8.0"
+# HIVEMIND_VERSION = "1.8.1"
 
 # ─── Early logger definition ───
 logger = logging.getLogger("hivemind.server")
@@ -1328,6 +1328,7 @@ async def stream(req: Request):
     for _bool_key in (
         "direct_tools_enabled", "duo_websearch_enabled", "subagent_lite_enabled",
         "lsp_auto_diagnostics", "lsp_auto_warm_on_write", "smoke_test", "headless",
+        "vram_preflight_gate",   # sent as false by "Try anyway" on the chat's run check
     ):
         if _bool_key in body:
             _model_overrides[_bool_key] = _as_bool(body.get(_bool_key))

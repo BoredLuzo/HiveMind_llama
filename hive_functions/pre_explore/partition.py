@@ -6,7 +6,7 @@ from pathlib import Path
 import asyncio
 import os
 from hive_functions.prompts import build_partition_explore_prompt
-from core.model_sampling import get_sampling_profile
+from core.model_sampling import get_sampling_profile, resolve_presence_penalty
 import json
 from hive_functions.tree_scout import parse_contract_summary
 import re
@@ -140,7 +140,9 @@ async def _explore_partition(
     _s_top_k  = _sampling.get("top_k", 20)
     _s_min_p  = _sampling.get("min_p", 0.0)
     _s_penalty = _sampling.get("repetition_penalty", 1.0)
-    _s_presence = _sampling.get("presence_penalty", 1.5)
+    _s_presence = resolve_presence_penalty(
+        _sampling, mdl, thinking=_is_thinking, mode="sampling_text",
+    )
 
     # ── Ctx-aware parameters (scale with model ctx, not hardcoded) ────────────
     # Compression fires when accumulated chars exceed ~75% of ctx budget (est. 4 chars/token).
@@ -451,20 +453,21 @@ async def _explore_partition(
         # ── Tool calls ────────────────────────────────────────────────────────
         if tc_list:
             _prose_only_rounds = 0
+            _tc_ids = [str(tc.get("id") or f"pe_r{rounds}_{i}") for i, tc in enumerate(tc_list)]
             msgs.append({"role": "assistant", "content": content or None, "tool_calls": [
-                {"type": "function", "id": f"call_{i}", "function": {"name": tc.get("name", ""), "arguments": json.dumps(tc.get("args", {}))}}
+                {"type": "function", "id": _tc_ids[i], "function": {"name": tc.get("name", ""), "arguments": json.dumps(tc.get("args", {}))}}
                 for i, tc in enumerate(tc_list)
             ]})
             if content:
                 content_msgs.append(content)
-            tool_results: list[str] = []
-            for tc in tc_list:
+            for _tc_id, tc in zip(_tc_ids, tc_list):
                 tn = tc.get("name", "")
                 ta = tc.get("args") or {}
+                _one_res: list[str] = []
                 if tn == "read_file":
                     read_calls += 1
                     await _handle_read_file_call(
-                        ta, tool_results,
+                        ta, _one_res,
                         track_failures=True,
                         add_outside_read_set=True,
                         emit_badge=True,
@@ -478,20 +481,24 @@ async def _explore_partition(
                         if _ld_parts and _ld_parts[0].lower() == _ws_base_ld.lower():
                             _ld_raw = _ld_parts[1] if len(_ld_parts) > 1 else "."
                     _ld_cand = Path(workspace) / _ld_raw if _ld_raw else Path(workspace)
+                    _ld_ok = True
+                    _ld_abs = Path(workspace)
+                    _abs_ws_ld = Path(workspace)
                     try:
                         _ld_abs = _ld_cand.resolve()
                         _abs_ws_ld = Path(workspace).resolve()
                         _ld_abs.relative_to(_abs_ws_ld)
                     except (OSError, ValueError):
-                        tool_results.append("[list_dir]\n[ERROR: path outside workspace — denied]")
-                        continue
-                    if _has_junction_under(_ld_cand, Path(workspace)) or (
-                        _ld_abs != _abs_ws_ld and _path_has_excluded_dir(str(_ld_abs))
-                    ):
-                        tool_results.append(f"[list_dir]\n{_EXCLUDE_MSG}")
-                        continue
-                    fc = await _exec_tool("list_dir", {"path": str(_ld_abs)}, workspace, _DummyTx())
-                    tool_results.append(f"[list_dir]\n{fc}")
+                        _one_res.append("[list_dir]\n[ERROR: path outside workspace — denied]")
+                        _ld_ok = False
+                    if _ld_ok:
+                        if _has_junction_under(_ld_cand, Path(workspace)) or (
+                            _ld_abs != _abs_ws_ld and _path_has_excluded_dir(str(_ld_abs))
+                        ):
+                            _one_res.append(f"[list_dir]\n{_EXCLUDE_MSG}")
+                        else:
+                            fc = await _exec_tool("list_dir", {"path": str(_ld_abs)}, workspace, _DummyTx())
+                            _one_res.append(f"[list_dir]\n{fc}")
                 elif tn == "write_contract":
                     _ta = ta or {}
                     _toml_content = ""
@@ -513,11 +520,11 @@ async def _explore_partition(
                                if _still > 0
                                else "Call write_contract now with the completed JSON contract.")
                         )
-                        tool_results.append(_msg)
+                        _one_res.append(_msg)
                     elif _still > 0:
                         _rem_names = ", ".join(str(Path(r).name) for r in remaining[:8])
                         _rem_more = f" +{_still - 8} more" if _still > 8 else ""
-                        tool_results.append(
+                        _one_res.append(
                             f"[write_contract REJECTED — {_still} file(s) still unread: "
                             f"{_rem_names}{_rem_more}. Read ALL of them first (including config/"
                             f"docs files like README, docker-compose, *.d.ts), then call write_contract again.]"
@@ -534,8 +541,8 @@ async def _explore_partition(
                             "[CONTRACT] Parsed OK via dict-direct: partition=%s, actual_files=%d/%d",
                             _contract_dict.get("partition"), len(_actually_read), len(paths or []),
                         )
-                        tool_results.append(f"[write_contract accepted — dict-direct]")
-                        await _emit_tok(f"contract(dict-direct)")
+                        _one_res.append("[write_contract accepted — dict-direct]")
+                        await _emit_tok("contract(dict-direct)")
                     else:
                         logger.debug(
                             "[RAW-WORKER-OUTPUT] partition=%s len=%d output=%r",
@@ -554,18 +561,18 @@ async def _explore_partition(
                                 "JSON" if _toml_content.strip().startswith("{") else "TOML",
                                 _contract_dict.get("partition"), len(_actually_read), len(paths or []),
                             )
-                            tool_results.append(f"[write_contract accepted — {len(_toml_content)} chars]")
+                            _one_res.append(f"[write_contract accepted — {len(_toml_content)} chars]")
                             await _emit_tok(f"contract({len(_toml_content)} chars)")
                         else:
                             content_msgs.append(f"```toml\n{_sanitize_toml(_toml_content.strip())}\n```")
                             content = _toml_content
                             contract_done = True
-                            tool_results.append(f"[write_contract accepted (fallback parse) — {len(_toml_content)} chars]")
+                            _one_res.append(f"[write_contract accepted (fallback parse) — {len(_toml_content)} chars]")
                             await _emit_tok(f"contract({len(_toml_content)} chars)")
-            if tool_results:
-                _msg_tr = {"role": "user", "content": "\n\n".join(tool_results)}
+                _tr_text = "\n\n".join(_one_res) if _one_res else "[ok]"
+                _msg_tr = {"role": "tool", "tool_call_id": _tc_id, "name": tn, "content": _tr_text}
                 msgs.append(_msg_tr)
-                _total_chars += len(_msg_tr["content"])
+                _total_chars += len(_tr_text)
             # P2: Deadlock detection — all remaining files have failed reads → force nudge
             if remaining and _failed_reads and set(remaining).issubset(_failed_reads):
                 logger.warning(
@@ -640,13 +647,9 @@ async def _explore_partition(
                     "role": "user",
                     "content": (
                         "You have written 3 responses without tool calls. "
-                        "Stop explaining. You have already read all files. "
-                        "Call write_contract NOW with the information you have gathered.\n"
-                        "Use the exact format:\n"
-                        '<function=write_contract><parameter=contract>\n'
-                        '{"partition": "...", "exports": [...], "files_read": [...], "role": "...", '
-                        '"touched_by_task": true, "complexity_score": 0.5}\n'
-                        "</parameter></function>"
+                        "Stop explaining — call the write_contract tool NOW with your JSON contract object "
+                        'under the "contract" argument (fields: partition, role, exports, files_read, '
+                        "touched_by_task, complexity_score). No prose — tool call only."
                     )
                 })
             elif read_n == 0 and rounds <= READ_TIMEOUT:
@@ -667,10 +670,9 @@ async def _explore_partition(
                 _wc_nudge_count += 1
                 if _wc_nudge_count >= 2:
                     _nudge = (
-                        "CRITICAL: You MUST call write_contract() NOW. No prose, no text — ONLY a tool call.\n"
-                        "Write your contract as JSON object. Example:\n"
-                        'write_contract(contract={"partition":"' + label + '","role":"...","exports":["..."],"files_read":["..."],"complexity_score":0.5,"touched_by_task":true})\n'
-                        "Do NOT write paragraphs. Do NOT explain. Just the tool call."
+                        "CRITICAL: Call the write_contract tool NOW with your JSON contract object "
+                        f'under the "contract" argument (partition="{label}", role, exports, files_read, '
+                        "complexity_score, touched_by_task). No prose, no text — ONLY the tool call."
                     )
                     if _hallucinated_paths:
                         _nudge += (
@@ -697,7 +699,7 @@ async def _explore_partition(
                 _wc_nudge_count += 1
                 if _wc_nudge_count >= 2:
                     msgs.append({"role": "user", "content": (
-                        "You MUST call write_contract() NOW with your findings. Tool call ONLY — no text."
+                        "Call the write_contract tool NOW with your JSON contract object. Tool call ONLY — no text."
                     )})
                 else:
                     msgs.append({"role": "user", "content": "Call write_contract now with your JSON contract."})
@@ -728,22 +730,30 @@ async def _explore_partition(
             )
             if _fr_result["tool_calls"]:
                 _fr_tc_list = _fr_result["tool_calls"]
+                _fr_tc_ids = [str(tc.get("id") or f"pe_fr{_fr}_{i}") for i, tc in enumerate(_fr_tc_list)]
                 msgs.append({"role": "assistant", "content": _fr_result.get("content") or None, "tool_calls": [
-                    {"type": "function", "id": f"call_{i}", "function": {"name": tc.get("name", ""), "arguments": json.dumps(tc.get("args", {}))}}
+                    {"type": "function", "id": _fr_tc_ids[i], "function": {"name": tc.get("name", ""), "arguments": json.dumps(tc.get("args", {}))}}
                     for i, tc in enumerate(_fr_tc_list)
                 ]})
-                _fr_results: list[str] = []
-                for _tc in _fr_result["tool_calls"]:
-                    if _tc.get("name") == "read_file":
+                for _fr_id, _tc in zip(_fr_tc_ids, _fr_tc_list):
+                    _fr_name = _tc.get("name", "")
+                    _fr_one: list[str] = []
+                    if _fr_name == "read_file":
                         await _handle_read_file_call(
-                            _tc.get("args", {}), _fr_results,
+                            _tc.get("args", {}), _fr_one,
                             track_failures=False,
                             add_outside_read_set=False,
                             emit_badge=False,
                             append_preview=True,
                         )
-                if _fr_results:
-                    msgs.append({"role": "user", "content": "\n\n".join(_fr_results)})
+                    else:
+                        _fr_one.append("[ignored: call read_file for remaining files]")
+                    msgs.append({
+                        "role": "tool",
+                        "tool_call_id": _fr_id,
+                        "name": _fr_name,
+                        "content": "\n\n".join(_fr_one) if _fr_one else "[ok]",
+                    })
             elif _fr_result["content"]:
                 content_msgs.append(_fr_result["content"])
                 if (any(f in _fr_result["content"] for f in ("```toml", "```json", "```")) or "[contract]" in _fr_result["content"].lower()) and not remaining:
@@ -774,7 +784,9 @@ async def _explore_partition(
                         top_k=_s_nothink.get("top_k", 20),
                         min_p=_s_nothink.get("min_p", 0.0),
                         penalty=_s_nothink.get("repetition_penalty", 1.0),
-                        presence_penalty=_s_nothink.get("presence_penalty", 1.5),
+                        presence_penalty=resolve_presence_penalty(
+                            _s_nothink, mdl, thinking=False, mode="sampling_text",
+                        ),
                         msg_cap=msg_cap, thinking=False, no_think=_no_think,
                         read_timeout=llm_read_timeout)
         if r2["content"]:

@@ -193,7 +193,7 @@ Uploads stay in memory. Turn on `image_uploads_persistent` to save them under
 | Write | `write_file`, `write_file_append`, `edit_file`, `apply_patch`, `undo_last` |
 | Run | `run_bash`, `run_python`, `install_package`, `start_background`, `get_background_output`, `stop_background` |
 | Test | `run_tests` (auto-detects pytest/npm/vitest/jest/cargo/go/maven/dotnet) |
-| Git | `git_status`, `git_commit` (optional `+Git`) |
+| Git | `git_status`, `git_commit`, `git_branch`, `git_push`, `git_repo` (optional `+Git`; push/repo-create governed by `git_model_push_policy`) |
 | Task | `task_complete`, `ask_user` (pause + resume) |
 | Browser | `browser` (headless Chromium: navigate, snapshot, screenshot, click, type, evaluate, console, close) |
 | LSP | `lsp_status`, `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_workspace_symbols`, `lsp_code_actions`, `lsp_rename`, `lsp_format` |
@@ -410,6 +410,11 @@ llama.cpp, the download and the updater say so and offer the update.
   another install.
 - **Notifications** appear on Windows when a run ends or needs you. The PC stays
   awake during a run (`keep_awake_during_run`).
+- **Saved chats & chat history:** the **Chats** tab lets you name a new chat,
+  rename any saved chat inline (`✎`), and see each chat's workspace at a glance.
+  Per-mode **Chat history** budgets live under **Tools & Optionals** (Direct:
+  35% of context with optional "Summarize the rest"; Agentic: 10% injected into
+  the compression-proof GOAL pin).
 - **Automations** run a prompt once or on a schedule, for example `every 40m` or a
   cron expression. The result goes to a chat or to Telegram.
 
@@ -417,10 +422,11 @@ llama.cpp, the download and the updater say so and offer the update.
 
 All of these are optional. Each has its own page:
 
-- **Voice** (beta): speech to text with Parakeet or Whisper (English only) and
-  text to speech with Pocket TTS or Underdog Woof, all on the CPU. Nothing is
-  downloaded before you turn it on. [Setup](voice_setup.md),
-  [licences](voice_licenses.md), [Hugging Face token](huggingface_token.md)
+- **Voice** (beta): speech to text with Parakeet or Whisper and text to speech
+  with Pocket TTS, Underdog Woof, or any OpenAI-compatible custom voice engine /
+  active audio-capable model slot. Nothing is downloaded before you turn it on.
+  [Setup](voice_setup.md), [licences](voice_licenses.md),
+  [Hugging Face token](huggingface_token.md)
 - **Telegram:** start runs from your phone with text, voice notes, photos or PDFs,
   get files and results back, and approve actions. Only your paired account gets
   an answer. [Setup and commands](gateway_setup.md)
@@ -487,7 +493,7 @@ that are still empty:
 | `duo_chunking` | false | task decomposition into subtasks (opt-in) |
 | `duo_agentic_mode` | true | agentic (single-model) instead of duo |
 | `duo_git_autocommit` | false | auto-commit after each chunk |
-| `duo_git_checkpoints` | false | git commit at chunk start (writes to your repo - opt-in) |
+| `duo_git_checkpoints` | false | snapshot under `refs/hivemind/checkpoints/*`, not in `git log`, never pushed. Undo brings back the files; commits made in the run stay in history |
 | `duo_websearch_enabled` | false | web search as real tool calls in coding |
 | `searxng_host` | http://localhost:8888 | SearXNG instance URL |
 | `duo_runtime_profile` | balanced | fast / balanced / critical |

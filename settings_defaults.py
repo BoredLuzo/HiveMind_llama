@@ -454,9 +454,13 @@ DEFAULT_SETTINGS = {
     # I) GIT, SANDBOX & SYSTEM
     # ════════════════════════════════════════════════════════════════════════
     "duo_git_autocommit":      False,
-    # OFF (2026-10-18): a checkpoint is a real git commit in the user's repo.
-    # Opt-in; a bad write is still covered by undo_last + the write transaction.
+    # Safety snapshots that Undo can go back to. Not commits: they do not show
+    # in the git history and are never pushed (refs/hivemind/checkpoints/).
     "duo_git_checkpoints":     False,
+    # Whether the model may push (git_push) and create GitHub repos
+    # (git_repo create). "ask" asks you each time, also with action approval
+    # off (default); "auto" lets it without asking; "off" never.
+    "git_model_push_policy":   "ask",
     # Sandbox subprocesses (run_bash/run_python/background) via Windows Job
     # Objects (KILL_ON_JOB_CLOSE).
     "duo_tool_sandbox":        True,
@@ -973,6 +977,7 @@ SETTINGS_UI_META = {
     "telegram_result_mode": {"group": "telegram", "apply_mode": "live", "choices": ["both", "text", "voice"]},
     "telegram_approval_mode": {"group": "telegram", "apply_mode": "live", "choices": ["deny", "ask", "off"]},
     "git_tools_enabled": {"group": "git", "apply_mode": "live", "choices": ["auto", "true", "false"]},
+    "git_model_push_policy": {"group": "git", "apply_mode": "live", "choices": ["off", "ask", "auto"]},
     "debug_api_enabled": {"group": "debug", "apply_mode": "restart"},
     "debug_dump_request": {"group": "debug", "apply_mode": "live"},
     "mem_watch_enabled": {"group": "debug", "apply_mode": "live"},

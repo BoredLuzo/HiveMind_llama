@@ -204,8 +204,8 @@ ASSET_REGEX = {
     # (CUDA-VERSION-FIX 2026-08-27: previously cuda-12.4 was always pulled,
     # even when the driver supports 13.x — that left --list-devices empty).
     "cuda": re.compile(rf"^llama-b(\d+)-bin-{_OS_TAG}-cuda-([\d.]+)-x64{_ASSET_EXT}$", re.IGNORECASE),
-    # CPU build (no backend tag in the name) + ROCm (Linux):
-    "cpu": re.compile(rf"^llama-b(\d+)-bin-{_OS_TAG}-x64{_ASSET_EXT}$", re.IGNORECASE),
+    # CPU build: "win-cpu-x64" on Windows, no backend tag on Linux ("ubuntu-x64").
+    "cpu": re.compile(rf"^llama-b(\d+)-bin-{_OS_TAG}(?:-cpu)?-x64{_ASSET_EXT}$", re.IGNORECASE),
     "rocm": re.compile(rf"^llama-b(\d+)-bin-{_OS_TAG}-rocm(?:-[\d.]+)?-x64{_ASSET_EXT}$", re.IGNORECASE),
 }
 

@@ -107,6 +107,15 @@ class HiveClient:
             raise HiveUnreachable(f"/settings HTTP {r.status_code}")
         return r.json()
 
+    async def git_status(self, workspace: str = "") -> dict:
+        """GET /git/status for the active workspace (best-effort)."""
+        params = {"workspace": workspace} if workspace else None
+        r = await self._get("/git/status", params=params)
+        if r.status_code != 200:
+            raise HiveUnreachable(f"/git/status HTTP {r.status_code}")
+        data = r.json()
+        return data if isinstance(data, dict) else {}
+
     async def set_setting(self, key: str, value) -> httpx.Response:
         """POST /settings with EXACTLY one gateway-owned key (2026-10-05
         owner decision: the chat may toggle the phone approval policy —

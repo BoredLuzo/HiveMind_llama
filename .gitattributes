@@ -42,6 +42,7 @@
 # the user docs - not the release-note drafts (they are the GitHub release body,
 # uploaded from the repo) or the dev pre-commit hook.
 /docs/architecture.md export-ignore
+/docs/technical_debt.md export-ignore
 /docs/integrations.md export-ignore
 /docs/screenshot*.png export-ignore
 /deploy/recommend_models.py export-ignore

@@ -73,6 +73,9 @@ class _BridgeRelayMixin:
             ui_mirror: bool = False,
             did_tok: str | None = None,
         ) -> str: ...
+        async def _resolve_card_message(
+            self, msg_id: Any, orig_text: str, badge: str
+        ) -> None: ...
         @staticmethod
         def _tool_line(ev: dict) -> str | None: ...
         async def _preload_voice(self) -> None: ...
@@ -424,9 +427,14 @@ class _BridgeRelayMixin:
                 # never approves blind.
                 full = self._full_command_from_frames(
                     j.get("frames"), str(body.get("tool") or ""))
-                preview = full or (str(body.get("preview") or "") + "\n"
-                                   "(server preview truncated - full "
-                                   "command in the UI)")
+                if m["approval_kind"] == "ask":
+                    if full.startswith("ask_user: "):
+                        full = full[len("ask_user: "):]
+                    preview = full or str(body.get("preview") or "")
+                else:
+                    preview = full or (str(body.get("preview") or "") + "\n"
+                                       "(server preview truncated - full "
+                                       "command in the UI)")
                 if len(preview) > 2500:
                     preview = preview[:2500] + " …"
                 did_tok = self._compute_card_did(
@@ -439,6 +447,10 @@ class _BridgeRelayMixin:
                         rid, m["approval_decision_id"], str(body.get("tool") or ""),
                         preview, kind=m["approval_kind"], ui_mirror=True, did_tok=did_tok,
                     )
+                    _lsc = getattr(self, "_last_sent_card", None) or {}
+                    if _lsc.get("rid") == rid:
+                        m["approval_msg_id"] = _lsc.get("msg_id")
+                        m["approval_msg_text"] = _lsc.get("text", "")
                 except TelegramApiError:
                     m["approval_sig"] = None  # the next tick sends the card again
                     raise
@@ -447,25 +459,33 @@ class _BridgeRelayMixin:
             # closed. Evidence in the journal tail: a fail-closed timeout
             # denies with a status line; an approved call leaves a
             # tool_result for the same tool.
-            _appr_tool = str(body.get("tool") or "")
+            _appr_tool = str(body.get("tool") or m.get("approval_tool") or "")
             _tail = [f for f in (j.get("frames") or [])[-40:]
                      if isinstance(f, str)]
             _timed_out = any("DENIED (fail closed)" in f for f in _tail)
             _ran = any('"type": "tool_result"' in f and _appr_tool in f
                        for f in _tail)
             if _timed_out:
+                _close_badge = "⏱ Timed out — auto-denied (fail-closed)"
                 await self.ms.send_message(
                     "🛡 The call was auto-DENIED (no answer within the "
                     "timeout, fail-closed). The model picks another way.")
             elif _ran and _appr_tool:
+                _close_badge = f"✅ Approved in browser UI ({_appr_tool})"
                 await self.ms.send_message(
                     f"✅ Approved in the UI: {_appr_tool} ran on the PC.")
             else:
+                _close_badge = "ℹ️ Closed (answered in browser UI or timed out)"
                 await self.ms.send_message(
                     "ℹ️ Card closed (answered in the UI, or timed out).")
+            await self._resolve_card_message(
+                m.get("approval_msg_id"), str(m.get("approval_msg_text") or ""), _close_badge
+            )
             m["approval_sig"] = None
             m["approval_decision_id"] = ""
             m["approval_card_did"] = ""
+            m["approval_msg_id"] = None
+            m["approval_msg_text"] = ""
 
     async def _mirror_show(self, m: dict, rid: str, frames: list) -> str:
         """Show the new frames of the mirrored run, returns the last status."""
@@ -596,7 +616,7 @@ class _BridgeRelayMixin:
             if tool and ev.get("name") != tool:
                 continue
             extra = ev.get("extra") or {}
-            for key in ("cmd", "path", "url", "query", "code", "package"):
+            for key in ("cmd", "path", "url", "query", "code", "package", "question"):
                 v = extra.get(key) or ev.get("label")
                 if isinstance(v, str) and v.strip():
                     return f"{ev.get('name', tool)}: {v}"
@@ -629,32 +649,52 @@ class _BridgeRelayMixin:
         except ValueError:
             return "malformed button"
         if data.startswith("ask:"):
-            # ASK BUTTONS (2026-10-07, user feedback: the plan did not reach the phone again): yes/no cards (destructive gate + agent
-            # yes/no questions) ride the SAME decide_approval path as a
-            # text answer; decision_id/tool from the mirrored card guard
-            # duplicates. Free text stays possible alongside the buttons.
-            # 'later' (owner, 2nd round) does NOT consume the card: the
-            # run keeps waiting and the free-text answer stays open.
-            if answer not in ("yes", "no", "later") \
+            _ask_map = {
+                "yes": ("yes", "✅ Confirmed (yes)"),
+                "no": ("no", "⛔ Declined (no)"),
+                "auto": ("Use your best judgment and proceed.", "➡️ Decide yourself"),
+                "skip": ("Skip this step and continue.", "⏭ Skip this step"),
+            }
+            if answer not in ("yes", "no", "later", "auto", "skip") \
                     and not answer.startswith(("y", "n", "l")):
                 return "unknown button"
-            if rid != m.get("run_id") or not m.get("approval_sig"):
+            own_ask = self._open_own_approval or {}
+            is_own_ask = (rid == own_ask.get("rid") and own_ask.get("kind") == "ask")
+            if not is_own_ask and (rid != m.get("run_id") or not m.get("approval_sig")):
                 return "card already gone"
             expected_did = str(
-                m.get("approval_card_did") or m.get("approval_decision_id") or "")
+                (own_ask.get("card_did") or own_ask.get("decision_id") or "")
+                if is_own_ask else
+                (m.get("approval_card_did") or m.get("approval_decision_id") or "")
+            )
             if not _b._card_did_matches(expected_did, card_did):
                 return "ℹ️ card outdated - nothing changed"
-            if answer.startswith("l"):
+            if answer == "later" or answer.startswith("l"):
                 return "⏳ later - the run waits; answer with text anytime"
-            ask_ans = "yes" if answer.startswith("y") else "no"
+            if answer in _ask_map:
+                ask_ans, ask_badge = _ask_map[answer]
+            else:
+                ask_ans, ask_badge = _ask_map["yes" if answer.startswith("y") else "no"]
             resp = await self.hive.decide_approval(
                 rid, ask_ans,
-                decision_id=m.get("approval_decision_id") or "",
-                tool=m.get("approval_tool") or "")
+                decision_id=(own_ask.get("decision_id") if is_own_ask else m.get("approval_decision_id")) or "",
+                tool=(own_ask.get("tool") if is_own_ask else m.get("approval_tool")) or "")
             code = getattr(resp, "status_code", 500)
-            m["approval_sig"] = None
-            m["approval_decision_id"] = ""
-            m["approval_card_did"] = ""
+            if is_own_ask:
+                _msg_id = own_ask.get("msg_id")
+                _msg_txt = str(own_ask.get("msg_text") or "")
+                if code < 300:
+                    self._open_own_approval = None
+                    self.state.data.setdefault("open_approvals", {}).pop(rid, None)
+                    self.state.save()
+            else:
+                _msg_id = m.get("approval_msg_id")
+                _msg_txt = str(m.get("approval_msg_text") or "")
+                m["approval_sig"] = None
+                m["approval_decision_id"] = ""
+                m["approval_card_did"] = ""
+                m["approval_msg_id"] = None
+                m["approval_msg_text"] = ""
             if code >= 300:
                 return f"not accepted (HTTP {code})"
             try:
@@ -667,13 +707,15 @@ class _BridgeRelayMixin:
                 return "⏱ card already timed out - denied (fail closed)"
             if routed == "stale":
                 return "ℹ️ card outdated - nothing changed"
-            try:
-                await self.ms.send_message(
-                    "✅ Confirmed (yes) - answer delivered." if ask_ans == "yes"
-                    else "⛔ Declined (no) - answer delivered.")
-            except (TelegramApiError, OSError):
-                pass  # the decision itself is delivered
-            return f"{ask_ans} - delivered"
+            await self._resolve_card_message(_msg_id, _msg_txt, f"{ask_badge} — delivered")
+            if not is_own_ask and ask_ans in ("yes", "no"):
+                try:
+                    await self.ms.send_message(
+                        "✅ Confirmed (yes) - answer delivered." if ask_ans == "yes"
+                        else "⛔ Declined (no) - answer delivered.")
+                except (TelegramApiError, OSError):
+                    pass
+            return f"{ask_ans[:32]} - delivered"
         if answer not in ("1", "2", "3"):
             return "unknown button"
 
@@ -708,6 +750,8 @@ class _BridgeRelayMixin:
             self._open_own_approval = None
             self.state.data.setdefault("open_approvals", {}).pop(rid, None)
             self.state.save()
+            _own_badge = "✅ Approved (once)" if answer == "1" else ("📁 Approved (always)" if answer == "2" else "⛔ Denied")
+            await self._resolve_card_message(own.get("msg_id"), str(own.get("msg_text") or ""), _own_badge)
             return _fmt_routed(resp, dup_msg="already answered - nothing changed")
         if rid != m.get("run_id") or not m.get("approval_sig"):
             return "card already gone"
@@ -726,9 +770,15 @@ class _BridgeRelayMixin:
                 m["approval_decision_id"] = ""
                 m["approval_card_did"] = ""
             return f"not accepted (HTTP {code})"
+        _m_msg_id = m.get("approval_msg_id")
+        _m_msg_txt = str(m.get("approval_msg_text") or "")
         m["approval_sig"] = None
         m["approval_decision_id"] = ""
         m["approval_card_did"] = ""
+        m["approval_msg_id"] = None
+        m["approval_msg_text"] = ""
+        _m_badge = "✅ Approved (once)" if answer == "1" else ("📁 Approved (always)" if answer == "2" else "⛔ Denied")
+        await self._resolve_card_message(_m_msg_id, _m_msg_txt, _m_badge)
         return _fmt_routed(resp, dup_msg="already answered (UI) - nothing changed")
 
     async def mirror_send(self, text: str) -> str:

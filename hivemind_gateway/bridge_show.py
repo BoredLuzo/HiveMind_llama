@@ -37,6 +37,8 @@ TOOL_NAMES = {
     "install_package": ("📦", "Install"), "browser": ("🌐", "Browser"),
     "web_search": (_WEB, "Search the web"), "web_fetch": (_WEB, "Open"),
     "git_status": ("🌿", "Git"), "git_commit": ("💾", "Commit"),
+    "git_branch": ("🌿", "Branch"), "git_push": ("🚀", "Push to remote"),
+    "git_repo": ("📦", "Git repository"),
     "remember": ("📌", "Remember"),
 }
 WRITE_TOOLS = {name for name, (icon, _) in TOOL_NAMES.items() if icon in ("📝", _EDIT)} - {"lsp_rename"}

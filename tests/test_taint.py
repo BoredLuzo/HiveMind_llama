@@ -79,7 +79,7 @@ finally:
 # early return in _check_action_approval.
 _RUNNER_SRC = (ROOT / "tools" / "runner.py").read_text(encoding="utf-8")
 check("4f the pause gate calls the shared predicate",
-      "if not _needs_approval(name, gated):" in _RUNNER_SRC)
+      "if not _needs_approval(name, gated, args=args):" in _RUNNER_SRC)
 
 # ── 5. a new run resets the taint ──────────────────────────────────────────
 T.mark("mcp_x")

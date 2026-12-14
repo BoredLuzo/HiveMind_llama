@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**327 settings keys.**
+**328 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -78,7 +78,7 @@ its comment) in either file, then re-run the generator.
 | `duo_evict_on_pause` | bool | `False` | yes | While a run waits for an ask_user answer the coder sits in VRAM untouched. On a small card that blocks every other model load; this releases it until the run resumes. Off by default - the reload costs a few seconds. Approval cards keep the model… |
 | `duo_evict_planner_on_coder` | bool | `True` | yes | Unload the planner when the coder phase starts and the models differ (frees VRAM for coder ctx; costs one reload when switching back). |
 | `duo_git_autocommit` | bool | `False` | yes |  |
-| `duo_git_checkpoints` | bool | `False` | yes | A checkpoint is a real git commit in the user's repo. Opt-in; a bad write is still covered by undo_last + the write transaction. |
+| `duo_git_checkpoints` | bool | `False` | yes | Safety snapshots that Undo can go back to. Not commits: they do not show in the git history and are never pushed (refs/hivemind/checkpoints/). |
 | `duo_image_mode` | null | `None` | yes | Duo image plan: how the agentic duo run handles attached images. None = derived (active vision_model.json -> "preprocess", else "direct"); explicit "direct"/"preprocess" wins. duo_image_to_planner/_coder are the per-role switches for… |
 | `duo_image_to_coder` | bool | `False` | yes |  |
 | `duo_image_to_planner` | bool | `False` | yes |  |
@@ -180,6 +180,7 @@ its comment) in either file, then re-run the generator.
 | `git_commit_prefix` | str | `hivemind:` | yes |  |
 | `git_default_branch` | str | `main` | yes |  |
 | `git_email` | str | `` | yes |  |
+| `git_model_push_policy` | str | `ask` | yes | Whether the model may push (git_push) and create GitHub repos (git_repo create). "ask" asks you each time, also with action approval off (default); "auto" lets it without asking; "off" never. |
 | `git_repo_url` | str | `` | yes |  |
 | `git_token` | str | `` | yes |  |
 | `git_tools_enabled` | str | `auto` | yes | git_status/git_commit require configured git credentials (repo_url / username / email / token) AND not being toggled off ("false"). Without credentials they remain effectively off. |
