@@ -2446,7 +2446,7 @@ async def _post_dispatch_inline_hooks(
                 except (ImportError, OSError, RuntimeError, ValueError,
                         AttributeError, TypeError):
                     _lsp_handled = False
-                if not _lsp_handled and name != "write_file_append":
+                if not _lsp_handled:
                     try:
                         from tools.handlers.linting import _auto_lint_result as _fb_auto_lint
                         _fb_lint = await _fb_auto_lint(

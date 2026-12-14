@@ -31,6 +31,12 @@ function _updateJumpBtmBtn() {
   if (!btn) return;
   var c = document.getElementById('chat');
   var show = !_chatFollow && !!c && (c.scrollHeight - (c.scrollTop + c.clientHeight) > 80);
+  // Sit just above the chat's bottom edge: the bars and input below it grow.
+  var col = show && c.parentElement;
+  if (col && col.getBoundingClientRect && c.getBoundingClientRect) {
+    var gap = col.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom;
+    if (gap >= 0) btn.style.bottom = Math.round(gap + 12) + 'px';
+  }
   btn.classList.toggle('show', show);
 }
 

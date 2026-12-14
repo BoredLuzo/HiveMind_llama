@@ -4,7 +4,7 @@
 Verifies:
 1. When LSP handles a write/edit/apply_patch, cold `_auto_lint_result` is NOT called.
 2. When LSP does not handle a file, `_auto_lint_result` runs as fallback before `[Diff]`.
-3. `write_file_append` skips cold `_auto_lint_result` when dispatched via `tools/runner.py`.
+3. `write_file_append` gets the same fallback lint once.
 4. Pre-explore requests send `cache_prompt=True`.
 5. Direct chat Turn-1 -> Turn-2 produces byte-identical `messages[0]` after
    `normalize_system_messages()`, while Turn 2 still carries both date and capability notes
@@ -88,7 +88,7 @@ async def _test_lsp_first() -> None:
               lint_calls == ["b.py"] and "fake lint error" in res_fb,
               f"lint_calls={lint_calls} res={res_fb[:160]!r}")
 
-        # 3. write_file_append never triggers cold fallback lint
+        # 3. write_file_append gets the fallback lint once, like other writes
         lint_calls.clear()
         with mock.patch.object(lint_mod, "_resolve_pyright_cmd", return_value=["pyright"]), \
                 mock.patch.object(lint_mod, "_pyright_lint_result", side_effect=_fake_pyright), \
@@ -97,8 +97,8 @@ async def _test_lsp_first() -> None:
             res_app = await runner._run_inline_tool(
                 "write_file_append", {"path": "b.py", "content": "y = 2\n"}, ws,
             )
-        check("write_file_append skips cold fallback lint",
-              lint_calls == [] and not res_app.startswith("[TOOL_ERROR"),
+        check("write_file_append falls back to _auto_lint_result once",
+              lint_calls == ["b.py"] and "fake lint error" in res_app,
               f"lint_calls={lint_calls}")
 
 
