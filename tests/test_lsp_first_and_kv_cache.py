@@ -5,11 +5,11 @@ Verifies:
 1. When LSP handles a write/edit/apply_patch, cold `_auto_lint_result` is NOT called.
 2. When LSP does not handle a file, `_auto_lint_result` runs as fallback before `[Diff]`.
 3. `write_file_append` skips cold `_auto_lint_result` when dispatched via `tools/runner.py`.
-4. `hive_functions/pre_explore/llm.py` sends `cache_prompt=True`.
+4. Pre-explore requests send `cache_prompt=True`.
 5. Direct chat Turn-1 -> Turn-2 produces byte-identical `messages[0]` after
    `normalize_system_messages()`, while Turn 2 still carries both date and capability notes
    in the trailing user message.
-6. `_ctx_shrink_round` masks down to `int(compress_threshold * _MASK_HEADROOM_FACTOR)`.
+The masking headroom is checked in test_duo_ctx_shrink.
 """
 from __future__ import annotations
 
@@ -104,10 +104,27 @@ async def _test_lsp_first() -> None:
 
 asyncio.run(_test_lsp_first())
 
-# 4. Pre-explore LLM sends cache_prompt=True
-pe_src = (ROOT / "hive_functions" / "pre_explore" / "llm.py").read_text(encoding="utf-8")
-check("pre_explore/llm.py enables cache_prompt=True",
-      '"cache_prompt": True' in pe_src and '"cache_prompt": False' not in pe_src)
+# 4. Pre-explore LLM requests ask the engine to keep the prompt cache
+import hive_functions.pre_explore.llm as PE_LLM  # noqa: E402
+
+_pe_sent: list[dict] = []
+
+
+class _PeFakeClient:
+    async def post(self, _url, json=None, timeout=None):
+        _pe_sent.append(json or {})
+        return SimpleNamespace(status_code=500, text="stop")
+
+
+async def _pe_fake_client():
+    return _PeFakeClient()
+
+
+with mock.patch.object(PE_LLM, "_get_llm_client", side_effect=_pe_fake_client):
+    asyncio.run(PE_LLM._llm("m", 1, [{"role": "user", "content": "hi"}]))
+check("pre-explore requests send cache_prompt=True",
+      len(_pe_sent) == 1 and _pe_sent[0].get("cache_prompt") is True,
+      str(_pe_sent[:1]))
 
 # 5. Direct chat Turn-1 -> Turn-2 messages[0] byte-identical after normalize_system_messages
 import context.chat_util as CU  # noqa: E402
@@ -144,11 +161,5 @@ check("Direct Turn-1 and Turn-2 share byte-identical messages[0] for KV-cache re
 check("Direct Turn-2 still carries date and capability reminders in trailing user turn",
       "[System note: today is " in n2[-1]["content"]
       and "[System note: current active tools for this turn =" in n2[-1]["content"])
-
-# 6. Masking headroom constant is < 1.0 and applied in duo_ctx_meter
-import core.duo_ctx_meter as DCM  # noqa: E402
-
-check("duo_ctx_meter defines _MASK_HEADROOM_FACTOR < 1.0 for KV-cache headroom",
-      0.5 <= DCM._MASK_HEADROOM_FACTOR < 1.0, str(DCM._MASK_HEADROOM_FACTOR))
 
 sys.exit(h.finish("lsp_first_and_kv_cache"))
