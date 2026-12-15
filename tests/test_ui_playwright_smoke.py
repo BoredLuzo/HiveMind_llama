@@ -495,7 +495,9 @@ def _make_handler(
 
             if path.startswith("/presets/"):
                 pname = urllib.parse.unquote(path[len("/presets/"):]).strip()
-                payloads.setdefault("presets", {})[pname] = json.loads(body or b"{}")
+                # Mirror the server snapshot closely enough for the Quick Start
+                # test: the auto preset carries the settings just POSTed.
+                payloads.setdefault("presets", {})[pname] = dict(payloads.get("saved") or {})
                 self._send_json({"ok": True, "name": pname})
                 return
 
@@ -1197,6 +1199,14 @@ def main() -> int:
                       and saved_qs.get("desktop_notifications") is False,
                       repr((qs_loaded, git_hint, git_hint_cleared, {k: saved_qs.get(k) for k in
                             ("duo_coder_after_run", "duo_git_checkpoints", "git_username", "git_email", "git_model_push_policy", "desktop_notifications")})))
+                qs_preset_default = (payloads.get("presets") or {}).get("Default") or {}
+                check("8f. quickstart: Keep It Loaded pins Direct too and the Default preset carries both settings",
+                      saved_qs.get("pin_direct_after_response") is True
+                      and saved_qs.get("duo_coder_after_run") == "keep"
+                      and qs_preset_default.get("pin_direct_after_response") is True
+                      and qs_preset_default.get("duo_coder_after_run") == "keep",
+                      repr(({k: saved_qs.get(k) for k in ("duo_coder_after_run", "pin_direct_after_response")},
+                            {k: qs_preset_default.get(k) for k in ("duo_coder_after_run", "pin_direct_after_response")})))
                 check("8f. quickstart: git tools ride on the default once an identity is saved; Off turns direct tools off",
                       "git_tools_enabled" not in saved_qs and saved_qs.get("direct_tools_enabled") is False
                       and "direct_tools_tier" not in saved_qs,

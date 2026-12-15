@@ -268,6 +268,13 @@ def _run_contract_checks() -> None:
               "keep_awake_during_run:",
               "chat_autosave_enabled:",
           )))
+    check("quickstart after-run choice covers both Direct pin and Coder keep",
+          "pin_direct_after_response: afterRun === 'keep'" in qs_js
+          and "duo_coder_after_run: afterRun" in qs_js
+          and "s.pin_direct_after_response === true" in qs_js
+          and "After a Run (Agent" in qs_html_part
+          and "Direct is not pinned" in qs_html_part
+          and "Pins the Direct model" in qs_html_part)
 
     css = (ROOT / "static" / "style.css").read_text(encoding="utf-8", errors="replace")
     qs_css_part = css.split("/* Quick-Start Onboarding Modal", 1)[-1]

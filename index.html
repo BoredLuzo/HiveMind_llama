@@ -3330,23 +3330,24 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           </div>
         </div>
         <div class="fld" style="margin-bottom:10px">
-          <div class="fld-label">After an Agent Run</div>
+          <div class="fld-label">After a Run (Agent &amp; Direct)</div>
           <div class="qs-choice-grid">
             <label id="qs-after-run-card-evict" class="qs-choice-card selected" onclick="qsPickAfterRun('evict')">
               <input id="qs-after-run-evict" type="radio" name="qs-after-run" value="evict" checked>
               <div>
                 <div class="qs-choice-t">Unload the Model (Default)</div>
-                <div class="qs-choice-d">Frees VRAM when the run ends. Next prompt loads it again.</div>
+                <div class="qs-choice-d">Frees VRAM when a Code run ends; Direct is not pinned after the reply. Next prompt loads again.</div>
               </div>
             </label>
             <label id="qs-after-run-card-keep" class="qs-choice-card" onclick="qsPickAfterRun('keep')">
               <input id="qs-after-run-keep" type="radio" name="qs-after-run" value="keep">
               <div>
                 <div class="qs-choice-t">Keep It Loaded</div>
-                <div class="qs-choice-d">Stays in VRAM so follow-ups start faster and reuse the cache.</div>
+                <div class="qs-choice-d">Pins the Direct model and keeps the Coder slot warm, so follow-ups start faster and reuse the cache.</div>
               </div>
             </label>
           </div>
+          <div class="fld-hint" style="margin-top:6px">Applies to both Direct chat and Code/agent runs, and is saved in the Quick Start preset.</div>
         </div>
         <div class="fld" style="margin-bottom:0">
           <div class="fld-label">UI Browser Window</div>

@@ -288,7 +288,9 @@ function openQuickStartModal(isFirstRun) {
   var curTts = (s.tts_enabled === true);
   var curKeepAwake = (s.keep_awake_during_run !== false);
   var curAutosave = (s.chat_autosave_enabled !== false);
-  var curAfterRun = (String(s.duo_coder_after_run || 'evict').toLowerCase() === 'keep') ? 'keep' : 'evict';
+  // One choice covers both: Code/agent coder slot + Direct pin.
+  var curAfterRun = ((String(s.duo_coder_after_run || 'evict').toLowerCase() === 'keep')
+    || s.pin_direct_after_response === true) ? 'keep' : 'evict';
   var curGitCp = (s.duo_git_checkpoints === true);
   var curNotify = (s.desktop_notifications !== false);
   var curThinkBlocks = ['auto', 'open', 'closed'].indexOf(s.ui_thinking_blocks) >= 0 ? s.ui_thinking_blocks : 'auto';
@@ -473,6 +475,7 @@ async function saveQuickStartSettings() {
       chat_autosave_enabled: chatAutosave,
       ui_thinking_blocks: thinkBlocks,
       duo_coder_after_run: afterRun,
+      pin_direct_after_response: afterRun === 'keep',
       duo_git_checkpoints: !!(_qsEl('qs-git-checkpoints') && _qsEl('qs-git-checkpoints').checked),
       desktop_notifications: !!(_qsEl('qs-desktop-notify') && _qsEl('qs-desktop-notify').checked),
       ui_quickstart_done: true
