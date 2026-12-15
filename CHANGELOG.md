@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Added
+- **Quick Start after-run choice covers Direct too:** the same Keep It Loaded / Unload choice now drives both `duo_coder_after_run` and `pin_direct_after_response`; the auto-saved Quick Start preset carries both values.
+- **Destructive gate timeout:** `duo_destructive_gate_timeout_s` caps an unanswered destructive-gate card (0 = legacy pause timeout, env override `HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S`); the live install uses 60 s. The gate stays fail-closed.
+
+### Fixed
+- **Telegram gateway stale locks:** a stale lock whose delete is denied is moved aside and replaced; clearer live/concurrent start errors; retired lock files are cleaned up.
+- **Idle SSD writes:** `engine_heartbeat.json` is written on activity changes, every 30 s while a run is active, and only every 15 min when idle (~99 % fewer idle writes).
+- **Chat and code panel:** code-panel tabs scroll with the mouse wheel (pixel/line/page deltas) and the close button stays reachable; chat keeps following while content grows, with a wider scroll gutter and a deliberate pointer handoff to thinking blocks.
+- **Prompt and gate UX:** ask_user and destructive-gate cards use clear normal-case text, plain-English destructive reasons, and cleaner Telegram cards; the WS badge is gone and the copy footer is left-aligned and hidden while streaming.
+
 ## [1.8.2] - 2026-12-15
 
 Quick Start is now a cleaner 3-step setup with live GPU VRAM detection and
