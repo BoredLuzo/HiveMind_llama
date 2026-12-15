@@ -105,7 +105,7 @@ _make_duo_planner_sys = make_planner_sys
 
 _CRITIC_VERIFY_TOOLS = _get_inline_tools(include_websearch=False, mode="critic_verify")
 
-from core.model_sampling import get_sampling_profile, resolve_presence_penalty
+from core.model_sampling import coder_profile_mode, get_sampling_profile, resolve_presence_penalty
 
 from core.agentic_duo_state import DuoRoundState
 from core.tool_executor import (
@@ -2701,8 +2701,9 @@ async def _duo_prepare_coder_round_payload(
     else:
         _tool_thinking_budget = 0
     _thinking = bool(_tool_thinking_budget > 0)
+    _coder_profile_mode = coder_profile_mode(_thinking)
     _profile = get_sampling_profile(
-        exec_mdl, _thinking, ctx.settings, mode="sampling_thinking_code",
+        exec_mdl, _thinking, ctx.settings, mode=_coder_profile_mode,
     )
     if _dtool_msgs and _dtool_msgs[0].get("role") != "system":
         _sys = next((m for m in _dtool_msgs if m.get("role") == "system"), None)
@@ -2810,7 +2811,7 @@ async def _duo_prepare_coder_round_payload(
         "top_k": _profile.get("top_k", 20),
         "presence_penalty": resolve_presence_penalty(
             _profile, exec_mdl, _thinking, ctx.settings,
-            mode="sampling_thinking_code",
+            mode=_coder_profile_mode,
         ),
         "repeat_penalty": _profile.get("repeat_penalty", _profile.get("repetition_penalty", 1.0)),
         "repetition_penalty": _profile.get("repetition_penalty", _profile.get("repeat_penalty", 1.0)),
@@ -2854,8 +2855,9 @@ async def _duo_plain_coder_round(
         _parts_attempt: list[str] = []
         try:
             _plain_think_on = bool(_coder_tool_think and _exec_supports_thinking)
+            _plain_coder_profile_mode = coder_profile_mode(_plain_think_on)
             _plain_coder_smp = get_sampling_profile(
-                coder_mdl, _plain_think_on, ctx.settings, mode="sampling_thinking_code",
+                coder_mdl, _plain_think_on, ctx.settings, mode=_plain_coder_profile_mode,
             )
             from core.model_sampling import resolve_reasoning_effort as _res_re_plain
             _plain_eff = _res_re_plain(
@@ -2868,7 +2870,7 @@ async def _duo_plain_coder_round(
                 _plain_coder_smp.pop("reasoning_effort", None)
             _plain_coder_smp["presence_penalty"] = resolve_presence_penalty(
                 _plain_coder_smp, coder_mdl, _plain_think_on, ctx.settings,
-                mode="sampling_thinking_code",
+                mode=_plain_coder_profile_mode,
             )
             _plain_coder_temp = (
                 _duo_coder_temp

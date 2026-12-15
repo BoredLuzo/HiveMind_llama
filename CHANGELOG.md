@@ -8,6 +8,8 @@
 - **Quick Start recommendation:** first-run setup now recommends and preselects **Chat** instead of Auto; Auto and Code stay one click away in the same row and top bar.
 
 ### Fixed
+- **Qwen4 coding sampling:** Code/Duo thinking rounds now select `sampling_thinking_code` and non-thinking rounds `sampling_text`, so Qwen4 runs its official Thinking (T=1.0, top_p=0.95) and Non-Thinking (T=0.7, top_p=0.80, presence_penalty=1.5) profiles with mode-aware presence penalties instead of applying the thinking profile to both.
+- **Qwen4 setup/updater:** `add_model.py` now seeds the official Qwen4 sampling profiles instead of generic 0.6 defaults; shipped Qwen4 base profiles and updater/Linux-installer preservation of `model_configs/user` custom profiles were verified.
 - **Telegram gateway stale locks:** a stale lock whose delete is denied is moved aside and replaced; clearer live/concurrent start errors; retired lock files are cleaned up.
 - **Idle SSD writes:** `engine_heartbeat.json` is written on activity changes, every 30 s while a run is active, and only every 15 min when idle (~99 % fewer idle writes).
 - **Chat and code panel:** code-panel tabs scroll with the mouse wheel (pixel/line/page deltas) and the close button stays reachable; chat keeps following while content grows, with a wider scroll gutter and a deliberate pointer handoff to thinking blocks.

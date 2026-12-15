@@ -18,6 +18,7 @@ Environment variables like fetch_models.py: HIVEMIND_MODELS_DIR.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import sys
@@ -34,6 +35,8 @@ for _s in (sys.stdout, sys.stderr):
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+_QWEN4_SAMPLING_BASE = ROOT / "model_configs" / "models" / "qwen4_35b-a3b.json"
+
 from backend.llama_models import (  # noqa: E402
     _SPLIT_SHARD_RE,
     _parse_gguf_filename,
@@ -46,6 +49,16 @@ AGENT_ROLES = [
     "analyst", "refiner", "critic", "synthesizer",
     "direct", "judge", "duo_coder", "duo_critic",
 ]
+
+
+def _qwen4_sampling_defaults() -> dict:
+    """Official Qwen4 Thinking/Non-Thinking sampling from the shipped base profile."""
+    try:
+        data = json.loads(_QWEN4_SAMPLING_BASE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    sampling = data.get("sampling") if isinstance(data, dict) else None
+    return copy.deepcopy(sampling) if isinstance(sampling, dict) else {}
 
 
 def _ask(question: str, default: str = "") -> str:
@@ -232,28 +245,35 @@ def collect_config(gguf: Path, canonical: str, mdir: Path) -> dict:
 
     # Sampling defaults
     print()
-    print("  Sampling configuration (Enter = default):")
-    temp_val = _ask_float("Default temperature", 0.6)
-    top_p_val = _ask_float("Top-p", 0.95)
-    top_k_val = _ask_int("Top-k", 20)
-    if top_k_val is None:
-        top_k_val = 20
-    pres_val = _ask_float("Presence penalty (0.0 recommended for coding/tools)", 0.0)
-    rep_val = _ask_float("Repeat/repetition penalty", 1.0)
-    _base_samp = {
-        "temperature": temp_val,
-        "top_p": top_p_val,
-        "top_k": top_k_val,
-        "min_p": 0.0,
-        "presence_penalty": pres_val,
-        "repeat_penalty": rep_val,
-        "repetition_penalty": rep_val,
-    }
-    cfg["sampling"] = {
-        "thinking": dict(_base_samp),
-        "non_thinking": dict(_base_samp),
-        "sampling_thinking_code": {**_base_samp, "presence_penalty": 0.0},
-    }
+    qwen4_sampling = _qwen4_sampling_defaults() if "qwen4" in canonical.lower() else {}
+    if qwen4_sampling:
+        print("  Qwen4 detected: official sampling profiles are available")
+        print("  (Thinking T=1.0 / top_p=0.95, Non-Thinking T=0.7 / top_p=0.80 / presence=1.5).")
+    if qwen4_sampling and _ask_bool("Use official Qwen4 sampling defaults?", True):
+        cfg["sampling"] = qwen4_sampling
+    else:
+        print("  Sampling configuration (Enter = default):")
+        temp_val = _ask_float("Default temperature", 0.6)
+        top_p_val = _ask_float("Top-p", 0.95)
+        top_k_val = _ask_int("Top-k", 20)
+        if top_k_val is None:
+            top_k_val = 20
+        pres_val = _ask_float("Presence penalty (0.0 recommended for coding/tools)", 0.0)
+        rep_val = _ask_float("Repeat/repetition penalty", 1.0)
+        _base_samp = {
+            "temperature": temp_val,
+            "top_p": top_p_val,
+            "top_k": top_k_val,
+            "min_p": 0.0,
+            "presence_penalty": pres_val,
+            "repeat_penalty": rep_val,
+            "repetition_penalty": rep_val,
+        }
+        cfg["sampling"] = {
+            "thinking": dict(_base_samp),
+            "non_thinking": dict(_base_samp),
+            "sampling_thinking_code": {**_base_samp, "presence_penalty": 0.0},
+        }
 
     # Advanced
     print()

@@ -444,6 +444,11 @@ def _resolve_unprofiled_sampling_layer(settings: dict | None = None) -> dict[str
     return resolved
 
 
+def coder_profile_mode(thinking: bool) -> str:
+    """Sampling profile mode key for a Code/Duo coder round."""
+    return "sampling_thinking_code" if thinking else "sampling_text"
+
+
 def get_sampling_profile(model_name: str, thinking: bool = False, settings: dict | None = None, *, mode: str = "") -> dict:
     """Resolve sampling for model_name: DEFAULT_PROFILE (+ unprofiled defaults) <- model JSON <- UI/runtime override."""
     _mode_key = mode or ("thinking" if thinking else "non_thinking")

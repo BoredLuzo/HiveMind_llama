@@ -87,8 +87,8 @@ check(
 import model_configs.models_registry as MR  # noqa: E402
 
 _q4_prof = MR.get_profile("qwen4:35b-a3b-ud") or {}
-_q4_smp_code = MS.get_sampling_profile("qwen4:35b-a3b-ud", True, {}, mode="sampling_thinking_code")
-_q4_smp_nt = MS.get_sampling_profile("qwen4:35b-a3b-ud", False, {}, mode="sampling_text")
+_q4_smp_code = MS.get_sampling_profile("qwen4:35b-a3b-ud", True, {}, mode=MS.coder_profile_mode(True))
+_q4_smp_nt = MS.get_sampling_profile("qwen4:35b-a3b-ud", False, {}, mode=MS.coder_profile_mode(False))
 
 check(
     "qwen4:35b-a3b-ud resolves shipped profile with kv=5760, ncmoe=40, Vision mmproj, native GGUF template & explore tolerance",
@@ -116,6 +116,74 @@ check(
     and _q4_smp_nt.get("top_k") == 20
     and _q4_smp_nt.get("presence_penalty") == 1.5,
     repr((_q4_smp_code, _q4_smp_nt)),
+)
+
+check(
+    "coder_profile_mode routes thinking to sampling_thinking_code and non-thinking to sampling_text",
+    MS.coder_profile_mode(True) == "sampling_thinking_code"
+    and MS.coder_profile_mode(False) == "sampling_text",
+)
+
+_q4_pres_code = MS.resolve_presence_penalty(
+    _q4_smp_code, "qwen4:35b-a3b-ud", True, {}, mode=MS.coder_profile_mode(True),
+)
+_q4_pres_nt = MS.resolve_presence_penalty(
+    _q4_smp_nt, "qwen4:35b-a3b-ud", False, {}, mode=MS.coder_profile_mode(False),
+)
+check(
+    "Qwen4 presence_penalty resolves per mode (0.0 thinking, 1.5 non-thinking)",
+    _q4_pres_code == 0.0 and _q4_pres_nt == 1.5,
+    repr((_q4_pres_code, _q4_pres_nt)),
+)
+
+_duo_src = (_ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
+check(
+    "duo_runner coder tool + plain rounds choose sampling mode by thinking state",
+    "coder_profile_mode(_thinking)" in _duo_src
+    and "coder_profile_mode(_plain_think_on)" in _duo_src
+    and "mode=_coder_profile_mode" in _duo_src
+    and "mode=_plain_coder_profile_mode" in _duo_src,
+)
+
+import deploy.add_model as _AM  # noqa: E402
+from deploy import updater as _UPD  # noqa: E402
+from deploy.linux_install_tools import STATE_GLOBS as _LINUX_STATE_GLOBS  # noqa: E402
+
+_q4_add_model_smp = _AM._qwen4_sampling_defaults()
+check(
+    "add_model seeds official Qwen4 thinking/non-thinking sampling instead of generic 0.6 defaults",
+    _q4_add_model_smp.get("sampling_thinking_code", {}).get("temperature") == 1.0
+    and _q4_add_model_smp.get("sampling_thinking_code", {}).get("top_p") == 0.95
+    and _q4_add_model_smp.get("sampling_thinking_code", {}).get("presence_penalty") == 0.0
+    and _q4_add_model_smp.get("sampling_text", {}).get("temperature") == 0.7
+    and _q4_add_model_smp.get("sampling_text", {}).get("top_p") == 0.8
+    and _q4_add_model_smp.get("sampling_text", {}).get("presence_penalty") == 1.5,
+    repr(_q4_add_model_smp),
+)
+with mock.patch.object(_AM, "_ask_bool", side_effect=lambda q, d=False: "official Qwen4" in q), \
+        mock.patch.object(_AM, "_ask_int", return_value=None), \
+        mock.patch.object(_AM, "_ask_float", return_value=0.6), \
+        mock.patch.object(_AM, "_ask", return_value=""):
+    _q4_collected = _AM.collect_config(
+        Path("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"),
+        "qwen4:35b-a3b",
+        Path("."),
+    )
+check(
+    "add_model collect_config routes Qwen4 names to the official sampling block",
+    _q4_collected.get("sampling") == _q4_add_model_smp,
+    repr(_q4_collected.get("sampling")),
+)
+
+_apply_cmd = [str(x) for x in _UPD.apply_cmd(Path("exroot"), Path("base"))]
+check(
+    "updater apply keeps model_configs/user (Qwen4 custom sampling survives updates)",
+    str(Path("exroot") / "model_configs" / "user") in _apply_cmd,
+    repr(_apply_cmd[-8:]),
+)
+check(
+    "Linux installer preserves model_configs/user as user state",
+    "model_configs/user/*.json" in _LINUX_STATE_GLOBS,
 )
 
 # ── 3. Dead duo_compress_auto_floor removed everywhere ───────────────────────
