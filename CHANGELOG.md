@@ -1,8 +1,13 @@
 ## [Unreleased]
 
+## [1.8.3] - 2026-12-15
+
+A focused polish release for Quick Start, chat scrolling, destructive-gate
+safety, Telegram gateway recovery, and Qwen4 sampling.
+
 ### Added
 - **Quick Start after-run choice covers Direct too:** the same Keep It Loaded / Unload choice now drives both `duo_coder_after_run` and `pin_direct_after_response`; the auto-saved Quick Start preset carries both values.
-- **Destructive gate timeout:** `duo_destructive_gate_timeout_s` caps an unanswered destructive-gate card (0 = legacy pause timeout, env override `HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S`); the live install uses 60 s. The gate stays fail-closed.
+- **Destructive gate timeout:** `duo_destructive_gate_timeout_s` caps an unanswered destructive-gate card (0 = legacy pause timeout, env override `HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S`). The gate stays fail-closed.
 
 ### Changed
 - **Quick Start recommendation:** first-run setup now recommends and preselects **Chat** instead of Auto; Auto and Code stay one click away in the same row and top bar.
