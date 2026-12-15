@@ -78,19 +78,51 @@ try:
         except Exception:
             pass
 
+    _HEARTBEAT_ACTIVE_S = 30.0
+    _HEARTBEAT_IDLE_S = 900.0
+
+    def _heartbeat_active_runs() -> int:
+        srv = sys.modules.get("server")
+        journal = getattr(srv, "_RUN_JOURNAL", None) if srv is not None else None
+        if not isinstance(journal, dict):
+            return 0
+        return sum(
+            1 for r in list(journal.values())
+            if isinstance(r, dict) and not r.get("done") and not r.get("aborted")
+        )
+
+    def _should_write_heartbeat(
+        now: float,
+        last_write: float | None,
+        active_runs: int,
+        last_active: int | None,
+    ) -> bool:
+        if last_write is None or active_runs != last_active:
+            return True
+        interval = _HEARTBEAT_ACTIVE_S if active_runs > 0 else _HEARTBEAT_IDLE_S
+        return (now - last_write) >= interval
+
     def _heartbeat_loop():
         import json as _json
         import threading as _threading
         import time as _t2
 
         def _loop():
+            last_write = None
+            last_active = None
             while True:
                 try:
-                    with open(os.path.join(_LOG_DIR_EARLY, "engine_heartbeat.json"),
-                              "w", encoding="utf-8") as _f:
-                        _json.dump({"pid": os.getpid(),
-                                    "ts": _t2.strftime("%Y-%m-%d %H:%M:%S"),
-                                    "uptime_s": round(_t2.time() - _T0)}, _f)
+                    now = _t2.monotonic()
+                    active = _heartbeat_active_runs()
+                    if _should_write_heartbeat(now, last_write, active, last_active):
+                        with open(os.path.join(_LOG_DIR_EARLY, "engine_heartbeat.json"),
+                                  "w", encoding="utf-8") as _f:
+                            _json.dump({"pid": os.getpid(),
+                                        "ts": _t2.strftime("%Y-%m-%d %H:%M:%S"),
+                                        "uptime_s": round(_t2.time() - _T0),
+                                        "active_runs": active}, _f)
+                        last_write = now
+                        last_active = active
                 except Exception:
                     pass
                 _t2.sleep(10)

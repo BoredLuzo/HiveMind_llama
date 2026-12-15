@@ -73,4 +73,30 @@ except SyntaxError:
     _ok2 = False
 check("run.py parses", _ok2)
 
+# ── 3. activity-aware heartbeat (no 10s idle SSD churn) ─────────────────────
+_hb_ns: dict = {}
+_run_tree = ast.parse(_run_src)
+for _node in ast.walk(_run_tree):
+    if isinstance(_node, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id in ("_HEARTBEAT_ACTIVE_S", "_HEARTBEAT_IDLE_S")
+        for t in _node.targets
+    ):
+        exec(compile(ast.Module(body=[_node], type_ignores=[]), "run.py", "exec"), _hb_ns)
+    elif isinstance(_node, ast.FunctionDef) and _node.name == "_should_write_heartbeat":
+        exec(compile(ast.Module(body=[_node], type_ignores=[]), "run.py", "exec"), _hb_ns)
+
+_swh = _hb_ns.get("_should_write_heartbeat")
+check("heartbeat helper extracted from run.py", callable(_swh))
+if callable(_swh):
+    check("heartbeat writes immediately on startup (last_write=None)",
+          _swh(100.0, None, 0, None) is True)
+    check("heartbeat skips write while idle at 10s and 600s",
+          _swh(110.0, 100.0, 0, 0) is False and _swh(700.0, 100.0, 0, 0) is False)
+    check("heartbeat writes idle keepalive at 900s",
+          _swh(1000.0, 100.0, 0, 0) is True)
+    check("heartbeat writes immediately on idle <-> active transitions",
+          _swh(101.0, 100.0, 1, 0) is True and _swh(101.0, 100.0, 0, 1) is True)
+    check("heartbeat writes every 30s while active (skips 10s)",
+          _swh(110.0, 100.0, 1, 1) is False and _swh(130.0, 100.0, 1, 1) is True)
+
 sys.exit(h.finish("live_findings"))

@@ -1558,18 +1558,71 @@ def main() -> int:
                     }
                     const ub = c.querySelector('.msg-copy-user');
                     const iconOnly = !!ub && ub.textContent.trim() === '' && !!ub.querySelector('svg');
+                    const footEl = c.querySelector('.ablock .amsg-foot');
+                    const bodyEl = footEl && footEl.previousElementSibling;
+                    const footLeftAligned = !!footEl && getComputedStyle(footEl).justifyContent === 'flex-start';
+                    let liveFootHidden = false;
+                    if (bodyEl && footEl) {
+                        bodyEl.classList.add('live');
+                        liveFootHidden = getComputedStyle(footEl).display === 'none';
+                        bodyEl.classList.remove('live');
+                    }
                     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: origClip });
                     return {
                         userCopied: copied[0] === 'My exact prompt',
                         savedUserClean: savedUser && savedUser.content === 'My exact prompt',
                         ansCopied: copied.length >= 2 && copied[1].includes('x = 1') && !copied[1].includes('weighing it'),
-                        shown, hiddenAfter, followAfter, thinkCopied, thinkNoToggle, iconOnly
+                        shown, hiddenAfter, followAfter, thinkCopied, thinkNoToggle, iconOnly,
+                        footLeftAligned, liveFootHidden
                     };
                 }""")
                 check("8i. jump-to-bottom button and prompt/answer/thinking copy icons work cleanly",
                       polish == {"userCopied": True, "savedUserClean": True, "ansCopied": True,
                                  "shown": True, "hiddenAfter": True, "followAfter": True,
-                                 "thinkCopied": True, "thinkNoToggle": True, "iconOnly": True}, repr(polish))
+                                 "thinkCopied": True, "thinkNoToggle": True, "iconOnly": True,
+                                 "footLeftAligned": True, "liveFootHidden": True}, repr(polish))
+                ask_cards_ui = page.evaluate("""() => {
+                    _renderAskCard({
+                        run_id: 'run-ask-1',
+                        decision_id: 'd1',
+                        tool: 'run_bash',
+                        destructive: true,
+                        destructive_reason: 'Discards uncommitted file changes (git checkout/restore)',
+                        destructive_cmd: 'git checkout HEAD -- src/civ.js'
+                    });
+                    const dCard = document.getElementById('ask-user-card');
+                    const dStyle = dCard ? getComputedStyle(dCard) : null;
+                    const dest = {
+                        normalCase: !!dStyle && dStyle.textTransform === 'none',
+                        leftAligned: !!dStyle && dStyle.textAlign === 'left',
+                        hasTitle: !!dCard && dCard.textContent.includes('Confirm destructive action'),
+                        hasTool: !!dCard && !!dCard.querySelector('.ask-card-tool') && dCard.querySelector('.ask-card-tool').textContent === 'run_bash',
+                        hasReason: !!dCard && dCard.textContent.includes('Discards uncommitted file changes'),
+                        hasCmd: !!dCard && dCard.querySelector('[data-ask-q]').textContent === 'git checkout HEAD -- src/civ.js',
+                        hasAllowDeny: !!dCard && !!dCard.querySelector('.ask-btn-allow') && !!dCard.querySelector('.ask-btn-deny'),
+                        noAutoClutter: !!dCard && !dCard.querySelector('.ask-aup-cb')
+                    };
+                    if (dCard) dCard.remove();
+                    _renderAskCard({
+                        run_id: 'run-ask-2',
+                        decision_id: 'd2',
+                        question: 'Should I keep the existing API format?'
+                    });
+                    const qCard = document.getElementById('ask-user-card');
+                    const qStyle = qCard ? getComputedStyle(qCard) : null;
+                    const qst = {
+                        normalCase: !!qStyle && qStyle.textTransform === 'none',
+                        leftAligned: !!qStyle && qStyle.textAlign === 'left',
+                        hasTitle: !!qCard && qCard.textContent.includes('Agent needs your input'),
+                        hasQ: !!qCard && qCard.querySelector('[data-ask-q]').textContent === 'Should I keep the existing API format?',
+                        hasSendAndDecide: !!qCard && !!qCard.querySelector('.ask-btn-primary') && qCard.textContent.includes('Let agent decide')
+                    };
+                    if (qCard) qCard.remove();
+                    return { dest, qst };
+                }""")
+                check("8j. ask_user and destructive-gate cards render clean, normal-case, left-aligned without regex/clutter",
+                      all(ask_cards_ui["dest"].values()) and all(ask_cards_ui["qst"].values()),
+                      repr(ask_cards_ui))
 
                 with lock:
                     unmocked = list(unexpected_routes)

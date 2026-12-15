@@ -219,10 +219,10 @@ def test_ui_single_source():
     """A5: the engine is the only auto-answer source; the card runs no timer."""
     app = read_all_ui_js()
     start = app.index("var _tg = document.createElement('label')")
-    end = app.index("_inp.addEventListener('keydown'", start)
+    end = app.index("document.getElementById('chat').appendChild(_c);", start)
     card = app[start:end]
     check("A5 card runs no auto-answer timer", "setInterval" not in card)
-    check("A5 card label names the engine source", "engine 30s" in card)
+    check("A5 card label names the 30s auto-decide source", "Auto-decide after 30s" in card)
     check("A5 toggle still persists the global setting",
           "postSettings({ ask_user_auto_proceed: _tgCb.checked })" in card)
 

@@ -619,7 +619,7 @@ var EVENT_HANDLERS = {
       + '<span class="prex-fail" id="prex-fail" data-n="0"></span>';
 
     _chat.appendChild(_wrap);
-    _chat.scrollTop = _chat.scrollHeight;
+    scrollBtmIfNearBottom(120);
     _applyWorkerPoolStateToUi();
   },
 
@@ -852,7 +852,6 @@ var EVENT_HANDLERS = {
       if (d.use_pipeline) _bannerParts.push('<span class="duo-sep">\u2502</span> +Pipeline');
       banner.innerHTML = _bannerParts.join(' ');
       if (d.no_think) banner.innerHTML += '<span class="duo-badge badge-nothink">NO THINK</span>';
-      if (d.websearch_active) banner.innerHTML += '<span class="duo-badge badge-ws">WS</span>';
       var _ttm2 = S.duoToolThinkingMode || 'on_fail';
       if (_ttm2 !== 'off') banner.innerHTML += '<span class="duo-badge" style="background:rgba(72,120,192,.12);border:1px solid rgba(72,120,192,.3);color:#6ea0e0">THINK:' + esc(_ttm2.toUpperCase()) + '</span>';
       c.appendChild(banner);
@@ -1061,7 +1060,15 @@ var EVENT_HANDLERS = {
     // ASK-CARD (2026-09-19): question, input and buttons in one card —
     // same lifecycle as the approval card (pinned at the content end,
     // update in place, cleared on resume/done).
-    _renderAskCard({ run_id: d.run_id || S.currentRunId, question: d.question, decision_id: d.decision_id });
+    _renderAskCard({
+      run_id: d.run_id || S.currentRunId,
+      question: d.question,
+      decision_id: d.decision_id,
+      tool: d.tool || '',
+      destructive: !!d.destructive,
+      destructive_reason: d.destructive_reason || '',
+      destructive_cmd: d.destructive_cmd || ''
+    });
     if (S.duoUntilFinished && S.askUserTimeoutSeconds > 0) {
       startAskUserCountdown(S.askUserTimeoutSeconds);
     }

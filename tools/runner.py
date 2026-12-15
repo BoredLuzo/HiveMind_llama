@@ -1901,6 +1901,50 @@ def _is_destructive_python(code: str) -> str | None:
     return None
 
 
+def _describe_destructive_reason(tool: str, matched: str) -> str:
+    """Translate an internal destructive pattern into a concise plain-English reason."""
+    m = str(matched or "").lower()
+    if "checkout" in m or "restore" in m:
+        return "Discards uncommitted file changes (git checkout/restore)"
+    if "reset" in m and "har" in m:
+        return "Hard-resets git history and discards uncommitted changes"
+    if "push" in m:
+        return "Force-pushes and rewrites remote git history"
+    if "clean" in m:
+        return "Permanently deletes untracked files (git clean)"
+    if "stash" in m:
+        return "Permanently removes stashed changes (git stash drop/clear)"
+    if "branch" in m:
+        return "Force-deletes a git branch (git branch -D)"
+    if any(k in m for k in ("rmtree", "remove-item", "-delete", "rmdir", "rd|", "del|", "rm\\s")):
+        return "Recursively deletes files or directories"
+    if any(k in m for k in ("os\\.remove", "os\\.unlink", "os\\.rmdir", "os\\.renames", "\\.unlink", "\\.rmdir")):
+        return "Deletes files or directories from Python"
+    if any(k in m for k in ("os\\.system", "os\\.popen", "commands\\.")):
+        return "Runs a raw system shell command from Python"
+    if "absolute-path" in m:
+        return "Writes to an absolute path outside the relative workspace"
+    if any(k in m for k in ("drop\\s+table", "drop\\s+database", "truncate\\s+table")):
+        return "Destructive SQL statement (DROP/TRUNCATE)"
+    if any(k in m for k in ("shutdown", "stop-computer", "restart-computer", "poweroff", "reboot")):
+        return "Shuts down or restarts the system"
+    if "taskkill" in m:
+        return "Force-terminates running processes (taskkill)"
+    if any(k in m for k in ("format", "diskpart", "wipefs", "\\bdd\\b")):
+        return "Low-level disk or partition write/format"
+    if any(k in m for k in ("chmod", "icacls", "cacls")):
+        return "Modifies file or directory permissions"
+    if any(k in m for k in ("winreg", "reg\\s", "itemproperty")):
+        return "Modifies Windows registry or system properties"
+    if any(k in m for k in ("invoke-expression", "\\biex", "curl", "wget", "invoke-webrequest")):
+        return "Executes downloaded or dynamic shell code"
+    if any(k in m for k in ("schtasks", "crontab")):
+        return "Modifies scheduled tasks or cron jobs"
+    if "rsync" in m:
+        return "Deletes destination files missing from source (rsync --delete)"
+    return "Matches a destructive command safety rule"
+
+
 async def _destructive_gate(name: str, args: dict) -> str | None:
 
     _destructive = False
@@ -1912,7 +1956,7 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
         _matched = _is_destructive_python(_code)
         if _matched:
             _destructive = True
-            _reason = f"run_python code matches a destructive pattern: '{_matched}'"
+            _reason = _describe_destructive_reason(name, _matched)
             _details = _code[:1200] + (" … [truncated]" if len(_code) > 1200 else "")
     elif name in ("run_bash", "start_background"):
         # AUDIT 2026-10-17: start_background runs the same kind of shell command
@@ -1922,7 +1966,7 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
         _matched = _is_destructive_bash(_cmd)
         if _matched:
             _destructive = True
-            _reason = f"{name} command matches a destructive pattern: '{_matched}'"
+            _reason = _describe_destructive_reason(name, _matched)
             _details = _cmd[:1200] + (" … [truncated]" if len(_cmd) > 1200 else "")
     elif bool(name) and name.startswith("mcp_"):
         # I5 (2026-10-31 audit): MCP tool args reached the external server
@@ -1937,7 +1981,7 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
         _matched = _is_destructive_bash(_blob)
         if _matched:
             _destructive = True
-            _reason = f"mcp tool arguments match a destructive pattern: '{_matched}'"
+            _reason = _describe_destructive_reason(name, _matched)
             _details = _blob[:1200] + (" … [truncated]" if len(_blob) > 1200 else "")
 
     if not _destructive:
@@ -1977,9 +2021,9 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
     _emit = _tool_loop_emit.get(None)
     _question = (
         f"[DESTRUCTIVE GATE] {name} requires confirmation:\n"
-        f"  {_details}\n\n"
-        f"  Reason: {_reason}\n\n"
-        f"  Reply with 'yes' to confirm or 'no' to decline."
+        f"{_details}\n\n"
+        f"Reason: {_reason}\n\n"
+        f"Reply with 'yes' to confirm or 'no' to decline."
     )
 
     _timeout = _pause_timeout_s.get()
@@ -1997,6 +2041,9 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
         "preview": str(_details)[:300],
         "question": str(_question),
         "decision_id": _decision_id,
+        "destructive": True,
+        "destructive_reason": _reason,
+        "destructive_cmd": _details,
     }
     try:
         if _emit:
@@ -2006,6 +2053,10 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
                     "question": _question,
                     "run_id": run_id,
                     "decision_id": _decision_id,
+                    "tool": name,
+                    "destructive": True,
+                    "destructive_reason": _reason,
+                    "destructive_cmd": _details,
                 })
                 await _emit({"type": "status", "content": "Destructive action requires confirmation..."})
             except Exception as _e:

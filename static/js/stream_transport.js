@@ -448,16 +448,15 @@ function _renderApprovalCard(d) {
   _apprGenTool = d.tool || '';
   var _ap = document.createElement('div');
   _ap.id = 'approval-request-card';
-  _ap.className = 'msg divider';
+  _ap.className = 'msg ask-card approval-card';
   _ap.dataset.runId = _runId;
   _ap.dataset.tool = d.tool || '';
   _ap.dataset.approvalKey = d.approval_key || '';
   _ap.dataset.decisionId = d.decision_id || '';
   _ap.dataset.apStaged = _isArgsPending ? '1' : '';
-  _ap.style.cssText = 'border-color:rgba(240,173,78,.4);background:rgba(240,173,78,.06);padding:9px 13px';
   var _apLbl = document.createElement('div');
   _apLbl.setAttribute('data-ap-label', '1');
-  _apLbl.style.cssText = 'font-size:12px;color:#f0ad4e;font-weight:600;margin-bottom:6px';
+  _apLbl.className = 'ask-card-hdr';
   _apLbl.textContent = '\uD83D\uDEE1 ' + (d.tool || 'tool') + ' wants to run. Your approval is needed';
   var _apPre = document.createElement('pre');
   _apPre.setAttribute('data-ap-preview', '1');
@@ -557,48 +556,75 @@ function _renderApprovalCard(d) {
 // lifecycle (pinned at the content end, update in place, lock while the
 // answer is in flight, cleared on resume/done), different buttons: free
 // text answer back to the model, or "proceed autonomously".
+function _parseDestructiveAsk(d) {
+  var raw = String((d && (d.question || d.preview)) || '').trim();
+  if (d && d.destructive) {
+    return {
+      isDestructive: true,
+      tool: String(d.tool || 'command'),
+      command: String(d.destructive_cmd || raw),
+      reason: String(d.destructive_reason || '')
+    };
+  }
+  var m = raw.match(/^\[DESTRUCTIVE GATE\]\s*([^\s]+)\s+requires confirmation:\s*\n?([\s\S]*)$/i);
+  if (!m) return { isDestructive: false, tool: '', command: '', reason: '' };
+  var body = m[2].trim();
+  body = body.replace(/\n*\s*Reply with ['"]?yes['"]? to confirm[\s\S]*$/i, '').trim();
+  var reason = '';
+  var rm = body.match(/\n+\s*Reason:\s*([^\n]+)/i);
+  if (rm) {
+    reason = rm[1].trim();
+    body = body.slice(0, rm.index).trim();
+  }
+  return { isDestructive: true, tool: m[1], command: body, reason: reason };
+}
+
 function _renderAskCard(d) {
-  // READ ALOUD: speak the question once the card is in the DOM (the payload
-  // field differs between the ask-user and the tool-approval events, the card
-  // text never does).
+  // READ ALOUD: speak the question once the card is in the DOM.
   setTimeout(function () {
     var _el = document.getElementById('ask-user-card');
     if (_el) _readAloud('ask', _el.innerText);
   }, 60);
   var _runId = d.run_id || S.currentRunId || '';
+  var _info = _parseDestructiveAsk(d);
+  var _displayBody = _info.isDestructive ? _info.command : (d.question || d.preview || 'Your input is needed.');
   var _old = document.getElementById('ask-user-card');
   if (_old) {
     if (_old.dataset.apLocked === '1') return;
     if (_old.dataset.runId === _runId) {
       var _qUp = _old.querySelector('[data-ask-q]');
-      if (_qUp && _qUp.textContent !== (d.question || d.preview || '')) {
-        _qUp.textContent = d.question || d.preview || '';
-      }
+      if (_qUp && _qUp.textContent !== _displayBody) _qUp.textContent = _displayBody;
       return;
     }
     _old.remove();
   }
   var _c = document.createElement('div');
   _c.id = 'ask-user-card';
-  _c.className = 'msg divider';
+  _c.className = _info.isDestructive ? 'msg ask-card ask-card-destructive' : 'msg ask-card';
   _c.dataset.runId = _runId;
   _c.dataset.decisionId = d.decision_id || '';
-  _c.style.cssText = 'border-color:rgba(96,160,224,.45);background:rgba(96,160,224,.07);padding:9px 13px';
-  var _lbl = document.createElement('div');
-  _lbl.style.cssText = 'font-size:12px;color:#60a0e0;font-weight:600;margin-bottom:6px';
-  _lbl.textContent = '\u2753 The agent asks. Your answer goes back to the model';
-  var _q = document.createElement('div');
-  _q.setAttribute('data-ask-q', '1');
-  _q.style.cssText = "font-family:'IBM Plex Mono',monospace;font-size:11px;color:#cfe3ff;background:rgba(0,0,0,.3);border-radius:4px;padding:6px 8px;margin:0 0 8px;white-space:pre-wrap;word-break:break-word";
-  _q.textContent = d.question || d.preview || 'Your input is needed.';
+  var _hdr = document.createElement('div');
+  _hdr.className = 'ask-card-hdr';
+  if (_info.isDestructive) {
+    var _ht = document.createElement('span');
+    _ht.textContent = '\u26A0 Confirm destructive action';
+    _hdr.appendChild(_ht);
+    if (_info.tool) {
+      var _tb = document.createElement('span');
+      _tb.className = 'ask-card-tool';
+      _tb.textContent = _info.tool;
+      _hdr.appendChild(_tb);
+    }
+  } else {
+    _hdr.textContent = '\u2753 Agent needs your input';
+  }
+  _c.appendChild(_hdr);
+
   var _inp = document.createElement('input');
   _inp.type = 'text';
-  _inp.placeholder = 'Your answer\u2026';
-  _inp.style.cssText = 'width:100%;background:var(--bg);border:1px solid var(--b2);border-radius:4px;padding:5px 8px;color:var(--tx);font-size:11px;margin-bottom:8px';
-  var _row = document.createElement('div');
-  _row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+  _inp.className = 'ask-card-input';
   function _sendAnswer(_txt) {
-    _row.querySelectorAll('button').forEach(function(x) { x.disabled = true; x.style.opacity = .45; });
+    _c.querySelectorAll('button').forEach(function(x) { x.disabled = true; x.style.opacity = .45; });
     _inp.disabled = true;
     _c.dataset.apLocked = '1';
     fetch('/approval/decide/' + encodeURIComponent(d.run_id || S.currentRunId || ''), {
@@ -607,110 +633,114 @@ function _renderAskCard(d) {
       body: JSON.stringify({ answer: _txt, decision_id: (d.decision_id || '') })
     }).then(function() {
       stopAskUserCountdown();
-      // INSTANT-CLEAR (2026-09-19): like the approval card — gone immediately
-      // after the registered answer, not only after agent_resumed/poll.
       var _gone = document.getElementById('ask-user-card');
       if (_gone && _gone.dataset.apLocked === '1') { _askClearedAt = Date.now(); _gone.remove(); }
     }).catch(function(e) {
       _c.dataset.apLocked = '';
-      _row.querySelectorAll('button').forEach(function(x) { x.disabled = false; x.style.opacity = ''; });
+      _c.querySelectorAll('button').forEach(function(x) { x.disabled = false; x.style.opacity = ''; });
       _inp.disabled = false;
       if (window._showErrorToast) window._showErrorToast('Answer failed: ' + e);
     });
   }
-  var _send = document.createElement('button');
-  _send.className = 'ghost';
-  _send.style.cssText = 'font-size:10px;padding:5px 10px;border:1px solid #60a0e088;color:#60a0e0';
-  _send.textContent = '\u2713 Send answer';
-  _send.onclick = function() {
-    var _t = (_inp.value || '').trim();
-    if (!_t) { _inp.focus(); _inp.style.borderColor = '#e06060'; return; }
-    _sendAnswer(_t);
-  };
-  // YES/NO BUTTONS (2026-10-07, user feedback: git fields must not reset on save; revised
-  // same day: own row with Yes / No / Wait-later, the text field stays
-  // pure text). "Wait later" removes only the buttons - the run keeps
-  // waiting and the free-text answer below stays available anytime.
-  var _askText = (d.question || d.preview || '').toLowerCase();
-  var _yrow = null;
-  if (_askText.indexOf('yes') !== -1 && _askText.indexOf('no') !== -1 &&
-      (_askText.indexOf('confirm') !== -1 || _askText.indexOf('reply with') !== -1)) {
-    _yrow = document.createElement('div');
-    _yrow.style.cssText = 'display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap';
-    var _yBtn = document.createElement('button');
-    _yBtn.className = 'ghost';
-    _yBtn.style.cssText = 'font-size:11px;padding:5px 16px;border:1px solid #4dcf7f88;color:#4dcf7f';
-    _yBtn.textContent = '\u2705 Yes';
-    _yBtn.onclick = function() { _sendAnswer('yes'); };
-    var _nBtn = document.createElement('button');
-    _nBtn.className = 'ghost';
-    _nBtn.style.cssText = 'font-size:11px;padding:5px 16px;border:1px solid #e0606088;color:#e06060';
-    _nBtn.textContent = '\u26D4 No';
-    _nBtn.onclick = function() { _sendAnswer('no'); };
-    var _wBtn = document.createElement('button');
-    _wBtn.className = 'ghost';
-    _wBtn.style.cssText = 'font-size:11px;padding:5px 16px;border:1px solid var(--b2);color:var(--tx2)';
-    _wBtn.textContent = '\u23F3 Wait later';
-    _wBtn.title = 'Keep the run waiting - answer with text below anytime';
-    _wBtn.onclick = function() {
-      if (_yrow && _yrow.parentNode) _yrow.remove();
+
+  if (_info.isDestructive) {
+    if (_info.reason) {
+      var _rsn = document.createElement('div');
+      _rsn.className = 'ask-card-reason';
+      _rsn.textContent = _info.reason;
+      _c.appendChild(_rsn);
+    }
+    var _code = document.createElement('pre');
+    _code.setAttribute('data-ask-q', '1');
+    _code.className = 'ask-card-code';
+    _code.textContent = _displayBody;
+    _c.appendChild(_code);
+
+    var _acts = document.createElement('div');
+    _acts.className = 'ask-card-actions';
+    var _allowBtn = document.createElement('button');
+    _allowBtn.type = 'button';
+    _allowBtn.className = 'ask-btn ask-btn-allow';
+    _allowBtn.textContent = '\u2713 Allow once';
+    _allowBtn.onclick = function() { _sendAnswer('yes'); };
+    var _denyBtn = document.createElement('button');
+    _denyBtn.type = 'button';
+    _denyBtn.className = 'ask-btn ask-btn-deny';
+    _denyBtn.textContent = '\u2715 Decline';
+    _denyBtn.onclick = function() {
+      var _note = (_inp.value || '').trim();
+      _sendAnswer(_note || 'no');
     };
-    _yrow.appendChild(_yBtn); _yrow.appendChild(_nBtn); _yrow.appendChild(_wBtn);
+    _acts.appendChild(_allowBtn);
+    _acts.appendChild(_denyBtn);
+    _c.appendChild(_acts);
+
+    _inp.placeholder = 'Optional note if declining (Enter to decline with note)\u2026';
+    _inp.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var _t = (_inp.value || '').trim();
+        _sendAnswer(_t || 'no');
+      }
+    });
+    _c.appendChild(_inp);
+  } else {
+    var _q = document.createElement('div');
+    _q.setAttribute('data-ask-q', '1');
+    _q.className = 'ask-card-q';
+    _q.textContent = _displayBody;
+    _c.appendChild(_q);
+
+    var _inRow = document.createElement('div');
+    _inRow.className = 'ask-card-input-row';
+    _inp.placeholder = 'Type your answer\u2026';
+    var _send = document.createElement('button');
+    _send.type = 'button';
+    _send.className = 'ask-btn ask-btn-primary';
+    _send.textContent = 'Send';
+    _send.onclick = function() {
+      var _t = (_inp.value || '').trim();
+      if (!_t) { _inp.focus(); _inp.style.borderColor = '#e06060'; return; }
+      _sendAnswer(_t);
+    };
+    _inp.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') { e.preventDefault(); _send.click(); }
+    });
+    _inRow.appendChild(_inp);
+    _inRow.appendChild(_send);
+    _c.appendChild(_inRow);
+
+    var _sub = document.createElement('div');
+    _sub.className = 'ask-card-sub';
+    var _skip = document.createElement('button');
+    _skip.type = 'button';
+    _skip.className = 'ask-btn ask-btn-subtle';
+    _skip.textContent = 'Let agent decide';
+    _skip.onclick = function() { _sendAnswer('(no user input, proceed autonomously)'); };
+    var _tg = document.createElement('label');
+    _tg.className = 'ask-aup-toggle';
+    _tg.title = 'Global setting: auto-answers ask_user after 30 s when enabled.';
+    var _tgCb = document.createElement('input');
+    _tgCb.type = 'checkbox';
+    _tgCb.className = 'ask-aup-cb';
+    _tgCb.checked = !!S.askUserAutoProceed;
+    var _tgTxt = document.createElement('span');
+    _tgTxt.textContent = 'Auto-decide after 30s';
+    _tgCb.onchange = function() {
+      _syncAskUserAutoProceedUI(_tgCb.checked);
+      postSettings({ ask_user_auto_proceed: _tgCb.checked });
+    };
+    _tg.appendChild(_tgCb);
+    _tg.appendChild(_tgTxt);
+    _sub.appendChild(_skip);
+    _sub.appendChild(_tg);
+    _c.appendChild(_sub);
   }
-  var _skip = document.createElement('button');
-  _skip.className = 'ghost';
-  _skip.style.cssText = 'font-size:10px;padding:5px 10px;border:1px solid #f0ad4e55;color:#f0ad4e';
-  _skip.textContent = '\u23E9 Proceed autonomously';
-  _skip.onclick = function() { _sendAnswer('(no user input, proceed autonomously)'); };
-  // AUTO-PROCEED (2026-09-19; A5 2026-11-08): the toggle persists the global
-  // setting. The ENGINE governor performs the 30 s auto-answer; the card no
-  // longer runs its own timer (two sources raced on the same question).
-  var _tg = document.createElement('label');
-  _tg.style.cssText = 'display:flex;align-items:center;gap:5px;font-size:10px;color:var(--tx2);border:1px solid var(--b2);border-radius:4px;padding:5px 10px;cursor:pointer;user-select:none';
-  // W2-3: this toggle is the SAME global setting as the settings row next
-  // to Action Approval (ask_user_auto_proceed); the engine auto-answers
-  // after 30 s when it is on.
-  _tg.title = 'Global setting (Settings \u2192 Action Approval gate): the engine auto-answers ask_user after 30 s. until-finished runs keep their configured timeout.';
-  var _tgCb = document.createElement('input');
-  _tgCb.type = 'checkbox';
-  _tgCb.className = 'ask-aup-cb';
-  _tgCb.checked = !!S.askUserAutoProceed;
-  var _tgTxt = document.createElement('span');
-  _tgTxt.textContent = 'Auto 30s';
-  var _tgTm = document.createElement('span');
-  _tgTm.className = 'ask-aup-tm';
-  _tgTm.style.cssText = "color:#f0ad4e;font-family:'IBM Plex Mono',monospace";
-  _tg.appendChild(_tgCb); _tg.appendChild(_tgTxt); _tg.appendChild(_tgTm);
-  // A5 (2026-11-08): the ENGINE governor is the single auto-answer source.
-  // The card used to run its own 30 s interval and could race the engine's
-  // 30 s timeout (two answers for one question). The checkbox now only
-  // toggles the global setting; when on, the engine answers after 30 s.
-  function _syncTimerLabel() {
-    _tgTm.textContent = _tgCb.checked ? 'engine 30s' : '';
-  }
-  _tgCb.onchange = function() {
-    _syncAskUserAutoProceedUI(_tgCb.checked);
-    // Persisted as a setting: survives reloads and is part of presets
-    // (the preset save snapshots settings.json).
-    postSettings({ ask_user_auto_proceed: _tgCb.checked });
-    _syncTimerLabel();
-  };
-  _syncTimerLabel();
-  _inp.addEventListener('keydown', function(e) {
-    if (e.key === 'Enter') { e.preventDefault(); _send.click(); }
-  });
-  _row.appendChild(_send);
-  _row.appendChild(_skip);
-  _row.appendChild(_tg);
-  _c.appendChild(_lbl);
-  _c.appendChild(_q);
-  if (_yrow) _c.appendChild(_yrow);
-  _c.appendChild(_inp);
-  _c.appendChild(_row);
+
   document.getElementById('chat').appendChild(_c);
   scrollBtmIfNearBottom(120);
   _apEnsureBottomPin();
-  _inp.focus();
+  if (!_info.isDestructive) _inp.focus();
 }
 
 // BOTTOM-PIN (2026-09-19): a pending card (approval or ask_user) lives at
@@ -772,7 +802,15 @@ if (typeof document !== 'undefined') {
         // if the pending entry really is still active, the card comes back.
         if (d.kind === 'ask') {
           if (!existingAsk && Date.now() - _askClearedAt > 4000) {
-            _renderAskCard({ run_id: _pollRunId, question: d.question || d.preview, decision_id: d.decision_id });
+            _renderAskCard({
+              run_id: _pollRunId,
+              question: d.question || d.preview,
+              decision_id: d.decision_id,
+              tool: d.tool || '',
+              destructive: !!d.destructive,
+              destructive_reason: d.destructive_reason || '',
+              destructive_cmd: d.destructive_cmd || ''
+            });
           }
         } else if ((!existing && Date.now() - _apprClearedAt > 4000) ||
                    (existing && existing.dataset.runId === _pollRunId &&

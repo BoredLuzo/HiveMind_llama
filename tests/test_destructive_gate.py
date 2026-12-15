@@ -252,4 +252,23 @@ check("the drive rewrite re-runs the blocklist on the fixed command",
 
 
 print(f"{'='*50}")
+# ── Plain-English destructive reasons (never dump raw regexes to user/Telegram) ──
+from tools.runner import _describe_destructive_reason  # noqa: E402
+for _sample_cmd in (
+    "git checkout HEAD -- src/civ.js",
+    "git reset --hard HEAD~1",
+    "rm -rf ./dist",
+    "DROP TABLE users;",
+):
+    _m_pat = _is_destructive_bash(_sample_cmd)
+    _desc = _describe_destructive_reason("run_bash", _m_pat or "")
+    check(f"plain-English reason for {_sample_cmd!r} has no raw regex",
+          bool(_m_pat) and bool(_desc) and "\\b" not in _desc and "(?:" not in _desc and "\\s+" not in _desc,
+          repr(_desc))
+_py_pat = _is_destructive_python("import os; os.remove('a.txt')")
+_py_desc = _describe_destructive_reason("run_python", _py_pat or "")
+check("plain-English reason for os.remove has no raw regex",
+      bool(_py_pat) and "\\b" not in _py_desc and "Deletes files" in _py_desc,
+      repr(_py_desc))
+
 sys.exit(0 if failed == 0 else 1)

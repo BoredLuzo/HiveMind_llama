@@ -318,4 +318,50 @@ check("Q4 ResizeObserver updates #chat-jump-btm bottom while scrolled up",
       _ro_res.returncode == 0 and json.loads(_ro_res.stdout.strip()).get("bottom") == "192px",
       _ro_res.stdout + _ro_res.stderr)
 
+_sticky_node = r"""
+const fs = require('fs');
+const vm = require('vm');
+let roCb = null;
+const handlers = {};
+const btn = { style: {}, classList: { toggle() {} } };
+const chat = {
+  scrollHeight: 1200, scrollTop: 800, clientHeight: 400,
+  parentElement: { getBoundingClientRect: () => ({ bottom: 900 }) },
+  getBoundingClientRect: () => ({ bottom: 720 }),
+  addEventListener(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); },
+};
+const ctx = {
+  console, Date,
+  document: {
+    readyState: 'complete',
+    addEventListener() {},
+    getElementById: (id) => id === 'chat' ? chat : (id === 'chat-jump-btm' ? btn : null),
+  },
+  window: {},
+  ResizeObserver: class { constructor(cb) { roCb = cb; } observe() {} },
+  requestAnimationFrame: (fn) => fn(),
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('static/js/scroll.js', 'utf8'), ctx);
+// 1. Content grows by +300px while following and a scroll event fires without user moving up -> must stay pinned
+chat.scrollHeight = 1500;
+handlers.scroll.forEach(fn => fn());
+const stayedFollowing = ctx._chatFollow === true && chat.scrollTop === 1500;
+// 2. ResizeObserver while following re-pins to bottom
+chat.scrollHeight = 1700;
+chat.clientHeight = 320;
+roCb();
+const resizeRepinned = ctx._chatFollow === true && chat.scrollTop === 1700;
+// 3. Real user scroll up detaches follow
+chat.scrollTop = 100;
+handlers.scroll.forEach(fn => fn());
+const userDetached = ctx._chatFollow === false;
+console.log(JSON.stringify({ stayedFollowing, resizeRepinned, userDetached }));
+"""
+_st_res = subprocess.run(["node", "-e", _sticky_node], cwd=str(ROOT), capture_output=True, text=True, timeout=15)
+_st_out = json.loads(_st_res.stdout.strip()) if _st_res.returncode == 0 and _st_res.stdout.strip() else {}
+check("Q4b scroll.js stays pinned on content growth/resize and detaches on user scroll up",
+      _st_res.returncode == 0 and _st_out == {"stayedFollowing": True, "resizeRepinned": True, "userDetached": True},
+      _st_res.stdout + _st_res.stderr)
+
 sys.exit(h.finish("quality_and_cache_pack"))

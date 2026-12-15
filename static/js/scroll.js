@@ -4,16 +4,22 @@
 // freshly appended content (token flush, tool chips) was not yet in the
 // scrollHeight when measuring → you did not stick to the bottom.
 var _scrollRafId = null;
+function _pinChatToBottom(c) {
+  if (!c) return;
+  c._progScrollGuard = true;
+  c.scrollTop = c.scrollHeight;
+  c._progScrollTarget = c.scrollTop;
+  c._lastScrollTop = c.scrollTop;
+}
+
 function scrollBtm() {
   // Batch: instead of forcing layout per call, schedule a single rAF
   if (!_scrollRafId) {
     _scrollRafId = requestAnimationFrame(function() {
-      requestAnimationFrame(function() {
-        _scrollRafId = null;
-        const c = document.getElementById('chat');
-        if (c) c.scrollTop = c.scrollHeight;
-        _updateJumpBtmBtn();
-      });
+      _scrollRafId = null;
+      const c = document.getElementById('chat');
+      _pinChatToBottom(c);
+      _updateJumpBtmBtn();
     });
   }
 }
@@ -44,10 +50,7 @@ function jumpChatToBottom() {
   var c = document.getElementById('chat');
   _chatFollow = true;
   _updateJumpBtmBtn();
-  if (!c) return;
-  c._progScrollGuard = true;
-  c.scrollTop = c.scrollHeight;
-  c._progScrollTarget = c.scrollTop;
+  _pinChatToBottom(c);
 }
 
 function _chatEnsureFollowListener() {
@@ -55,8 +58,14 @@ function _chatEnsureFollowListener() {
   if (!c || c._followWired) return;
   c._followWired = true;
   c._userUpTs = 0;
+  c._userInteractTs = 0;
+  c._lastScrollTop = c.scrollTop;
+  c.addEventListener('pointerdown', function() { c._userInteractTs = Date.now(); }, { passive: true });
+  c.addEventListener('touchstart', function() { c._userInteractTs = Date.now(); }, { passive: true });
   c.addEventListener('scroll', function() {
+    var prevTop = (typeof c._lastScrollTop === 'number') ? c._lastScrollTop : c.scrollTop;
     var dist = c.scrollHeight - (c.scrollTop + c.clientHeight);
+    c._lastScrollTop = c.scrollTop;
     if (c._progScrollGuard && c.scrollTop >= (c._progScrollTarget || 0) - 2) {
       c._progScrollGuard = false;
       return;
@@ -65,7 +74,14 @@ function _chatEnsureFollowListener() {
     if (!_chatFollow) {
       if (dist <= 24 && (Date.now() - (c._userUpTs || 0)) > 180) _chatFollow = true;
     } else if (dist > 60) {
-      _chatFollow = false;
+      var movedUp = c.scrollTop < prevTop - 2;
+      var now = Date.now();
+      var recentUser = (now - (c._userInteractTs || 0)) < 500 || (now - (c._userUpTs || 0)) < 500;
+      if (movedUp || recentUser) {
+        _chatFollow = false;
+      } else {
+        scrollBtmIfNearBottom();
+      }
     }
     _updateJumpBtmBtn();
   }, { passive: true });
@@ -114,7 +130,8 @@ function _chatEnsureFollowListener() {
   if (typeof ResizeObserver === 'function') {
     try {
       var _ro = new ResizeObserver(function() {
-        if (!_chatFollow) _updateJumpBtmBtn();
+        if (_chatFollow) _pinChatToBottom(c);
+        else _updateJumpBtmBtn();
       });
       _ro.observe(c);
     } catch (e) {}
@@ -149,16 +166,12 @@ function scrollBtmIfNearBottom(thresholdPx) {
   if (!_chatFollow) return;
   if (!window._scrollNearRaf) {
     window._scrollNearRaf = requestAnimationFrame(function() {
-      requestAnimationFrame(function() {
-        window._scrollNearRaf = null;
-        if (!_chatFollow) return;
-        const c = document.getElementById('chat');
-        if (!c) return;
-        c._progScrollGuard = true;
-        c.scrollTop = c.scrollHeight;
-        c._progScrollTarget = c.scrollTop;
-        _updateJumpBtmBtn();
-      });
+      window._scrollNearRaf = null;
+      if (!_chatFollow) return;
+      const c = document.getElementById('chat');
+      if (!c) return;
+      _pinChatToBottom(c);
+      _updateJumpBtmBtn();
     });
   }
 }

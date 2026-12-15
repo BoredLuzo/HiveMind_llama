@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import logging
+import re
 import time
 from html import escape
 
@@ -560,6 +561,48 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
         self._last_sent_card: dict[str, object] = {}
         if kind == "ask":
             q_text = (question or preview)[:2500]
+            _dm = re.match(
+                r"^\[DESTRUCTIVE GATE\]\s*([^\s]+)\s+requires confirmation:\s*\n?([\s\S]*)$",
+                q_text.strip(),
+                re.IGNORECASE,
+            )
+            if _dm:
+                _dtool = _dm.group(1)
+                _dbody = re.sub(
+                    r"\n*\s*Reply with ['\"]?yes['\"]? to confirm[\s\S]*$",
+                    "",
+                    _dm.group(2).strip(),
+                    flags=re.IGNORECASE,
+                ).strip()
+                _dreason = ""
+                _rm = re.search(r"\n+\s*Reason:\s*([^\n]+)", _dbody, re.IGNORECASE)
+                if _rm:
+                    _dreason = _rm.group(1).strip()
+                    _dbody = _dbody[:_rm.start()].strip()
+                _dhead = f"⚠ Confirm destructive action ({_dtool})"
+                _dfoot = "Tap Allow or Decline below (or reply with a note)."
+                plain = (
+                    f"{_dhead}\n"
+                    + (f"{_dreason}\n" if _dreason else "")
+                    + f"\n{_dbody}\n\n{_dfoot}"
+                )
+                html = (
+                    f"<b>{escape(_dhead)}</b>\n"
+                    + (f"<i>{escape(_dreason)}</i>\n" if _dreason else "")
+                    + f"<pre>{escape(_dbody, quote=False)}</pre>\n{_dfoot}"
+                )
+                kb = {"inline_keyboard": [
+                    [{"text": "✅ Allow once",
+                      "callback_data": _card_cb_data("ask", rid, "yes", did_tok)},
+                     {"text": "⛔ Decline",
+                      "callback_data": _card_cb_data("ask", rid, "no", did_tok)}],
+                    [{"text": "⏳ Later",
+                      "callback_data": _card_cb_data("ask", rid, "later", did_tok)}],
+                ]}
+                sent = await self._send_html(html, plain, reply_markup=kb)
+                if isinstance(sent, dict) and sent.get("message_id"):
+                    self._last_sent_card = {"rid": rid, "msg_id": sent["message_id"], "text": plain}
+                return did_tok
             ask_low = q_text.lower()
             is_yes_no = (
                 "yes" in ask_low
