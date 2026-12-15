@@ -183,6 +183,52 @@ def _lock_holder_is_live(record: dict) -> bool:
     return stored == birth
 
 
+def _retire_stale_lock(p: Path) -> None:
+    """Move a dead holder's lock out of the way before creating a fresh one.
+
+    Delete is normally enough. On Windows a scanner, backup or leftover
+    handle can deny DeleteFile while a rename still succeeds; the old code
+    swallowed that and then reported "gateway lock taken concurrently" while
+    the stale file stayed in place forever. Rename it aside, then let the
+    caller create the new lock; the retired file is removed best-effort.
+    """
+    try:
+        p.unlink()
+        return
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        _stale = p.with_name(
+            f"{p.name}.stale-{os.getpid()}-{int(time.time() * 1000)}")
+        try:
+            p.rename(_stale)
+        except OSError as rexc:
+            raise StartupError(
+                f"stale gateway lock could not be replaced: {p} "
+                f"(delete: {exc}; move aside: {rexc}). No gateway is running; "
+                f"delete the file manually or close the program holding it."
+            ) from None
+        try:
+            _stale.unlink()
+        except OSError as cexc:
+            log.debug("[LOCK] retired stale lock left at %s: %s",
+                      _stale, cexc)
+
+
+def _cleanup_retired_locks(p: Path) -> None:
+    """Remove ``gateway.lock.stale-*`` files from earlier fallbacks."""
+    try:
+        retired = list(p.parent.glob(p.name + ".stale-*"))
+    except OSError as exc:
+        log.debug("[LOCK] retired-lock scan skipped: %s", exc)
+        return
+    for old in retired:
+        try:
+            old.unlink()
+        except OSError as exc:
+            log.debug("[LOCK] retired lock left at %s: %s", old, exc)
+
+
 def acquire_instance_lock() -> None:
     """One gateway process per bot token. A stale lock (dead pid, or a
     recycled pid belonging to someone else) is replaced, a live one is
@@ -208,10 +254,7 @@ def acquire_instance_lock() -> None:
                 f"  Lock: {p}")
         log.info("[LOCK] stale gateway lock replaced (pid %s)",
                  record.get("pid"))
-        try:
-            p.unlink()
-        except OSError:
-            pass
+        _retire_stale_lock(p)
     birth = _process_birth(os.getpid())
     payload = json.dumps({"pid": os.getpid(), "birth": birth,
                           "cwd": os.getcwd()})
@@ -220,7 +263,24 @@ def acquire_instance_lock() -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(payload)
     except FileExistsError:
-        raise StartupError("gateway lock taken concurrently") from None
+        # Another starter created the lock between our check and O_EXCL.
+        # Read it once so the message can say whether it is alive or whether
+        # a stale file is still wedged in the way.
+        try:
+            _other = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(_other, dict):
+                _other = {}
+        except (OSError, ValueError):
+            _other = {}
+        if _lock_holder_is_live(_other):
+            raise StartupError(
+                f"another gateway instance is starting (pid "
+                f"{_other.get('pid')}). Wait a few seconds and retry; if it "
+                f"is stuck, stop it first.") from None
+        raise StartupError(
+            "another gateway start is taking the lock at the same time - "
+            "retry in a few seconds") from None
+    _cleanup_retired_locks(p)
 
 
 def stop_instance(killer=None) -> str:

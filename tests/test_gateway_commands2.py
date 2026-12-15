@@ -7,8 +7,10 @@ with the /stop exemption, orphan-run recovery (still active -> owner
 notice; finished -> cleared).
 """
 import asyncio
+import json
 import sys
 import tempfile
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -332,6 +334,45 @@ async def t_lock():
             f'{{"pid": {child.pid}, "birth": 1}}', encoding="utf-8")
         M.acquire_instance_lock()
         check("terminated-child lock replaced", True)
+
+        # Windows can deny DeleteFile while a scanner/handle holds the old
+        # lock, even though renaming it works. The old code swallowed that
+        # and reported "taken concurrently" forever. The stale lock must be
+        # moved aside and a fresh one created.
+        lock.write_text('{"pid": 999999999, "birth": 1}', encoding="utf-8")
+        orig_unlink = Path.unlink
+
+        def _deny_stale_unlink(self, *a, **kw):
+            if self.name == "gateway.lock":
+                raise PermissionError(13, "in use", str(self))
+            return orig_unlink(self, *a, **kw)
+
+        with mock.patch.object(Path, "unlink", _deny_stale_unlink):
+            M.acquire_instance_lock()
+        try:
+            _rec = json.loads(lock.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _rec = {}
+        check("stale lock with denied delete is moved aside and replaced",
+              _rec.get("pid") == os.getpid()
+              and not list(tmp.glob("gateway.lock.stale-*")),
+              f"rec={_rec!r} leftovers={[p.name for p in tmp.glob('gateway.lock.stale-*')]}")
+
+        # If neither delete nor rename works, the error must name the stale
+        # lock problem instead of blaming a concurrent start.
+        lock.write_text('{"pid": 999999999, "birth": 1}', encoding="utf-8")
+        with mock.patch.object(Path, "unlink",
+                               side_effect=PermissionError(13, "in use")), \
+                mock.patch.object(Path, "rename",
+                                  side_effect=PermissionError(13, "in use")):
+            try:
+                M.acquire_instance_lock()
+                check("undeletable stale lock gives a clear error", False)
+            except M.StartupError as exc:
+                _msg = str(exc).lower()
+                check("undeletable stale lock gives a clear error",
+                      "stale gateway lock" in _msg
+                      and "taken concurrently" not in _msg, repr(str(exc)))
     finally:
         S.state_home = orig_home  # type: ignore[assignment]
         if lock.exists():
