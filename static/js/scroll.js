@@ -98,14 +98,25 @@ function _chatEnsureFollowListener() {
   // the next wheel turn scrolled that box instead of the chat. A box inside
   // the chat now gets the wheel only when the pointer was moved onto it; one
   // that the chat's own scrolling brought under the pointer leaves the wheel
-  // to the chat. Moving the mouse a little lets you scroll the box.
+  // to the chat. Moving the pointer deliberately (>= 18 px since the last
+  // wheel turn) hands the wheel to the box under it immediately.
   c._ptrTravel = 0;
   c._ptrOn = null;
+  c._chatWheelTs = 0;
   c.addEventListener('pointermove', function(e) {
     var d = Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0);
     if (!d) return;  // the content moved, not the pointer
     c._ptrTravel += d;
-    if (c._ptrTravel >= _POINTER_MOVE_PX) c._ptrOn = e.target;
+    if (c._ptrTravel >= _POINTER_MOVE_PX) {
+      var movedTo = c._ptrOn !== e.target;
+      c._ptrOn = e.target;
+      // A deliberate move is a handoff: release the chat's wheel latch so the
+      // box under the pointer gets the very next turn without waiting 400 ms.
+      if (movedTo) {
+        c._wheelRedirTs = 0;
+        c._chatWheelTs = 0;
+      }
+    }
   }, { passive: true });
   c.addEventListener('wheel', function(e) {
     if (!e || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
@@ -115,8 +126,15 @@ function _chatEnsureFollowListener() {
     // once a gesture is redirected, all of it is: under the still pointer
     // text and boxes take turns, and mixing native and redirected scrolling
     // made the chat jump back to an old target
-    var midGesture = now - (c._wheelRedirTs || 0) < 250;
-    if (!midGesture && (!inner || (c._ptrOn && inner.contains(c._ptrOn)))) return;
+    var midGesture = now - (c._wheelRedirTs || 0) < 400;
+    if (!inner) {
+      if (!midGesture) { c._chatWheelTs = now; return; }
+    } else {
+      var inChatScroll = midGesture || (now - (c._chatWheelTs || 0) < 400);
+      var atEdge = (e.deltaY < 0 && inner.scrollTop <= 0)
+        || (e.deltaY > 0 && inner.scrollTop + inner.clientHeight >= inner.scrollHeight - 1);
+      if (!inChatScroll && !atEdge && c._ptrOn && inner.contains(c._ptrOn)) return;
+    }
     e.preventDefault();
     e.stopPropagation();  // the box under the pointer must not see it (its own follow would stop)
     var step = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? c.clientHeight : 1);
@@ -138,7 +156,7 @@ function _chatEnsureFollowListener() {
   }
 }
 
-var _POINTER_MOVE_PX = 4;
+var _POINTER_MOVE_PX = 18;
 
 // the nearest box between el and the chat that scrolls up and down itself
 function _innerScrollBox(el, chat) {

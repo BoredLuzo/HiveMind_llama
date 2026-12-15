@@ -772,9 +772,33 @@ function _cpRenderDiff(body, diffText) {
   body._cpText = '';
 }
 
+function _cpEnsureHeaderWheel() {
+  var hdr = document.getElementById('code-panel-hdr');
+  if (!hdr || hdr._wheelWired) return;
+  hdr._wheelWired = true;
+  hdr.addEventListener('wheel', function(e) {
+    if (!e || e.ctrlKey) return;
+    if (hdr.scrollWidth <= hdr.clientWidth) return;
+    var delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!delta) return;
+    e.preventDefault();
+    // Wheel deltas are pixels (0), lines (1) or pages (2); scale like the chat.
+    var step = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? hdr.clientWidth : 1);
+    hdr.scrollLeft += delta * step;
+  }, { passive: false });
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _cpEnsureHeaderWheel);
+  } else {
+    _cpEnsureHeaderWheel();
+  }
+}
+
 function _cpAddOrUpdateFile(path, content, op, render) {
   var hdr = document.getElementById('code-panel-hdr');
   if (!hdr) return;
+  _cpEnsureHeaderWheel();
   // TAB-KEY MERGE (2026-09-30): the streaming tab is created from the path
   // AS THE MODEL WROTE IT ("tetris.html", "/C:/Users/...", backslashes),
   // while file_change / tool results carry the backend's normalized
@@ -884,7 +908,7 @@ function _cpReset() {
   _tgLivePath = null;
   var hdr = document.getElementById('code-panel-hdr');
   if (hdr) hdr.innerHTML = '<div id="code-panel-empty" style="padding:10px 16px;flex-direction:row;height:auto;justify-content:flex-start;display:flex;gap:8px;color:var(--tx2);font-family:IBM Plex Mono,monospace;font-size:11px;opacity:.5"><span>⌨</span><span>Waiting for coder output…</span></div>'
-    +'<button id="code-panel-close" onclick="toggleCodePanel()" title="Close panel" style="margin-left:auto;flex-shrink:0;background:none;border:none;color:var(--tx2);cursor:pointer;padding:7px 12px;font-size:14px">×</button>';
+    +'<button id="code-panel-close" onclick="toggleCodePanel()" title="Close panel">×</button>';
   var body = document.getElementById('code-panel-body');
   if (body) body.innerHTML = '';
   toggleCodePanel(false);
@@ -1397,6 +1421,5 @@ async function loadGitConfig(s) {
   updateGitIntegrationUI();
   updateWebsearchHint();
 }
-
 
 

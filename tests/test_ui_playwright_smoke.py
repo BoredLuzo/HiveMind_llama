@@ -919,15 +919,22 @@ def main() -> int:
                     await new Promise(r => setTimeout(r, 600));  // the panel slides open
                     const hdr = document.getElementById('code-panel-hdr');
                     hdr.scrollLeft = 0;
+                    hdr.dispatchEvent(new WheelEvent('wheel', {deltaY: 120, cancelable: true}));
+                    const wheelScrolled = hdr.scrollLeft > 0;
+                    hdr.scrollLeft = 0;
+                    hdr.dispatchEvent(new WheelEvent('wheel', {deltaY: 3, deltaMode: 1, cancelable: true}));
+                    const lineScrolled = hdr.scrollLeft >= 32;
+                    hdr.scrollLeft = hdr.scrollWidth;  // scrolled to the far end
                     const b = document.getElementById('code-panel-close').getBoundingClientRect();
                     const h = hdr.getBoundingClientRect();
                     const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
                     const res = {overflow: hdr.scrollWidth > hdr.clientWidth, inside: b.right <= h.right + 1 && b.left >= h.left,
-                                 onTop: !!hit && hit.id === 'code-panel-close'};
+                                 onTop: !!hit && hit.id === 'code-panel-close', wheelScrolled, lineScrolled};
                     toggleCodePanel(false);
                     return res; }""")
-                check("6d. code panel close button stays visible and clickable with many tabs",
-                      cp_close == {"overflow": True, "inside": True, "onTop": True}, repr(cp_close))
+                check("6d. code panel close button stays reachable and tabs wheel-scroll with many files",
+                      cp_close == {"overflow": True, "inside": True, "onTop": True, "wheelScrolled": True,
+                                   "lineScrolled": True}, repr(cp_close))
 
                 # 7. journal_reattach_banner
                 page.evaluate(
@@ -1340,18 +1347,44 @@ def main() -> int:
                     c.scrollTop = c.scrollHeight;
                     const tb = wrap.querySelector('.think-body'); tb.scrollTop = tb.scrollHeight;
                     _elEnsureFollowListener(tb); tb._followBottom = true;
-                    c._ptrOn = null; c._wheelRedirTs = 0;
+                    c._ptrOn = null; c._wheelRedirTs = 0; c._chatWheelTs = 0;
                     const wheel = (el) => { const e = new WheelEvent('wheel', {deltaY: -100, bubbles: true, cancelable: true});
                                             el.dispatchEvent(e); return e.defaultPrevented; };
                     const start = c.scrollTop;
                     const first = wheel(tb), followKept = tb._followBottom === true;
                     const second = wheel(wrap.querySelector('.ln'));
-                    const res = {first, second, followKept, moved: start - c._wheelRedirTo};
+                    const moved = start - c._wheelRedirTo;
+                    // Continuous chat scroll: wheel on plain text then immediately on tb (even with _ptrOn=tb) stays with chat
+                    c._wheelRedirTs = 0; c._chatWheelTs = 0; c._ptrOn = tb;
+                    wheel(wrap.querySelector('.ln'));
+                    const stayWithChat = wheel(tb);
+                    const ptrMove = (el) => {
+                        c._ptrTravel = 17;
+                        const pm = new PointerEvent('pointermove', {bubbles: true});
+                        Object.defineProperty(pm, 'movementX', {value: 20});
+                        Object.defineProperty(pm, 'movementY', {value: 0});
+                        el.dispatchEvent(pm);
+                    };
+                    // A chat-redirected wheel followed by a deliberate pointer move
+                    // onto the box hands the next wheel turn to the box immediately.
+                    c._wheelRedirTs = 0; c._chatWheelTs = 0; c._ptrOn = null;
+                    const redirFirst = wheel(tb);
+                    ptrMove(tb);
+                    const redirHandoff = redirFirst && c._ptrOn === tb
+                        && !c._wheelRedirTs && !c._chatWheelTs && !wheel(tb);
+                    // Same handoff after a plain-text wheel latched the chat.
+                    c._wheelRedirTs = 0; c._chatWheelTs = 0; c._ptrOn = null;
+                    const textFirst = wheel(wrap.querySelector('.ln'));
+                    ptrMove(tb);
+                    const textHandoff = !textFirst && c._ptrOn === tb
+                        && !c._chatWheelTs && !c._wheelRedirTs && !wheel(tb);
+                    const res = {first, second, followKept, moved, stayWithChat, redirHandoff, textHandoff};
                     wrap.remove();
                     return res;
                 }""")
                 check("8h. one wheel gesture stays with the chat; the box under the pointer keeps following",
-                      gesture == {"first": True, "second": True, "followKept": True, "moved": 200}, repr(gesture))
+                      gesture == {"first": True, "second": True, "followKept": True, "moved": 200,
+                                  "stayWithChat": True, "redirHandoff": True, "textHandoff": True}, repr(gesture))
                 ends = page.evaluate("""() => {
                     const saved = S.curAgent, c = document.getElementById('chat'), out = {};
                     for (const pref of ['open', 'auto', 'closed']) {
