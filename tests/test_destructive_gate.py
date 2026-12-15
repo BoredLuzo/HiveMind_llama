@@ -10,7 +10,9 @@ real 'No' -> INFO DECLINED; confirmation -> INFO CONFIRMED + None (execute).
 """
 import asyncio
 import logging
+import os
 import sys
+import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -235,6 +237,84 @@ check("B5 log WARNING (empty_answer)", _has_record(recs, logging.WARNING, "NOT E
 res, _recs = _run_gate("")
 check("B6 no dead TIMEOUT text",
       res is not None and "DESTRUCTIVE GATE: DECLINED" in res and "DESTRUCTIVE GATE: TIMEOUT" not in res)
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Part C - destructive gate timeout cap (2026-12-15 live idle finding)
+#  The gate used to inherit the 600 s pause timeout; an unanswered card left
+#  the run idle for 10 minutes. duo_destructive_gate_timeout_s caps it and
+#  can only shorten the wait (fail-closed behavior stays unchanged).
+# ═══════════════════════════════════════════════════════════════════════════
+print()
+print("-- Part C: destructive-gate timeout cap --")
+from core.state import settings as _state_settings  # noqa: E402
+
+_MISSING = object()
+_prev_cap = _state_settings.get("duo_destructive_gate_timeout_s", _MISSING)
+_prev_env = os.environ.get("HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S")
+_ENV_KEY = "HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S"
+
+
+def _probe_gate_timeout(cap, base, env=None):
+    """Run the gate with a mocked wait and return the timeout it passed."""
+    captured = []
+    _state_settings["duo_destructive_gate_timeout_s"] = cap
+    if env is None:
+        os.environ.pop(_ENV_KEY, None)
+    else:
+        os.environ[_ENV_KEY] = str(env)
+
+    async def _mock_wait(run_id, timeout_s=600):
+        captured.append(timeout_s)
+        return "yes"
+
+    orig = run_control.wait_for_resume
+    run_control.wait_for_resume = _mock_wait
+    tok_rid = _current_run_id.set("gate_timeout_probe")
+    tok_to = _pause_timeout_s.set(base)
+    try:
+        asyncio.run(_destructive_gate("run_bash", {"cmd": "rm -rf /tmp/foo"}))
+    finally:
+        run_control.wait_for_resume = orig
+        _pause_timeout_s.reset(tok_to)
+        _current_run_id.reset(tok_rid)
+        run_control.cleanup_pause("gate_timeout_probe")
+    return captured[-1] if captured else None
+
+
+try:
+    check("C1 setting 60 caps legacy 600", _probe_gate_timeout(60, 600) == 60)
+    check("C2 setting 0 falls back to legacy 600", _probe_gate_timeout(0, 600) == 600)
+    check("C3 cap never extends legacy timeout (900 > 600)", _probe_gate_timeout(900, 600) == 600)
+    check("C4 shorter legacy pause timeout still wins (5 < 60)", _probe_gate_timeout(60, 5) == 5)
+    check("C5 env override wins over setting (30 < 60)", _probe_gate_timeout(60, 600, env=30) == 30)
+
+    # Real wait: base 2 s, cap 1 s -> must fail closed after ~1 s, not 2 s.
+    _state_settings["duo_destructive_gate_timeout_s"] = 1
+    os.environ.pop(_ENV_KEY, None)
+    tok_rid = _current_run_id.set("gate_timeout_real")
+    tok_to = _pause_timeout_s.set(2)
+    _t0 = time.monotonic()
+    try:
+        _res = asyncio.run(_destructive_gate("run_bash", {"cmd": "rm -rf /tmp/foo"}))
+        _dt = time.monotonic() - _t0
+    finally:
+        _pause_timeout_s.reset(tok_to)
+        _current_run_id.reset(tok_rid)
+        run_control.cleanup_pause("gate_timeout_real")
+    check("C6 real wait honors the 1s cap instead of the 2s base",
+          _dt < 1.8 and "no response after 1s" in (_res or ""), f"dt={_dt:.2f}s")
+    check("C7 capped timeout still fails closed",
+          _res is not None and "DESTRUCTIVE GATE: DECLINED" in _res
+          and "The command was NOT executed." in _res)
+finally:
+    if _prev_cap is _MISSING:
+        _state_settings.pop("duo_destructive_gate_timeout_s", None)
+    else:
+        _state_settings["duo_destructive_gate_timeout_s"] = _prev_cap
+    if _prev_env is None:
+        os.environ.pop(_ENV_KEY, None)
+    else:
+        os.environ[_ENV_KEY] = _prev_env
 
 print()
 print(f"{'='*50}")

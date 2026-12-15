@@ -72,7 +72,8 @@ check("4d a normal workspace file stays writable",
       not _is_protected_path(ROOT / "workspace_out.txt"))
 
 # ── 5. presets cannot carry the security posture ────────────────────────────
-for key in ("duo_action_approval_enabled", "telegram_phone_restricted",
+for key in ("duo_action_approval_enabled", "duo_destructive_gate_timeout_s",
+            "telegram_phone_restricted",
             "mcp_client_enabled", "mcp_servers", "workspace"):
     check(f"5 {key} excluded from presets", key in RC._PRESET_NEVER_KEYS)
 

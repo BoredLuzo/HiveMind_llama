@@ -71,6 +71,7 @@ _UI_REV_PROTECTED_KEYS = {
     # reverted the gate/timeout/restrict after every restart - these now
     # carry the same rev guard.
     "duo_action_approval_enabled", "duo_action_approval_timeout_s",
+    "duo_destructive_gate_timeout_s",
     "telegram_phone_restricted", "telegram_mirror_enabled",
     "telegram_gateway_enabled", "telegram_approval_mode",
     "git_token",
@@ -109,6 +110,7 @@ _PRESET_NEVER_KEYS = {"git_token", "_registry", "models_dir",
                       # the next apply. These keys stay local to the install.
                       "duo_action_approval_enabled",
                       "duo_action_approval_timeout_s",
+                      "duo_destructive_gate_timeout_s",
                       "telegram_phone_restricted",
                       "telegram_approval_mode",
                       "telegram_gateway_enabled",

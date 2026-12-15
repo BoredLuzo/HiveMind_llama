@@ -30,6 +30,7 @@ _EXPECTED_EXCLUDED = {"git_token", "_registry", "models_dir",
                       # MCP server.
                       "duo_action_approval_enabled",
                       "duo_action_approval_timeout_s",
+                      "duo_destructive_gate_timeout_s",
                       "telegram_phone_restricted",
                       "telegram_approval_mode",
                       "telegram_gateway_enabled",

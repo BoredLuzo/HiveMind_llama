@@ -748,6 +748,16 @@ DEFAULT_SETTINGS = {
     # different approach. The NEXT late user decision is discarded once,
     # so a stale click can never approve the following gated call.
     "duo_action_approval_timeout_s": 0,
+    # DESTRUCTIVE-GATE-TIMEOUT (2026-12-15, live idle finding): a destructive
+    # gate card (rm -rf, git restore/checkout --, force-push, ...) used to
+    # wait the full pause_timeout_s (600 s). When nobody answered the card,
+    # the run sat idle for 10 minutes before failing closed. This is an
+    # optional CAP on that wait: 0 = keep the legacy pause timeout, N > 0 =
+    # wait at most N seconds (never longer than pause_timeout_s; it can only
+    # shorten the wait). The live install is set to 60 s; raise it if you
+    # often need more time to confirm a dangerous action. The env override
+    # HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S wins over this setting.
+    "duo_destructive_gate_timeout_s": 0,
     # EVICT-ON-PAUSE (2026-11-02): while a run waits for an ask_user answer
     # the coder sits in VRAM untouched. On a small card that blocks every
     # other model load; this releases it until the run resumes. Off by
@@ -999,5 +1009,4 @@ SETTINGS_UI_META = {
     "debug_dump_request": {"group": "debug", "apply_mode": "live"},
     "mem_watch_enabled": {"group": "debug", "apply_mode": "live"},
 }
-
 

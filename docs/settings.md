@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**328 settings keys.**
+**329 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -74,6 +74,7 @@ its comment) in either file, then re-run the generator.
 | `duo_deep_retrieval` | bool | `True` | yes | When the tiny-workspace pre-seed produces nothing, the repo index (context/repo_index.py, BOUNDED walk: hidden/heavy dirs pruned, depth + file caps) ranks nested repo files against the task text and the coder's first message gets a compact hint… |
 | `duo_deep_retrieval_max_chars` | int | `3000` | yes | Upper char cap for the hint block; ranked hints that do not fit are dropped (never truncated mid-line). |
 | `duo_deep_retrieval_max_files` | int | `5` | yes | How many ranked files may appear in the hint block (clamped 1..32). |
+| `duo_destructive_gate_timeout_s` | int | `0` | yes | A destructive gate card (rm -rf, git restore/checkout --, force-push, ...) used to wait the full pause_timeout_s (600 s). When nobody answered the card, the run sat idle for 10 minutes before failing closed. This is an… |
 | `duo_error_rollup` | bool | `True` | yes | Deterministic dedup of repeating test/compile failures in the fix-loop (core/error_rollup.py). First failure full, repeats rendered as PERSISTS/FIXED/REOPENED. Runtime state per run. |
 | `duo_evict_on_pause` | bool | `False` | yes | While a run waits for an ask_user answer the coder sits in VRAM untouched. On a small card that blocks every other model load; this releases it until the run resumes. Off by default - the reload costs a few seconds. Approval cards keep the model… |
 | `duo_evict_planner_on_coder` | bool | `True` | yes | Unload the planner when the coder phase starts and the models differ (frees VRAM for coder ctx; costs one reload when switching back). |

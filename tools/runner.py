@@ -1945,6 +1945,36 @@ def _describe_destructive_reason(tool: str, matched: str) -> str:
     return "Matches a destructive command safety rule"
 
 
+def _destructive_gate_timeout_s() -> int:
+    """Effective wait for an unanswered destructive-gate card (seconds).
+
+    The legacy base is the run's pause timeout (600 s). An optional positive
+    cap shortens that wait; it can never extend it. Precedence:
+    HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S env > duo_destructive_gate_timeout_s
+    setting > legacy base. 0/invalid values mean "no cap".
+    """
+    try:
+        _base = int(_pause_timeout_s.get())
+    except (TypeError, ValueError):
+        _base = 600
+    if _base < 0:
+        _base = 0
+    _cap = 0
+    _env_raw = str(os.environ.get("HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S", "") or "").strip()
+    if _env_raw:
+        try:
+            _cap = int(_env_raw)
+        except ValueError:
+            _cap = 0
+    if _cap <= 0:
+        try:
+            from core.state import settings as _ws_settings
+            _cap = int(_ws_settings.get("duo_destructive_gate_timeout_s", 0) or 0)
+        except (ImportError, AttributeError, TypeError, ValueError):
+            _cap = 0
+    return min(_base, _cap) if _cap > 0 else _base
+
+
 async def _destructive_gate(name: str, args: dict) -> str | None:
 
     _destructive = False
@@ -2026,7 +2056,7 @@ async def _destructive_gate(name: str, args: dict) -> str | None:
         f"Reply with 'yes' to confirm or 'no' to decline."
     )
 
-    _timeout = _pause_timeout_s.get()
+    _timeout = _destructive_gate_timeout_s()
     await run_control.initiate_pause(run_id, _question)
     _decision_id = run_control.get_decision_id(run_id)
     # DESTRUCTIVE-CARD (2026-09-19): publish the pause like the approval gate
@@ -2906,5 +2936,4 @@ async def _run_inline_tool(
         f"Unknown inline tool '{name}'.",
         tool=name,
         mode=str(tool_mode or "") )
-
 
