@@ -1,15 +1,16 @@
 // HiveMind UI module: Quick-Start onboarding & basic setup modal.
 
 var _qsStep = 1;
-var _QS_MAX_STEP = 5;
+var _QS_MAX_STEP = 3;
 var _qsFirstRun = false;
 var _qsInitial = {};
+var _qsDetectedVramGb = null;
 
 var _QS_MODE_DESCS = {
-  auto: 'Auto (Recommended): routes simple prompts to Direct Chat and coding or workspace tasks to Code Duo.',
-  simple: 'Direct Chat: fast single-model conversation with optional read, research, Python, and MCP tools.',
-  code_duo: 'Code Duo (Agentic): autonomous Coder agent (with optional Planner and Critic) that edits files, runs tests, and verifies changes.',
-  pipeline: 'Pipeline: multi-stage Analyst \u2192 Refiner \u2192 Critic \u2192 Synthesizer workflow for deep reasoning.'
+  auto: 'You can switch modes anytime in the top bar. Auto routes simple prompts to Chat and coding tasks to Code.',
+  simple: 'You can switch modes anytime in the top bar. Chat uses one fast model with optional tools and workspace access.',
+  code_duo: 'You can switch modes anytime in the top bar. Code runs the autonomous Coder agent (with optional Planner and Critic) in your project folder.',
+  pipeline: 'You can switch modes anytime in the top bar. Pipeline runs Analyst -> Refiner -> Critic -> Synthesizer.'
 };
 
 function _qsEl(id) {
@@ -53,18 +54,41 @@ function _qsUpdateModeDesc() {
   note.textContent = _QS_MODE_DESCS[sel.value] || _QS_MODE_DESCS.auto;
 }
 
+function _qsRecommendedVramGb() {
+  if (_qsDetectedVramGb > 0) {
+    return Math.max(2, Math.round((_qsDetectedVramGb - 0.5) * 2) / 2);
+  }
+  return null;
+}
+
+function _qsEnsureDetectedVram() {
+  if (typeof _vramLastData !== 'undefined' && _vramLastData && _vramLastData.detected_vram_gb > 0) {
+    _qsDetectedVramGb = parseFloat(_vramLastData.detected_vram_gb);
+    return;
+  }
+  if (_qsDetectedVramGb !== null) return;
+  fetch('/vram/status').then(function(r) {
+    return r.ok ? r.json() : null;
+  }).then(function(d) {
+    if (d && d.detected_vram_gb > 0) {
+      _qsDetectedVramGb = parseFloat(d.detected_vram_gb);
+      _qsRenderEnvSummary();
+      _qsSyncVramUi();
+    }
+  }).catch(function() {});
+}
+
 function _qsRenderEnvSummary() {
   var el = _qsEl('qs-env-summary');
   if (!el) return;
-  var s = S._lastSettings || {};
   var nModels = Array.isArray(S.models) ? S.models.length : 0;
-  var vram = parseFloat(s.vram_budget_gb || 0);
-  var vramTxt = vram > 0 ? vram.toFixed(1) + ' GB' : 'auto';
   el.textContent = '';
   var items = [
-    ['Models', String(nModels) + ' detected'],
-    ['VRAM Budget', vramTxt]
+    ['Models', String(nModels) + ' detected']
   ];
+  if (_qsDetectedVramGb > 0) {
+    items.push(['GPU VRAM', _qsDetectedVramGb.toFixed(1) + ' GB']);
+  }
   for (var i = 0; i < items.length; i++) {
     var pill = document.createElement('span');
     pill.className = 'qs-env-pill';
@@ -133,9 +157,65 @@ async function qsRescanModels() {
   _qsCheckModels();
 }
 
+function qsPickMode(mode) {
+  var m = (mode === 'chat') ? 'simple' : (mode || 'auto');
+  if (m !== 'auto' && m !== 'simple' && m !== 'code_duo') m = 'auto';
+  var inp = _qsEl('qs-mode');
+  if (inp) inp.value = m;
+  ['auto', 'simple', 'code_duo'].forEach(function(k) {
+    var r = _qsEl('qs-mode-' + k);
+    if (r) r.checked = (k === m);
+    var c = _qsEl('qs-mode-card-' + k);
+    if (c) c.classList.toggle('selected', k === m);
+  });
+  _qsUpdateModeDesc();
+}
+
+function _qsSyncVramUi() {
+  var inp = _qsEl('qs-vram-gb');
+  var val = parseFloat((inp && inp.value) || '');
+  var rec = _qsRecommendedVramGb();
+  var recBtn = _qsEl('qs-vram-rec-chip');
+  if (recBtn) {
+    if (rec !== null) {
+      recBtn.style.display = '';
+      recBtn.textContent = 'Recommended (' + rec.toFixed(1) + ' GB)';
+      recBtn.setAttribute('data-vram', String(rec));
+    } else {
+      recBtn.style.display = 'none';
+    }
+  }
+  var chips = document.querySelectorAll('#quickstart-modal .qs-chip[data-vram]');
+  for (var i = 0; i < chips.length; i++) {
+    var cv = parseFloat(chips[i].getAttribute('data-vram'));
+    chips[i].classList.toggle('selected', isFinite(val) && isFinite(cv) && Math.abs(val - cv) < 0.05);
+  }
+  var hint = _qsEl('qs-vram-hint');
+  if (hint) {
+    if (_qsDetectedVramGb > 0 && isFinite(val) && val > _qsDetectedVramGb + 0.05) {
+      hint.classList.add('qs-hint-warn');
+      hint.textContent = 'Above your detected ' + _qsDetectedVramGb.toFixed(1)
+        + ' GB GPU VRAM. Models larger than your GPU will spill into slower system RAM or fail to load.';
+    } else if (_qsDetectedVramGb > 0) {
+      hint.classList.remove('qs-hint-warn');
+      hint.textContent = 'Max GPU memory HiveMind may use (leave ~0.5 GB free for OS/desktop). Detected GPU: '
+        + _qsDetectedVramGb.toFixed(1) + ' GB.';
+    } else {
+      hint.classList.remove('qs-hint-warn');
+      hint.textContent = "Max GPU memory HiveMind may use. Typically set ~0.5 GB below your GPU's total VRAM so the OS and desktop stay smooth.";
+    }
+  }
+}
+
 function qsPickVram(gb) {
   var inp = _qsEl('qs-vram-gb');
   if (inp) inp.value = Number(gb).toFixed(1);
+  _qsSyncVramUi();
+}
+
+function qsPickRecommendedVram() {
+  var rec = _qsRecommendedVramGb();
+  if (rec !== null) qsPickVram(rec);
 }
 
 function qsPickBrowserMode(mode) {
@@ -212,6 +292,7 @@ function openQuickStartModal(isFirstRun) {
   var curGitCp = (s.duo_git_checkpoints === true);
   var curNotify = (s.desktop_notifications !== false);
   var curThinkBlocks = ['auto', 'open', 'closed'].indexOf(s.ui_thinking_blocks) >= 0 ? s.ui_thinking_blocks : 'auto';
+  var curGitPushPol = String(s.git_model_push_policy || 'ask').trim().toLowerCase();
 
   _qsInitial = {
     git_tools_off: gitToolsOff,
@@ -221,7 +302,8 @@ function openQuickStartModal(isFirstRun) {
     coder_model: curCoder,
     workspace: curWs,
     git_username: String(s.git_username || '').trim(),
-    git_email: String(s.git_email || '').trim()
+    git_email: String(s.git_email || '').trim(),
+    git_model_push_policy: curGitPushPol
   };
 
   var vramEl = _qsEl('qs-vram-gb');
@@ -272,9 +354,9 @@ function openQuickStartModal(isFirstRun) {
   var thinkBlocksEl = _qsEl('qs-thinking-blocks');
   if (thinkBlocksEl) thinkBlocksEl.value = curThinkBlocks;
 
-  var modeEl = _qsEl('qs-mode');
-  if (modeEl) modeEl.value = curMode;
-  _qsUpdateModeDesc();
+  qsPickMode(curMode);
+  var gitDet = _qsEl('qs-git-details');
+  if (gitDet) gitDet.open = false;
 
   var wsEl = _qsEl('qs-workspace');
   if (wsEl) wsEl.value = curWs;
@@ -294,7 +376,9 @@ function openQuickStartModal(isFirstRun) {
     statusEl.style.color = '';
   }
 
+  _qsEnsureDetectedVram();
   _qsRenderEnvSummary();
+  _qsSyncVramUi();
   qsSetStep(1);
   modal.style.display = 'flex';
 }
@@ -308,6 +392,38 @@ function closeQuickStartModal(markDone) {
     if (typeof postSettings === 'function') {
       postSettings({ui_quickstart_done: true});
     }
+  }
+}
+
+function _qsNextDefaultPresetName(existing) {
+  var seen = {};
+  Object.keys(existing || {}).forEach(function(k) {
+    seen[String(k).toLowerCase()] = 1;
+  });
+  if (!seen['default']) return 'Default';
+  var n = 1;
+  while (seen['default' + n]) n++;
+  return 'Default' + n;
+}
+
+async function _qsSaveDefaultPreset() {
+  try {
+    var listResp = await fetch('/presets');
+    var existing = (listResp && listResp.ok) ? await listResp.json() : {};
+    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) existing = {};
+    var name = _qsNextDefaultPresetName(existing);
+    var saveResp = await fetch('/presets/' + encodeURIComponent(name), {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: '{}'
+    });
+    if (!saveResp || !saveResp.ok) return '';
+    if (typeof loadPresets === 'function') {
+      try { await loadPresets(); } catch (_lpErr) {}
+    }
+    return name;
+  } catch (_pe) {
+    return '';
   }
 }
 
@@ -358,10 +474,12 @@ async function saveQuickStartSettings() {
       ui_thinking_blocks: thinkBlocks,
       duo_coder_after_run: afterRun,
       duo_git_checkpoints: !!(_qsEl('qs-git-checkpoints') && _qsEl('qs-git-checkpoints').checked),
-      git_model_push_policy: gitPushPol,
       desktop_notifications: !!(_qsEl('qs-desktop-notify') && _qsEl('qs-desktop-notify').checked),
       ui_quickstart_done: true
     };
+    if (gitPushPol !== (_qsInitial.git_model_push_policy || 'ask')) {
+      patch.git_model_push_policy = gitPushPol;
+    }
     if (gitUserVal || gitUserVal !== (_qsInitial.git_username || '')) {
       patch.git_username = gitUserVal;
     }
@@ -419,7 +537,7 @@ async function saveQuickStartSettings() {
     });
     if (!resp.ok) {
       if (resp.status === 400 && wsChanged && wsVal) {
-        qsSetStep(3);
+        qsSetStep(2);
         if (statusEl) {
           statusEl.style.color = '#e89b3c';
           statusEl.textContent = 'Workspace path does not exist on disk. Fix it or leave blank.';
@@ -452,7 +570,7 @@ async function saveQuickStartSettings() {
         var stored = await verifyResp.json();
         var storedWs = (stored.workspace || '').toString().trim();
         if (!storedWs) {
-          qsSetStep(3);
+          qsSetStep(2);
           if (statusEl) {
             statusEl.style.color = '#e89b3c';
             statusEl.textContent = 'Workspace path does not exist on disk. Fix it or leave blank.';
@@ -470,9 +588,13 @@ async function saveQuickStartSettings() {
     if (typeof refreshVoiceFlags === 'function') refreshVoiceFlags();
     if (typeof _voiceCardRefresh === 'function') _voiceCardRefresh();
     if (typeof _syncTtsCard === 'function') _syncTtsCard();
+    if (vramChanged && typeof refreshVram === 'function') refreshVram();
+    var savedPreset = await _qsSaveDefaultPreset();
     closeQuickStartModal(false);
     if (typeof showInfo === 'function') {
-      showInfo('\u2705 Quick Start settings applied.');
+      showInfo(savedPreset
+        ? '\u2705 Quick Start settings applied and saved as preset "' + savedPreset + '".'
+        : '\u2705 Quick Start settings applied.');
     }
   } catch (e) {
     if (statusEl) {

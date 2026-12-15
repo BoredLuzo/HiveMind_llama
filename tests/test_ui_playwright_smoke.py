@@ -312,7 +312,7 @@ def _make_handler(
                 return
 
             if path == "/presets":
-                self._send_json({"presets": [], "active": ""})
+                self._send_json(payloads.setdefault("presets", {}))
                 return
 
             if path == "/presets/active":
@@ -383,6 +383,7 @@ def _make_handler(
             if path in ("/vram/status", "/models/vram"):
                 self._send_json({
                     "budget_gb": 16.0,
+                    "detected_vram_gb": 16.0,
                     "free_gb": 12.0,
                     "models": [{"name": "demo:7b", "vram_gb": 4.0, "total_gb": 4.0, "from_lookup": True}],
                 })
@@ -486,6 +487,17 @@ def _make_handler(
             body = self._read_body()
             with lock:
                 requested_paths.append(f"POST {path}")
+
+            if path == "/vram/budget":
+                data = json.loads(body or b"{}")
+                self._send_json({"ok": True, "vram_budget_gb": data.get("vram_budget_gb", 16.0)})
+                return
+
+            if path.startswith("/presets/"):
+                pname = urllib.parse.unquote(path[len("/presets/"):]).strip()
+                payloads.setdefault("presets", {})[pname] = json.loads(body or b"{}")
+                self._send_json({"ok": True, "name": pname})
+                return
 
             if path == "/stream":
                 payloads["stream_body"] = json.loads(body or b"{}")
@@ -1104,7 +1116,7 @@ def main() -> int:
                 # 8f. the first-run guide
                 payloads["problems"] = {"coder:14b": "Your llama.cpp (b5000) does not support coder:14b yet.\n"
                                                      "Close HiveMind, run update_llama.bat and start HiveMind again."}
-                page.evaluate("S._lastSettings.mode = 'chat'; openQuickStartModal(true); qsSetStep(2)")
+                page.evaluate("S._lastSettings.mode = 'chat'; openQuickStartModal(true); qsSetStep(1)")
                 warned = seen("does not support coder:14b yet")
                 qs_problem = page.evaluate("""() => [...document.querySelectorAll('#qs-model-problem .model-problem')]
                     .map(p => [p.querySelector('.model-problem-t').textContent, p.querySelector('.model-problem-fix').textContent])""")
@@ -1126,11 +1138,32 @@ def main() -> int:
                     notify: document.getElementById('qs-desktop-notify').checked,
                     gitTools: document.getElementById('qs-git-tools').checked })""")
                 page.click("#qs-after-run-card-keep")
-                page.evaluate("qsSetStep(4)")
+                qs_vram_ui = page.evaluate("""async () => {
+                    for (let i = 0; i < 40 && !document.getElementById('qs-env-summary').textContent.includes('GPU VRAM'); i++) {
+                        await new Promise(r => setTimeout(r, 50));
+                    }
+                    const envTxt = document.getElementById('qs-env-summary').textContent;
+                    qsPickVram(24);
+                    const chip24Sel = document.querySelector('#quickstart-modal .qs-chip[data-vram="24"]').classList.contains('selected');
+                    const overWarn = document.getElementById('qs-vram-hint').classList.contains('qs-hint-warn');
+                    document.getElementById('qs-vram-rec-chip').click();
+                    const recVal = document.getElementById('qs-vram-gb').value;
+                    const recSel = document.getElementById('qs-vram-rec-chip').classList.contains('selected');
+                    const warnCleared = !document.getElementById('qs-vram-hint').classList.contains('qs-hint-warn');
+                    return { envTxt, chip24Sel, overWarn, recVal, recSel, warnCleared };
+                }""")
+                check("8f. quickstart: VRAM summary shows detected GPU (no duplicate budget pill), highlights chips, warns over-VRAM and applies Recommended",
+                      "GPU VRAM: 16.0 GB" in qs_vram_ui["envTxt"] and "VRAM Budget:" not in qs_vram_ui["envTxt"]
+                      and qs_vram_ui["chip24Sel"] and qs_vram_ui["overWarn"]
+                      and qs_vram_ui["recVal"] == "15.5" and qs_vram_ui["recSel"] and qs_vram_ui["warnCleared"],
+                      repr(qs_vram_ui))
+                page.evaluate("qsSetStep(3)")
                 qs_think_loaded = page.eval_on_selector("#qs-thinking-blocks", "el => el.value")
                 page.select_option("#qs-thinking-blocks", "open")
                 page.uncheck("#qs-desktop-notify")
-                page.evaluate("qsSetStep(3)")
+                page.select_option("#qs-direct-tools-tier", "off")
+                git_det_closed_default = page.eval_on_selector("#qs-git-details", "el => !el.open")
+                page.evaluate("qsSetStep(2); document.getElementById('qs-git-details').open = true;")
                 page.check("#qs-approval")
                 page.check("#qs-git-checkpoints")
                 page.check("#qs-git-tools")
@@ -1139,14 +1172,13 @@ def main() -> int:
                 page.fill("#qs-git-email", "demo@example.com")
                 git_hint_cleared = not page.is_visible("#qs-git-hint")
                 page.select_option("#qs-git-push-policy", "auto")
-                page.evaluate("qsSetStep(5)")
-                page.select_option("#qs-direct-tools-tier", "off")
                 page.evaluate("saveQuickStartSettings()")
                 page.wait_for_function("document.getElementById('quickstart-modal').style.display === 'none'", timeout=5000)
                 saved_qs = payloads.get("saved", {})
                 check("8f. quickstart: starts in the recommended mode and saves the approval choice",
                       saved_qs.get("mode") == "auto" and saved_qs.get("duo_action_approval_enabled") is True
-                      and saved_qs.get("duo_coder_model") == "demo:7b", repr(saved_qs)[:300])
+                      and saved_qs.get("duo_coder_model") == "demo:7b" and git_det_closed_default,
+                      repr((git_det_closed_default, saved_qs))[:300])
                 check("8f. quickstart: unload, git checkpoints and notifications load and save; checkpoints warn without a git identity",
                       qs_loaded == {"afterRun": "evict", "gitCp": False, "notify": True, "gitTools": False}
                       and git_hint and git_hint_cleared
@@ -1165,6 +1197,27 @@ def main() -> int:
                 check("8f. quickstart: shows the saved Thinking blocks choice and saves a new one",
                       qs_think_loaded == "closed" and saved_qs.get("ui_thinking_blocks") == "open",
                       repr((qs_think_loaded, saved_qs.get("ui_thinking_blocks"))))
+                qs_preset_1 = page.evaluate("""() => ({
+                    vramInp: document.getElementById('vram-budget-inp').value,
+                    presets: [...document.querySelectorAll('#preset-list .preset-name')].map(e => e.textContent.trim()),
+                    chat: document.getElementById('chat').textContent
+                })""")
+                page.evaluate("openQuickStartModal(false); saveQuickStartSettings()")
+                page.wait_for_function("document.getElementById('quickstart-modal').style.display === 'none'", timeout=5000)
+                page.evaluate("openQuickStartModal(false); saveQuickStartSettings()")
+                page.wait_for_function("document.getElementById('quickstart-modal').style.display === 'none'", timeout=5000)
+                qs_preset_3 = page.evaluate("""() => ({
+                    presets: [...document.querySelectorAll('#preset-list .preset-name')].map(e => e.textContent.trim()),
+                    chat: document.getElementById('chat').textContent
+                })""")
+                check("8f. quickstart: auto-saves Default -> Default1 -> Default2 presets, shows saved name, and refreshes UI",
+                      saved_qs.get("vram_budget_gb") == 15.5
+                      and "Default" in qs_preset_1["presets"]
+                      and 'saved as preset "Default"' in qs_preset_1["chat"]
+                      and all(p in qs_preset_3["presets"] for p in ("Default", "Default1", "Default2"))
+                      and 'saved as preset "Default1"' in qs_preset_3["chat"]
+                      and 'saved as preset "Default2"' in qs_preset_3["chat"],
+                      repr((saved_qs.get("vram_budget_gb"), qs_preset_1["presets"], qs_preset_3["presets"])))
 
                 # 8g. switching the mode during a run keeps the run (it used to abort it)
                 with lock:

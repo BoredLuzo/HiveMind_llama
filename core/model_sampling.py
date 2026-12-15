@@ -289,7 +289,7 @@ def resolve_effort_max_tokens(
         return min(65536, max(base, base + max(1024, extra)))
     free_ctx = max(0, ctx - max(0, int(input_tokens or 0)) - max(256, int(reserve_tokens or 0)))
     if free_ctx <= base:
-        return base
+        return max(256, min(base, free_ctx)) if free_ctx > 0 else min(base, 256)
     ans_floor = 2048 if ratio >= OPENROUTER_EFFORT_RATIOS["medium"] else base
     answer_budget = min(free_ctx, max(base, min(ans_floor, free_ctx // 4)))
     if explicit_thinking_budget > 0:
@@ -551,6 +551,7 @@ def resolve_agent_sampling(
     mode: str = "",
     fallback_temp: float = 0.3,
     default_cap: float = 0.2,
+    use_agent_temperature: bool = True,
 ) -> tuple[float, bool, int, dict]:
     """Resolve (temperature, thinking, thinking_budget, sampler) for an agent call.
 
@@ -598,7 +599,7 @@ def resolve_agent_sampling(
     )
 
     raw_temp = temperature_override
-    if raw_temp is None and agent is not None:
+    if raw_temp is None and agent is not None and use_agent_temperature:
         raw_temp = getattr(agent, "temperature", None)
     if raw_temp is not None:
         try:

@@ -1712,6 +1712,16 @@ function postSettings(patch) {
   });
 }
 
+async function flushQueuedSettingsNow() {
+  if (_settingsPostTimer) {
+    clearTimeout(_settingsPostTimer);
+    _settingsPostTimer = null;
+    await _flushQueuedSettings();
+  } else if (_settingsFlushPromise) {
+    try { await _settingsFlushPromise; } catch (_fe) {}
+  }
+}
+
 // WS-GUARD-FEEDBACK (2026-08-25): the server rejects invalid workspace paths
 // ('sampleproj#' finding). postSettings is debounced/batched → feedback via
 // re-fetch: if the stored value differs, the patch was rejected.

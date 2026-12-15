@@ -5273,6 +5273,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         )
                         _dr_tcs = _validated_tcs
                         if _validated_tcs:
+                            _dr_msg = {**_dr_msg, "tool_calls": _validated_tcs}
                             _dr_dropped_tool_retries = 0
                             _coder_no_think = False
                         if not _dr_tcs:

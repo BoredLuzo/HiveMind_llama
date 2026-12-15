@@ -792,6 +792,10 @@ def fetch_state() -> dict:
     state = str(raw.get("state") or "idle").lower()
     if state not in ("idle", "running", "done", "error"):
         state = "idle"
+    if state == "running":
+        from deploy.fetch_woof import is_fetch_running
+        if not is_fetch_running(p, raw):
+            state = "idle"
     return {"state": state, "percent": max(0.0, min(100.0, pct)),
             "model": str(raw.get("model") or ""),
             "message": str(raw.get("message") or "")}

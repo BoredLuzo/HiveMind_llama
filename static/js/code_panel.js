@@ -1012,6 +1012,7 @@ async function testGitConfig() {
   // GIT-TEST ROUTE FIX (2026-09-22): /git/test never existed (404 x3)
   // - validation lives at /git/validate.
   try {
+    if (typeof flushQueuedSettingsNow === 'function') await flushQueuedSettingsNow();
     var res = await fetch('/git/validate', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -1087,6 +1088,9 @@ async function initGitRepo() {
   var statusEl = document.getElementById('git-init-status');
   if (btn) btn.textContent = 'Creating...';
   try {
+    if (typeof flushQueuedSettingsNow === 'function') await flushQueuedSettingsNow();
+    var _brInp = document.getElementById('git-default-branch-inp');
+    var _brVal = (_brInp && String(_brInp.value || '').trim()) || S.gitBranch || 'main';
     var res = await fetch('/git/init', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -1095,7 +1099,7 @@ async function initGitRepo() {
         clone_url: S.gitRepoUrl || '',
         username: S.gitUsername || '',
         email: '',
-        default_branch: S.gitBranch || 'main'
+        default_branch: _brVal
       })
     });
     var data = await res.json();

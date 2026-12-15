@@ -390,6 +390,9 @@ SUITES = [
     ("loader_audit",            "tests/test_loader_audit_2026_11_03.py",     30),
     ("agentic_audit",           "tests/test_agentic_audit_2026_11_03.py",    30),
     ("audit_fixes_p0",          "tests/test_audit_fixes_2026_11_03.py",       30),
+    ("audit_v181_paket_a",      "tests/test_audit_v181_paket_a.py",           60),
+    ("audit_v181_paket_b",      "tests/test_audit_v181_paket_b.py",           60),
+    ("audit_v181_paket_c",      "tests/test_audit_v181_paket_c.py",           60),
     ("lsp_security",            "tests/test_lsp_security.py",                20),
     # D-package behavior coverage (2026-11-07 audit)
     ("updater_behavior",        "tests/test_updater_behavior.py",           180),

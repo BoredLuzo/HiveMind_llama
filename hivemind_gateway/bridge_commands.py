@@ -53,6 +53,7 @@ class _BridgeCommandsMixin:
         async def _mirror_notes_left(self, rid: str) -> None: ...
         _open_own_approval: dict | None
         async def own_answer(self, text: str) -> str: ...
+        async def current_chat_id(self) -> str: ...
         async def mirror_send(self, text: str) -> str: ...
         async def _ensure_chat(self) -> dict: ...
         async def _placeholder_info(self) -> dict: ...
@@ -393,7 +394,22 @@ class _BridgeCommandsMixin:
         except (HiveUnreachable, OSError) as exc:
             return f"❌ Engine unreachable: {exc}"
         pol = str((s or {}).get("git_model_push_policy") or "ask").strip().lower()
-        ws_path = str((self._tg_chat() or {}).get("workspace") or (s or {}).get("workspace") or "").strip()
+        ws_path = ""
+        _cur_cid = ""
+        if hasattr(self, "current_chat_id"):
+            try:
+                _cur_cid = str(await self.current_chat_id() or "")
+            except (HiveUnreachable, OSError, AttributeError, ValueError):
+                _cur_cid = ""
+        _cur_cid = _cur_cid or str((self._tg_chat() or {}).get("hive_chat_id") or "")
+        if _cur_cid and hasattr(self, "resolve_chat_workspace"):
+            try:
+                _res_ws, _ = await self.resolve_chat_workspace(_cur_cid)
+                ws_path = str(_res_ws or "").strip()
+            except (HiveUnreachable, OSError, ValueError):
+                ws_path = ""
+        if not ws_path:
+            ws_path = str((self._tg_chat() or {}).get("workspace") or (s or {}).get("workspace") or "").strip()
         branch = "-"
         remote = "(none)"
         try:
@@ -956,7 +972,13 @@ class _BridgeCommandsMixin:
         phone runs execute there (chat workspace wins at resolve time)."""
         path = (arg or "").strip().strip('"').strip("'")
         if not path:
-            cid = str((self._tg_chat() or {}).get("hive_chat_id") or "")
+            cid = ""
+            if hasattr(self, "current_chat_id"):
+                try:
+                    cid = str(await self.current_chat_id() or "")
+                except (HiveUnreachable, OSError, AttributeError, ValueError):
+                    cid = ""
+            cid = cid or str((self._tg_chat() or {}).get("hive_chat_id") or "")
             if cid:
                 cur, is_ph = await self.resolve_chat_workspace(cid)
                 label = self._format_workspace_label(cur, is_ph)

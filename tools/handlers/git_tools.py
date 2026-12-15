@@ -7,6 +7,7 @@ from utils.file import _inline_check_workspace, _inline_resolve_path
 from tools.errors import tool_error_response as _tool_error_response
 from infra.child_env import scrubbed_env as _scrubbed_env
 import asyncio
+import re
 import shlex
 
 from . import _shared
@@ -90,6 +91,49 @@ def _parse_git_status_cmd(raw_cmd: object) -> tuple[str, list[str]]:
     return sub, ["git", sub, *extra]
 
 
+_URL_CREDS_RE = re.compile(r"(https?://)([^/\s@]+)@")
+_DIFF_GIT_HDR_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
+
+
+def _redact_url_creds(text: str) -> str:
+    return _URL_CREDS_RE.sub(r"\1***@", text)
+
+
+def _check_git_status_secret_args(argv: list[str], workspace: Path, workspace_lock: str | None) -> str | None:
+    from utils.file import is_secret_path
+    skip = False
+    for tok in argv[2:]:
+        if skip or tok in ("-n", "--max-count", "-L"):
+            skip = not skip and tok in ("-n", "--max-count", "-L")
+            continue
+        if tok.startswith("-"):
+            continue
+        for cand in (tok, tok.split(":", 1)[1]) if ":" in tok else (tok,):
+            c = cand.strip()
+            if c and is_secret_path(workspace / c, workspace_lock):
+                return _tool_error_response(
+                    "SECRET_PATH_DENIED",
+                    f"Access to protected secret/credential file '{c}' via git_status is denied.",
+                    tool="git_status", details={"path": c})
+    return None
+
+
+def _filter_secret_diff_sections(text: str, workspace: Path, workspace_lock: str | None) -> str:
+    if "diff --git " not in text:
+        return text
+    from utils.file import is_secret_path
+    out, redacting = [], False
+    for line in text.splitlines():
+        if m := _DIFF_GIT_HDR_RE.match(line):
+            redacting = any(is_secret_path(workspace / p, workspace_lock) for p in m.groups())
+            out.append(line)
+            if redacting:
+                out.append("[redacted secret file]")
+        elif not redacting:
+            out.append(line)
+    return "\n".join(out)
+
+
 async def _inline_tool_git_status(args: dict, workspace: Path, _workspace_lock: str | None) -> str:
     # 3.7-FIX (2026-08-24): gate on _shared._GIT_TOOLS_AVAILABLE like git_commit —
     if not _shared._GIT_TOOLS_AVAILABLE:
@@ -99,6 +143,10 @@ async def _inline_tool_git_status(args: dict, workspace: Path, _workspace_lock: 
             tool="git_status")
     cmd, argv = _parse_git_status_cmd(
         f"{args.get('cmd') or 'status'} {args.get('args') or ''}".strip())
+    if cmd in ("show", "diff", "log", "blame"):
+        _sec_err = _check_git_status_secret_args(argv, workspace, _workspace_lock)
+        if _sec_err:
+            return _sec_err
     r = None
     try:
         r = await asyncio.create_subprocess_exec(
@@ -111,10 +159,13 @@ async def _inline_tool_git_status(args: dict, workspace: Path, _workspace_lock: 
         if r.returncode != 0:
             return _tool_error_response(
                 "GIT_STATUS_FAILED",
-                f"git {cmd} exited with code {r.returncode}: {stderr_str[:500]}",
+                f"git {cmd} exited with code {r.returncode}: {_redact_url_creds(stderr_str[:500])}",
                 tool="git_status",
                 details={"cmd": cmd, "exit_code": r.returncode})
         out_text = (stdout_str or stderr_str)[:4000]
+        if cmd in ("diff", "show", "log", "stash"):
+            out_text = _filter_secret_diff_sections(out_text, workspace, _workspace_lock)
+        out_text = _redact_url_creds(out_text)
         try:
             from settings import load_settings as _ls_gs
             from hive_functions.git_tools import _redact_token as _rt_gs

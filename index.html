@@ -1944,7 +1944,7 @@
         <div class="fld">
           <div class="fld-label">Default Branch</div>
           <input class="fld-input" type="text" id="git-default-branch-inp" placeholder="main"
-            onchange="postSettings({git_default_branch:this.value})">
+            onchange="S.gitBranch=(this.value||'').trim()||'main';postSettings({git_default_branch:this.value})">
         </div>
         <div class="fld">
           <div class="fld-label">Commit Prefix</div>
@@ -3259,43 +3259,46 @@ document.getElementById('prefetch-lead-val').textContent=v;">
     <div class="qs-hdr">
       <div>
         <div id="qs-title" class="qs-title">HiveMind Quick Start</div>
-        <div class="qs-sub">First-run setup &amp; suite overview</div>
+        <div class="qs-sub">First-run setup</div>
       </div>
       <button id="qs-close-btn" type="button" class="btn qs-close-btn" onclick="closeQuickStartModal(true)" title="Close (Esc)">&times;</button>
     </div>
     <div class="qs-steps-bar" role="tablist">
-      <button type="button" class="qs-step-tab active" data-qs-step="1" onclick="qsSetStep(1)">1. Overview</button>
-      <button type="button" class="qs-step-tab" data-qs-step="2" onclick="qsSetStep(2)">2. Models &amp; VRAM</button>
-      <button type="button" class="qs-step-tab" data-qs-step="3" onclick="qsSetStep(3)">3. Workspace &amp; Mode</button>
-      <button type="button" class="qs-step-tab" data-qs-step="4" onclick="qsSetStep(4)">4. Desktop &amp; Voice</button>
-      <button type="button" class="qs-step-tab" data-qs-step="5" onclick="qsSetStep(5)">5. Tools &amp; Tips</button>
+      <button type="button" class="qs-step-tab active" data-qs-step="1" onclick="qsSetStep(1)">1. Mode &amp; Models</button>
+      <button type="button" class="qs-step-tab" data-qs-step="2" onclick="qsSetStep(2)">2. Workspace &amp; Git</button>
+      <button type="button" class="qs-step-tab" data-qs-step="3" onclick="qsSetStep(3)">3. Tools, Voice &amp; Desktop</button>
     </div>
     <div class="qs-body">
       <div class="qs-step-pane" data-qs-step="1">
-        <div class="qs-lead">Welcome to <b>HiveMind</b>, your local multi-agent AI suite. Here is how the workspace is organized:</div>
-        <div class="qs-card-grid">
-          <div class="qs-card">
-            <div class="qs-card-t">&#9889; Auto / Direct Chat</div>
-            <div class="qs-card-d">Fast single-model chat with optional Research, Python, and MCP tools. Auto routes coding tasks to Code Duo automatically.</div>
+        <div id="qs-env-summary" class="qs-env-strip" style="margin-bottom:10px"></div>
+        <div class="fld">
+          <div class="fld-label">How do you want to start?</div>
+          <input id="qs-mode" type="hidden" value="auto">
+          <div class="qs-choice-grid qs-choice-grid-3">
+            <label id="qs-mode-card-auto" class="qs-choice-card selected" onclick="qsPickMode('auto')">
+              <input id="qs-mode-auto" type="radio" name="qs-mode-radio" value="auto" checked>
+              <div>
+                <div class="qs-choice-t">&#9889; Auto (Recommended)</div>
+                <div class="qs-choice-d">Chat for quick questions, Code automatically for project tasks.</div>
+              </div>
+            </label>
+            <label id="qs-mode-card-simple" class="qs-choice-card" onclick="qsPickMode('simple')">
+              <input id="qs-mode-simple" type="radio" name="qs-mode-radio" value="simple">
+              <div>
+                <div class="qs-choice-t">&#128172; Chat</div>
+                <div class="qs-choice-d">Fast single-model chat with optional tools and workspace access.</div>
+              </div>
+            </label>
+            <label id="qs-mode-card-code_duo" class="qs-choice-card" onclick="qsPickMode('code_duo')">
+              <input id="qs-mode-code_duo" type="radio" name="qs-mode-radio" value="code_duo">
+              <div>
+                <div class="qs-choice-t">&#128295; Code</div>
+                <div class="qs-choice-d">Autonomous coding agent (with optional Planner and Critic) in your project folder.</div>
+              </div>
+            </label>
           </div>
-          <div class="qs-card">
-            <div class="qs-card-t">&#128295; Code Duo (Agentic)</div>
-            <div class="qs-card-d">Autonomous coding agent (Coder, plus optional Planner &amp; Critic) that reads your repo, edits files, runs tests, and verifies changes before finishing.</div>
-          </div>
-          <div class="qs-card">
-            <div class="qs-card-t">&#129516; Pipeline</div>
-            <div class="qs-card-d">Multi-stage Analyst &rarr; Refiner &rarr; Critic &rarr; Synthesizer workflow for deep reasoning and structured reports.</div>
-          </div>
-          <div class="qs-card">
-            <div class="qs-card-t">&#9776; Sidebar &amp; Live Panels</div>
-            <div class="qs-card-d"><b>Models</b> manages VRAM &amp; slots, <b>Agents</b> assigns models &amp; tools, <b>Configs</b> tunes presets &amp; GPU headroom, and <b>Code</b> shows live diffs.</div>
-          </div>
+          <div id="qs-mode-desc" class="fld-hint"></div>
         </div>
-        <div id="qs-env-summary" class="qs-env-strip"></div>
-      </div>
-
-      <div class="qs-step-pane" data-qs-step="2" style="display:none">
-        <div class="qs-lead">Set your GPU VRAM budget and choose your primary local models. You can fine-tune per-role assignments anytime in the <b>Agents</b> tab.</div>
         <div id="qs-no-models-hint" class="qs-warn-box" style="display:none">
           No models found yet. Run <code>setup_models.bat</code> (Linux: <code>./setup_models.sh</code>) in the HiveMind folder. It suggests models for your PC and downloads them.
           <button type="button" class="qs-chip" onclick="qsRescanModels()">Search again</button>
@@ -3304,134 +3307,163 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <div class="fld">
           <div class="fld-label">VRAM Budget (GB)</div>
           <div class="qs-vram-row">
-            <input id="qs-vram-gb" class="fld-input" type="number" min="1" max="256" step="0.5" style="max-width:120px">
+            <input id="qs-vram-gb" class="fld-input" type="number" min="1" max="256" step="0.5" style="max-width:96px" oninput="_qsSyncVramUi()">
             <div class="qs-chip-row">
-              <button type="button" class="qs-chip" onclick="qsPickVram(6)">6 GB</button>
-              <button type="button" class="qs-chip" onclick="qsPickVram(8)">8 GB</button>
-              <button type="button" class="qs-chip" onclick="qsPickVram(12)">12 GB</button>
-              <button type="button" class="qs-chip" onclick="qsPickVram(16)">16 GB</button>
-              <button type="button" class="qs-chip" onclick="qsPickVram(24)">24 GB</button>
+              <button type="button" id="qs-vram-rec-chip" class="qs-chip" style="display:none" onclick="qsPickRecommendedVram()"></button>
+              <button type="button" class="qs-chip" data-vram="6" onclick="qsPickVram(6)">6 GB</button>
+              <button type="button" class="qs-chip" data-vram="8" onclick="qsPickVram(8)">8 GB</button>
+              <button type="button" class="qs-chip" data-vram="12" onclick="qsPickVram(12)">12 GB</button>
+              <button type="button" class="qs-chip" data-vram="16" onclick="qsPickVram(16)">16 GB</button>
+              <button type="button" class="qs-chip" data-vram="24" onclick="qsPickVram(24)">24 GB</button>
             </div>
           </div>
-          <div class="fld-hint">Controls model loading, context sizing, and automatic eviction to avoid out-of-VRAM spills.</div>
+          <div id="qs-vram-hint" class="fld-hint">Max GPU memory HiveMind may use. Typically set ~0.5 GB below your GPU's total VRAM so the OS and desktop stay smooth.</div>
         </div>
         <div class="qs-two-col">
           <div class="fld">
-            <div class="fld-label">Primary Chat / Direct Model</div>
+            <div class="fld-label">Primary Chat Model</div>
             <select id="qs-direct-model" class="fld-input" onchange="_qsCheckModels()"></select>
           </div>
           <div class="fld">
-            <div class="fld-label">Primary Coder Model (Code Duo)</div>
+            <div class="fld-label">Primary Code Model</div>
             <select id="qs-coder-model" class="fld-input" onchange="_qsCheckModels()"></select>
           </div>
         </div>
-        <div class="fld" style="margin-bottom:0">
+        <div class="fld" style="margin-bottom:10px">
           <div class="fld-label">After an Agent Run</div>
           <div class="qs-choice-grid">
             <label id="qs-after-run-card-evict" class="qs-choice-card selected" onclick="qsPickAfterRun('evict')">
               <input id="qs-after-run-evict" type="radio" name="qs-after-run" value="evict" checked>
               <div>
                 <div class="qs-choice-t">Unload the Model (Default)</div>
-                <div class="qs-choice-d">The coder's model leaves VRAM when the run ends. The next prompt loads it again and reads the whole chat once more, so it starts slower.</div>
+                <div class="qs-choice-d">Frees VRAM when the run ends. Next prompt loads it again.</div>
               </div>
             </label>
             <label id="qs-after-run-card-keep" class="qs-choice-card" onclick="qsPickAfterRun('keep')">
               <input id="qs-after-run-keep" type="radio" name="qs-after-run" value="keep">
               <div>
                 <div class="qs-choice-t">Keep It Loaded</div>
-                <div class="qs-choice-d">The model stays in VRAM, so follow-ups start faster and reuse the cache. It leaves after a few idle minutes or when another model needs the room.</div>
+                <div class="qs-choice-d">Stays in VRAM so follow-ups start faster and reuse the cache.</div>
               </div>
             </label>
           </div>
         </div>
-      </div>
-
-      <div class="qs-step-pane" data-qs-step="3" style="display:none">
-        <div class="qs-lead">Pick your default execution mode and where HiveMind should read and write project files.</div>
-        <div class="fld">
-          <div class="fld-label">Default Mode</div>
-          <select id="qs-mode" class="fld-input" onchange="_qsUpdateModeDesc()">
-            <option value="auto">Auto (Recommended)</option>
-            <option value="simple">Direct Chat</option>
-            <option value="code_duo">Code Duo (Agentic)</option>
-            <option value="pipeline">Pipeline (Multi-Agent)</option>
-          </select>
-          <div id="qs-mode-desc" class="fld-hint"></div>
-        </div>
-        <div class="fld">
-          <div class="fld-label">Project Workspace Path</div>
-          <input id="qs-workspace" class="fld-input" type="text" placeholder="Leave blank for isolated default workspace (or paste a project folder path)">
-          <div class="fld-hint">Your starting project folder for Code Duo (must already exist on disk when specified). HiveMind uses the workspace path to manage separate projects: switch it in the sidebar whenever you start a new chat for another repository.</div>
-        </div>
-        <label class="qs-check-row" style="margin-bottom:12px">
-          <input id="qs-approval" type="checkbox">
-          <span><b>Ask before acting:</b> the agent waits for your OK before it changes a file or runs a command. Without it, it works on its own inside the project folder.</span>
-        </label>
-        <div class="git-sec-hdr" style="margin-top:10px">Git Setup (Optional)</div>
-        <label class="qs-check-row" style="margin-bottom:8px">
-          <input id="qs-git-tools" type="checkbox" onchange="_qsUpdateGitHint()">
-          <span><b>Let the model use git:</b> it can look at changes, commit, make branches and, with a token, push and create GitHub repositories. Needs the name and email below.</span>
-        </label>
-        <label class="qs-check-row" style="margin-bottom:8px">
-          <input id="qs-git-checkpoints" type="checkbox" onchange="_qsUpdateGitHint()">
-          <span><b>Git checkpoints:</b> save a hidden file snapshot before each agent run so Undo can restore your files (never added to git history or pushed).</span>
-        </label>
-        <div id="qs-git-hint" class="qs-warn-box" style="display:none;margin-bottom:8px">Add a Git Name and Email below so the model's git tools and checkpoints can work (or configure later in <b>Configs &rarr; Git Integration</b>).</div>
-        <div class="cfg-grid" style="margin-bottom:6px">
-          <div class="fld">
-            <div class="fld-label">Git Name / GitHub Username</div>
-            <input id="qs-git-username" class="fld-input" type="text" placeholder="your-name" oninput="_qsUpdateGitHint()">
-          </div>
-          <div class="fld">
-            <div class="fld-label">Git Email</div>
-            <input id="qs-git-email" class="fld-input" type="text" placeholder="you@example.com" oninput="_qsUpdateGitHint()">
-          </div>
-        </div>
-        <div class="cfg-grid" style="margin-bottom:4px">
-          <div class="fld">
-            <div class="fld-label">Model Push &amp; Create Repos</div>
-            <select id="qs-git-push-policy" class="fld-input">
-              <option value="ask">Ask before pushing or creating (Recommended)</option>
-              <option value="auto">Allow automatically</option>
-              <option value="off">Never (local git only)</option>
-            </select>
-          </div>
-          <div class="fld">
-            <div class="fld-label">GitHub Token (Optional)</div>
-            <input id="qs-git-token" class="fld-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="Optional - only to push/create on GitHub">
-          </div>
-        </div>
-        <div class="fld-hint" style="margin-bottom:4px">Token: a classic GitHub token (ghp_...) with the <b>repo</b> scope can push and create repositories. A fine-grained token needs <b>Contents: Read and write</b> to push, and <b>All repositories</b> plus <b>Administration: Read and write</b> to create.</div>
-        <div class="fld-hint" style="margin-bottom:10px">More Git options (Auto-Commit, Auto-Push, Fallback Repo URL, Manual Actions) live in <b>Configs &rarr; Git Integration</b>.</div>
-        <div class="fld">
-          <div class="fld-label">Direct Chat Workspace Access</div>
-          <select id="qs-direct-ws-mode" class="fld-input">
-            <option value="temp">Isolated Temp (Recommended)</option>
-            <option value="workspace">Active UI Workspace</option>
-            <option value="unlocked">No Lock (Full PC access)</option>
-          </select>
-          <div class="fld-hint">Controls which paths Direct Chat tools may inspect when running outside Code Duo.</div>
-        </div>
-      </div>
-
-      <div class="qs-step-pane" data-qs-step="4" style="display:none">
-        <div class="qs-lead">Choose how HiveMind opens on your desktop and shows the model's thinking, whether local voice features should be active, and basic power and session defaults.</div>
-        <div class="fld" style="margin-bottom:10px">
+        <div class="fld" style="margin-bottom:0">
           <div class="fld-label">UI Browser Window</div>
           <div class="qs-choice-grid">
             <label id="qs-browser-card-normal" class="qs-choice-card selected" onclick="qsPickBrowserMode('normal')">
               <input id="qs-browser-normal" type="radio" name="qs-browser-mode" value="normal" checked>
               <div>
                 <div class="qs-choice-t">Normal Browser (Default)</div>
-                <div class="qs-choice-d">Opens HiveMind in your standard browser (Firefox, Chrome, Edge). Best if you have plenty of VRAM or prefer regular tabs.</div>
+                <div class="qs-choice-d">Opens HiveMind in your standard browser tab.</div>
               </div>
             </label>
             <label id="qs-browser-card-lowvram" class="qs-choice-card" onclick="qsPickBrowserMode('low_vram')">
               <input id="qs-browser-lowvram" type="radio" name="qs-browser-mode" value="low_vram">
               <div>
                 <div class="qs-choice-t">Zero-VRAM App Window</div>
-                <div class="qs-choice-d">Isolated CPU-rendered Edge/Chrome window (<code>--disable-gpu</code>) that frees ~300-500 MB browser VRAM on 8 GB GPUs.</div>
+                <div class="qs-choice-d">CPU-rendered Edge/Chrome window (<code>--disable-gpu</code>) that frees ~300-500 MB VRAM on 8 GB GPUs.</div>
               </div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="qs-step-pane" data-qs-step="2" style="display:none">
+        <div class="qs-lead">Choose your project folder and how much freedom the model has inside it.</div>
+        <div class="fld">
+          <div class="fld-label">Project Folder (Workspace)</div>
+          <input id="qs-workspace" class="fld-input" type="text" placeholder="Leave blank for isolated default workspace (or paste a project folder path)">
+          <div class="fld-hint">Used by Code and (when enabled below) by Chat. HiveMind uses the workspace path to manage separate projects: switch it in the sidebar whenever you start a new chat for another repository.</div>
+        </div>
+        <div class="fld">
+          <div class="fld-label">Direct Chat Workspace Access</div>
+          <select id="qs-direct-ws-mode" class="fld-input">
+            <option value="temp">Isolated Temp (Safe default)</option>
+            <option value="workspace">Active Project Folder</option>
+            <option value="unlocked">Full PC (Unlocked)</option>
+          </select>
+          <div class="fld-hint">Pick Active Project Folder if you want Chat-only runs to read and work inside your project folder directly.</div>
+        </div>
+        <label class="qs-check-row" style="margin-bottom:10px">
+          <input id="qs-approval" type="checkbox">
+          <span><b>Ask before acting:</b> the agent waits for your OK before it changes a file or runs a command. Without it, it works on its own inside the project folder.</span>
+        </label>
+        <details id="qs-git-details" class="qs-details">
+          <summary>Git &amp; GitHub Setup (Optional)</summary>
+          <div class="qs-details-body">
+            <label class="qs-check-row" style="margin-bottom:8px">
+              <input id="qs-git-tools" type="checkbox" onchange="_qsUpdateGitHint()">
+              <span><b>Let the model use git:</b> view changes, commit, create branches, and (with a token) push or create GitHub repos.</span>
+            </label>
+            <label class="qs-check-row" style="margin-bottom:8px">
+              <input id="qs-git-checkpoints" type="checkbox" onchange="_qsUpdateGitHint()">
+              <span><b>Git checkpoints:</b> save a hidden file snapshot before each agent run so Undo can restore your files (never added to git history or pushed).</span>
+            </label>
+            <div id="qs-git-hint" class="qs-warn-box" style="display:none;margin-bottom:8px">Add a Git Name and Email below so the model's git tools and checkpoints can work (or configure later in <b>Configs &rarr; Git Integration</b>).</div>
+            <div class="cfg-grid" style="margin-bottom:6px">
+              <div class="fld">
+                <div class="fld-label">Git Name / GitHub Username</div>
+                <input id="qs-git-username" class="fld-input" type="text" placeholder="your-name" oninput="_qsUpdateGitHint()">
+              </div>
+              <div class="fld">
+                <div class="fld-label">Git Email</div>
+                <input id="qs-git-email" class="fld-input" type="text" placeholder="you@example.com" oninput="_qsUpdateGitHint()">
+              </div>
+            </div>
+            <div class="cfg-grid" style="margin-bottom:4px">
+              <div class="fld">
+                <div class="fld-label">Model Push &amp; Create Repos</div>
+                <select id="qs-git-push-policy" class="fld-input">
+                  <option value="ask">Ask before pushing or creating (Recommended)</option>
+                  <option value="auto">Allow automatically</option>
+                  <option value="off">Never (local git only)</option>
+                </select>
+              </div>
+              <div class="fld">
+                <div class="fld-label">GitHub Token (Optional)</div>
+                <input id="qs-git-token" class="fld-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="Optional - only to push/create on GitHub">
+              </div>
+            </div>
+            <div class="fld-hint" style="margin-bottom:4px">Classic token (ghp_...) with <b>repo</b> scope can push and create repos. Fine-grained token needs <b>Contents: Read and write</b> to push, plus <b>All repositories</b> and <b>Administration: Read and write</b> to create.</div>
+            <div class="fld-hint" style="margin-bottom:0">More Git options live in <b>Configs &rarr; Git Integration</b>.</div>
+          </div>
+        </details>
+      </div>
+
+      <div class="qs-step-pane" data-qs-step="3" style="display:none">
+        <div class="qs-lead">Set default toolsets, optional local voice, and desktop defaults.</div>
+        <div class="qs-two-col">
+          <div class="fld">
+            <div class="fld-label">Direct Chat Tools</div>
+            <select id="qs-direct-tools-tier" class="fld-input">
+              <option value="off">Off (no tools)</option>
+              <option value="readonly">Basic (read-only)</option>
+              <option value="research">Research (read + search + web)</option>
+              <option value="python">Python (+ code execution)</option>
+              <option value="mcp">MCP (+ external servers)</option>
+              <option value="full">Full (All inline tools)</option>
+            </select>
+          </div>
+          <div class="fld">
+            <div class="fld-label">Coder Toolset (Code)</div>
+            <select id="qs-coder-tier" class="fld-input">
+              <option value="lean">Lean (file and shell; git status/commit)</option>
+              <option value="core">Core (Recommended)</option>
+              <option value="full">Full (All tools incl. browser, LSP, MCP)</option>
+            </select>
+          </div>
+        </div>
+        <div class="fld" style="margin-bottom:10px">
+          <div class="fld-label">Voice &amp; Audio (Local, Optional)</div>
+          <div class="qs-check-stack">
+            <label class="qs-check-row">
+              <input id="qs-stt-enabled" type="checkbox">
+              <span><b>Speech-to-Text (STT / Dictation):</b> enables the microphone button in the composer (one-time model download in <b>Configs &rarr; Voice</b>).</span>
+            </label>
+            <label class="qs-check-row">
+              <input id="qs-tts-enabled" type="checkbox">
+              <span><b>Text-to-Speech (TTS / Read Aloud):</b> enables local voice output for answers and questions.</span>
             </label>
           </div>
         </div>
@@ -3442,68 +3474,30 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             <option value="open">Always open</option>
             <option value="closed">Always closed</option>
           </select>
-          <div class="fld-hint">How the model's reasoning shows in the chat. A click on a block's header opens or closes that block. You can change this later in Configs, Chat view.</div>
         </div>
         <div class="fld" style="margin-bottom:10px">
-          <div class="fld-label">Voice &amp; Audio (Local)</div>
-          <div class="qs-check-stack">
-            <label class="qs-check-row">
-              <input id="qs-stt-enabled" type="checkbox">
-              <span><b>Speech-to-Text (STT / Dictation):</b> enables the microphone button in the composer to dictate prompts locally. The speech model is a one-time download in <b>Configs</b>, Voice.</span>
-            </label>
-            <label class="qs-check-row">
-              <input id="qs-tts-enabled" type="checkbox">
-              <span><b>Text-to-Speech (TTS / Read Aloud):</b> enables local voice output for answers, questions, and gates (fine-tune read-aloud rules in Configs).</span>
-            </label>
-          </div>
-        </div>
-        <div class="fld" style="margin-bottom:0">
           <div class="fld-label">Power &amp; Sessions</div>
           <div class="qs-check-stack" style="margin-bottom:0">
             <label class="qs-check-row">
               <input id="qs-keep-awake" type="checkbox">
-              <span><b>Keep PC Awake During Runs:</b> prevents system sleep while an agent run is actively generating or running tests.</span>
+              <span><b>Keep PC Awake During Runs:</b> prevents system sleep while a run is active.</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-desktop-notify" type="checkbox">
-              <span><b>Windows Notifications:</b> a desktop message when a run starts or ends, and when the agent waits for your approval.</span>
+              <span><b>Windows Notifications:</b> desktop alert when a run finishes or waits for approval.</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-chat-autosave" type="checkbox">
-              <span><b>Auto-Save Chats:</b> automatically saves chat history and workspace links so you can reopen conversations anytime.</span>
+              <span><b>Auto-Save Chats:</b> saves chat history and workspace links automatically.</span>
             </label>
-          </div>
-        </div>
-      </div>
-
-      <div class="qs-step-pane" data-qs-step="5" style="display:none">
-        <div class="qs-lead">Configure default toolsets and review the three everyday controls that save the most time.</div>
-        <div class="qs-two-col">
-          <div class="fld">
-            <div class="fld-label">Coder Toolset (Code Duo)</div>
-            <select id="qs-coder-tier" class="fld-input">
-              <option value="lean">Lean (file and shell tools; git: status and commit only)</option>
-              <option value="core">Core (Recommended)</option>
-              <option value="full">Full (All tools incl. browser, LSP, MCP)</option>
-            </select>
-          </div>
-          <div class="fld">
-            <div class="fld-label">Direct Chat Tools Tier</div>
-            <select id="qs-direct-tools-tier" class="fld-input">
-              <option value="off">Off (no tools)</option>
-              <option value="readonly">Basic (read-only)</option>
-              <option value="research">Research (read + search + web)</option>
-              <option value="python">Python (+ code execution)</option>
-              <option value="mcp">MCP (+ external servers)</option>
-              <option value="full">Full (All inline tools)</option>
-            </select>
           </div>
         </div>
         <div class="qs-tips-box">
           <div class="qs-tips-hdr">Everyday Controls</div>
-          <div class="qs-tip-item"><b>&#9208; Pause &amp; Steer mid-run:</b> Click Pause to halt after the current round (works in Direct &amp; Code Duo), send a steering note, then Resume.</div>
-          <div class="qs-tip-item"><b>&#129504; Thinking Effort pill:</b> Switch reasoning depth (Auto / Off / Low / Medium / High) right inside the chat composer.</div>
-          <div class="qs-tip-item"><b>&#128269; Sidebar Feature Search:</b> Type any setting name at the top of the sidebar to jump straight to it. Reopen this guide anytime via the <b>?</b> button in the top bar.</div>
+          <div class="qs-tip-item"><b>&#9889; Switch modes anytime:</b> Change between Auto, Chat, and Code in the right panel (under Agents).</div>
+          <div class="qs-tip-item"><b>&#129504; Reasoning effort:</b> Adjust how deeply the model thinks right next to the send button.</div>
+          <div class="qs-tip-item"><b>&#9208; Pause &amp; steer mid-run:</b> Pause an active run or send a follow-up note to redirect it without starting over.</div>
+          <div class="qs-tip-item"><b>&#128269; Find any setting fast:</b> Click <b>Search</b> in the top bar (or press <b>Ctrl+K</b>). Reopen this guide anytime via <b>?</b>.</div>
         </div>
       </div>
     </div>

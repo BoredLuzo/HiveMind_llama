@@ -734,11 +734,11 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             if mode == "off" and s.get("duo_action_approval_enabled"):
                 mode = "ask"  # the engine-wide gate asks for every run
             _ev_tool = str(ev.get("tool") or "")
-            _ev_prev = str(ev.get("preview") or "").lower()
-            _is_git_push_card = (
-                _ev_tool in ("git_push", "git_repo")
-                or (_ev_tool == "run_bash" and "git push" in _ev_prev)
-            )
+            _ev_prev = str(ev.get("preview") or "")
+            _is_git_push_card = bool(ev.get("git_push")) or _ev_tool in ("git_push", "git_repo")
+            if not _is_git_push_card and _ev_tool in ("run_bash", "start_background"):
+                from tools.handlers.exec_tools import _detect_bash_git_push as _gw_det_push
+                _is_git_push_card = bool(_gw_det_push(_ev_prev)[0] or "git push" in _ev_prev.lower())
             if (mode == "off" and _is_git_push_card
                     and str(s.get("git_model_push_policy") or "ask").strip().lower() == "ask"):
                 mode = "ask"

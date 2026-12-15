@@ -18,11 +18,15 @@ import core.state as _state
 from core.state import settings, registry_get, _get_num_ctx, _get_num_ctx_with_source
 
 try:
-    from backend.llama_vram_table import VRAM_GB as _VRAM_LOOKUP_GB
+    from backend.llama_vram_table import (
+        VRAM_GB as _VRAM_LOOKUP_GB,
+        detect_gpu_total_vram_mib as _detect_gpu_total_vram_mib,
+    )
     if not _VRAM_LOOKUP_GB:
         _VRAM_LOOKUP_GB = {}
 except Exception:
     _VRAM_LOOKUP_GB: dict[str, float] = {}
+    _detect_gpu_total_vram_mib = None
 
 logger = logging.getLogger("hivemind.server")
 
@@ -189,10 +193,14 @@ async def vram_status(req: Request):
     except Exception:
         _llama_procs = -1
 
+    _det_mib = _detect_gpu_total_vram_mib() if callable(_detect_gpu_total_vram_mib) else None
+    detected_vram_gb = round(_det_mib / 1024.0, 1) if _det_mib and _det_mib > 0 else None
+
     payload = {
         "models": models,
         "used_gb": round(used_gb, 2),
         "budget_gb": budget_gb,
+        "detected_vram_gb": detected_vram_gb,
         "pct": round(min(100, used_gb / budget_gb * 100), 1) if budget_gb else 0,
         "loaded_count": len(models),
         "loaded_agents": loaded_agents,

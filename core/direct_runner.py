@@ -332,13 +332,26 @@ def _append_direct_capability_trail(
         )
 
 
+def _clamp_direct_budgets(
+    est_tokens: int, ctx_tokens: int, max_tokens: int, thinking: bool, budget: int
+) -> tuple[int, int]:
+    from context.ctx_guard import clamp_request_max_tokens
+    capped = clamp_request_max_tokens(
+        est_tokens=est_tokens, ctx_tokens=int(ctx_tokens or 0),
+        max_output=int(max_tokens), factor=1.15, reserve_tokens=512, min_output=256,
+    )
+    if thinking and budget > 0:
+        budget = min(budget, max(0, capped - min(512, max(128, capped // 3))))
+    return capped, budget
+
+
 class _DirectToolsResult:
     """Mutable outcome holder for a live direct-tools run.
 
     The generator streams events while it runs; after exhaustion `content` and
     `final_msgs` are filled for the fallback plain stream / persistence.
     """
-    __slots__ = ("content", "final_msgs", "send_files", "written_files", "pause_aborted")
+    __slots__ = ("content", "final_msgs", "send_files", "written_files", "pause_aborted", "stop_reason")
 
     def __init__(self) -> None:
         self.content = ""
@@ -346,6 +359,7 @@ class _DirectToolsResult:
         self.send_files: list[str] = []
         self.written_files: list[str] = []
         self.pause_aborted: bool = False
+        self.stop_reason: str = ""
 
 
 async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
@@ -471,7 +485,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                 settings=_settings_dict,
             )
         _budget = int(_resolved_budget or 0)
-        _base_tok = int(getattr(_agent, "max_tokens", 600) or 600)
+        _base_tok = int(getattr(_agent, "max_tokens", 4096) or 4096)
         _max_tokens = _base_tok + (_budget if _think and _budget > 0 else 0)
         from core.model_sampling import resolve_effort_max_tokens as _dt_resolve_eff_tok
         from utils.token import estimate_ctx_tokens as _dt_est_ctx_tok
@@ -485,7 +499,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             explicit_thinking_budget=(_budget if _think else 0),
             reserve_tokens=512,
         )
-        _max_tokens = min(int(_max_tokens), max(256, int(_num_ctx) - 512))
+        _max_tokens, _budget = _clamp_direct_budgets(_dt_in_est, int(_num_ctx or 0), _max_tokens, bool(_think), _budget)
         try:
             _rounds_raw = int(ctx.settings.get("direct_tools_max_rounds", 12))
         except (TypeError, ValueError):
@@ -610,6 +624,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         result.final_msgs = _final_msgs
         result.send_files = list(_send_paths)
         result.written_files = sorted(str(p) for p in _written_files)
+        result.stop_reason = str(getattr(_state, "stop_reason", "") or "") if _state is not None else ""
         # USAGE (2026-11-08): fallback summary for mocked loops or partial state
         # when per-round usage_meta events were not emitted by ToolLoop.
         if not _saw_loop_usage and _state is not None and (_state.prompt_tokens or _state.completion_tokens):
@@ -1236,6 +1251,7 @@ async def _run_direct_inner(ctx):
             temperature_override=_dir_explicit_temp,
             settings=ctx.settings,
             role="direct",
+            use_agent_temperature=(_dir_explicit_temp is not None),
         )
         _direct_tokens = agent.max_tokens
         if _direct_think:
@@ -1268,12 +1284,19 @@ async def _run_direct_inner(ctx):
             explicit_thinking_budget=(_direct_budget if _direct_think else 0),
             reserve_tokens=512,
         )
-        _direct_tokens = min(int(_direct_tokens), max(256, int(_direct_ctx_cap)))
+        _direct_tokens, _direct_budget = _clamp_direct_budgets(
+            _dir_in_est, int(_direct_ctx_cap), _direct_tokens, bool(_direct_think), _direct_budget
+        )
         parts = []
         _pause_aborted = bool(_dt_result and _dt_result.pause_aborted)   # A1: an abort during the pause gate ends the run
         _direct_had_err = False
         _d_ct_sum = _d_pt_sum = _d_ca_sum = 0
-        if _direct_tools_active and (_tool_content or _pause_aborted):
+        _dt_stop_early = str(getattr(_dt_result, "stop_reason", "") or "") if _dt_result is not None else ""
+        _dt_only_placeholder = (
+            _dt_stop_early == "max_tool_rounds"
+            and _tool_content == "[Tool-Agent: Max rounds reached, no output.]"
+        )
+        if _direct_tools_active and ((_tool_content and not _dt_only_placeholder) or _pause_aborted):
             # ToolLoop already streamed the answer live (or aborted in pause) — skip fallback stream.
             parts = [_tool_content] if _tool_content else []
         else:
@@ -1541,9 +1564,11 @@ async def _run_direct_inner(ctx):
                 )
         # A1: an abort-during-pause signals through the pause gate, not the
         # run abort event — the run still ends as "aborted".
+        _dt_sr = str(getattr(_dt_result, "stop_reason", "") or "") if _dt_result is not None else ""
         _direct_stop_reason = (
             "aborted" if (_aborted() or _pause_aborted)
-            else ("error" if _direct_had_err else "completed")
+            else ("error" if _direct_had_err
+                  else (_dt_sr if _dt_sr in ("max_tool_rounds", "length", "verification_required_after_write") else "completed"))
         )
         if getattr(ctx, "phase_timer", None) is not None and not ctx.phase_timer.is_ended("direct_chat"):
             ctx.phase_timer.end("direct_chat", status=_direct_stop_reason)

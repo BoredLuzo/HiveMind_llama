@@ -142,9 +142,9 @@ def pick_turns(history: list, budget_tokens: int, *, anchor: bool = True) -> Tur
             start = first + 1
             reply = msgs[start] if start < len(msgs) and msgs[start]["role"] == "assistant" else None
             if reply is not None:
-                start += 1
                 room = budget_tokens - used
                 if room > 64:
+                    start += 1
                     r_cost = _tok(reply["content"])
                     if r_cost > room:
                         reply = {**reply, "content": cut_middle(reply["content"], room)}

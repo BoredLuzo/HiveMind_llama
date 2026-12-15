@@ -403,10 +403,23 @@ async def get_workspace_remote_url(workspace: str, remote: str = "origin") -> st
 
 
 def _url_host(url: str) -> str:
-    u = _strip_url_creds(url)
-    if "://" not in u:
+    u = _strip_url_creds(url).strip()
+    if not u:
         return ""
-    return u.split("://", 1)[1].split("/", 1)[0].split(":", 1)[0].lower()
+    if "://" in u:
+        auth = u.split("://", 1)[1].split("/", 1)[0]
+        host = auth.rsplit("@", 1)[-1].split(":", 1)[0].strip()
+        return host.lower()
+    if (
+        ":" in u
+        and not (len(u) >= 2 and u[1] == ":" and u[0].isalpha())
+        and not u.startswith(("/", "\\", "."))
+    ):
+        left = u.split(":", 1)[0]
+        host = left.rsplit("@", 1)[-1].strip()
+        if host and not any(ch in host for ch in ("/", "\\", " ", "\t")):
+            return host.lower()
+    return ""
 
 
 def github_token_allowed() -> bool:
@@ -421,8 +434,14 @@ def _token_host_ok(remote_url: str) -> bool:
     host = _url_host(remote_url)
     if not host:
         return False
-    _repo = str((_load_settings() or {}).get("git_repo_url", "") or "")
-    return host == (_url_host(_repo) or "github.com")
+    _repo = str((_load_settings() or {}).get("git_repo_url", "") or "").strip()
+    if _repo:
+        _allowed = _url_host(_repo)
+        if not _allowed:
+            return False
+    else:
+        _allowed = "github.com"
+    return host == _allowed
 
 
 def _build_auth_url(remote_url: str, username: str, token: str) -> str:
@@ -742,7 +761,12 @@ async def get_last_checkpoint(workspace: str) -> str | None:
         for line in (r_ref.stdout or "").splitlines():
             h = line.strip()
             if h:
-                return h
+                anc = await _git_run(
+                    workspace, "git", "merge-base", "--is-ancestor", f"{h}^1", "HEAD",
+                    timeout=10,
+                )
+                if anc.returncode == 0:
+                    return h
     r = await _git_run(workspace, "git", "log", "--pretty=%H %s", "-n", "80",
                        timeout=30)
     if r.returncode != 0:
@@ -1092,7 +1116,7 @@ async def exec_git_undo_full(workspace: str) -> str:
     return msg
 
 
-async def exec_git_undo_file(workspace: str, abs_path: str) -> str:
+async def exec_git_undo_file(workspace: str, abs_path: str, *, allow_untracked_remove: bool = True) -> str:
 
     cp = await get_last_checkpoint(workspace)
     if not cp:
@@ -1110,10 +1134,23 @@ async def exec_git_undo_file(workspace: str, abs_path: str) -> str:
         if co.returncode != 0:
             return f"❌ undo-file: checkout failed: {co.stderr.strip()}"
         return f"restored '{rel}' from checkpoint"
+    if not allow_untracked_remove:
+        return ""
     p = Path(abs_path)
     if p.exists():
-        p.unlink(missing_ok=True)
-        return f"removed '{rel}' (created after checkpoint)"
+        _backup_root = _undo_backup_root(workspace)
+        try:
+            _dst = _backup_root / rel
+            _dst.parent.mkdir(parents=True, exist_ok=True)
+            p.replace(_dst)
+            return f"moved untracked '{rel}' to backup ({_dst})"
+        except OSError:
+            _bak = p.with_name(p.name + ".undo-bak")
+            try:
+                p.rename(_bak)
+                return f"moved untracked '{rel}' to backup ({_bak})"
+            except OSError:
+                return ""
     return ""
 
 

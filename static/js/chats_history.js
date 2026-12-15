@@ -50,7 +50,11 @@ async function newChat() {
   S.currentChatId = null;
   S.currentChatWorkspace = '';
   S._savedChatTitle = '';
+  S._chatDomStaleFrom409 = false;
   if (typeof _syncChatTitleInput === 'function') _syncChatTitleInput('');
+  var _wsInpNew = document.getElementById('workspace-input');
+  if (_wsInpNew) _wsInpNew.value = S.workspace || '';
+  if (typeof _refreshGitWsRemote === 'function') _refreshGitWsRemote();
   S.currentChatMessages = [];
   S._lastDirectRunModel = '';
   if (typeof updateModelsChip === 'function') updateModelsChip();
@@ -707,6 +711,7 @@ function _updateLoadedDividerTitle(chatId, newTitle) {
 async function renameChat(chatId, newTitle) {
   var trimmed = String(newTitle || '').trim();
   if (!trimmed || !chatId) return false;
+  var prevRev = S.currentRev || 0;
   try {
     var res = await fetch('/chats/' + encodeURIComponent(chatId), {
       method: 'PUT',
@@ -720,7 +725,18 @@ async function renameChat(chatId, newTitle) {
     var d = await res.json().catch(function() { return {}; });
     var savedTitle = (d && d.title) ? String(d.title) : trimmed;
     if (String(chatId) === String(S.currentChatId || '')) {
-      if (d && d.rev) S.currentRev = d.rev;
+      if (d && d.rev) {
+        if (prevRev <= 0 || d.rev === prevRev + 1) {
+          S.currentRev = d.rev;
+        } else if (d.rev > prevRev + 1) {
+          // Concurrent turns (e.g. from phone) exist on server: do not bump
+          // S.currentRev while DOM is stale, or next autosave would overwrite them.
+          S._chatDomStaleFrom409 = true;
+          if (!S.busy && typeof loadChat === 'function') {
+            loadChat(chatId, true);
+          }
+        }
+      }
       S._savedChatTitle = savedTitle;
       _syncChatTitleInput(savedTitle);
       _updateLoadedDividerTitle(chatId, savedTitle);
@@ -796,6 +812,13 @@ async function _persistCurrentChatNow(silent) {
   const title = _customTitle || (firstUser ? firstUser.content.slice(0, 48) : 'Chat ' + new Date().toLocaleTimeString());
   try {
     if (S.currentChatId) {
+      if (S._chatDomStaleFrom409) {
+        if (!S.busy && typeof loadChat === 'function') {
+          S._chatDomStaleFrom409 = false;
+          await loadChat(S.currentChatId, true);
+        }
+        return false;
+      }
       // Update existing — only send title if the user explicitly changed it in the Chats tab
       var _putBody = {
         messages: S.currentChatMessages,
@@ -811,13 +834,16 @@ async function _persistCurrentChatNow(silent) {
         body: JSON.stringify(_putBody)
       });
       if (_putRes.status === 409) {
-        // SERVER WINS (2026-10-03): adopt the saved messages, keep only
-        // what this tab still holds unsent is the backend's call now.
-        var _srv = await _putRes.json().catch(function () { return null; });
-        if (_srv && _srv.messages) {
-          S.currentChatMessages = _srv.messages;
-          S.currentRev = _srv.rev || 0;
-          showStatus('Chat changed elsewhere - adopted the saved version.');
+        // SERVER WINS: reload server state into DOM when idle; while busy,
+        // mark DOM stale without bumping S.currentRev so post-stream save
+        // cannot overwrite concurrent phone turns.
+        if (!S.busy && typeof loadChat === 'function') {
+          S._chatDomStaleFrom409 = false;
+          await loadChat(S.currentChatId, true);
+          showStatus('Chat changed elsewhere - reloaded the saved version.');
+        } else {
+          S._chatDomStaleFrom409 = true;
+          showStatus('Chat changed elsewhere - will sync after this run.');
         }
       } else if (_putRes.ok) {
         var _pj = await _putRes.json().catch(function () { return {}; });
@@ -1028,6 +1054,7 @@ async function loadChat(chatId, live) {
 
     S.currentChatId = chatId;
     S.currentRev = chat.rev || 0;
+    S._chatDomStaleFrom409 = false;
     S._savedChatTitle = String(chat.title || '');
     _syncChatTitleInput(S._savedChatTitle);
     S.currentChatMessages = chat.messages || [];

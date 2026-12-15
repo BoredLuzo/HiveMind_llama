@@ -84,6 +84,45 @@ def is_installed(base: Path | None = None) -> bool:
     return True
 
 
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+            if h:
+                ctypes.windll.kernel32.CloseHandle(h)
+                return True
+            return False
+        except (OSError, AttributeError, ValueError):
+            return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def is_fetch_running(sf: Path, data: dict, max_age_s: float = 600.0) -> bool:
+    if str(data.get("state") or "").lower() != "running":
+        return False
+    try:
+        if (time.time() - sf.stat().st_mtime) > max_age_s:
+            return False
+    except OSError:
+        return False
+    pid = data.get("pid")
+    if pid is None:
+        return True
+    try:
+        return _pid_alive(int(pid))
+    except (TypeError, ValueError):
+        return False
+
+
 def fetch_state(base: Path | None = None) -> dict:
     """Read the progress state file written during UI/background downloads."""
     target = base or woof_root()
@@ -92,6 +131,9 @@ def fetch_state(base: Path | None = None) -> dict:
         if sf.is_file():
             data = json.loads(sf.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                if str(data.get("state") or "").lower() == "running" and not is_fetch_running(sf, data):
+                    return {"state": "ready" if is_installed(target) else "idle",
+                            "percent": 100.0 if is_installed(target) else 0.0}
                 return data
     except (OSError, ValueError):
         pass
@@ -103,7 +145,13 @@ def _write_state(target: Path, state: str, percent: float, message: str = "") ->
         target.mkdir(parents=True, exist_ok=True)
         tmp = target / ".fetch_state.part"
         tmp.write_text(
-            json.dumps({"state": state, "percent": round(percent, 1), "message": message}),
+            json.dumps({
+                "state": state,
+                "percent": round(percent, 1),
+                "message": message,
+                "pid": os.getpid(),
+                "ts": time.time(),
+            }),
             encoding="utf-8",
         )
         tmp.replace(target / ".fetch_state.json")

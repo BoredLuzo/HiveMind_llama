@@ -645,10 +645,13 @@ class LlamaLoadMixin:
             _modalities = props.get("modalities")
             if isinstance(_modalities, dict):
                 _vis = bool(_modalities.get("vision"))
+                _aud = bool(_modalities.get("audio"))
             else:
                 _vis = bool(props.get("vision"))
+                _aud = bool(props.get("audio"))
             slot.vision_active = _vis
             slot._vision = _vis
+            slot.audio_active = _aud
             if props.get("jinja") is not None:
                 slot._jinja = bool(props.get("jinja"))
             elif isinstance(props.get("chat_template_caps"), dict) and not props.get("chat_template"):

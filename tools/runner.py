@@ -816,7 +816,7 @@ def _needs_approval(name: str, gated: bool = False, args: dict | None = None) ->
         if _pol == "off":
             return False  # handler immediately returns GIT_PUSH_DISABLED
         return True
-    if name == "run_bash" and isinstance(args, dict):
+    if name in ("run_bash", "start_background") and isinstance(args, dict):
         from tools.handlers.exec_tools import _detect_bash_git_push as _det_bash_push
         _bp, _bf = _det_bash_push(str(args.get("cmd") or ""))
         if _bf:
@@ -1272,11 +1272,19 @@ async def _check_action_approval(name: str, args: dict, workspace,
     await _safe_emit({"type": "agent_asking", "question": question, "run_id": run_id})
     # Buttons card in the UI — posts the decision (+"|user note") to
     # /api/run/{id}/resume.
+    _is_git_push_req = (
+        name == "git_push"
+        or (name == "git_repo" and str((args or {}).get("action") or "").strip().lower() == "create")
+    )
+    if not _is_git_push_req and name in ("run_bash", "start_background") and isinstance(args, dict):
+        from tools.handlers.exec_tools import _detect_bash_git_push as _det_appr_push
+        _is_git_push_req = bool(_det_appr_push(str(args.get("cmd") or ""))[0])
     await _safe_emit({"type": "approval_request",
                       "run_id": run_id, "tool": name, "preview": _preview,
                       "approval_key": _canon_key,
                       "decision_id": _decision_id,
-                      "auto_timeout_s": _appr_to_s})
+                      "auto_timeout_s": _appr_to_s,
+                      "git_push": _is_git_push_req})
     await _safe_emit({"type": "status", "content": "Approval needed. Waiting for your decision\u2026"})
     try:
         from infra.notify import notify_agent_needs_input

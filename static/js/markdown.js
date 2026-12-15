@@ -106,7 +106,12 @@ function _msgCopyBtn(kind, title) {
 // A thinking header gets its copy icon on first hover, so every kind of
 // thinking block (live, planner, restored) has one without a builder change.
 function _ensureThinkCopy(hdr) {
-  if (!hdr || hdr.querySelector('.msg-copy-think')) return;
+  if (!hdr) return;
+  var existing = hdr.querySelector('.msg-copy-think');
+  if (existing) {
+    if (!existing.querySelector('svg')) existing.innerHTML = _MSG_COPY_ICON;
+    return;
+  }
   var b = _msgCopyBtn('think', 'Copy thinking');
   var chev = hdr.querySelector('.th-chevron');
   if (chev) hdr.insertBefore(b, chev); else hdr.appendChild(b);

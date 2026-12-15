@@ -71,6 +71,16 @@ def _make_messages(pipeline, system, user, images, use_session, use_memory, cach
     sess_msgs = [m for m in sess_msgs if m.get("role") != "system"]
     from context.chat import _normalize_seed
     sess_msgs = _normalize_seed(sess_msgs)
+    _norm_sess: list[dict] = []
+    for _sm in sess_msgs:
+        if (isinstance(_sm, dict) and _sm.get("role") == "user"
+                and isinstance(_sm.get("content"), str)
+                and _sm["content"]
+                and not _sm["content"].startswith(("[USER]\n", "[CONTEXT SUMMARY", "[Earlier ", "[System note:"))):
+            _norm_sess.append({**_sm, "content": f"[USER]\n{_sm['content']}"})
+        else:
+            _norm_sess.append(_sm)
+    sess_msgs = _norm_sess
 
     _audio_only = bool(audio) and not str(user or "").strip()
     user_labeled = "" if _audio_only else f"[USER]\n{user}"

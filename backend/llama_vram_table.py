@@ -858,7 +858,8 @@ def _buffered_total_vram_mib(detected_mib: int | None, vram_budget_gb: float) ->
     if detected_mib is None or detected_mib <= 0:
         return max(8192, buf_mib)
     if detected_mib < buf_mib and (buf_mib - detected_mib) <= 512:
-        return max(detected_mib, buf_mib)
+        rounded = ((int(detected_mib) + 511) // 512) * 512
+        return min(buf_mib, max(int(detected_mib), rounded))
     return int(detected_mib)
 
 

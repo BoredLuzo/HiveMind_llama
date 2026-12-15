@@ -238,6 +238,39 @@ if [ ${#_unknown_local[@]} -gt 0 ]; then
   exit 2
 fi
 
+_guard_target_dir() {
+  local dir="$1" root home_dir
+  local -a system_roots=(/bin /boot /dev /etc /home /lib /lib64 /opt /proc /root
+                         /run /sbin /srv /sys /tmp /usr /var /var/log /var/lib)
+  if [ -z "$dir" ] || [ "$dir" = "/" ]; then
+    echo "  [ERROR] Refusing to use '/' as install directory." >&2
+    exit 1
+  fi
+  for root in "${system_roots[@]}"; do
+    if [ "$dir" = "$root" ]; then
+      echo "  [ERROR] Refusing to use system directory '$dir' as install directory." >&2
+      exit 1
+    fi
+  done
+  for home_dir in "${HOME:-}" "${SUDO_USER:+$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)}"; do
+    [ -n "$home_dir" ] || continue
+    if [ "$dir" = "$(_expand_and_resolve_dir "$home_dir")" ]; then
+      echo "  [ERROR] Refusing to use home directory '$dir' itself as install directory." >&2
+      exit 1
+    fi
+  done
+  if [ -e "$dir" ] && [ ! -d "$dir" ]; then
+    echo "  [ERROR] Target '$dir' exists and is not a directory." >&2
+    exit 1
+  fi
+  if [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
+    if [ ! -f "$dir/server.py" ] || [ ! -f "$dir/core/version.py" ]; then
+      echo "  [ERROR] Target '$dir' is not empty and is not a HiveMind install." >&2
+      exit 1
+    fi
+  fi
+}
+
 if [ -n "$TARGET_DIR" ]; then
   TARGET_DIR="$(_expand_and_resolve_dir "$TARGET_DIR")"
   if [ "$TARGET_DIR" != "$SCRIPT_DIR" ]; then
@@ -245,28 +278,29 @@ if [ -n "$TARGET_DIR" ]; then
       echo "  [ERROR] Target dir ($TARGET_DIR) and source dir ($SCRIPT_DIR) must not be nested." >&2
       exit 1
     fi
+    _guard_target_dir "$TARGET_DIR"
     echo "  [..] Syncing HiveMind to custom install directory: $TARGET_DIR"
     mkdir -p "$TARGET_DIR"
+    _EXCLUDES=(
+      .git .venv __pycache__ node_modules settings.json presets.json gateway.toml BUILD_INFO.txt
+      sessions logs stt models llama .cache .local voice_models tts-venv models.json default_workspace
+      memory.json soul.json automations.json memories_db.json vision_model.json routing_weights.json
+      gateway_state.json gateway_audit.jsonl gateway.disabled gateway.pid gateway.lock
+      'gateway_state.*' 'gateway_audit.jsonl.*' runtime_models.json token_stats.json run_counter.json .env
+      custom_prompts .hive_uploads learning_logs learning/sessions context/projects
+      context/last_workspace.json context/decider_cache.json
+      model_configs/user model_configs/learned model_configs/learning_logs model_configs/gguf_filename_tags.json
+      infra/sessions searxng-config/settings.yml searxng-config/docker-compose.yml
+      bench/results bench/.work _update_tmp 'update_backup_*' 'update_removed_*' update_manifest_installed.txt
+    )
     if command -v rsync >/dev/null 2>&1; then
-      rsync -a \
-        --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
-        --exclude '/sessions' --exclude '/logs' --exclude '/stt' \
-        --exclude '/models' --exclude '/llama' --exclude '/.cache' \
-        --exclude '/.local' --exclude '/voice_models' --exclude '/tts-venv' \
-        --exclude 'node_modules' --exclude 'settings.json' --exclude 'presets.json' \
-        --exclude 'gateway.toml' --exclude '/models.json' --exclude '/default_workspace' \
-        --exclude '/_update_tmp' --exclude '/update_backup_*' --exclude '/update_removed_*' \
-        "$SCRIPT_DIR"/ "$TARGET_DIR"/
+      _ex_args=()
+      for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "/$_e"); done
+      rsync -a "${_ex_args[@]}" "$SCRIPT_DIR"/ "$TARGET_DIR"/
     else
-      tar -C "$SCRIPT_DIR" \
-        --exclude='./.git' --exclude='./.venv' --exclude='__pycache__' \
-        --exclude='./sessions' --exclude='./logs' --exclude='./stt' \
-        --exclude='./models' --exclude='./llama' --exclude='./.cache' \
-        --exclude='./.local' --exclude='./voice_models' --exclude='./tts-venv' \
-        --exclude='./node_modules' --exclude='./settings.json' --exclude='./presets.json' \
-        --exclude='./gateway.toml' --exclude='./models.json' --exclude='./default_workspace' \
-        --exclude='./_update_tmp' --exclude='./update_backup_*' --exclude='./update_removed_*' \
-        -cf - . | tar -C "$TARGET_DIR" -xf -
+      _ex_args=()
+      for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "./$_e"); done
+      tar -C "$SCRIPT_DIR" "${_ex_args[@]}" -cf - . | tar -C "$TARGET_DIR" -xf -
     fi
     SCRIPT_DIR="$TARGET_DIR"
     cd "$SCRIPT_DIR"

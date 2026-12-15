@@ -293,24 +293,42 @@ def _park_on_disconnect(
 def _build_touched_context(msgs: list, touched_paths: set) -> str:
     """Extract file contents for touched files from Pre-Explore messages via forward-pass."""
     _path_contents: dict[str, str] = {}
-    _pending_path = ""
+    _pending_by_id: dict[str, str] = {}
+    _pending_queue: list[str] = []
     for _m in msgs:
         if _m.get("role") == "assistant" and "tool_calls" in _m:
-            _pending_path = ""
+            _pending_by_id.clear()
+            _pending_queue.clear()
             for _tc in _m.get("tool_calls", []):
-                _args = _parse_tool_args(_tc.get("function", {}).get("arguments", {}))
-                _tp = _args.get("path", "").replace("\\", "/").lower()
+                _fn = _tc.get("function") or {}
+                _fn_name = str(_fn.get("name") or "")
+                if _fn_name and _fn_name != "read_file":
+                    continue
+                _args = _parse_tool_args(_fn.get("arguments", {}))
+                _tp = str(_args.get("path", "") or "").replace("\\", "/").lower()
+                _matched = ""
                 for _t in touched_paths:
                     if _t in _tp or _tp in _t:
-                        _pending_path = _t
+                        _matched = _t
                         break
-                if _pending_path:
-                    break
-        elif _m.get("role") == "tool" and _m.get("name") == "read_file" and _pending_path:
-            _content = str(_m.get("content", ""))
-            if _content.strip():
-                _path_contents[_pending_path] = _content[:3000]
-            _pending_path = ""
+                _tc_id = str(_tc.get("id") or "")
+                if _tc_id and _matched:
+                    _pending_by_id[_tc_id] = _matched
+                _pending_queue.append(_matched)
+        elif _m.get("role") == "tool" and _m.get("name") == "read_file":
+            _tc_id = str(_m.get("tool_call_id") or "")
+            _matched = _pending_by_id.pop(_tc_id, "") if _tc_id else ""
+            if not _matched and not _tc_id and _pending_queue:
+                _matched = _pending_queue.pop(0)
+            elif _matched and _pending_queue:
+                try:
+                    _pending_queue.remove(_matched)
+                except ValueError:
+                    pass
+            if _matched:
+                _content = str(_m.get("content", ""))
+                if _content.strip():
+                    _path_contents[_matched] = _content[:3000]
     if not _path_contents:
         return ""
     _blocks = []

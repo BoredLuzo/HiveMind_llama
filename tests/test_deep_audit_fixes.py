@@ -61,7 +61,7 @@ check("_asset_url_ok rejects suffix spoof evilgithub.com",
 # 7. Quickstart mode normalization
 _idx_html = (ROOT / "index.html").read_text(encoding="utf-8")
 check("index.html quickstart mode uses simple instead of chat",
-      '<option value="simple">Direct Chat</option>' in _idx_html)
+      'id="qs-mode-simple"' in _idx_html and 'value="simple"' in _idx_html)
 
 # 8. Clean Decode vs End-to-End metrics across transport, PhaseTimer, and token_stats
 from core.llm_transport import parse_usage as _parse_usage

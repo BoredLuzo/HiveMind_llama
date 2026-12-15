@@ -1465,7 +1465,7 @@ async def _inline_tool_undo_last(args: dict, workspace: Path, workspace_lock: st
                     _rp = _inline_resolve_path(workspace, _path_arg)
                     if err := _inline_check_workspace(_rp, workspace_lock, "undo_last"):
                         return err
-                    _g_out = await _g_undo_file(str(workspace), str(_rp))
+                    _g_out = await _g_undo_file(str(workspace), str(_rp), allow_untracked_remove=False)
                     if _g_out.startswith("❌"):
                         return _tool_error_response(
                             "UNDO_LAST_FAILED", _g_out, tool="undo_last")

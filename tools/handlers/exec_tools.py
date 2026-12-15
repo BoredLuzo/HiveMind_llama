@@ -457,27 +457,121 @@ async def _inline_tool_run_python(args: dict, workspace: Path, _workspace_lock: 
 # Best effort: also inside `bash -c '...'`, `$(...)` and with a path to git.
 # Force means -f (also in a cluster like -fu), --force*, --mirror or a
 # "+ref" refspec.
-_BASH_GIT_PUSH_RE = re.compile(
-    r"(?:^|[;&|(\n\"'`])\s*(?:env\s+\S+=\S+\s+)*"
-    r"(?:\"[^\"\n]*[\\/]|[^\s;&|\"'`]*[\\/])?git(?:\.exe)?\"?\s+"
-    r"(?:(?:-[cC]\s+\S+|--git-dir(?:=\S+|\s+\S+)|--work-tree(?:=\S+|\s+\S+))\s+)*push\b([^;&|\n]*)",
-    re.IGNORECASE,
-)
-_BASH_FORCE_FLAG_RE = re.compile(
-    r"(?:^|\s)(?:-[a-zA-Z]*f[a-zA-Z]*|--force\S*|--mirror|\+\S+)(?=[\s'\"`)]|$|=)")
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_CMD_SUBST_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
+_GIT_GLOBAL_VAL_OPTS = frozenset({
+    "-c", "-C", "--git-dir", "--work-tree", "--namespace",
+    "--super-prefix", "--exec-path", "--config-env",
+})
+_SUBSHELL_BINS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd", "cmd.exe"})
+_SUBSHELL_C_FLAGS = frozenset({"-c", "-lc", "-ic", "/c", "-command"})
+_WRAPPER_VAL_OPTS: dict[str, frozenset[str]] = {
+    "env": frozenset({"-u", "--unset"}),
+    "command": frozenset(), "exec": frozenset({"-a"}), "nohup": frozenset(),
+    "time": frozenset(), "winpty": frozenset(),
+    "sudo": frozenset({"-u", "-g", "-C", "-h", "-p", "-r", "-t"}),
+    "nice": frozenset({"-n"}), "timeout": frozenset({"-s", "-k"}),
+    "xargs": frozenset({"-n", "-P", "-I", "-L", "-d", "-s", "-a", "-E"}),
+}
 
 
-def _detect_bash_git_push(cmd: str) -> tuple[bool, bool]:
+def _tokenize_shell_segments(text: str) -> list[list[str]]:
+    import shlex
+    try:
+        lx = shlex.shlex(text, posix=True, punctuation_chars=";&|\n")
+        lx.whitespace_split = True
+        tokens = list(lx)
+    except ValueError:
+        tokens = [t.strip("\"'`") for s in re.split(r"[;&|\n]+", text) for t in (*s.split(), ";")]
+    segs, cur = [], []
+    for tok in tokens:
+        if tok in (";", "&", "&&", "|", "||", "\n") or all(ch in ";&|\n" for ch in tok):
+            if cur:
+                segs.append(cur)
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segs.append(cur)
+    return segs
+
+
+def _cmd_basename(tok: str) -> str:
+    return tok.strip("\"'`").rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+
+
+def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
     """Return (is_git_push, is_force_push) for a shell command string."""
     text = str(cmd or "")
-    is_push = False
-    is_force = False
-    for m in _BASH_GIT_PUSH_RE.finditer(text):
-        is_push = True
-        tail = m.group(1) or ""
-        if _BASH_FORCE_FLAG_RE.search(tail):
-            is_force = True
+    if not text.strip() or _depth > 4:
+        return False, False
+    is_push = is_force = False
+
+    for m in _CMD_SUBST_RE.finditer(text):
+        sp, sf = _detect_bash_git_push(m.group(1) or m.group(2) or "", _depth + 1)
+        is_push, is_force = is_push or sp, is_force or sf
+
+    for seg in _tokenize_shell_segments(text):
+        i, n = 0, len(seg)
+        while i < n:
+            if _ENV_ASSIGN_RE.match(seg[i]):
+                i += 1
+                continue
+            bn = _cmd_basename(seg[i])
+            if bn not in _WRAPPER_VAL_OPTS:
+                break
+            val_opts = _WRAPPER_VAL_OPTS[bn]
+            i += 1
+            while i < n and (seg[i].startswith("-") or (bn == "env" and _ENV_ASSIGN_RE.match(seg[i]))):
+                i += 2 if (seg[i] in val_opts and i + 1 < n) else 1
+            if bn == "timeout" and i < n and re.match(r"^[0-9]+(?:\.[0-9]+)?[smhd]?$", seg[i]):
+                i += 1
+        if i >= n:
+            continue
+        bn = _cmd_basename(seg[i])
+        if bn in _SUBSHELL_BINS:
+            for j in range(i + 1, n - 1):
+                if seg[j].lower() in _SUBSHELL_C_FLAGS:
+                    sp, sf = _detect_bash_git_push(seg[j + 1], _depth + 1)
+                    is_push, is_force = is_push or sp, is_force or sf
+                    break
+            continue
+        if bn not in ("git", "git.exe"):
+            continue
+        j = i + 1
+        while j < n and seg[j].startswith("-"):
+            j += 2 if seg[j] in _GIT_GLOBAL_VAL_OPTS else 1
+        if j < n and seg[j].lower() == "push":
+            is_push = True
+            after_ddash = False
+            for arg in seg[j + 1:]:
+                if arg == "--":
+                    after_ddash = True
+                elif arg.startswith("+") and len(arg) > 1:
+                    is_force = True
+                elif not after_ddash:
+                    al = arg.lower()
+                    if (al in ("--force", "--force-with-lease", "--force-if-includes", "--mirror")
+                            or al.startswith(("--force=", "--force-with-lease="))
+                            or (arg.startswith("-") and not arg.startswith("--") and len(arg) >= 2
+                                and arg[1:].isalpha() and "f" in arg[1:])):
+                        is_force = True
     return is_push, is_force
+
+
+def _bash_git_push_block_error(cmd: str, tool: str, code: str) -> str | None:
+    is_push, is_force = _detect_bash_git_push(cmd)
+    if is_force:
+        return _tool_error_response(
+            code, "Force push (git push --force / -f) is never allowed.",
+            tool=tool, details={"cmd": cmd[:400]})
+    if is_push:
+        from tools.handlers.git_tools import _current_push_policy
+        if _current_push_policy() == "off":
+            return _tool_error_response(
+                code, "Autonomous git push is disabled (Git Integration -> Model Permissions = Never).",
+                tool=tool, details={"cmd": cmd[:400]})
+    return None
 
 
 async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: str | None) -> str:
@@ -494,19 +588,8 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             "RUN_BASH_BLOCKED",
             f"Command blocked: dangerous pattern '{_bl_hit}' detected. Use safer alternatives.",
             tool="run_bash" , details={"cmd": cmd[:400]})
-    _is_push, _is_force = _detect_bash_git_push(cmd)
-    if _is_force:
-        return _tool_error_response(
-            "RUN_BASH_BLOCKED",
-            "Force push (git push --force / -f) is never allowed.",
-            tool="run_bash", details={"cmd": cmd[:400]})
-    if _is_push:
-        from tools.handlers.git_tools import _current_push_policy as _bash_push_pol
-        if _bash_push_pol() == "off":
-            return _tool_error_response(
-                "RUN_BASH_BLOCKED",
-                "Autonomous git push is disabled (Git Integration -> Model Permissions = Never).",
-                tool="run_bash", details={"cmd": cmd[:400]})
+    if _push_err := _bash_git_push_block_error(cmd, "run_bash", "RUN_BASH_BLOCKED"):
+        return _push_err
     # A3 (audit 2026-11-03): POSIX has no translation layer. This used to be
     # assigned only inside the win32 block below, so every POSIX run_bash read
     # an unbound name and died as RUN_BASH_EXEC_ERROR.
@@ -1491,6 +1574,8 @@ async def _inline_tool_start_background(args: dict, _workspace: Path, _workspace
             f"Command blocked: dangerous pattern '{_bl_hit}' detected. "
             "Background processes cannot bypass the destructive-command blocklist.",
             tool="start_background", details={"cmd": cmd[:400]})
+    if _bg_err := _bash_git_push_block_error(cmd, "start_background", "COMMAND_BLOCKED"):
+        return _bg_err
     try:
         _bg_cwd = str(_workspace) if _workspace else None
         res = await asyncio.to_thread(start_background, cmd, cwd=_bg_cwd)

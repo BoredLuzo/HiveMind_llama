@@ -274,6 +274,7 @@ else
     usermod -d "$INSTALL_DIR" "$SVC_USER" || echo "  [WARN] could not update $SVC_USER home dir to $INSTALL_DIR" >&2
   fi
 fi
+SVC_GROUP="$(id -gn "$SVC_USER" 2>/dev/null || printf '%s' "$SVC_USER")"
 for _grp in render video; do
   if getent group "$_grp" >/dev/null 2>&1; then
     usermod -aG "$_grp" "$SVC_USER" || echo "  [WARN] could not add $SVC_USER to $_grp group" >&2
@@ -619,9 +620,9 @@ fi
 echo "[6/8] Creating log directory..."
 mkdir -p "$LOG_DIR"
 find "$INSTALL_DIR" -maxdepth 2 -name '*.sh' -exec chmod +x {} +
-chown -R "$SVC_USER:$SVC_USER" "$INSTALL_DIR" "$LOG_DIR"
+chown -R "$SVC_USER:$SVC_GROUP" "$INSTALL_DIR" "$LOG_DIR"
 if [ -n "$MODELS_DIR_ARG" ] && [ -d "$MODELS_DIR_ARG" ]; then
-  chown "$SVC_USER:$SVC_USER" "$MODELS_DIR_ARG" 2>/dev/null || echo "  [WARN] could not chown $MODELS_DIR_ARG to $SVC_USER" >&2
+  chown "$SVC_USER:$SVC_GROUP" "$MODELS_DIR_ARG" 2>/dev/null || echo "  [WARN] could not chown $MODELS_DIR_ARG to $SVC_USER" >&2
 fi
 # `sh` fills $0 so the path lands in $1 (with `--` su consumed the marker
 # and the path became $0 - the check always failed).
@@ -651,7 +652,7 @@ fi
 "$INSTALL_DIR/.venv/bin/python" -c "
 import pathlib, sys
 
-tpl_path, out_path, install_dir, log_dir, svc_user, backend, mem_max, models_dir = sys.argv[1:9]
+tpl_path, out_path, install_dir, log_dir, svc_user, svc_group, backend, mem_max, models_dir = sys.argv[1:10]
 
 def sd_esc(val: str) -> str:
     return val.replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"').replace('%', '%%')
@@ -665,7 +666,7 @@ for ln in lines:
     if ln.startswith('User='):
         out.append(f'User={svc_user}')
     elif ln.startswith('Group='):
-        out.append(f'Group={svc_user}')
+        out.append(f'Group={svc_group}')
     elif ln.startswith('WorkingDirectory='):
         out.append(f'WorkingDirectory={install_dir.replace(\"%\", \"%%\")}')
     elif ln.startswith('ExecStart='):
@@ -696,7 +697,7 @@ for ln in lines:
     else:
         out.append(ln)
 pathlib.Path(out_path).write_text('\n'.join(out) + '\n', encoding='utf-8')
-" "$INSTALL_DIR/deploy/hivemind.service" "$SERVICE_FILE" "$INSTALL_DIR" "$LOG_DIR" "$SVC_USER" "$LLAMA_BACKEND" "$_MEM_MAX_GB" "$MODELS_DIR_ARG"
+" "$INSTALL_DIR/deploy/hivemind.service" "$SERVICE_FILE" "$INSTALL_DIR" "$LOG_DIR" "$SVC_USER" "$SVC_GROUP" "$LLAMA_BACKEND" "$_MEM_MAX_GB" "$MODELS_DIR_ARG"
 # NON-SYSTEMD (audit r4): in a container/WSL1 without a running systemd,
 # `systemctl` used to fail here via set -e AFTER everything else succeeded -
 # a complete install that reported itself broken. Detect instead of crash.

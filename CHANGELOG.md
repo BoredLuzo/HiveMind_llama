@@ -1,5 +1,31 @@
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-15
+
+Quick Start is now a cleaner 3-step setup with live GPU VRAM detection and
+automatic preset saving, alongside a broad security, reliability, and quality
+pass across Git, Direct/Agentic runs, Telegram, and installers.
+
+### Added
+- **Quick Start (3 steps):** streamlined into *1. Mode & Models*, *2. Workspace & Git*, and *3. Tools, Voice & Desktop*, with Direct Chat workspace access right beside the project folder, optional Git setup collapsed by default, and clearer everyday controls.
+- **Quick Start GPU VRAM detection:** `/vram/status` exposes `detected_vram_gb`, replacing the duplicate budget pill with the detected GPU VRAM, highlighting active preset chips, adding a one-click `Recommended` budget chip (~0.5 GB below GPU VRAM), and warning when the entered budget exceeds detected GPU VRAM.
+- **Quick Start automatic preset saving:** saving Quick Start automatically creates a non-clobbering preset (`Default` -> `Default1` -> `Default2` ...), refreshes the Presets tab and live UI, and displays the saved preset name.
+
+### Fixed
+- **Security & Git:**
+  - Shell-tokenized `run_bash` and `start_background` git push guard now catches env prefixes, wrappers (`env`, `sudo`, `command`, `xargs`, `timeout`, `nice`), global git flags, quoted force flags / `+refspec`, subshells (`bash -c`), and Telegram `/gate off`.
+  - SSH/scp remote host parsing and fail-closed token scoping prevent credentials from being sent to non-matching hosts; `git_status` redacts URL credentials and filters secret paths from git show/diff.
+  - `undo_last(path)` preserves pre-existing untracked files instead of deleting them; `get_last_checkpoint` checks branch ancestry.
+- **Data integrity & UI sync:**
+  - Stale browser DOM or chat renaming no longer overwrites concurrent phone turns in shared chats.
+  - `New Chat` resets the workspace input; `set_agent` keeps the model registry in sync; protected git settings are guarded against stale UI revisions; queued settings flush before git validation/init and preflight; thinking copy icons restore on reload; Default Branch updates live state.
+- **Direct & Agentic quality:**
+  - Raised default agent output budgets with a one-time migration and poisoned sampling-choice scrub; fixed sticky `0.0` / `0.4` Direct temperature and dynamic agent-card sliders; clamped Direct budgets to free context.
+  - Tightened memory-request shortcuts so coding prompts are not hijacked; preserved repaired tool calls in history; matched multi-read touched context by `tool_call_id`; propagated Direct stop reasons; preserved anchor assistant replies in history windows; improved Turn-1 to Turn-2 Direct KV-cache reuse.
+- **Telegram, Backend & Installers:**
+  - Fixed Telegram slash-guard ordering for active mirrors/approvals, full question text on mirrored ask cards, and active chat routing for `/git` and `/workspace`.
+  - Added stale fetch lock detection for Woof/Whisper, `slot.audio_active` flag sync, accurate preflight VRAM checks without phantom +512 MiB buffer, hardened `install.sh --dir` guard, and `SVC_GROUP` resolution in `deploy/install_linux.sh`.
+
 ## [1.8.1] - 2026-12-14
 
 The model can work with git and GitHub on its own when you let it, the chat

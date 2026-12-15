@@ -196,14 +196,20 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                 for _ak, _av in DEFAULT_AGENT_CFG.items():
                     if _ak not in _sa:
                         _sa[_ak] = copy.deepcopy(_av)
-                # MIGRATION (1.8.1): answer budgets that are still an old default
-                # (Direct 600 cut every answer at ~450 words) move up once.
-                if not data.get("_agent_budgets_raised"):
-                    for _ak, _old in OLD_AGENT_MAX_TOKENS.items():
+                # MIGRATION (1.8.1 v2): answer budgets that are still an old default
+                # (including installs whose v1 flag was set before safe_profile_matrix
+                # stopped clobbering budgets) move up once.
+                if not data.get("_agent_budgets_v2_raised"):
+                    for _ak, _old_vals in OLD_AGENT_MAX_TOKENS.items():
                         _acfg = _sa.get(_ak)
-                        if isinstance(_acfg, dict) and _acfg.get("max_tokens") == _old:
-                            _acfg["max_tokens"] = DEFAULT_AGENT_CFG[_ak]["max_tokens"]
+                        _olds = _old_vals if isinstance(_old_vals, (tuple, list, set)) else (_old_vals,)
+                        _target_mt = (DEFAULT_AGENT_CFG.get(_ak) or {}).get(
+                            "max_tokens", 2048 if _ak == "vision" else None
+                        )
+                        if isinstance(_acfg, dict) and _target_mt and _acfg.get("max_tokens") in _olds:
+                            _acfg["max_tokens"] = _target_mt
                     data["_agent_budgets_raised"] = True
+                    data["_agent_budgets_v2_raised"] = True
                 for _ak, _av in DEFAULT_AGENT_CFG.items():
                     if _ak in _sa and isinstance(_sa[_ak], dict):
                         _sa[_ak].setdefault("model", _av.get("model", ""))
@@ -211,6 +217,15 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                         _sa[_ak].setdefault("max_tokens", _av.get("max_tokens", 400))
                         _sa[_ak].setdefault("thinking", _av.get("thinking", False))
                         _sa[_ak].setdefault("thinking_budget", _av.get("thinking_budget", 0))
+                _usc = data.get("agents_user_sampling_choice")
+                if isinstance(_usc, dict):
+                    for _rk, _rvals in list(_usc.items()):
+                        if isinstance(_rvals, list) and "temperature" in _rvals:
+                            _rcfg = _sa.get(_rk)
+                            if isinstance(_rcfg, dict) and _rcfg.get("temperature") is None:
+                                _rvals[:] = [x for x in _rvals if x != "temperature"]
+                                if not _rvals:
+                                    _usc.pop(_rk, None)
                 # TEST-CHUNK-INVARIANT: repair old chunk-dependent pairs on load
                 # (the persisted true is what kept forcing chunk auto-tests).
                 if normalize_chunk_dependents(data):

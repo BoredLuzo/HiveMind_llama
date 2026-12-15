@@ -205,8 +205,8 @@ function renderAgentCards(agents) {
     const tokRow = document.createElement('div');
     tokRow.className = 'sl-row';
     const tokSlider = document.createElement('input');
-    tokSlider.type = 'range'; tokSlider.min = '100'; tokSlider.max = String(Math.max(100, effCtx)); tokSlider.step = '50';
-    tokSlider.value = Math.min(toks, effCtx);
+    tokSlider.type = 'range'; tokSlider.min = '100'; tokSlider.max = String(Math.max(100, effCtx, toks)); tokSlider.step = '50';
+    tokSlider.value = toks;
     tokSlider.dataset.tok = key;
     tokSlider.addEventListener('input', (function(id) {
       return function() {
@@ -220,7 +220,7 @@ function renderAgentCards(agents) {
     const tokVal = document.createElement('div');
     tokVal.className = 'sl-val';
     tokVal.id = tkId + '-val';
-    tokVal.textContent = Math.min(toks, effCtx);
+    tokVal.textContent = toks;
     tokRow.appendChild(tokSlider);
     tokRow.appendChild(tokVal);
     tokCell.appendChild(tokRow);
@@ -353,11 +353,14 @@ function renderAgentCards(agents) {
     // ── Output budget vs context: live sync, cap and warning ──
     function refreshBudget() {
       const tok = parseInt(tokSlider.value) || 0;
-      const bud = parseInt(budgetSlider ? budgetSlider.value : '0') || 0;
-      const ctx = (parseInt(ctxSlider.value) || 0) > 0 ? parseInt(ctxSlider.value) : effCtx;
-      // Cap: the output budget must not exceed the context → slider clamps
+      const thkCbEl = div.querySelector('input[type=checkbox][data-agent="' + key + '"]');
+      const bud = (thkCbEl && thkCbEl.checked && budgetSlider) ? (parseInt(budgetSlider.value) || 0) : 0;
+      const ctxValNum = parseInt(ctxSlider.value) || 0;
+      const ctx = ctxValNum > 0 ? ctxValNum : effCtx;
+      tokSlider.max = String(Math.max(100, ctx, ctxValNum > 0 ? 100 : tok));
+      // Cap: when the user explicitly lowers Context below Output-Budget, clamp the slider
       var effTok = tok;
-      if (effTok > ctx) {
+      if (ctxValNum > 0 && effTok > ctx) {
         effTok = ctx;
         tokSlider.value = ctx;
         const el = document.getElementById(tkId);
@@ -484,6 +487,26 @@ async function saveAgentModelDirect(key, sel) {
     const data = await res.json();
     if (data.ok) {
       _syncAgentModelState(key, model, sel);
+      if (data.temperature_synced === true) {
+        if (S.agentsCfg && S.agentsCfg[key]) S.agentsCfg[key].temperature = data.temperature;
+        const card = sel.closest('.acard');
+        const sl = card ? card.querySelector('input[type=range][data-temp="' + key + '"]') : null;
+        const el = document.getElementById('tv-' + key);
+        const valEl = document.getElementById('tv-' + key + '-val');
+        const rst = sl && sl.closest('.acard-cell') ? sl.closest('.acard-cell').querySelector('button.btn') : null;
+        if (data.temperature === null || data.temperature === undefined) {
+          if (sl) sl.dataset.isDefault = '1';
+          if (el) el.textContent = 'Default';
+          if (valEl) valEl.textContent = 'Auto';
+          if (rst) rst.style.opacity = '0.45';
+        } else if (typeof data.temperature === 'number' && !isNaN(data.temperature)) {
+          const vTxt = data.temperature.toFixed(2);
+          if (sl) { sl.dataset.isDefault = '0'; sl.value = String(data.temperature); }
+          if (el) el.textContent = vTxt;
+          if (valEl) valEl.textContent = vTxt;
+          if (rst) rst.style.opacity = '1';
+        }
+      }
       sel.style.borderColor = '#22c55e';
       setTimeout(function() { sel.style.borderColor = ''; }, 1200);
     } else {

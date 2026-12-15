@@ -234,7 +234,14 @@ def _run_contract_checks() -> None:
               "function openQuickStartModal(",
               "function closeQuickStartModal(",
               "async function saveQuickStartSettings(",
+              "function _qsSyncVramUi(",
+              "function qsPickRecommendedVram(",
+              "function _qsNextDefaultPresetName(",
+              "async function _qsSaveDefaultPreset(",
           )))
+    vram_py = (ROOT / "routers" / "vram.py").read_text(encoding="utf-8", errors="replace")
+    check("routers/vram.py exposes detected_vram_gb in /vram/status",
+          '"detected_vram_gb":' in vram_py)
     check("quickstart.js has no backdrop-filter", "backdrop-filter" not in qs_js)
 
     qs_html_part = html.split('id="quickstart-modal"', 1)[-1].split('<script src="/static/feature_search_core.js', 1)[0]
@@ -249,7 +256,7 @@ def _run_contract_checks() -> None:
               'id="qs-tts-enabled"',
               'id="qs-keep-awake"',
               'id="qs-chat-autosave"',
-              'data-qs-step="5"',
+              'data-qs-step="3"',
           )))
     check("quickstart.js has zero em-dashes and frames Critic as optional",
           "\u2014" not in qs_js and "\\u2014" not in qs_js and "optional Planner and Critic" in qs_js)

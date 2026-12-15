@@ -454,8 +454,12 @@ class Gateway:
         if p.is_forwarded or p.voice_file_id or p.image_file_id or p.document_file_id:
             return False
         value = str(p.text or "").strip()
-        if not value or value.startswith("/"):
+        if not value:
             return False
+        if value.startswith("/"):
+            _first_tok = value.split(None, 1)[0].lstrip("/").split("@", 1)[0].lower()
+            if _first_tok in gw_commands.COMMAND_SPEC:
+                return False
         self._pending_clear()
         if gw_commands.is_cancel(value):
             await self.reply(p.chat_id, "🛑 Cancelled.",
@@ -1208,23 +1212,6 @@ class Gateway:
             return
         # Narrow once: ParsedUpdate.chat_id is str | None.
         _chat_id = p.chat_id if p.chat_id is not None else ""
-        # SLASH-GUARD (2026-11-04, extended 2026-12-14): known commands are
-        # dispatched before this method; a prompt starting with "/" or "\cmd"
-        # is a mistyped command and must never start a chat run.
-        if q.startswith("/") or (q.startswith("\\") and len(q) > 1 and q[1].isalpha()):
-            sug = gw_commands.suggest_command(q)
-            if sug:
-                msg_unk = (
-                    f"Unknown command. Did you mean /{sug}? "
-                    "(/help lists the available commands - a run never starts with '/' or '\\')."
-                )
-            else:
-                msg_unk = (
-                    "Unknown command. /help lists the available commands - "
-                    "a run never starts with '/'."
-                )
-            await self.reply(_chat_id, msg_unk, reply_to_message_id=p.message_id)
-            return
         # P10 takeover: while a mirrored engine run is active, phone
         # texts belong to that run (approval answers / steering), they
         # never start a second run.
@@ -1245,6 +1232,23 @@ class Gateway:
         # pending /setModel ask-back (audit G8), so consume the numeric
         # command value only after the intercepts above.
         if await self._run_pending_as_arg(p):
+            return
+        # SLASH-GUARD (2026-11-04, extended 2026-12-14): known commands are
+        # dispatched before this method; a standalone prompt starting with "/"
+        # or "\cmd" is a mistyped command and must never start a chat run.
+        if q.startswith("/") or (q.startswith("\\") and len(q) > 1 and q[1].isalpha()):
+            sug = gw_commands.suggest_command(q)
+            if sug:
+                msg_unk = (
+                    f"Unknown command. Did you mean /{sug}? "
+                    "(/help lists the available commands - a run never starts with '/' or '\\')."
+                )
+            else:
+                msg_unk = (
+                    "Unknown command. /help lists the available commands - "
+                    "a run never starts with '/'."
+                )
+            await self.reply(_chat_id, msg_unk, reply_to_message_id=p.message_id)
             return
         _limit = (self.cfg.document_limit_chars
                   if getattr(p, "document_prompt", False)

@@ -158,6 +158,9 @@ n2 = normalize_system_messages(m2)
 check("Direct Turn-1 and Turn-2 share byte-identical messages[0] for KV-cache reuse",
       n1[0] == n2[0] and n1[0]["content"].startswith("STABLE_SYS"),
       f"n1[0]={n1[0]!r} n2[0]={n2[0]!r}")
+check("Direct Turn-1 and Turn-2 share [USER] prefix on messages[1] for KV-cache reuse",
+      n1[1]["content"].startswith(n2[1]["content"]) and n2[1]["content"].startswith("[USER]\nTurn 1?"),
+      f"n1[1]={n1[1]!r} n2[1]={n2[1]!r}")
 check("Direct Turn-2 still carries date and capability reminders in trailing user turn",
       "[System note: today is " in n2[-1]["content"]
       and "[System note: current active tools for this turn =" in n2[-1]["content"])

@@ -79,7 +79,7 @@ _UI_REV_PROTECTED_KEYS = {
     # again while the owner was mid-test.
     "git_repo_url", "git_username", "git_email", "git_auto_push",
     "git_default_branch", "git_commit_prefix", "duo_git_autocommit",
-    "duo_git_checkpoints",
+    "duo_git_checkpoints", "git_model_push_policy", "git_tools_enabled",
 }
 
 # Secrets / machine-specific values are never stored in a preset
@@ -112,6 +112,7 @@ _PRESET_NEVER_KEYS = {"git_token", "_registry", "models_dir",
                       "telegram_phone_restricted",
                       "telegram_approval_mode",
                       "telegram_gateway_enabled",
+                      "git_model_push_policy", "git_tools_enabled",
                       "mcp_client_enabled", "mcp_servers",
                       "lsp_servers", "lsp_forward_workspace_settings",
                       "llama_extra_args", "duo_tool_sandbox",
@@ -801,8 +802,11 @@ def _sync_recommended_sampling(settings: dict, roles: list[str]) -> None:
         if "temperature" in (_user_sampling.get(_role) or set()):
             continue  # user customized the card temperature — it wins
         _rec = _recommended_card_temperature(str(_cfg.get("model") or ""), _cfg)
-        if _rec is not None and float(_cfg.get("temperature") or 0) != _rec:
-            _cfg["temperature"] = _rec
+        if _rec is not None:
+            if _cfg.get("temperature") != _rec:
+                _cfg["temperature"] = _rec
+        elif _cfg.get("temperature") is not None:
+            _cfg["temperature"] = None
 
 
 _GET_ONLY_SETTINGS = frozenset({
@@ -835,6 +839,13 @@ def _strip_get_only_settings(data: dict) -> dict:
                 or k in DEFAULT_SETTINGS
                 or k in _RUNTIME_UNDERSCORE_SETTINGS
             )}
+
+
+def _temp_differs(cur, new) -> bool:
+    try:
+        return cur is None or abs(float(new) - float(cur)) > 1e-6
+    except (TypeError, ValueError):
+        return True
 
 
 @router.post("/settings")
@@ -911,7 +922,9 @@ async def post_settings(req: Request):
                         if "temperature" in _sc_list:
                             _sc_list.remove("temperature")
                     elif "temperature" not in _sc_list:
-                        _sc_list.append("temperature")
+                        _cur_temp = ((settings.get("agents") or {}).get(_ak) or {}).get("temperature")
+                        if _temp_differs(_cur_temp, _av["temperature"]):
+                            _sc_list.append("temperature")
         _sa = settings.setdefault("agents", {})
         if isinstance(_incoming_agents, dict):
             for _ak, _av in _incoming_agents.items():
@@ -1084,6 +1097,8 @@ async def set_agent(req: Request):
         if key == "direct"
         else ""
     )
+    _temp_synced = False
+    _synced_t: float | None = None
     try:
         if _model:
             registry_set(key, _model)
@@ -1111,16 +1126,19 @@ async def set_agent(req: Request):
                 _state.pipeline.agents[key].temperature = None
                 settings.setdefault("agents", {}).setdefault(key, {})["temperature"] = None
             else:
-                if isinstance(_sc, dict) and "temperature" not in _sc_list:
-                    _sc_list.append("temperature")
                 v = float(d["temperature"])
+                _cur_temp = ((settings.get("agents") or {}).get(key) or {}).get("temperature")
+                if isinstance(_sc, dict) and "temperature" not in _sc_list and _temp_differs(_cur_temp, v):
+                    _sc_list.append("temperature")
                 _state.pipeline.agents[key].temperature = v
                 settings.setdefault("agents", {}).setdefault(key, {})["temperature"] = v
         elif _model:
             _sync_recommended_sampling(settings, [key])
             _synced_t = (settings.get("agents", {}).get(key) or {}).get("temperature")
-            if _synced_t is not None:
-                _state.pipeline.agents[key].temperature = float(_synced_t)
+            _state.pipeline.agents[key].temperature = (
+                None if _synced_t is None else float(_synced_t)
+            )
+            _temp_synced = True
         if "max_tokens" in d:
             if d["max_tokens"] is None:
                 raise ValueError("max_tokens missing")
@@ -1163,6 +1181,8 @@ async def set_agent(req: Request):
     except Exception as e:
         logger.warning("[settings/agent] save_settings failed: %s", e, exc_info=True)
         return JSONResponse({"error": f"Save failed: {str(e)[:120]}"}, status_code=500)
+    if _temp_synced:
+        return {"ok": True, "temperature": _synced_t, "temperature_synced": True}
     return {"ok": True}
 
 

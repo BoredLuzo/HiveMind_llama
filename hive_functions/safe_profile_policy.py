@@ -348,6 +348,8 @@ def apply_safe_profile_policy(settings: dict, workspace_root: Path) -> dict:
             role_cfg = {}
             agents[role] = role_cfg
         for k, v in entry.items():
+            if k == "max_tokens" and role_cfg.get("max_tokens"):
+                continue
             if role_cfg.get(k) != v:
                 role_cfg[k] = v
                 updated_keys.append(f"agents.{role}.{k}")

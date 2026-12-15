@@ -427,10 +427,11 @@ class _BridgeRelayMixin:
                 # never approves blind.
                 full = self._full_command_from_frames(
                     j.get("frames"), str(body.get("tool") or ""))
+                _q_body = str(body.get("question") or "").strip()
                 if m["approval_kind"] == "ask":
                     if full.startswith("ask_user: "):
                         full = full[len("ask_user: "):]
-                    preview = full or str(body.get("preview") or "")
+                    preview = _q_body or full or str(body.get("preview") or "")
                 else:
                     preview = full or (str(body.get("preview") or "") + "\n"
                                        "(server preview truncated - full "
@@ -446,6 +447,7 @@ class _BridgeRelayMixin:
                     await self._send_approval_or_ask_card(
                         rid, m["approval_decision_id"], str(body.get("tool") or ""),
                         preview, kind=m["approval_kind"], ui_mirror=True, did_tok=did_tok,
+                        question=_q_body,
                     )
                     _lsc = getattr(self, "_last_sent_card", None) or {}
                     if _lsc.get("rid") == rid:

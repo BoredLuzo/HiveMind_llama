@@ -44,9 +44,10 @@ def _models_for(settings: dict, mode: str, skip: set[str]) -> dict[str, str]:
     if mode in ("code_duo", "auto"):
         out["coder"] = coder
         if mode == "code_duo":
-            planner = str(settings.get("duo_planner_model") or "").strip()
-            if planner and planner != coder:
-                out["planner"] = planner
+            if settings.get("duo_planner_enabled", True):
+                planner = str(settings.get("duo_planner_model") or "").strip()
+                if planner and planner != coder:
+                    out["planner"] = planner
             if not settings.get("duo_agentic_mode", True):
                 out["critic"] = (_agent_model(settings, "duo_critic")
                                  or str(settings.get("duo_critic_model") or "").strip() or coder)
@@ -81,12 +82,20 @@ def _vram_problems(settings: dict, coder: str, level: str) -> list[dict]:
     """The coder's context against the VRAM budget, like the run-start guard."""
     if not coder:
         return []
-    from backend.llama_vram_table import vram_of_moe
+    from backend import llama_vram_table as _lvt
+    vram_of_moe = _lvt.vram_of_moe
+    _overflow_models = getattr(_lvt, "VRAM_OVERFLOW_MODELS", ()) or ()
     from hive_functions.num_ctx_config import resolve_ctx
     out: list[dict] = []
     budget = float(settings.get("vram_budget_gb") or 0) or 7.5
     agentic = bool(settings.get("duo_agentic_mode", True))
     base = coder.rsplit("#", 1)[0]
+    if coder in _overflow_models or base in _overflow_models:
+        _ov_lvl = "warn" if not settings.get("vram_preflight_gate", True) else level
+        out.append(_problem(
+            _ov_lvl,
+            f"{coder} is marked as exceeding VRAM on this GPU.",
+            _VRAM_FIX, skippable=True))
     ctx = (resolve_ctx(settings.get("duo_coder_ctx_agentic"), coder, "agentic") if agentic
            else resolve_ctx(settings.get("duo_coder_ctx_normal"), coder, "coder"))
     try:
@@ -102,6 +111,23 @@ def _vram_problems(settings: dict, coder: str, level: str) -> list[dict]:
             f"The coder's context of {ctx:,} tokens needs about {need:.1f} GB VRAM, "
             f"your budget is {budget:.1f} GB.",
             _VRAM_FIX, skippable=True))
+    if not agentic:
+        critic = (_agent_model(settings, "duo_critic")
+                  or str(settings.get("duo_critic_model") or "").strip() or coder)
+        if critic:
+            c_base = critic.rsplit("#", 1)[0]
+            c_ctx = resolve_ctx(settings.get("duo_critic_ctx"), critic, "critic")
+            try:
+                c_need = float(vram_of_moe(c_base, int(c_ctx)))
+            except (ValueError, TypeError, KeyError, OSError):
+                c_need = 0.0
+            if c_need > budget:
+                _c_lvl = "warn" if not settings.get("vram_preflight_gate", True) else level
+                out.append(_problem(
+                    _c_lvl,
+                    f"The critic's context of {c_ctx:,} tokens needs about {c_need:.1f} GB VRAM, "
+                    f"your budget is {budget:.1f} GB.",
+                    _VRAM_FIX, skippable=True))
     return out
 
 

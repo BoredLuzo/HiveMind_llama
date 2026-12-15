@@ -154,7 +154,7 @@ check("systemctl guarded on non-systemd hosts",
 check("non-systemd path reports the unit + manual start",
       "systemd is not running (container?)" in SH)
 check("destination chowned to the service user",
-      'chown -R "$SVC_USER:$SVC_USER" "$INSTALL_DIR" "$LOG_DIR"' in SH)
+      'chown -R "$SVC_USER:$SVC_GROUP" "$INSTALL_DIR" "$LOG_DIR"' in SH)
 check("uv python provisioned under the install dir (not root's 0700 home)",
       "UV_PYTHON_INSTALL_DIR=\"$INSTALL_DIR/.cache/uv/python\"" in SH)
 

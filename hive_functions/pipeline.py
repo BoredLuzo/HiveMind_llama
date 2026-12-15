@@ -137,9 +137,9 @@ class Pipeline:
                 temperature=0.3, max_tokens=_tok("refiner", 900),  # The refiner processes the full analyst output
             ),
             "critic": AgentConfig(
-                key="critic", name="Kritiker",
+                key="critic", name="Critic",
                 model=overrides.get("critic", MODEL_CRITIC),
-                temperature=0.2, max_tokens=_tok("critic", 350),
+                temperature=0.2, max_tokens=_tok("critic", 2048),
             ),
             "synthesizer": AgentConfig(
                 key="synthesizer", name="Synthesizer",
@@ -160,12 +160,12 @@ class Pipeline:
             "vision": AgentConfig(
                 key="vision", name="Vision-Agent",
                 model=overrides.get("vision", ""),
-                temperature=0.2, max_tokens=600,    # Image description/analysis: ~400-500 tokens are enough
+                temperature=0.2, max_tokens=2048,
             ),
             "duo_coder": AgentConfig(
                 key="duo_coder", name="Duo-Coder",
                 model=overrides.get("duo_coder", ""),
-                temperature=0.8, max_tokens=12000,
+                temperature=None, max_tokens=12000,
             ),
             "duo_critic": AgentConfig(
                 key="duo_critic", name="Duo-Critic",
@@ -352,11 +352,38 @@ class Pipeline:
     # never hijack the run. Longer memory intents are still picked up by the
     # session memory extractor, so nothing is lost.
     _MEMORY_CMD_MAX_CHARS = 120
+    _CODE_OR_TASK_CUE_RE = re.compile(
+        r"(?:\b(?:imports?|unused|file|files|line|lines|branch|commit|test|tests|cache|"
+        r"folder|dir|function|class|variable|refactor|build|deploy|push|bug|error)\b|"
+        r"[\w\-]+\.(?:py|js|ts|json|md|txt|html|css|sh|bat|yml|yaml|toml)\b)",
+        re.IGNORECASE,
+    )
+    _REMEMBER_TASK_RE = re.compile(
+        r"^\s*(?:please\s+)?remember\s+to\s+"
+        r"(?:run|check|test|commit|push|fix|update|add|build|deploy|write|delete|remove|refactor|keep|use)\b",
+        re.IGNORECASE,
+    )
+    _FORGET_CMD_RE = re.compile(
+        r"^\s*(?:please\s+)?(?:(?:forget|vergiss)\b|"
+        r"(?:delete|remove|lösche?)\s+(?:my|mein\w*|that|das|this|dies\w*|"
+        r"name|herkunft|wohnort|beruf|alter|projekt|sprache|origin|city|job|age|project|language|editor|"
+        r"from\s+memory|aus\s+dem\s+memory|memory\b))"
+        r"|\b(?:from\s+memory|aus\s+dem\s+memory|my\s+memory|mein\s+memory)\b",
+        re.IGNORECASE,
+    )
+    _LIST_MEM_Q_RE = re.compile(
+        r"(?:\b(?:show|list|zeig|liste)\s+(?:my\s+|mein\w*\s+)?memory\b|"
+        r"\b(?:what\s+have\s+you\s+stored|was\s+hast\s+du\s+gespeichert)\b|"
+        r"\b(?:what\s+do\s+you\s+know|was\s+weißt\s+du)(?:\s+(?:about\s+me|über\s+mich))?\s*[?.!]?\s*$)",
+        re.IGNORECASE,
+    )
 
     def _is_memory_request(self, t: str) -> bool:
         if self._is_forget_request(t):
             return False
         if len(t or "") > self._MEMORY_CMD_MAX_CHARS:
+            return False
+        if Pipeline._REMEMBER_TASK_RE.search(t or ""):
             return False
         # "note: ..." is a command form; "note.txt" is not (live 2026-11-03).
         if re.search(r"\bnote\s*[:\-]\s*\S", (t or "").lower()):
@@ -370,13 +397,15 @@ class Pipeline:
     def _is_forget_request(self, t: str) -> bool:
         if len(t or "") > self._MEMORY_CMD_MAX_CHARS:
             return False
-        return _has_keyword(t, ["forget", "delete", "remove", "vergiss", "lösche", "lösch"])
+        low = (t or "").strip().lower()
+        if Pipeline._CODE_OR_TASK_CUE_RE.search(low) and "memory" not in low:
+            return False
+        return bool(Pipeline._FORGET_CMD_RE.search(low))
 
     def _is_list_memory_request(self, t: str) -> bool:
-        return _has_keyword(t,
-            ["show memory", "list memory", "what do you know", "what have you stored",
-             "was weißt du", "was hast du gespeichert", "zeig memory",
-             "liste memory"])
+        if len(t or "") > self._MEMORY_CMD_MAX_CHARS:
+            return False
+        return bool(Pipeline._LIST_MEM_Q_RE.search(t or ""))
 
     def _memory_extractor_target(self) -> tuple[str, str, int]:
         """Pick `(model, agent_role, max_ctx)` for memory extraction.

@@ -107,7 +107,7 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
     _tool_model = next((m for m in _tool_priority if m in _available),
                        registry_get("direct"))
     _tool_ctx_override = max(_get_num_ctx(_tool_model) or 4096, 8192)
-    _tool_opts: dict = {"temperature": 0.1, "num_predict": 1200, "num_ctx": _tool_ctx_override}
+    _tool_opts: dict = {"temperature": 0.1, "num_predict": 4096, "num_ctx": _tool_ctx_override}
     _eff_cfg = ps.run_settings if isinstance(ps.run_settings, dict) else settings
     _tool_ws = bool(_eff_cfg.get("duo_websearch_enabled", settings.get("duo_websearch_enabled", False))) and _tool_websearch
     # SCHEMA-FIT (2026-10-17): fit to the tool-agent ctx. TOOL-LIST-DRIFT
@@ -170,7 +170,7 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
                 config=ToolLoopConfig(
                     stream=False, max_rounds=_tool_max_rounds, max_post_attempts=3,
                     model=_tool_model, temperature=_tool_opts.get("temperature", 0.2),
-                    max_tokens=_tool_opts.get("num_predict", 1200),
+                    max_tokens=_tool_opts.get("num_predict", 4096),
                     num_ctx=_ta_ctx,
                     tools=_active_tools, tool_mode="tool_agent",
                     require_tool_call=False,

@@ -340,6 +340,21 @@ def _chat_tokens(msgs) -> int:
         return 0
 
 
+def _sidecar_workspace(chat_id: str, file_path: str | Path) -> str:
+    cands = [Path(file_path).with_suffix(".context.json")] if file_path else []
+    if _state._SESSIONS_DIR:
+        cands.append(_state._SESSIONS_DIR / f"standalone_{chat_id}.context.json")
+    for sc in cands:
+        try:
+            if sc.is_file():
+                d = json.loads(sc.read_text(encoding="utf-8"))
+                if isinstance(d, dict) and d.get("workspace"):
+                    return str(d["workspace"]).strip()
+        except (OSError, ValueError, TypeError):
+            pass
+    return ""
+
+
 def _ensure_cache():
     global _cache_loaded
     if _state._SESSIONS_DIR is None:
@@ -387,20 +402,7 @@ def _ensure_cache():
                     continue
                 data = json.loads(Path(entry.path).read_text(encoding="utf-8"))
                 meta = {k: v for k, v in data.items() if k in _META}
-                _ws_val = str(meta.get("workspace") or "").strip()
-                if not _ws_val:
-                    for _sc in (
-                        Path(entry.path).with_suffix(".context.json"),
-                        _state._SESSIONS_DIR / f"standalone_{cid}.context.json",
-                    ):
-                        try:
-                            if _sc.is_file():
-                                _sc_data = json.loads(_sc.read_text(encoding="utf-8"))
-                                if isinstance(_sc_data, dict) and _sc_data.get("workspace"):
-                                    _ws_val = str(_sc_data["workspace"]).strip()
-                                    break
-                        except (OSError, ValueError, TypeError):
-                            pass
+                _ws_val = str(meta.get("workspace") or "").strip() or _sidecar_workspace(cid, entry.path)
                 meta["workspace"] = _ws_val
                 _msgs = data.get("messages", [])
                 meta["_msg_count"] = _user_msg_count(_msgs)
@@ -541,12 +543,17 @@ def _save_chat(chat_id: str, chat: dict, base_rev: int | None = None) -> dict | 
 
         _msgs = stored.get("messages", [])
         _last = _msgs[-1].get("content", "") if (_msgs and isinstance(_msgs[-1], dict)) else ""
+        _ws_cache = (
+            str(stored.get("workspace") or "").strip()
+            or str((_chats_cache.get(chat_id) or {}).get("workspace") or "").strip()
+            or _sidecar_workspace(chat_id, _file)
+        )
         _cache_entry = {
             "id": stored.get("id", chat_id),
             "title": stored.get("title", "Untitled"),
             "created_at": stored.get("created_at", ""),
             "updated_at": stored.get("updated_at", ""),
-            "workspace": str(stored.get("workspace") or ""),
+            "workspace": _ws_cache,
             "_msg_count": _user_msg_count(_msgs),
             "_tokens": _chat_tokens(_msgs),
             "_preview": _last[:80] if isinstance(_last, str) else "",
