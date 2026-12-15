@@ -4,6 +4,9 @@
 - **Quick Start after-run choice covers Direct too:** the same Keep It Loaded / Unload choice now drives both `duo_coder_after_run` and `pin_direct_after_response`; the auto-saved Quick Start preset carries both values.
 - **Destructive gate timeout:** `duo_destructive_gate_timeout_s` caps an unanswered destructive-gate card (0 = legacy pause timeout, env override `HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S`); the live install uses 60 s. The gate stays fail-closed.
 
+### Changed
+- **Quick Start recommendation:** first-run setup now recommends and preselects **Chat** instead of Auto; Auto and Code stay one click away in the same row and top bar.
+
 ### Fixed
 - **Telegram gateway stale locks:** a stale lock whose delete is denied is moved aside and replaced; clearer live/concurrent start errors; retired lock files are cleaned up.
 - **Idle SSD writes:** `engine_heartbeat.json` is written on activity changes, every 30 s while a run is active, and only every 15 min when idle (~99 % fewer idle writes).

@@ -3273,19 +3273,19 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <div id="qs-env-summary" class="qs-env-strip" style="margin-bottom:10px"></div>
         <div class="fld">
           <div class="fld-label">How do you want to start?</div>
-          <input id="qs-mode" type="hidden" value="auto">
+          <input id="qs-mode" type="hidden" value="simple">
           <div class="qs-choice-grid qs-choice-grid-3">
-            <label id="qs-mode-card-auto" class="qs-choice-card selected" onclick="qsPickMode('auto')">
-              <input id="qs-mode-auto" type="radio" name="qs-mode-radio" value="auto" checked>
+            <label id="qs-mode-card-auto" class="qs-choice-card" onclick="qsPickMode('auto')">
+              <input id="qs-mode-auto" type="radio" name="qs-mode-radio" value="auto">
               <div>
-                <div class="qs-choice-t">&#9889; Auto (Recommended)</div>
+                <div class="qs-choice-t">&#9889; Auto</div>
                 <div class="qs-choice-d">Chat for quick questions, Code automatically for project tasks.</div>
               </div>
             </label>
-            <label id="qs-mode-card-simple" class="qs-choice-card" onclick="qsPickMode('simple')">
-              <input id="qs-mode-simple" type="radio" name="qs-mode-radio" value="simple">
+            <label id="qs-mode-card-simple" class="qs-choice-card selected" onclick="qsPickMode('simple')">
+              <input id="qs-mode-simple" type="radio" name="qs-mode-radio" value="simple" checked>
               <div>
-                <div class="qs-choice-t">&#128172; Chat</div>
+                <div class="qs-choice-t">&#128172; Chat (Recommended)</div>
                 <div class="qs-choice-d">Fast single-model chat with optional tools and workspace access.</div>
               </div>
             </label>

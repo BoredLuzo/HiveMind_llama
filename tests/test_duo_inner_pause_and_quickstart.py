@@ -275,6 +275,10 @@ def _run_contract_checks() -> None:
           and "After a Run (Agent" in qs_html_part
           and "Direct is not pinned" in qs_html_part
           and "Pins the Direct model" in qs_html_part)
+    check("quickstart recommends and preselects Chat on first run",
+          "Chat (Recommended)" in qs_html_part
+          and "Auto (Recommended)" not in qs_html_part
+          and "if (_qsFirstRun) curMode = 'simple';" in qs_js)
 
     css = (ROOT / "static" / "style.css").read_text(encoding="utf-8", errors="replace")
     qs_css_part = css.split("/* Quick-Start Onboarding Modal", 1)[-1]

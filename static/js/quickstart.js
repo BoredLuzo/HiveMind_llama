@@ -269,9 +269,9 @@ function openQuickStartModal(isFirstRun) {
     || (S.currentAssignments && S.currentAssignments.direct && S.currentAssignments.direct.model) || '';
   var curCoder = s.duo_coder_model
     || (s.agents && s.agents.duo_coder && s.agents.duo_coder.model) || '';
-  var curMode = s.mode || S.mode || 'auto';
+  var curMode = s.mode || S.mode || 'simple';
   if (curMode === 'chat') curMode = 'simple';
-  if (_qsFirstRun && curMode === 'simple') curMode = 'auto';  // the recommended start
+  if (_qsFirstRun) curMode = 'simple';  // the recommended start (Chat)
   var curWs = (s.workspace || S.workspace || '').toString().trim();
   var curDirectWs = s.direct_workspace_mode || 'temp';
   var curCoderTier = s.duo_coder_tool_tier || 'core';

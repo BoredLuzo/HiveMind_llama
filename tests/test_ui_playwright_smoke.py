@@ -1143,6 +1143,8 @@ def main() -> int:
                       and seen("does not support coder:14b yet", False), repr((qs_problem, code_problem)))
                 qs_loaded = page.evaluate("""() => ({
                     afterRun: document.getElementById('qs-after-run-evict').checked ? 'evict' : 'keep',
+                    mode: document.getElementById('qs-mode-simple').checked ? 'simple'
+                        : (document.getElementById('qs-mode-code_duo').checked ? 'code_duo' : 'auto'),
                     gitCp: document.getElementById('qs-git-checkpoints').checked,
                     notify: document.getElementById('qs-desktop-notify').checked,
                     gitTools: document.getElementById('qs-git-tools').checked })""")
@@ -1185,11 +1187,11 @@ def main() -> int:
                 page.wait_for_function("document.getElementById('quickstart-modal').style.display === 'none'", timeout=5000)
                 saved_qs = payloads.get("saved", {})
                 check("8f. quickstart: starts in the recommended mode and saves the approval choice",
-                      saved_qs.get("mode") == "auto" and saved_qs.get("duo_action_approval_enabled") is True
+                      saved_qs.get("mode") == "simple" and saved_qs.get("duo_action_approval_enabled") is True
                       and saved_qs.get("duo_coder_model") == "demo:7b" and git_det_closed_default,
                       repr((git_det_closed_default, saved_qs))[:300])
                 check("8f. quickstart: unload, git checkpoints and notifications load and save; checkpoints warn without a git identity",
-                      qs_loaded == {"afterRun": "evict", "gitCp": False, "notify": True, "gitTools": False}
+                      qs_loaded == {"afterRun": "evict", "mode": "simple", "gitCp": False, "notify": True, "gitTools": False}
                       and git_hint and git_hint_cleared
                       and saved_qs.get("duo_coder_after_run") == "keep"
                       and saved_qs.get("duo_git_checkpoints") is True
