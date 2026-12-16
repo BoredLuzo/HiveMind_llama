@@ -13,6 +13,7 @@ This is a focused polish release: Quick Start and chat controls are clearer, an 
 ## Context & Coding Budget
 
 - **Stable tool budgets after context masking:** masking, emergency eviction and LLM compression now rebase the token calibration to the post-shrink estimate. The next code round keeps a usable output and thinking budget instead of collapsing to 512 tokens / 1 thinking token, so larger edits are not cut off.
+- **Visible context masking:** mask-first now shows a green "Context masked..." cut divider in the chat, and emergency eviction an amber one, matching the normal compression indicator. A context drop is now visible instead of only changing the context meter.
 
 ## Safety & Gateway
 

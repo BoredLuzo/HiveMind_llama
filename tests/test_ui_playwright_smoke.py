@@ -1668,6 +1668,26 @@ def main() -> int:
                 check("8j. ask_user and destructive-gate cards render clean, normal-case, left-aligned without regex/clutter",
                       all(ask_cards_ui["dest"].values()) and all(ask_cards_ui["qst"].values()),
                       repr(ask_cards_ui))
+                mask_cut_ui = page.evaluate("""() => {
+                    handleEvent({type: 'agent', content: 'direct', role: 'Direct'});
+                    handleEvent({type: 'tool_call', name: 'edit_file', args: {path: 'src/a.js'}});
+                    handleEvent({type: 'status', content: '🧹 Context masked: 58 stale tool output(s) removed — no summary needed.'});
+                    const body = document.getElementById('ab-' + S.curAgent.tid);
+                    const pick = (el) => el ? {text: el.textContent.trim(), cls: el.className} : null;
+                    const mask = pick([...body.querySelectorAll('.ctx-cut')].pop());
+                    handleEvent({type: 'status', content: '🧹 Emergency context eviction (no compression left): 3 stale tool output(s) replaced by recall markers.'});
+                    const emergency = pick([...body.querySelectorAll('.ctx-cut')].pop());
+                    return {mask, emergency};
+                }""")
+                check("8k. context masking and emergency eviction show the chat cut indicator",
+                      mask_cut_ui["mask"] is not None
+                      and "Context masked" in mask_cut_ui["mask"]["text"]
+                      and "ctx-cut" in mask_cut_ui["mask"]["cls"]
+                      and "warn" not in mask_cut_ui["mask"]["cls"]
+                      and mask_cut_ui["emergency"] is not None
+                      and "Emergency context eviction" in mask_cut_ui["emergency"]["text"]
+                      and "ctx-cut warn" in mask_cut_ui["emergency"]["cls"],
+                      repr(mask_cut_ui))
 
                 with lock:
                     unmocked = list(unexpected_routes)

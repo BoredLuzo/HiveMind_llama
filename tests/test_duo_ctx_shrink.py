@@ -200,7 +200,7 @@ check("mask: guard/est refreshed and calibration rebased to post-mask estimate",
       and _cpt4[0] == 500 and _car4[0] == 500)
 check("mask event: exact type and text",
       _r.events == [{"type": "status",
-                     "content": "🧹 Masked 4 stale tool output(s) — no summary needed."}])
+                     "content": "🧹 Context masked: 4 stale tool output(s) removed — no summary needed."}])
 
 # ── 5. mask above threshold rebases stale calibration & keeps compression on ──
 _cpt5 = [6500]

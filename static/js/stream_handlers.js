@@ -209,8 +209,8 @@ var EVENT_HANDLERS = {
       // F5: render system hints as colored dividers
       var _sc = String(d.content || '');
       // COMPRESSION-CUT / TRUNCATION-CUT: render as an inline cut in the coder bubble
-      var _isCutComp = _sc.indexOf('Context compressed') >= 0 || _sc.indexOf('Compression failed') >= 0;
-      var _isCutWarn = _sc.indexOf('malformed/truncated') >= 0 || _sc.indexOf('repetition drift in tool-call arguments') >= 0 || _sc.indexOf('[Tool loop:') >= 0;
+      var _isCutComp = _sc.indexOf('Context compressed') >= 0 || _sc.indexOf('Context masked') >= 0 || _sc.indexOf('Compression failed') >= 0;
+      var _isCutWarn = _sc.indexOf('malformed/truncated') >= 0 || _sc.indexOf('repetition drift in tool-call arguments') >= 0 || _sc.indexOf('[Tool loop:') >= 0 || _sc.indexOf('Emergency context eviction') >= 0;
       if (_isCutComp || _isCutWarn) {
         var _cutBody = null;
         if (S.curAgent) { _cutBody = document.getElementById('ab-' + S.curAgent.tid) || S.curAgent.body; }
