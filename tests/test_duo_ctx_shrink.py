@@ -25,6 +25,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 import core.duo_ctx_meter as M  # noqa: E402
 from core.duo_ctx_meter import _ctx_shrink_round  # noqa: E402
+from context.ctx_guard import clamp_request_max_tokens as _clamp_req  # noqa: E402
 from tests._harness import Harness  # noqa: E402
 
 h = Harness(pad=True)
@@ -152,8 +153,8 @@ check("emergency: focus paths are protected",
       _ev.calls[0]["protect_paths"] == ["src/app.py"])
 check("emergency: same messages list is mutated in place",
       _msgs[-1]["content"] == "[recall marker]" and len(_msgs) == 3)
-check("emergency: stale real prompt tokens reset to 0", _cpt[0] == 0 and _car[0] == 0)
-check("emergency: est refreshed via calib (real=0 -> raw est)",
+check("emergency: calibration rebased to post-evict estimate", _cpt[0] == 9500 and _car[0] == 9500)
+check("emergency: est refreshed via calib (rebased baseline -> raw est)",
       _r.est_tokens == 9500)
 check("emergency: guard updates across passes and reflects refreshed est",
       _r.guard_tokens == 9500 and _dec.calls[1]["guard_tokens"] == 9000)
@@ -184,30 +185,54 @@ def _ev_mask(**kw):
     return 4
 
 
+_cpt4 = [0]
+_car4 = [0]
 with _patched(_FakeDecide(_COMPRESS), _ev_mask, _est_fake(500)):
-    _r = _run()
+    _r = _run(coder_real_prompt_tokens=_cpt4, coder_est_at_real=_car4)
 check("mask: budget leaves headroom below compress threshold, floor the _EVICT constant",
       _seen.get("target_token_budget") == max(
           int(10000 * M._EVICT_HARD_FLOOR_PCT), int(6000 * M._MASK_HEADROOM_FACTOR))
       and _seen.get("hard_floor_tokens") == int(10000 * M._EVICT_HARD_FLOOR_PCT))
 check("mask clears compression when guard drops under threshold",
       _r.compress_ok is False and _r.masked_n == 4)
-check("mask: guard recomputed as max(real, est) with real=0",
-      _r.guard_tokens == 500 and _r.est_tokens == 500)
+check("mask: guard/est refreshed and calibration rebased to post-mask estimate",
+      _r.guard_tokens == 500 and _r.est_tokens == 500
+      and _cpt4[0] == 500 and _car4[0] == 500)
 check("mask event: exact type and text",
       _r.events == [{"type": "status",
                      "content": "🧹 Masked 4 stale tool output(s) — no summary needed."}])
 
-# ── 5. mask above threshold resets stale real tokens & keeps compression on ───
+# ── 5. mask above threshold rebases stale calibration & keeps compression on ──
 _cpt5 = [6500]
 _car5 = [5000]
 with _patched(_FakeDecide(_COMPRESS), _FakeEvict(3), _est_fake(6500)):
     _r = _run(coder_real_prompt_tokens=_cpt5, coder_est_at_real=_car5)
-check("mask: resets stale real tokens and refreshes guard/est",
-      _cpt5[0] == 0 and _car5[0] == 0
+check("mask: rebases stale calibration and refreshes guard/est",
+      _cpt5[0] == 6500 and _car5[0] == 6500
       and _r.guard_tokens == 6500 and _r.est_tokens == 6500)
 check("mask above threshold keeps compression on",
       _r.compress_ok is True and _r.masked_n == 3 and len(_r.events) == 1)
+
+# High-context mask must leave the next round a usable output budget. A zero
+# calibration reset made the runner use factor 1.35, clamp max_tokens to 512
+# and thinking to 1 token.
+_cpt6 = [0]
+_car6 = [0]
+with _patched(_FakeDecide(_COMPRESS), _FakeEvict(3), _est_fake(159269)):
+    _r6 = _run(
+        dtool_ctx=200000, compress_threshold=187850,
+        est_tokens=178354, guard_tokens=190000, total_tool_rounds=3,
+        coder_real_prompt_tokens=_cpt6, coder_est_at_real=_car6,
+    )
+_factor6 = 1.05 if _cpt6[0] > 0 else 1.35
+_max_tok6 = _clamp_req(
+    est_tokens=_r6.est_tokens, ctx_tokens=200000,
+    max_output=38087, factor=_factor6, reserve_tokens=1024,
+)
+check("mask: post-mask calibration keeps next-round max_tokens usable (no 512 / 1-token fallback)",
+      _cpt6[0] == 159269 and _car6[0] == 159269
+      and _factor6 == 1.05 and _max_tok6 >= 4096,
+      f"cpt={_cpt6[0]} est={_r6.est_tokens} factor={_factor6} max_tokens={_max_tok6}")
 
 # ── 6. mask toggle off / mask no-op / mask failure ─────────────────────────
 with _patched(_FakeDecide(_COMPRESS), _FakeEvict(), _est_fake()):

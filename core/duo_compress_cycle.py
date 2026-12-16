@@ -33,6 +33,7 @@ from context.compression import (
 )
 from context.ctx_guard import (
     plan_partial_cut_index as _ctx_plan_partial_cut_index,
+    rebase_shrink_calibration as _rebase_shrink_calibration,
     should_use_partial as _ctx_should_use_partial,
 )
 from core.duo.preflight import (
@@ -935,12 +936,13 @@ async def _duo_compress_cycle(ctx, ps):
         else:
             _append_or_merge_user_msg(_dtool_msgs, _repo_map_delta_block)
     _est_tokens = _est_tokens_after_compress
-    # METER-FIX (2026-08-25): real prompt tokens are STALE
-    # after the compression (pre-compress value). The reset
-    # forces the next ctx_meter onto the fresh heuristic,
-    # until the next usage_meta delivers the new real value.
-    _coder_real_prompt_tokens[0] = 0
-    _coder_est_at_real[0] = 0
+    # METER-FIX (2026-08-25): real prompt tokens are STALE after compression.
+    # Rebase to the post-compress estimate so the next round keeps the
+    # calibrated clamp factor; the next usage_meta delivers the new real value.
+    _rebase_shrink_calibration(
+        _coder_real_prompt_tokens, _coder_est_at_real,
+        int(_est_tokens_after_compress or 0),
+    )
     if _coder_real_at_msgs_len:
         _coder_real_at_msgs_len[0] = 0
     # D1-DIAG: log the result (shrinkage).

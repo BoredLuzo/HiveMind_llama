@@ -147,8 +147,9 @@ check("mask-first respects cache_horizon (prefix kept, tail masked)",
       and _mask_msgs[2]["content"] == _prefix_payload
       and "[System: Content of" in _mask_msgs[3]["content"],
       f"masked={_sr.masked_n}")
-check("mask-first resets stale real prompt tokens and skips LLM compression",
-      _real_pt[0] == 0 and _sr.guard_tokens <= 700 and _sr.compress_ok is False,
+check("mask-first rebases stale real prompt tokens and skips LLM compression",
+      _real_pt[0] == _sr.guard_tokens and _est_real[0] == _sr.guard_tokens
+      and 0 < _sr.guard_tokens <= 700 and _sr.compress_ok is False,
       f"real={_real_pt[0]} guard={_sr.guard_tokens} ok={_sr.compress_ok}")
 
 # ── Emergency-Evict updates guard_tokens before re-deciding ──────────────────
@@ -176,8 +177,9 @@ _er = _ctx_shrink_round(
     mask_enabled=True,
     cache_horizon=0,
 )
-check("emergency-evict updates guard_tokens and clears emergency state",
-      _em_real[0] == 0 and _er.guard_tokens < 500 and _er.guard_decision.action != "emergency_evict",
+check("emergency-evict updates guard_tokens and rebases calibration",
+      _em_real[0] == _er.guard_tokens and _em_est[0] == _er.guard_tokens
+      and 0 < _er.guard_tokens < 500 and _er.guard_decision.action != "emergency_evict",
       f"real={_em_real[0]} guard={_er.guard_tokens} action={_er.guard_decision.action}")
 
 sys.exit(h.finish("duo_ctx_meter"))

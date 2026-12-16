@@ -13,6 +13,7 @@ safety, Telegram gateway recovery, and Qwen4 sampling.
 - **Quick Start recommendation:** first-run setup now recommends and preselects **Chat** instead of Auto; Auto and Code stay one click away in the same row and top bar.
 
 ### Fixed
+- **Coder budget after context shrink:** masking, emergency eviction and LLM compression now rebase real-token calibration to the post-shrink estimate instead of zeroing it, preventing the 1.35 unknown-estimate clamp from collapsing the next round to 512 output / 1 thinking token.
 - **Qwen4 coding sampling:** Code/Duo thinking rounds now select `sampling_thinking_code` and non-thinking rounds `sampling_text`, so Qwen4 runs its official Thinking (T=1.0, top_p=0.95) and Non-Thinking (T=0.7, top_p=0.80, presence_penalty=1.5) profiles with mode-aware presence penalties instead of applying the thinking profile to both.
 - **Qwen4 setup/updater:** `add_model.py` now seeds the official Qwen4 sampling profiles instead of generic 0.6 defaults; shipped Qwen4 base profiles and updater/Linux-installer preservation of `model_configs/user` custom profiles were verified.
 - **Telegram gateway stale locks:** a stale lock whose delete is denied is moved aside and replaced; clearer live/concurrent start errors; retired lock files are cleaned up.

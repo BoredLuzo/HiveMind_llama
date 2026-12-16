@@ -10,6 +10,10 @@ This is a focused polish release: Quick Start and chat controls are clearer, an 
 - **Steadier scrolling:** chat keeps following new content, code-panel tabs scroll with the mouse wheel and the close button stays reachable, and thinking blocks take over the wheel only when you deliberately point at them.
 - **Fewer idle writes:** the engine heartbeat writes on activity changes and every 30 seconds during a run, and only every 15 minutes while idle (about 99% fewer idle writes).
 
+## Context & Coding Budget
+
+- **Stable tool budgets after context masking:** masking, emergency eviction and LLM compression now rebase the token calibration to the post-shrink estimate. The next code round keeps a usable output and thinking budget instead of collapsing to 512 tokens / 1 thinking token, so larger edits are not cut off.
+
 ## Safety & Gateway
 
 - **Destructive gate timeout:** the new `duo_destructive_gate_timeout_s` setting caps how long an unanswered destructive-gate card waits (0 keeps the legacy pause timeout; `HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S` overrides it). The gate remains fail-closed.

@@ -21,6 +21,7 @@ from context.ctx_guard import (
     decide_context_action as _decide_context_action,
     DEFAULT_EVICT_TARGET_PCT as _EVICT_TARGET_PCT,
     DEFAULT_EVICT_HARD_FLOOR_PCT as _EVICT_HARD_FLOOR_PCT,
+    rebase_shrink_calibration as _rebase_shrink_calibration,
 )
 from core.duo.preflight import calib_est_tokens as _calib_tokens
 from utils.token import (
@@ -160,10 +161,10 @@ def _ctx_shrink_round(
 ) -> _CtxShrinkResult:
     """Emergency-evict + mask-before-compress decision.
 
-    Mutates `dtool_msgs` (in-place eviction) and resets `coder_real_prompt_tokens`
+    Mutates `dtool_msgs` (in-place eviction) and rebases `coder_real_prompt_tokens`
     / `coder_est_at_real` + `res.guard_tokens` whenever eviction/masking shrinks
-    the context, so follow-up checks see post-shrink counts rather than stale
-    pre-mask totals.
+    the context, so follow-up checks see post-shrink counts and the next round
+    keeps the calibrated clamp factor.
     """
     res = _CtxShrinkResult(est_tokens=int(est_tokens), guard_tokens=int(guard_tokens))
     # CACHE-FRIENDLY (2026-09-04): compression is the
@@ -208,15 +209,18 @@ def _ctx_shrink_round(
         )
         if _evicted_n > 0:
             _real_before_evict = int(res.guard_tokens)
-            # METER-FIX: pre-eviction real prompt tokens are stale now — reset
-            # BEFORE recomputing est_tokens/guard_tokens so _decide_context_action
-            # sees the post-eviction token count.
-            coder_real_prompt_tokens[0] = 0
-            coder_est_at_real[0] = 0
+            # METER-FIX: pre-eviction real prompt tokens are stale now.
+            # Rebase to the post-evict estimate so _decide_context_action sees
+            # the post-eviction count and the next round keeps the calibrated
+            # 1.05 clamp factor (a zero reset forced the 1.35 factor).
+            _raw_after = _est_ctx_int(dtool_msgs, image_tokens)
+            _rebase_shrink_calibration(
+                coder_real_prompt_tokens, coder_est_at_real, _raw_after,
+            )
             res.est_tokens = _calib_tokens(
                 coder_real_prompt_tokens,
                 coder_est_at_real,
-                _est_ctx_int(dtool_msgs, image_tokens),
+                _raw_after,
             )
             res.guard_tokens = int(res.est_tokens)
             logger.warning(
@@ -276,14 +280,17 @@ def _ctx_shrink_round(
             logger.warning("[CTX-MASK] failed: %s", _mask_err)
             res.masked_n = 0
         if res.masked_n > 0:
-            # Stale pre-mask real prompt tokens must be cleared so
-            # res.guard_tokens reflects the post-mask estimate cleanly.
-            coder_real_prompt_tokens[0] = 0
-            coder_est_at_real[0] = 0
+            # Stale pre-mask real prompt tokens must be rebased so
+            # res.guard_tokens reflects the post-mask estimate and the next
+            # round keeps the calibrated clamp factor.
+            _raw_after = _est_ctx_int(dtool_msgs, image_tokens)
+            _rebase_shrink_calibration(
+                coder_real_prompt_tokens, coder_est_at_real, _raw_after,
+            )
             res.est_tokens = _calib_tokens(
                 coder_real_prompt_tokens,
                 coder_est_at_real,
-                _est_ctx_int(dtool_msgs, image_tokens),
+                _raw_after,
             )
             res.guard_tokens = int(res.est_tokens)
             if res.guard_tokens <= int(compress_threshold):

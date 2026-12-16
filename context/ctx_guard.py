@@ -221,6 +221,24 @@ def min_viable_tool_budget(max_output: int, floor: int = 1024,
     return max(int(floor), min(eff_cap, req // 2))
 
 
+def rebase_shrink_calibration(
+    real_prompt_tokens: list,
+    est_at_real: list,
+    est_after_shrink: int,
+) -> int:
+    """Rebase real-token calibration after masking/compression rewrote the prompt.
+
+    The post-shrink estimate becomes the baseline (ratio 1.0) until the next
+    usage_meta reports real prompt tokens. A zero reset made the next round
+    use the 1.35 unknown-estimate factor, which can leave no headroom and
+    collapse max_tokens to 512 (thinking to 1 token).
+    """
+    baseline = max(1, int(est_after_shrink or 0))
+    real_prompt_tokens[0] = baseline
+    est_at_real[0] = baseline
+    return baseline
+
+
 def clamp_coder_ctx_to_slot(requested: int, actual: int) -> int:
     """After a graceful downshift the run must keep asking for the slot ctx.
 
