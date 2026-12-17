@@ -242,6 +242,10 @@ if [ -n "$TARGET_DIR" ]; then
 fi
 
 if [ "$USE_SYSTEMD" -eq 1 ]; then
+  if [ ! -d /run/systemd/system ]; then
+    echo "  [WARN] systemd is not running on this host; --systemd cannot enable the service." >&2
+    echo "         For a normal local install without systemd, run ./install.sh instead." >&2
+  fi
   if [ "$TARGET_EXPLICIT" -eq 0 ]; then
     TARGET_DIR="$(_ask_install_dir "/opt/hivemind")"
     echo "  [..] Install directory: $TARGET_DIR"

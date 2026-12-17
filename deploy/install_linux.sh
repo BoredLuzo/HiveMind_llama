@@ -251,6 +251,11 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+if [ ! -d /run/systemd/system ]; then
+  echo "  [WARN] systemd is not running on this host - --systemd installs the unit but cannot enable/start it." >&2
+  echo "         Use ./install.sh for a normal local install without systemd." >&2
+fi
+
 if [ "$PROFILE" != "autofit" ] && [ "$PROFILE" != "8gb" ]; then
   echo "Error: HIVEMIND_PROFILE must be autofit or 8gb (got: $PROFILE)"
   exit 1
@@ -280,6 +285,27 @@ for _grp in render video; do
     usermod -aG "$_grp" "$SVC_USER" || echo "  [WARN] could not add $SVC_USER to $_grp group" >&2
   fi
 done
+
+# TRAVERSE-PREFLIGHT (audit 2026-12-17): custom systemd install dirs under a
+# private home (e.g. /home/alice/hivemind) fail at service start with CHDIR
+# when the service user cannot traverse the existing parent. Detect that now,
+# before packages or files are installed, and fail with an actionable hint.
+_traverse_probe="$INSTALL_DIR"
+while [ ! -e "$_traverse_probe" ] && [ "$_traverse_probe" != "/" ]; do
+  _traverse_probe="$(dirname "$_traverse_probe")"
+done
+_traverse_ok=0
+if command -v runuser >/dev/null 2>&1 && runuser -u "$SVC_USER" -- test -x "$_traverse_probe" 2>/dev/null; then
+  _traverse_ok=1
+elif su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' sh "$_traverse_probe" 2>/dev/null; then
+  _traverse_ok=1
+fi
+if [ "$_traverse_ok" -ne 1 ]; then
+  echo "Error: service user '$SVC_USER' cannot traverse '$_traverse_probe' (missing execute permission)." >&2
+  echo "       Choose an install directory under /opt or /srv (e.g. /opt/hivemind, /srv/hivemind)," >&2
+  echo "       or grant access first: sudo setfacl -m u:$SVC_USER:x '$_traverse_probe' (or chmod o+x)." >&2
+  exit 1
+fi
 
 echo "[2/8] Installing system dependencies..."
 # UV-CONSISTENCY (2026-09-09): uv provisions the interpreter and the venv,

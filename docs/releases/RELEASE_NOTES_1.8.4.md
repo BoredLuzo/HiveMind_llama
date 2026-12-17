@@ -8,6 +8,7 @@ This follow-up makes Linux installation and updates friendlier: the installer no
 - **Copy only when confirmed:** local full installs copy to a custom target only after the confirmation; answering `N` installs and copies nothing. Unwritable targets fail with a clear message and a `--systemd` hint instead of a silent root fallback.
 - **Root-owned local updates:** normal local installs and updates stay as your user without sudo. If a local folder is not writable (for example it is root-owned), `update.sh` retries once with sudo and preserves the caller's cwd and all arguments such as `--zip`; systemd keeps its existing service-user update path. The final install summary now names the chosen directory.
 - **Linux path audit fixes:** a failed `rsync`/`tar` copy to a custom target now aborts before any install step runs, and `deploy/install_linux.sh` expands `~/...` paths correctly for `--install-dir`, `--log-dir` and `--models-dir`.
+- **systemd preflight for custom paths:** `--systemd` warns immediately when systemd is not running. If the service user cannot traverse the chosen install directory (for example a private home folder), the installer stops before packages or files are installed and names the fix (`setfacl`/`chmod`) or a safer directory under `/opt` or `/srv`.
 
 ## Qwen4 Ngram/PLE Tables
 

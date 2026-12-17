@@ -13,6 +13,7 @@ includes the Linux path audit fixes.
 
 ### Fixed
 - **Linux custom-target copy and path expansion:** `install.sh` now aborts with a clear error when copying to a custom install directory fails (`rsync`/`tar`), before any install step runs. `deploy/install_linux.sh` now expands `~/...` paths correctly in `--install-dir`/`--log-dir`/`--models-dir` instead of leaving the tilde literal.
+- **systemd preflight for custom paths:** `--systemd` now warns immediately when systemd is not running and aborts before installing when the service user cannot traverse the chosen install directory, with concrete `setfacl`/`chmod` or `/opt`/`/srv` guidance instead of a late service-start failure.
 
 ## [1.8.3] - 2026-12-15
 

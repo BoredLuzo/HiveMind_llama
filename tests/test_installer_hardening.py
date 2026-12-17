@@ -153,6 +153,9 @@ check("systemctl guarded on non-systemd hosts",
       and SH.index("[ -d /run/systemd/system ]") < SH.index("systemctl daemon-reload"))
 check("non-systemd path reports the unit + manual start",
       "systemd is not running (container?)" in SH)
+check("install_linux.sh warns about a non-systemd host before installing",
+      "systemd is not running on this host" in SH
+      and SH.index("systemd is not running on this host") < SH.index("Creating $SVC_USER user"))
 check("destination chowned to the service user",
       'chown -R "$SVC_USER:$SVC_GROUP" "$INSTALL_DIR" "$LOG_DIR"' in SH)
 check("uv python provisioned under the install dir (not root's 0700 home)",
@@ -230,12 +233,22 @@ check("install.sh uses the same rocm/vulkan detection",
       and 'BACKEND="$(hm_detect_backend)"' in INST_SH)
 check("install.sh installs no distro packages (hints only)",
       not re.search(r"^\s*(sudo\s+)?(apt-get|apt|dnf|pacman|zypper)\s+(install|-S)", INST_SH, re.M))
+check("install.sh --systemd warns early without a running systemd",
+      "systemd is not running on this host" in INST_SH
+      and INST_SH.index("systemd is not running on this host") < INST_SH.index('_ask_install_dir "/opt/hivemind"'))
 check("no partial-upgrade pacman -Sy",
       "pacman -Sy" not in SH and "pacman -Sy" not in LSP_SH
       and "pacman -S --needed" in SH and "pacman -S --needed" in LSP_SH)
 check("su traverse check passes the path as $1 (sh as $0)",
       """su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' sh "$INSTALL_DIR\"""" in SH
       and """'test -x "$1"' -- "$INSTALL_DIR\"""" not in SH)
+check("service-user traversal is checked before system packages/files are installed",
+      "_traverse_probe" in SH and "cannot traverse '$_traverse_probe'" in SH
+      and SH.index("cannot traverse '$_traverse_probe'") < SH.index("[2/8] Installing system dependencies"))
+check("traversal preflight checks as the service user and suggests ACL/chmod or /opt-/srv",
+      'runuser -u "$SVC_USER" -- test -x "$_traverse_probe"' in SH
+      and "setfacl -m u:$SVC_USER:x" in SH and "chmod o+x" in SH
+      and "under /opt or /srv" in SH)
 _upd_last = UPD_SH.rstrip().splitlines()[-1]
 check("update.sh self-swap failure warns and exits non-zero",
       "FINAL SELF-SWAP" in UPD_SH and "self-swap failed" in _upd_last

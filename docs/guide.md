@@ -589,6 +589,10 @@ between the latest build and the one tested with this release (`pinned`).
 - **Windows:** `deploy\install_windows.bat` as Administrator (uses NSSM)
 
 Both restart HiveMind after a crash or a reboot. `/health` reports the status.
+`--systemd` needs a running systemd; for a local install without systemd use
+`./install.sh`. A custom install directory must be traversable by the service
+user — the installer checks this before copying and suggests `setfacl`/`chmod`
+or a directory under `/opt` or `/srv`.
 
 ## Known limitations
 
