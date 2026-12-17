@@ -22,7 +22,7 @@ _expand_and_resolve_path() {
   raw="${raw#\'}"
   case "$raw" in
     "~")   raw="$HOME" ;;
-    "~/"*) raw="$HOME/${raw#~/}" ;;
+    "~/"*) raw="$HOME/${raw:2}" ;;
   esac
   if [[ "$raw" != /* ]]; then
     raw="$CALL_CWD/$raw"

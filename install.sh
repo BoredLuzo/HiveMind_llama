@@ -373,11 +373,17 @@ _sync_to_target_dir() {
   if command -v rsync >/dev/null 2>&1; then
     _ex_args=()
     for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "/$_e"); done
-    rsync -a "${_ex_args[@]}" "$SCRIPT_DIR"/ "$TARGET_DIR"/
+    if ! rsync -a "${_ex_args[@]}" "$SCRIPT_DIR"/ "$TARGET_DIR"/; then
+      echo "  [ERROR] Copying HiveMind to '$TARGET_DIR' failed (rsync)." >&2
+      exit 1
+    fi
   else
     _ex_args=()
     for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "./$_e"); done
-    tar -C "$SCRIPT_DIR" "${_ex_args[@]}" -cf - . | tar -C "$TARGET_DIR" -xf -
+    if ! tar -C "$SCRIPT_DIR" "${_ex_args[@]}" -cf - . | tar -C "$TARGET_DIR" -xf -; then
+      echo "  [ERROR] Copying HiveMind to '$TARGET_DIR' failed (tar)." >&2
+      exit 1
+    fi
   fi
   SCRIPT_DIR="$TARGET_DIR"
   cd "$SCRIPT_DIR"

@@ -460,6 +460,8 @@ def test_linux_install_dir_prompt_and_root_update():
           and '>&2' in ask_fn)
     check("install-dir expansion handles ~ before arbitrary ~/ paths",
           '${raw:2}' in expand_fn)
+    check("install_linux.sh path expansion resolves ~/ paths too",
+          '${raw:2}' in _sh_func(SH, "_expand_and_resolve_path"))
 
     _local_prompt = 'TARGET_DIR="$(_ask_install_dir "$SCRIPT_DIR")"'
     _systemd_prompt = 'TARGET_DIR="$(_ask_install_dir "/opt/hivemind")"'
@@ -491,6 +493,10 @@ def test_linux_install_dir_prompt_and_root_update():
     check("custom local sync uses the existing guard and clear unwritable error",
           '_guard_target_dir "$TARGET_DIR"' in sync_fn
           and "not writable" in sync_fn and "--systemd" in sync_fn)
+    check("custom-target copy failures abort before install steps",
+          "if ! rsync -a" in sync_fn and "if ! tar -C" in sync_fn
+          and "Copying HiveMind to '$TARGET_DIR' failed (rsync)." in sync_fn
+          and "Copying HiveMind to '$TARGET_DIR' failed (tar)." in sync_fn)
     check("install summary names the actual install directory",
           "   Directory:    $SCRIPT_DIR" in INST_SH)
     check("install.sh --help documents the prompt and explicit skip",
@@ -576,6 +582,12 @@ def test_linux_install_dir_prompt_and_root_update():
         '[ "$(cat "$T/foreign/data.txt")" = "stay" ] && echo "foreign_kept=1" || echo "foreign_kept=0"',
         'SCRIPT_DIR="$(cd "$T/src" && pwd -P)"; TARGET_DIR="$SCRIPT_DIR"',
         '_sync_to_target_dir >/dev/null 2>&1; echo "samedir_rc=$?"',
+        'mkdir -p "$T/fakebin"',
+        r'printf "#!/usr/bin/env bash\nexit 1\n" > "$T/fakebin/tar"; chmod +x "$T/fakebin/tar"',
+        r'cp "$T/fakebin/tar" "$T/fakebin/rsync"',
+        'SCRIPT_DIR="$(cd "$T/src" && pwd -P)"; TARGET_DIR="$T/fail target"',
+        '( PATH="$T/fakebin:$PATH" _sync_to_target_dir ) >"$T/fail.log" 2>&1; echo "copyfail_rc=$?"',
+        'grep -q "Copying HiveMind" "$T/fail.log" && echo "copyfail_msg=1" || echo "copyfail_msg=0"',
     ]) + "\n"
     _sr = subprocess.run([bash, "-s"], input=_sync_script.encode("utf-8"),
                          capture_output=True, timeout=90)
@@ -589,6 +601,9 @@ def test_linux_install_dir_prompt_and_root_update():
     check("custom sync refuses foreign target and is a no-op for the source dir",
           _sres.get("foreign_rc") not in (None, "0")
           and _sres.get("foreign_kept") == "1" and _sres.get("samedir_rc") == "0",
+          f"out={_sout.strip()}")
+    check("custom sync aborts cleanly when the copy command fails",
+          _sres.get("copyfail_rc") not in (None, "0") and _sres.get("copyfail_msg") == "1",
           f"out={_sout.strip()}")
 
     with tempfile.TemporaryDirectory() as _td:
