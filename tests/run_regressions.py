@@ -520,6 +520,7 @@ SUITES = [
     ("qwen4_and_compression_polish", "tests/test_qwen4_and_compression_polish.py", 30),
     ("qwen4_vram_and_engram", "tests/test_qwen4_vram_and_engram.py", 30),
     ("qwen4_hip_integration", "tests/test_qwen4_hip_integration.py", 30),
+    ("ngram_shard_autodetect", "tests/test_ngram_shard_autodetect.py", 60),
     ("fetch_required_sidecar", "tests/test_fetch_required_sidecar.py", 30),
     ("model_ready",            "tests/test_model_ready.py",            60),
     ("run_error",              "tests/test_run_error.py",              60),

@@ -2,6 +2,7 @@
 
 ### Added
 - **Linux install directory and root-owned updates:** `install.sh` now asks for the install directory for interactive local and `--systemd` installs (Enter keeps the current folder / `/opt/hivemind`); `--install-dir`, `--dir` and `HIVEMIND_INSTALL_DIR` skip the prompt, while `--optionals`, `--lsp`, `--step` and `--move-to` do not ask. Local installs and updates stay sudo-free; `update.sh` retries once with sudo when a local folder is not writable (root-owned), and systemd keeps its service-user path.
+- **Qwen4 ngram/PLE tables keep their own names:** header-based autodetection pairs auxiliary n-gram tables (for example `ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf`) with their canonical split main, hides them from the model list, counts them in Engram/size metadata, and passes them to llama.cpp via `--ple`. Canonical `...-00002-of-00002.gguf` shards remain unchanged (no `--ple`); when both Q8_0 and BF16 tables exist, BF16 wins.
 
 ## [1.8.3] - 2026-12-15
 

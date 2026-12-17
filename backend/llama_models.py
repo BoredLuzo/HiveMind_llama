@@ -333,6 +333,10 @@ def _build_index() -> dict[str, Path]:
     # with a worse one the moment a second file appeared.
     _name_cands: dict[str, list[Path]] = {}
     _known_tags = _known_filename_tags()
+    try:
+        from backend.gguf_meta import probe_auxiliary_ngram_shard as _probe_aux_ngram
+    except (ImportError, OSError):
+        _probe_aux_ngram = None
 
     for gguf in gguf_files:
         fname_lower = gguf.name.lower()
@@ -345,6 +349,17 @@ def _build_index() -> dict[str, Path]:
         if _shard_m and int(_shard_m.group(1)) > 1:
             _logger.debug(f"Skipping split-GGUF shard >1: {gguf.name}")
             continue
+
+        # Auxiliary ngram/PLE tables may keep their original name and live in
+        # any subfolder of MODELS_DIR. Identify them by GGUF header rather than
+        # by filename, so they never appear as a standalone model.
+        if _probe_aux_ngram is not None:
+            try:
+                if _probe_aux_ngram(gguf):
+                    _logger.debug(f"Skipping auxiliary ngram/PLE shard: {gguf.name}")
+                    continue
+            except (OSError, ValueError, TypeError):
+                pass
 
         canonical_names = _parse_gguf_filename(gguf.name)
         if not canonical_names:

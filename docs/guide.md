@@ -401,6 +401,9 @@ Which ones to pick:
 Vision files and draft models are downloaded together with their model. Models you
 already have can be registered with `[R]` or `[C]`. If a model needs a newer
 llama.cpp, the download and the updater say so and offer the update.
+Qwen4 n-gram tables may keep their original filename and subfolder; HiveMind pairs
+them with the main model by GGUF header and passes them via `--ple`, without
+listing them as separate models.
 
 ## UI and control
 

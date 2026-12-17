@@ -151,7 +151,23 @@ def _missing_shards(path: Path) -> list[str]:
     total = int(m.group(2))
     base = path.stem[:m.start()]
     names = [f"{base}-{i:05d}-of-{total:05d}{path.suffix}" for i in range(1, total + 1)]
-    return [n for n in names if not (path.parent / n).is_file()]
+    missing = [i for i, n in enumerate(names, start=1) if not (path.parent / n).is_file()]
+    if not missing:
+        return []
+    # A pure ngram/PLE auxiliary shard detected by GGUF header covers its
+    # canonical slot even when it kept its original filename in a subfolder.
+    try:
+        from backend.gguf_meta import extra_ngram_shards, probe_auxiliary_ngram_shard
+        covered: set[int] = set()
+        for extra in extra_ngram_shards(path):
+            info = probe_auxiliary_ngram_shard(extra) or {}
+            no = info.get("split_no")
+            # GGUF split.no is zero-based; shard names are one-based.
+            if isinstance(no, int) and 1 <= no + 1 <= total:
+                covered.add(no + 1)
+    except (ImportError, OSError, ValueError, TypeError):
+        covered = set()
+    return [names[i - 1] for i in missing if i not in covered]
 
 
 # ── llama.cpp ────────────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import glob
 import logging
+import os
 import re
 import struct
 from pathlib import Path
@@ -61,6 +62,9 @@ _WANT_SUFFIXES = frozenset({
 
 # Cache keyed by resolved path string -> (mtime_ns, size, parsed dict)
 _META_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
+# Ngram/PLE header probes: (resolved path, mtime_ns, size) -> parsed facts | None
+_AUX_NGRAM_CACHE: dict[tuple[str, int, int], dict[str, int] | None] = {}
+_MAIN_SPLIT_CACHE: dict[tuple[str, int, int], dict[str, Any] | None] = {}
 # Parent-dir listing cache for detect_sibling_files: parent_str -> (dir_mtime_ns, entries)
 _SIBLING_DIR_CACHE: dict[str, tuple[int, list[tuple[Path, bool, str, str | None]]]] = {}
 
@@ -90,6 +94,8 @@ _TPL_EQ_RE = re.compile(r"(?<!\.)\b(?:_effort_raw|reasoning_effort)\s*==\s*['\"]
 def clear_cache() -> None:
     """Clear the cached GGUF metadata and reasoning-info maps (primarily for tests/rescan)."""
     _META_CACHE.clear()
+    _AUX_NGRAM_CACHE.clear()
+    _MAIN_SPLIT_CACHE.clear()
     _SIBLING_DIR_CACHE.clear()
     _REASONING_INFO_CACHE.clear()
 
@@ -429,8 +435,276 @@ def _derive_kv_bytes(
     return round(elems_per_tok * (18.0 / 32.0)), round(elems_per_tok * 2.0)
 
 
+def _probe_main_ple_split(path: Path) -> dict[str, Any] | None:
+    """Read split/PLE header facts from a main split GGUF (no tensor scan).
+
+    Own cache, deliberately independent of read_gguf_metadata(): that function
+    calls _list_split_shards() -> extra_ngram_shards(), so using it here would
+    recurse.
+    """
+    try:
+        if not path.is_file():
+            return None
+        resolved = path.resolve()
+        st = path.stat()
+    except OSError:
+        return None
+    ckey = (str(resolved), st.st_mtime_ns, st.st_size)
+    if ckey in _MAIN_SPLIT_CACHE:
+        return _MAIN_SPLIT_CACHE[ckey]
+    info: dict[str, Any] | None = None
+    try:
+        with path.open("rb") as f:
+            if _read_exact(f, 4) != _GGUF_MAGIC:
+                raise ValueError("not GGUF")
+            (version,) = struct.unpack("<I", _read_exact(f, 4))
+            if version not in (2, 3):
+                raise ValueError("unsupported GGUF version")
+            _tensor_count, kv_count = struct.unpack("<QQ", _read_exact(f, 16))
+            if kv_count > _MAX_KV_COUNT:
+                raise ValueError("GGUF kv_count exceeds guard")
+            split_no: Any = None
+            split_count: Any = None
+            split_tensors: Any = None
+            arch = ""
+            ple_key = False
+            for _ in range(kv_count):
+                key = _read_str(f)
+                (vtype,) = struct.unpack("<I", _read_exact(f, 4))
+                low = key.lower()
+                if key == "split.no":
+                    split_no = _read_value(f, vtype, key)
+                elif key == "split.count":
+                    split_count = _read_value(f, vtype, key)
+                elif key == "split.tensors.count":
+                    split_tensors = _read_value(f, vtype, key)
+                elif key == "general.architecture":
+                    _arch = _read_value(f, vtype, key)
+                    if isinstance(_arch, str):
+                        arch = _arch.strip().lower()
+                else:
+                    if ".ple." in low or "engram" in low or "per_layer_token" in low:
+                        ple_key = True
+                    _skip_value(f, vtype)
+            if (
+                isinstance(split_no, int) and not isinstance(split_no, bool) and split_no == 0
+                and isinstance(split_count, int) and not isinstance(split_count, bool)
+                and split_count > 1
+                and (arch == "qwen4exp" or ple_key)
+            ):
+                info = {
+                    "split_no": split_no,
+                    "split_count": split_count,
+                    "split_tensors_count": (
+                        int(split_tensors)
+                        if isinstance(split_tensors, int) and not isinstance(split_tensors, bool)
+                        else 0
+                    ),
+                    "architecture": arch,
+                    "ple_capable": True,
+                }
+    except (OSError, EOFError, struct.error, ValueError, OverflowError, UnicodeDecodeError):
+        info = None
+    _MAIN_SPLIT_CACHE[ckey] = info
+    return info
+
+
+def probe_auxiliary_ngram_shard(path: str | Path) -> dict[str, int] | None:
+    """Return split facts when `path` is a pure ngram/PLE auxiliary shard.
+
+    Ngram tables from ISTA-DASLab carry only `split.*` metadata (no architecture
+    or tokenizer keys) and hold only `per_layer_token_embd`/`engram` tensors.
+    That header shape identifies them independently of their filename or folder.
+    Normal main GGUFs exit on the first `general.architecture` (or tokenizer)
+    key; results are cached by (resolved path, mtime_ns, size).
+    """
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return None
+        resolved = p.resolve()
+        st = p.stat()
+    except (OSError, TypeError, ValueError):
+        return None
+    ckey = (str(resolved), st.st_mtime_ns, st.st_size)
+    if ckey in _AUX_NGRAM_CACHE:
+        return _AUX_NGRAM_CACHE[ckey]
+    info: dict[str, int] | None = None
+    try:
+        with p.open("rb") as f:
+            if _read_exact(f, 4) != _GGUF_MAGIC:
+                raise ValueError("not GGUF")
+            (version,) = struct.unpack("<I", _read_exact(f, 4))
+            if version not in (2, 3):
+                raise ValueError("unsupported GGUF version")
+            tensor_count, kv_count = struct.unpack("<QQ", _read_exact(f, 16))
+            if kv_count > _MAX_KV_COUNT or tensor_count > _MAX_TENSOR_COUNT:
+                raise ValueError("GGUF header exceeds guard")
+            split_no: Any = None
+            split_count: Any = None
+            split_tensors: Any = None
+            for _ in range(kv_count):
+                key = _read_str(f)
+                (vtype,) = struct.unpack("<I", _read_exact(f, 4))
+                low = key.lower()
+                if key == "general.architecture" or low.startswith("tokenizer."):
+                    raise ValueError("main model metadata, not an auxiliary table")
+                if key == "split.no":
+                    split_no = _read_value(f, vtype, key)
+                elif key == "split.count":
+                    split_count = _read_value(f, vtype, key)
+                elif key == "split.tensors.count":
+                    split_tensors = _read_value(f, vtype, key)
+                else:
+                    _skip_value(f, vtype)
+            if (
+                not isinstance(split_no, int) or isinstance(split_no, bool)
+                or split_no <= 0
+                or not isinstance(split_count, int) or isinstance(split_count, bool)
+                or split_count <= 1 or split_no >= split_count
+            ):
+                raise ValueError("not a positive split part")
+            if tensor_count <= 0:
+                raise ValueError("no tensors")
+            for _ in range(tensor_count):
+                tname = _read_str(f).lower()
+                if "per_layer_token_embd" not in tname and "engram" not in tname:
+                    raise ValueError("non-PLE tensor")
+                (ndims,) = struct.unpack("<I", _read_exact(f, 4))
+                if ndims > _MAX_TENSOR_DIMS:
+                    raise ValueError("GGUF tensor ndims exceeds guard")
+                if ndims:
+                    _read_exact(f, 8 * ndims)
+                _read_exact(f, 12)  # ggml type + tensor data offset
+            info = {
+                "split_no": split_no,
+                "split_count": split_count,
+                "split_tensors_count": (
+                    int(split_tensors)
+                    if isinstance(split_tensors, int) and not isinstance(split_tensors, bool)
+                    else 0
+                ),
+                "tensor_count": int(tensor_count),
+            }
+    except (OSError, EOFError, struct.error, ValueError, OverflowError, UnicodeDecodeError):
+        info = None
+    _AUX_NGRAM_CACHE[ckey] = info
+    return info
+
+
+def _ngram_search_root(main_abs: Path) -> Path:
+    """MODELS_DIR when the main is inside it; otherwise the main's own folder."""
+    try:
+        from backend.llama_models import MODELS_DIR as _models_dir
+        root = Path(_models_dir).resolve()
+        if main_abs.is_relative_to(root):
+            return root
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError):
+        pass
+    return main_abs.parent
+
+
+def _iter_ngram_candidates(root: Path) -> list[Path]:
+    """Recursively collect GGUF-ish files below root (hidden dirs skipped)."""
+    found: list[Path] = []
+    try:
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for fn in sorted(filenames):
+                low = fn.lower()
+                if low.endswith(".gguf") or low.endswith(".gguf_file"):
+                    found.append(Path(dirpath) / fn)
+    except OSError:
+        return found
+    return sorted(found, key=lambda p: str(p).lower())
+
+
+def extra_ngram_shards(main_path: str | Path) -> list[Path]:
+    """Find header-verified ngram/PLE tables for a canonical split main GGUF.
+
+    Only canonical `...-00001-of-NNNNN.gguf` main files are considered. If all
+    canonical shard files are present, returns []. Otherwise missing slots are
+    matched against auxiliary GGUF headers anywhere below MODELS_DIR (or the
+    main's folder when the main lives outside MODELS_DIR). Matching is
+    deterministic: name-token overlap first, larger file second (so BF16 wins
+    over Q8_0 when both tables exist). Original paths are returned unchanged.
+    """
+    p = Path(main_path)
+    m = _SPLIT_SHARD_RE.match(p.stem)
+    if not m or int(m.group("idx")) != 1:
+        return []
+    total = int(m.group("total"))
+    if total <= 1:
+        return []
+    main_info = _probe_main_ple_split(p)
+    if not main_info or int(main_info.get("split_count") or 0) != total:
+        return []
+    base = m.group("base")
+    # GGUF split.no is zero-based; canonical filenames are one-based.  With
+    # main split.no=0 (00001-of-00002), a missing canonical 00002 maps to
+    # candidate split_no=1.
+    missing_canonical = [
+        i for i in range(1, total + 1)
+        if not (p.parent / f"{base}-{i:05d}-of-{total:05d}{p.suffix}").is_file()
+    ]
+    if not missing_canonical:
+        return []
+    missing_split_nos = {i - 1 for i in missing_canonical}
+    try:
+        main_abs = p.resolve()
+    except OSError:
+        main_abs = p
+    main_tokens = set(_split_tokens(base))
+    main_split_tensors = int(main_info.get("split_tensors_count") or 0)
+    candidates: dict[int, list[tuple[int, int, str, Path]]] = {
+        no: [] for no in missing_split_nos
+    }
+    for cand in _iter_ngram_candidates(_ngram_search_root(main_abs)):
+        try:
+            if cand.resolve() == main_abs:
+                continue
+        except OSError:
+            continue
+        # A canonical `...-00002-of-00002.gguf` from another quant/model in
+        # MODELS_DIR is that model's second shard, not an auxiliary table for
+        # this main. Auxiliary tables may have any name, but a canonical split
+        # name only belongs to its own base.
+        cm = _SPLIT_SHARD_RE.match(cand.stem)
+        if cm and cm.group("base").lower() != base.lower():
+            continue
+        info = probe_auxiliary_ngram_shard(cand)
+        if not info:
+            continue
+        split_no = info.get("split_no")
+        if not isinstance(split_no, int) or split_no not in candidates:
+            continue
+        if info.get("split_count") != total:
+            continue
+        cand_split_tensors = int(info.get("split_tensors_count") or 0)
+        if main_split_tensors and cand_split_tensors and cand_split_tensors != main_split_tensors:
+            continue
+        try:
+            size = cand.stat().st_size
+        except OSError:
+            continue
+        score = len(main_tokens & set(_split_tokens(cand.stem)))
+        candidates[split_no].append((score, size, str(cand).lower(), cand))
+    out: list[Path] = []
+    for i in missing_canonical:
+        choices = candidates.get(i - 1) or []
+        if not choices:
+            continue
+        choices.sort(key=lambda e: (-e[0], -e[1], e[2]))
+        out.append(choices[0][3])
+    return out
+
+
 def _list_split_shards(path: Path) -> list[Path]:
-    """Return sorted sibling shard paths for a split GGUF, or `[path]` for single files."""
+    """Return sorted sibling shard paths for a split GGUF, or `[path]` for single files.
+
+    A split with a missing canonical part joins the header-verified auxiliary
+    ngram/PLE tables for those slots, so size and Engram accounting see them.
+    """
     m = _SPLIT_SHARD_RE.match(path.stem)
     if not m:
         return [path]
@@ -442,8 +716,23 @@ def _list_split_shards(path: Path) -> list[Path]:
             key=lambda p: p.name.lower(),
         )
     except OSError:
-        return [path]
-    return shards if len(shards) > 1 else [path]
+        shards = []
+    canonical = shards if len(shards) > 1 else [path]
+    extras = extra_ngram_shards(path)
+    if not extras:
+        return canonical
+    seen: set[str] = set()
+    out: list[Path] = []
+    for shard in [*canonical, *extras]:
+        try:
+            key = str(shard.resolve())
+        except OSError:
+            key = str(shard)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(shard)
+    return out
 
 
 def _scan_shard_tensor_bytes(f: BinaryIO, tensor_count: int) -> tuple[int, int, int]:

@@ -1813,6 +1813,36 @@ async def _phase_model_flags(self, cmd, model: str, _model_base: str,
         cmd.extend(_reg_extra_args)
         logger.info(f"Extra args (profile) for {model}: {_reg_extra_args}")
 
+    # ── External ngram/PLE table (Qwen4, header-detected) ────────────────
+    # The ISTA-DASLab ngram table may keep its original name/folder; when the
+    # canonical second shard is absent, gguf_meta matches it by GGUF header.
+    # llama.cpp takes each table through --ple (external PLE/shard loading).
+    _ngram_paths: list[Path] = []
+    try:
+        from backend.gguf_meta import extra_ngram_shards as _extra_ngram_shards
+        if gguf_path:
+            _ngram_paths = _extra_ngram_shards(Path(gguf_path))
+    except (ImportError, OSError, ValueError, TypeError) as _ng_exc:
+        logger.debug("[NGRAM] auxiliary table lookup skipped: %s", _ng_exc)
+    if _ngram_paths:
+        try:
+            from backend.manager_load import _help_supports as _ng_help_supports
+            _ple_ok = await _ng_help_supports("--ple")
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as _ng_exc:
+            logger.debug("[NGRAM] --ple help probe failed: %s", _ng_exc)
+            _ple_ok = False
+        if _ple_ok:
+            for _ngram_path in _ngram_paths:
+                cmd += ["--ple", str(_ngram_path)]
+                logger.info("[NGRAM] Auto-detected PLE table for %s: %s (--ple)", model, _ngram_path)
+        else:
+            logger.warning(
+                "[NGRAM] PLE table(s) detected for %s, but this llama.cpp does not support --ple: %s. "
+                "Update llama.cpp or name the table like the next canonical part "
+                "(e.g. ...-00002-of-00002.gguf).",
+                model, ", ".join(str(_p) for _p in _ngram_paths),
+            )
+
     return _ModelFlagsPhase(cmd=cmd, mmproj_resolved=_mmproj_resolved)
 
 
