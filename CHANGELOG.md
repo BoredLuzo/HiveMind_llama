@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Added
+- **Linux install directory and root-owned updates:** `install.sh` now asks for the install directory for interactive local and `--systemd` installs (Enter keeps the current folder / `/opt/hivemind`); `--install-dir`, `--dir` and `HIVEMIND_INSTALL_DIR` skip the prompt, while `--optionals`, `--lsp`, `--step` and `--move-to` do not ask. Local installs and updates stay sudo-free; `update.sh` retries once with sudo when a local folder is not writable (root-owned), and systemd keeps its service-user path.
+
 ## [1.8.3] - 2026-12-15
 
 A focused polish release for Quick Start, chat scrolling, destructive-gate

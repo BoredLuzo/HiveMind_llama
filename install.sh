@@ -4,12 +4,13 @@
 #  1:1 parity with install.bat on Windows.
 #
 #  Usage:
-#    ./install.sh                         # interactive 9-step local install
+#    ./install.sh                         # interactive 9-step local install (asks for install dir)
 #    ./install.sh --autofit | --8gb       # pre-select hardware tuning profile
 #    ./install.sh --optionals             # run optional steps only (6b/6c/7/8/9)
 #    ./install.sh --lsp                   # run LSP pack setup only
 #    ./install.sh --step N                # run single step 1..9
-#    ./install.sh --systemd [flags...]    # delegate to sudo deploy/install_linux.sh
+#    ./install.sh --install-dir DIR       # explicit target (skips the prompt)
+#    ./install.sh --systemd [flags...]    # ask dir (default /opt/hivemind), delegate to sudo
 #    ./install.sh --move-to DIR           # move THIS install (incl. user data)
 # ==============================================================================
 set -uo pipefail
@@ -28,7 +29,7 @@ _expand_and_resolve_dir() {
   raw="${raw#\'}"
   case "$raw" in
     "~")   raw="$HOME" ;;
-    "~/"*) raw="$HOME/${raw#~/}" ;;
+    "~/"*) raw="$HOME/${raw:2}" ;;
   esac
   if [[ "$raw" != /* ]]; then
     raw="$CALL_CWD/$raw"
@@ -42,8 +43,24 @@ _expand_and_resolve_dir() {
   fi
 }
 
+# Interactive full installs ask where to install. Enter keeps the default;
+# --install-dir/--dir and HIVEMIND_INSTALL_DIR are explicit and skip this.
+# CALL_CWD/HOME are the caller's, so ~ and relative paths resolve before sudo.
+_ask_install_dir() {
+  local default_dir="$1" raw=""
+  echo "" >&2
+  echo "  Where should HiveMind be installed?" >&2
+  read -r -p "  Install directory [$default_dir] (Enter = default): " raw || raw=""
+  raw="${raw%$'\r'}"
+  if [ -z "$raw" ]; then
+    raw="$default_dir"
+  fi
+  _expand_and_resolve_dir "$raw"
+}
+
 HM_PROFILE="${HIVEMIND_PROFILE:-}"
 TARGET_DIR="${HIVEMIND_INSTALL_DIR:-}"
+TARGET_EXPLICIT=0
 MOVE_TO=""
 MODE=""
 SINGLE_STEP=""
@@ -62,11 +79,15 @@ while [ $# -gt 0 ]; do
         exit 2
       fi
       TARGET_DIR="$1"
-      PASSTHROUGH_ARGS+=(--install-dir "$1")
+      TARGET_EXPLICIT=1
       ;;
     --dir=*|--install-dir=*)
       TARGET_DIR="${1#*=}"
-      PASSTHROUGH_ARGS+=(--install-dir "$TARGET_DIR")
+      if [ -z "$TARGET_DIR" ]; then
+        echo "  [ERROR] --install-dir requires a target directory path." >&2
+        exit 2
+      fi
+      TARGET_EXPLICIT=1
       ;;
     --move-to)
       shift
@@ -107,7 +128,7 @@ while [ $# -gt 0 ]; do
 Usage: ./install.sh [OPTIONS]
 
 Options:
-  --install-dir, --dir DIR  Install into a custom directory (local or --systemd)
+  --install-dir, --dir DIR  Install into DIR and skip the install-directory prompt
   --move-to DIR             Move THIS existing install to DIR, including settings,
                             models, sessions and .venv; rewrites venv paths, the
                             desktop entry and (via sudo) the systemd unit
@@ -116,8 +137,13 @@ Options:
   --optionals               Run optional components only (Decider, LSP, SearXNG, Voice, Telegram)
   --lsp                     Run language-server (LSP) setup only
   --step N                  Run only step N (1-9)
-  --systemd [ARGS]          Headless system-wide install via sudo deploy/install_linux.sh
+  --systemd [ARGS]          Headless system-wide install via sudo deploy/install_linux.sh;
+                            asks for the install directory (default /opt/hivemind)
   -h, --help                Show this help
+
+  Without --install-dir (or HIVEMIND_INSTALL_DIR), a full interactive install
+  asks for the install directory after you confirm it; Enter uses the current
+  folder. --optionals, --lsp, --step and --move-to do not ask.
 EOF
       exit 0
       ;;
@@ -127,6 +153,10 @@ EOF
   esac
   shift
 done
+
+if [ -n "$TARGET_DIR" ]; then
+  TARGET_EXPLICIT=1
+fi
 
 # MOVE (2026-12-09): relocate THIS install including its user data. The
 # Python helper does the move + path rewrites; this wrapper only handles the
@@ -204,10 +234,24 @@ if [ -n "$MOVE_TO" ]; then
   exit 0
 fi
 
+# Resolve an explicit --install-dir/--dir or HIVEMIND_INSTALL_DIR before any
+# privilege switch, so relative paths, ~ and spaces resolve in the caller's
+# environment. The prompt helper resolves its input the same way.
+if [ -n "$TARGET_DIR" ]; then
+  TARGET_DIR="$(_expand_and_resolve_dir "$TARGET_DIR")"
+fi
+
 if [ "$USE_SYSTEMD" -eq 1 ]; then
+  if [ "$TARGET_EXPLICIT" -eq 0 ]; then
+    TARGET_DIR="$(_ask_install_dir "/opt/hivemind")"
+    echo "  [..] Install directory: $TARGET_DIR"
+  fi
+  PASSTHROUGH_ARGS+=(--install-dir "$TARGET_DIR")
   _sudo_env=()
   for _ev in HIVEMIND_INSTALL_DIR HIVEMIND_LOG_DIR HIVEMIND_MODELS_DIR HIVEMIND_SERVICE_USER HIVEMIND_GPU_BACKEND HIVEMIND_PROFILE HIVEMIND_VOICE HIVEMIND_TTS HIVEMIND_WOOF; do
-    if [ -n "${!_ev:-}" ]; then
+    if [ "$_ev" = "HIVEMIND_INSTALL_DIR" ] && [ -n "$TARGET_DIR" ]; then
+      _sudo_env+=("HIVEMIND_INSTALL_DIR=$TARGET_DIR")
+    elif [ -n "${!_ev:-}" ]; then
       _sudo_env+=("${_ev}=${!_ev}")
     fi
   done
@@ -271,41 +315,73 @@ _guard_target_dir() {
   fi
 }
 
-if [ -n "$TARGET_DIR" ]; then
+# Copy the release tree to a custom local target. This is called only after a
+# full install was confirmed (or for an explicit --dir with an optional/single
+# step run), so answering N at the menu copies nothing.
+_sync_to_target_dir() {
+  [ -n "${TARGET_DIR:-}" ] || return 0
   TARGET_DIR="$(_expand_and_resolve_dir "$TARGET_DIR")"
-  if [ "$TARGET_DIR" != "$SCRIPT_DIR" ]; then
-    if [[ "$TARGET_DIR" == "$SCRIPT_DIR"/* ]] || [[ "$SCRIPT_DIR" == "$TARGET_DIR"/* ]]; then
-      echo "  [ERROR] Target dir ($TARGET_DIR) and source dir ($SCRIPT_DIR) must not be nested." >&2
+  if [ "$TARGET_DIR" = "$SCRIPT_DIR" ]; then
+    if [ "$(id -u)" -ne 0 ] && [ ! -w "$SCRIPT_DIR" ]; then
+      echo "  [ERROR] Install directory '$SCRIPT_DIR' is not writable by the current user." >&2
+      echo "         Pick another directory, or use ./install.sh --systemd for a root-owned service install." >&2
       exit 1
     fi
-    _guard_target_dir "$TARGET_DIR"
-    echo "  [..] Syncing HiveMind to custom install directory: $TARGET_DIR"
-    mkdir -p "$TARGET_DIR"
-    _EXCLUDES=(
-      .git .venv __pycache__ node_modules settings.json presets.json gateway.toml BUILD_INFO.txt
-      sessions logs stt models llama .cache .local voice_models tts-venv models.json default_workspace
-      memory.json soul.json automations.json memories_db.json vision_model.json routing_weights.json
-      gateway_state.json gateway_audit.jsonl gateway.disabled gateway.pid gateway.lock
-      'gateway_state.*' 'gateway_audit.jsonl.*' runtime_models.json token_stats.json run_counter.json .env
-      custom_prompts .hive_uploads learning_logs learning/sessions context/projects
-      context/last_workspace.json context/decider_cache.json
-      model_configs/user model_configs/learned model_configs/learning_logs model_configs/gguf_filename_tags.json
-      infra/sessions searxng-config/settings.yml searxng-config/docker-compose.yml
-      bench/results bench/.work _update_tmp 'update_backup_*' 'update_removed_*' update_manifest_installed.txt
-    )
-    if command -v rsync >/dev/null 2>&1; then
-      _ex_args=()
-      for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "/$_e"); done
-      rsync -a "${_ex_args[@]}" "$SCRIPT_DIR"/ "$TARGET_DIR"/
-    else
-      _ex_args=()
-      for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "./$_e"); done
-      tar -C "$SCRIPT_DIR" "${_ex_args[@]}" -cf - . | tar -C "$TARGET_DIR" -xf -
-    fi
-    SCRIPT_DIR="$TARGET_DIR"
-    cd "$SCRIPT_DIR"
+    return 0
   fi
-fi
+  if [[ "$TARGET_DIR" == "$SCRIPT_DIR"/* ]] || [[ "$SCRIPT_DIR" == "$TARGET_DIR"/* ]]; then
+    echo "  [ERROR] Target dir ($TARGET_DIR) and source dir ($SCRIPT_DIR) must not be nested." >&2
+    exit 1
+  fi
+  _guard_target_dir "$TARGET_DIR"
+  # Local installs never fall back to sudo. Fail clearly instead of leaving a
+  # half-copied root-owned target; --systemd is the supported root install path.
+  local _probe="$TARGET_DIR"
+  if [ -d "$_probe" ]; then
+    if [ ! -w "$_probe" ]; then
+      echo "  [ERROR] Install directory '$_probe' is not writable by the current user." >&2
+      echo "         Pick another directory, or use ./install.sh --systemd for a root-owned service install." >&2
+      exit 1
+    fi
+  else
+    while [ ! -e "$_probe" ] && [ "$_probe" != "/" ]; do
+      _probe="$(dirname "$_probe")"
+    done
+    if [ ! -w "$_probe" ]; then
+      echo "  [ERROR] Cannot create install directory '$TARGET_DIR': '$_probe' is not writable by the current user." >&2
+      echo "         Pick another directory, or use ./install.sh --systemd for a root-owned service install." >&2
+      exit 1
+    fi
+  fi
+  echo "  [..] Syncing HiveMind to custom install directory: $TARGET_DIR"
+  if ! mkdir -p "$TARGET_DIR"; then
+    echo "  [ERROR] Could not create install directory '$TARGET_DIR'." >&2
+    exit 1
+  fi
+  _EXCLUDES=(
+    .git .venv __pycache__ node_modules settings.json presets.json gateway.toml BUILD_INFO.txt
+    sessions logs stt models llama .cache .local voice_models tts-venv models.json default_workspace
+    memory.json soul.json automations.json memories_db.json vision_model.json routing_weights.json
+    gateway_state.json gateway_audit.jsonl gateway.disabled gateway.pid gateway.lock
+    'gateway_state.*' 'gateway_audit.jsonl.*' runtime_models.json token_stats.json run_counter.json .env
+    custom_prompts .hive_uploads learning_logs learning/sessions context/projects
+    context/last_workspace.json context/decider_cache.json
+    model_configs/user model_configs/learned model_configs/learning_logs model_configs/gguf_filename_tags.json
+    infra/sessions searxng-config/settings.yml searxng-config/docker-compose.yml
+    bench/results bench/.work _update_tmp 'update_backup_*' 'update_removed_*' update_manifest_installed.txt
+  )
+  if command -v rsync >/dev/null 2>&1; then
+    _ex_args=()
+    for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "/$_e"); done
+    rsync -a "${_ex_args[@]}" "$SCRIPT_DIR"/ "$TARGET_DIR"/
+  else
+    _ex_args=()
+    for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "./$_e"); done
+    tar -C "$SCRIPT_DIR" "${_ex_args[@]}" -cf - . | tar -C "$TARGET_DIR" -xf -
+  fi
+  SCRIPT_DIR="$TARGET_DIR"
+  cd "$SCRIPT_DIR"
+}
 
 # Helpers
 PY=""
@@ -1095,6 +1171,7 @@ print_summary() {
   echo ""
   echo "   Start:        ./start_hivemind.sh"
   echo "   UI:           http://localhost:$HM_PORT"
+  echo "   Directory:    $SCRIPT_DIR"
   echo "   Models:       ./setup_models.sh"
   echo "   Update:       ./update.sh"
   echo "   Optional:     Telegram gateway - ./start_gateway.sh setup"
@@ -1138,8 +1215,14 @@ echo "    [9/9] Telegram gateway  - optional: message HiveMind from"
 echo "                              your phone via your own bot"
 echo "                              (needs a @BotFather token, 2FA on)"
 echo ""
-echo "  Install directory: $SCRIPT_DIR (local user install)"
-echo "  (For a headless systemd service in /opt/hivemind, run: ./install.sh --systemd)"
+if [ "$TARGET_EXPLICIT" -eq 1 ]; then
+  echo "  Install directory: $TARGET_DIR (explicit)"
+elif [ -z "$MODE" ] || [ "$MODE" = "FULL" ]; then
+  echo "  Install directory: $SCRIPT_DIR (default; you will be asked after confirming)"
+else
+  echo "  Install directory: $SCRIPT_DIR"
+fi
+echo "  (For a headless systemd service, run: ./install.sh --systemd - asks for the directory, default /opt/hivemind)"
 echo ""
 
 if [ -z "$MODE" ]; then
@@ -1168,6 +1251,17 @@ if [ -z "$MODE" ]; then
       ;;
   esac
   echo ""
+fi
+
+# Ask only for an interactive full install (after the confirmation above).
+# Explicit --install-dir/--dir/HIVEMIND_INSTALL_DIR skips the prompt; optional,
+# LSP and single-step modes never prompt, but honor an explicit target.
+if [ "$MODE" = "FULL" ] && [ "$TARGET_EXPLICIT" -eq 0 ]; then
+  TARGET_DIR="$(_ask_install_dir "$SCRIPT_DIR")"
+  echo "  [..] Install directory: $TARGET_DIR"
+fi
+if [ "$MODE" = "FULL" ] || [ "$TARGET_EXPLICIT" -eq 1 ]; then
+  _sync_to_target_dir
 fi
 
 case "$MODE" in

@@ -53,15 +53,20 @@ Without the installer:
 ### Linux
 
 ```bash
-./install.sh          # local install, no sudo needed
+./install.sh          # local install, asks for the directory, no sudo needed
 ./setup_models.sh     # download models or register your own
 ./start_hivemind.sh   # start the server
 ```
 
+`./install.sh` and `./install.sh --systemd` ask for the install directory; Enter
+keeps the default (current folder, or `/opt/hivemind` for systemd). Pass
+`--install-dir DIR` / `--dir DIR` or set `HIVEMIND_INSTALL_DIR` to skip the
+prompt. `--optionals`, `--lsp`, `--step` and `--move-to` do not ask.
+
 Two more ways to run the installer:
 
 ```bash
-./install.sh --systemd      # system service in /opt/hivemind
+./install.sh --systemd      # system service; asks for the dir (default /opt/hivemind)
 ./install.sh --move-to DIR  # move this install with settings, chats and models
 ```
 
@@ -559,6 +564,10 @@ and voice files are not touched.
 
 - **systemd:** `./update.sh` stops the service, updates it as the service user and
   starts it again.
+- **Permissions:** normal local installs and updates run as your user without
+  sudo. Root is only needed for systemd installs (updated as the service user)
+  or a root-owned local folder: `./update.sh` retries once with sudo if its
+  install directory is not writable.
 - **From a file:** `update.bat --zip FILE` or `./update.sh --zip FILE`.
 - **Rollback:** copy the content of `update_backup_<version>` back into the folder.
 

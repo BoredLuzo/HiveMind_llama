@@ -4,6 +4,8 @@
 #  Resolves Python and hands over to deploy/updater.py, then atomically swaps
 #  any staged .update_new.sh on success. A systemd install (hivemind.service
 #  runs this folder) is updated as the service user with the service stopped.
+#  A root-owned local folder without systemd retries once via sudo; normal
+#  user-owned local installs update directly without sudo.
 # ==============================================================================
 set -uo pipefail
 
@@ -110,6 +112,20 @@ if [ ${#_SVC_INFO[@]} -ge 2 ]; then
     echo "  [NOTE] hivemind.service was not running - start it with: sudo systemctl start hivemind"
   fi
 else
+  # ROOT-OWNED LOCAL INSTALL (2026-12-17): a local install without systemd
+  # normally updates as the logged-in user. If the folder itself is not
+  # writable (for example it was created as root), retry once with sudo,
+  # preserving the caller's cwd and all arguments such as --zip. The root
+  # check prevents a re-exec loop; normal user folders never take this path.
+  if [ "$(uname -s 2>/dev/null)" = "Linux" ] && [ "$(id -u)" -ne 0 ] && [ ! -w "$SCRIPT_DIR" ]; then
+    if ! command -v sudo >/dev/null 2>&1; then
+      echo "  [ERROR] The install directory '$SCRIPT_DIR' is not writable and sudo is unavailable." >&2
+      echo "         Re-run the update as the directory owner or as root." >&2
+      exit 1
+    fi
+    echo "  [..] The install directory is not writable - re-running the update with sudo."
+    exec sudo env HIVEMIND_CALL_CWD="$HIVEMIND_CALL_CWD" bash "$SCRIPT_DIR/update.sh" "$@"
+  fi
   "$PY" "$SCRIPT_DIR/deploy/updater.py" "$@"
   UPD_RC=$?
   if [ "$UPD_RC" -ne 0 ]; then

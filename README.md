@@ -48,8 +48,12 @@ start_hivemind.bat   REM start the server
 ./start_hivemind.sh   # start the server
 ```
 
-`./install.sh --systemd` installs HiveMind as a service in `/opt/hivemind`, and
-`./install.sh --move-to DIR` moves an existing install with all its data.
+`./install.sh` asks where to install it (Enter keeps the current folder);
+`--install-dir DIR` or `HIVEMIND_INSTALL_DIR` skips the prompt.
+`./install.sh --systemd` installs as a service and asks too (default
+`/opt/hivemind`), and `./install.sh --move-to DIR` moves an existing install
+with all its data. Local installs and updates run as your user without sudo;
+root is only needed for systemd or root-owned installs.
 
 Open `http://localhost:8001`. A short guide opens on the first visit: it checks
 your models and asks for your project folder. Every optional question in the

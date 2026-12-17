@@ -446,6 +446,165 @@ def test_decider_outside_root_no_crash():
         check("decider target parent created", outside.parent.exists())
 
 
+def test_linux_install_dir_prompt_and_root_update():
+    """Install-dir prompt/sync (install.sh) and root-owned local updates (update.sh)."""
+    ask_fn = _sh_func(INST_SH, "_ask_install_dir")
+    sync_fn = _sh_func(INST_SH, "_sync_to_target_dir")
+    expand_fn = _sh_func(INST_SH, "_expand_and_resolve_dir")
+    check("install.sh defines _ask_install_dir and _sync_to_target_dir",
+          bool(ask_fn) and bool(sync_fn))
+    check("install-dir prompt asks, defaults on Enter and keeps prose off stdout",
+          "Where should HiveMind be installed?" in ask_fn
+          and "Enter = default" in ask_fn
+          and 'if [ -z "$raw" ]' in ask_fn
+          and '>&2' in ask_fn)
+    check("install-dir expansion handles ~ before arbitrary ~/ paths",
+          '${raw:2}' in expand_fn)
+
+    _local_prompt = 'TARGET_DIR="$(_ask_install_dir "$SCRIPT_DIR")"'
+    _systemd_prompt = 'TARGET_DIR="$(_ask_install_dir "/opt/hivemind")"'
+    check("prompt defaults are current folder (local) and /opt/hivemind (--systemd)",
+          _local_prompt in INST_SH and _systemd_prompt in INST_SH)
+    _menu = INST_SH.index("Install HiveMind now? [Y/N/O/L/1-9]")
+    _local_i = INST_SH.index(_local_prompt)
+    _dispatch = INST_SH.index('case "$MODE" in')
+    check("local install-dir prompt runs after confirmation and before dispatch",
+          _menu < _local_i < _dispatch)
+    check("local prompt is gated on FULL and non-explicit target",
+          'if [ "$MODE" = "FULL" ] && [ "$TARGET_EXPLICIT" -eq 0 ]; then' in INST_SH)
+    _sys_begin = INST_SH.index('if [ "$USE_SYSTEMD" -eq 1 ]; then')
+    _sys_prompt_i = INST_SH.index(_systemd_prompt, _sys_begin)
+    _sys_arg_i = INST_SH.index('PASSTHROUGH_ARGS+=(--install-dir "$TARGET_DIR")', _sys_begin)
+    _sys_sudo_i = INST_SH.index("exec sudo env", _sys_begin)
+    check("--systemd asks before sudo and forwards the resolved --install-dir",
+          _sys_begin < _sys_prompt_i < _sys_arg_i < _sys_sudo_i)
+    check("--systemd prompt is skipped by an explicit --dir/env target",
+          'if [ "$TARGET_EXPLICIT" -eq 0 ]; then\n    TARGET_DIR="$(_ask_install_dir "/opt/hivemind")"' in INST_SH)
+    check("explicit --dir/--install-dir and env mark the target explicit",
+          "TARGET_EXPLICIT=1" in INST_SH
+          and 'TARGET_DIR="${HIVEMIND_INSTALL_DIR:-}"' in INST_SH)
+    check("only local FULL and --systemd call _ask_install_dir",
+          len(re.findall(r'_ask_install_dir "', INST_SH)) == 2)
+    _sync_calls = [m.start() for m in re.finditer(r"^  _sync_to_target_dir$", INST_SH, re.M)]
+    check("custom-target sync never runs before menu confirmation",
+          bool(_sync_calls) and all(i > _menu for i in _sync_calls))
+    check("custom local sync uses the existing guard and clear unwritable error",
+          '_guard_target_dir "$TARGET_DIR"' in sync_fn
+          and "not writable" in sync_fn and "--systemd" in sync_fn)
+    check("install summary names the actual install directory",
+          "   Directory:    $SCRIPT_DIR" in INST_SH)
+    check("install.sh --help documents the prompt and explicit skip",
+          "asks for the install directory" in INST_SH
+          and "skip the install-directory prompt" in INST_SH)
+
+    _upd_systemd = UPD_SH.index("runuser -u")
+    _upd_fb = UPD_SH.index("ROOT-OWNED LOCAL INSTALL")
+    _upd_direct = UPD_SH.index('"$PY" "$SCRIPT_DIR/deploy/updater.py" "$@"', _upd_fb)
+    check("root-owned update fallback sits in the local else branch only",
+          0 < _upd_systemd < _upd_fb < _upd_direct)
+    check("local sudo retry requires Linux + non-root + non-writable folder",
+          '[ "$(uname -s 2>/dev/null)" = "Linux" ] && [ "$(id -u)" -ne 0 ] && [ ! -w "$SCRIPT_DIR" ]'
+          in UPD_SH)
+    check("local sudo retry preserves caller cwd and all arguments (including --zip)",
+          'exec sudo env HIVEMIND_CALL_CWD="$HIVEMIND_CALL_CWD" bash "$SCRIPT_DIR/update.sh" "$@"'
+          in UPD_SH)
+    check("missing sudo gives an actionable error instead of a root fallback",
+          "not writable and sudo is unavailable" in UPD_SH
+          and "Re-run the update as the directory owner or as root" in UPD_SH)
+
+    _readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    _guide = (ROOT / "docs" / "guide.md").read_text(encoding="utf-8")
+    check("README documents the install-dir prompt and sudo-free local updates",
+          "asks where to install" in _readme and "without sudo" in _readme)
+    check("guide documents the install-dir prompt and root-owned update fallback",
+          "ask for the install directory" in _guide
+          and "root-owned local folder" in _guide
+          and "retries once with sudo" in _guide)
+
+    bash = _usable_bash()
+    if not bash:
+        check("install-dir prompt/sync behaviour (bash unavailable - skipped)", True,
+              "(no usable bash)")
+        return
+    guard_fn = _sh_func(INST_SH, "_guard_target_dir")
+
+    _ask_script = "\n".join([
+        "set -u",
+        'T="$(mktemp -d)"',
+        'trap \'rm -rf "$T"\' EXIT',
+        'export HOME="$T/home"',
+        'mkdir -p "$HOME" "$T/caller"',
+        'CALL_CWD="$(cd "$T/caller" && pwd -P)"',
+        expand_fn, ask_fn,
+        r'ask() { local n="$1" i="$2" d="$3" w="$4" got; got="$(printf "%s\n" "$i" | _ask_install_dir "$d" 2>/dev/null)"; if [ "$got" = "$w" ]; then echo "ask_$n=1"; else echo "ask_$n=0"; printf "ASK %s got=<%s> want=<%s>\n" "$n" "$got" "$w" >&2; fi; }',
+        'ask default "" "$T/home/my hive" "$(realpath -m "$T/home/my hive")"',
+        'ask relative "rel folder" "$T/home/default" "$(realpath -m "$CALL_CWD/rel folder")"',
+        'ask home "~/sub dir" "$T/home/default" "$(realpath -m "$HOME/sub dir")"',
+        'ask spaces "$T/space dir/hm" "$T/home/default" "$(realpath -m "$T/space dir/hm")"',
+    ]) + "\n"
+    _ar = subprocess.run([bash, "-s"], input=_ask_script.encode("utf-8"),
+                         capture_output=True, timeout=60)
+    _aout = _ar.stdout.decode("utf-8", "replace")
+    _aerr = _ar.stderr.decode("utf-8", "replace")
+    _ares = dict(ln.strip().split("=", 1) for ln in _aout.splitlines() if "=" in ln)
+    check("prompt: Enter keeps default; relative/~ and spaces resolve in caller env",
+          _ar.returncode == 0
+          and all(_ares.get(k) == "1" for k in ("ask_default", "ask_relative", "ask_home", "ask_spaces")),
+          f"out={_aout.strip()[:240]} err={_aerr.strip()[:240]}")
+
+    _sync_script = "\n".join([
+        "set -u",
+        'T="$(mktemp -d)"',
+        'trap \'rm -rf "$T"\' EXIT',
+        'export HOME="$T/home"',
+        'mkdir -p "$HOME" "$T/src/core" "$T/foreign"',
+        'CALL_CWD="$T"',
+        expand_fn, guard_fn, sync_fn,
+        'printf "ok\\n" > "$T/src/README.md"',
+        'printf "secret\\n" > "$T/src/settings.json"',
+        ': > "$T/src/server.py"',
+        ': > "$T/src/core/version.py"',
+        'printf "stay\\n" > "$T/foreign/data.txt"',
+        'SCRIPT_DIR="$(cd "$T/src" && pwd -P)"',
+        'TARGET_DIR="$T/custom target/hm"',
+        '_sync_to_target_dir >"$T/sync.log" 2>&1; echo "sync_rc=$?"',
+        '[ -f "$TARGET_DIR/server.py" ] && [ -f "$TARGET_DIR/README.md" ] && [ -f "$TARGET_DIR/core/version.py" ] && echo "sync_copied=1" || echo "sync_copied=0"',
+        '[ ! -e "$TARGET_DIR/settings.json" ] && echo "sync_excluded=1" || echo "sync_excluded=0"',
+        '[ "$SCRIPT_DIR" = "$(cd "$TARGET_DIR" && pwd -P)" ] && echo "sync_script_dir=1" || echo "sync_script_dir=0"',
+        'SCRIPT_DIR="$(cd "$T/src" && pwd -P)"; TARGET_DIR="$T/foreign"',
+        '( _sync_to_target_dir ) >"$T/foreign.log" 2>&1; echo "foreign_rc=$?"',
+        '[ "$(cat "$T/foreign/data.txt")" = "stay" ] && echo "foreign_kept=1" || echo "foreign_kept=0"',
+        'SCRIPT_DIR="$(cd "$T/src" && pwd -P)"; TARGET_DIR="$SCRIPT_DIR"',
+        '_sync_to_target_dir >/dev/null 2>&1; echo "samedir_rc=$?"',
+    ]) + "\n"
+    _sr = subprocess.run([bash, "-s"], input=_sync_script.encode("utf-8"),
+                         capture_output=True, timeout=90)
+    _sout = _sr.stdout.decode("utf-8", "replace")
+    _serr = _sr.stderr.decode("utf-8", "replace")
+    _sres = dict(ln.strip().split("=", 1) for ln in _sout.splitlines() if "=" in ln)
+    check("custom sync copies code, excludes settings.json, and updates SCRIPT_DIR",
+          _sres.get("sync_rc") == "0" and _sres.get("sync_copied") == "1"
+          and _sres.get("sync_excluded") == "1" and _sres.get("sync_script_dir") == "1",
+          f"out={_sout.strip()} err={_serr.strip()[:240]}")
+    check("custom sync refuses foreign target and is a no-op for the source dir",
+          _sres.get("foreign_rc") not in (None, "0")
+          and _sres.get("foreign_kept") == "1" and _sres.get("samedir_rc") == "0",
+          f"out={_sout.strip()}")
+
+    with tempfile.TemporaryDirectory() as _td:
+        _r = subprocess.run(
+            [bash, str(ROOT / "install.sh"), "--dir", "should_not_exist"],
+            cwd=_td, input="N\n", capture_output=True, text=True, encoding="utf-8",
+            timeout=60,
+        )
+        check("menu N with --dir copies nothing and asks no directory question",
+              _r.returncode == 0
+              and not (Path(_td) / "should_not_exist").exists()
+              and "Aborted - nothing was installed." in _r.stdout
+              and "Where should HiveMind be installed?" not in (_r.stdout + _r.stderr),
+              f"rc={_r.returncode} stdout={_r.stdout[-200:]!r} stderr={_r.stderr[-200:]!r}")
+
+
 if __name__ == "__main__":
     test_existing_build_skips_staging()
     test_extract_and_swap_preserves_old_build()
@@ -453,6 +612,7 @@ if __name__ == "__main__":
     test_sha256_file_chunked_matches()
     test_decider_outside_root_no_crash()
     test_guard_target_dir_behavior()
+    test_linux_install_dir_prompt_and_root_update()
     print()
     print(f"SUMMARY installer_hardening: {passed} passed, {failed} failed")
     sys.exit(0 if failed == 0 else 1)
