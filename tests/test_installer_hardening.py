@@ -517,13 +517,16 @@ def test_linux_install_dir_prompt_and_root_update():
           and "skip the install-directory prompt" in INST_SH)
 
     _upd_systemd = UPD_SH.index("runuser -u")
-    _upd_fb = UPD_SH.index("ROOT-OWNED LOCAL INSTALL")
+    _upd_fb = UPD_SH.index("ROOT-OWNED / MIXED-OWNERSHIP LOCAL INSTALL")
     _upd_direct = UPD_SH.index('"$PY" "$SCRIPT_DIR/deploy/updater.py" "$@"', _upd_fb)
     check("root-owned update fallback sits in the local else branch only",
           0 < _upd_systemd < _upd_fb < _upd_direct)
-    check("local sudo retry requires Linux + non-root + non-writable folder",
-          '[ "$(uname -s 2>/dev/null)" = "Linux" ] && [ "$(id -u)" -ne 0 ] && [ ! -w "$SCRIPT_DIR" ]'
-          in UPD_SH)
+    check("local sudo retry requires Linux + non-root + non-writable dir/core files",
+          '[ "$(uname -s 2>/dev/null)" = "Linux" ] && [ "$(id -u)" -ne 0 ]' in UPD_SH
+          and '[ ! -w "$SCRIPT_DIR" ]' in UPD_SH
+          and '[ ! -w "$SCRIPT_DIR/update.sh" ]' in UPD_SH
+          and '[ ! -w "$SCRIPT_DIR/core/version.py" ]' in UPD_SH
+          and '[ ! -w "$SCRIPT_DIR/deploy/updater.py" ]' in UPD_SH)
     check("local sudo retry preserves caller cwd and all arguments (including --zip)",
           'exec sudo env HIVEMIND_CALL_CWD="$HIVEMIND_CALL_CWD" bash "$SCRIPT_DIR/update.sh" "$@"'
           in UPD_SH)

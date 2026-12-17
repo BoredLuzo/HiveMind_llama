@@ -569,8 +569,9 @@ and voice files are not touched.
   starts it again.
 - **Permissions:** normal local installs and updates run as your user without
   sudo. Root is only needed for systemd installs (updated as the service user)
-  or a root-owned local folder: `./update.sh` retries once with sudo if its
-  install directory is not writable.
+  or a root-owned local folder / root-owned core files: `./update.sh` retries once with sudo
+  if its install directory or core update files are not writable
+  (including leftovers from an earlier `sudo ./update.sh`).
 - **From a file:** `update.bat --zip FILE` or `./update.sh --zip FILE`.
 - **Rollback:** copy the content of `update_backup_<version>` back into the folder.
 
