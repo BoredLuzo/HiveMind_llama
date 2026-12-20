@@ -40,7 +40,12 @@ DEFAULT_MODEL = "fastino/GLiNER2.5-Decide"
 
 
 def _hf_cli() -> list[str] | None:
-    """Prefers the hf CLI, then uvx / uv tool run, then huggingface-cli."""
+    """Prefers the active venv's hf CLI, then PATH, uvx / uv tool run, huggingface-cli."""
+    _exe_dir = Path(sys.executable).parent
+    for _name in (("hf.exe", "huggingface-cli.exe") if os.name == "nt" else ("hf", "huggingface-cli")):
+        _cand = _exe_dir / _name
+        if _cand.is_file():
+            return [str(_cand)]
     for candidate in (["hf"], ["uvx", "--from", "huggingface_hub", "hf"],
                       ["huggingface-cli"]):
         exe = shutil.which(candidate[0])
@@ -105,21 +110,33 @@ def main(argv: list[str] | None = None) -> int:
 
     cli = _hf_cli()
     if cli is None:
-        print("No 'hf' / 'huggingface-cli' found on PATH. Alternatives:")
-        print(f"  - uvx --from huggingface_hub hf download {args.model} --local-dir \"{target}\"")
-        print(f"  - or keep the HF id as routing_decider_model in the UI: {args.model}")
-        return 1
+        try:
+            from huggingface_hub import snapshot_download
+        except ImportError:
+            print("No 'hf' / 'huggingface-cli' found on PATH. Alternatives:")
+            print(f"  - uvx --from huggingface_hub hf download {args.model} --local-dir \"{target}\"")
+            print(f"  - or keep the HF id as routing_decider_model in the UI: {args.model}")
+            return 1
+        print(f"Using huggingface_hub.snapshot_download({args.model!r}, local_dir={str(target)!r})")
+        if args.dry_run:
+            return 0
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            snapshot_download(repo_id=args.model, local_dir=str(target))
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            print(f"[ERROR] Download failed: {exc}")
+            return 1
+    else:
+        cmd = cli + ["download", args.model, "--local-dir", str(target)]
+        print("Command:", " ".join(cmd))
+        if args.dry_run:
+            return 0
 
-    cmd = cli + ["download", args.model, "--local-dir", str(target)]
-    print("Command:", " ".join(cmd))
-    if args.dry_run:
-        return 0
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    rc = subprocess.call(cmd)
-    if rc != 0:
-        print(f"[ERROR] Download failed (exit {rc})")
-        return rc
+        target.parent.mkdir(parents=True, exist_ok=True)
+        rc = subprocess.call(cmd)
+        if rc != 0:
+            print(f"[ERROR] Download failed (exit {rc})")
+            return rc
 
     print()
     if target.resolve() == (MODELS_DIR / "gliner25-decide").resolve():

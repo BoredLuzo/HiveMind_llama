@@ -773,13 +773,6 @@ def download_file(repo: str, f: dict, dest_dir: Path, auto_yes: bool,
             return None
         if ans in ("n", "no"):
             return None
-    # DISK-SPACE-CHECK (2026-08-26): check free space before every download
-    # (download + 1GB buffer). Live finding: a 25GB set on a nearly full disk
-    # only failed mid-write and left partial files behind.
-    free_gb = disk_space_free_gb(dest_dir)
-    if 0 <= free_gb < size_gb + 1.0:
-        print(f"    [ERROR] Not enough disk space: {size_gb:.1f} GB needed, only {free_gb:.1f} GB free on {dest_dir}.")
-        return False
     # RESUME (2026-10-27, audit): an 18 GB download that died at 12.6 GB started
     # from zero. A partial file is continued with a Range request, and the result
     # is checked against the expected size before it counts as done.
@@ -805,6 +798,13 @@ def download_file(repo: str, f: dict, dest_dir: Path, auto_yes: bool,
         else:
             print(f"    Already complete: {dest.name} ({_have / (1024**3):.2f} GB)")
             return True
+    # DISK-SPACE-CHECK (2026-08-26): check free space against the REMAINING
+    # bytes + 1GB buffer (already-complete files returned above).
+    _remaining_gb = max(0.0, size_gb - (_have / (1024**3)))
+    free_gb = disk_space_free_gb(dest_dir)
+    if 0 <= free_gb < _remaining_gb + 1.0:
+        print(f"    [ERROR] Not enough disk space: {_remaining_gb:.1f} GB needed, only {free_gb:.1f} GB free on {dest_dir}.")
+        return False
     _etag_raw = ""
     _is_tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
     for _attempt in range(1, 5):
@@ -856,6 +856,13 @@ def download_file(repo: str, f: dict, dest_dir: Path, auto_yes: bool,
                 return True
             if _attempt < 4:
                 time.sleep(min(15, 2 ** _attempt))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+            if _attempt < 4:
+                _wait = min(15, 2 ** _attempt)
+                print(f"    [WARNING] connection error ({exc}) - retrying in {_wait}s (attempt {_attempt + 1}/4)")
+                time.sleep(_wait)
                 continue
             raise
         try:
@@ -1040,6 +1047,10 @@ def write_models_json(models_dir: Path, out: Path | None = None) -> int:
 
     # Normal models first
     from backend.llama_models import _SPLIT_SHARD_RE, is_non_model_gguf  # noqa: E402
+    try:
+        from backend.gguf_meta import probe_auxiliary_ngram_shard as _probe_aux_ngram  # noqa: E402
+    except ImportError:
+        _probe_aux_ngram = None
     for g in ggufs:
         # SHARED RULE (2026-11-05 audit): one non-model check for every
         # writer — the private copy here missed 'projector'/'vision_encoder'.
@@ -1047,6 +1058,8 @@ def write_models_json(models_dir: Path, out: Path | None = None) -> int:
             continue
         _sm_shard = _SPLIT_SHARD_RE.search(g.stem)
         if _sm_shard and int(_sm_shard.group(1)) > 1:
+            continue
+        if _probe_aux_ngram is not None and _probe_aux_ngram(g):
             continue
         # TAG-PIN (2026-09-12): a spec tag is authoritative — the filename
         # parser over-normalizes (unsloth names their MTP quants WITHOUT

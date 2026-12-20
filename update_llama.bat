@@ -63,9 +63,14 @@ if not errorlevel 1 set "HM_NVIDIA=1"
 
 if defined HM_NVIDIA (
     echo  NVIDIA GPU detected.
-    choice /c CV /m "Update [C]uda (recommended) / [V]ulkan backend? (current: %BACKEND%)"
-    set "BACKEND=cuda"
-    if errorlevel 2 set "BACKEND=vulkan"
+    choice /c CVP /m "Update [C]uda (recommended) / [V]ulkan / [P]ure CPU backend? (current: %BACKEND%)"
+    if errorlevel 3 (
+        set "BACKEND=cpu"
+    ) else if errorlevel 2 (
+        set "BACKEND=vulkan"
+    ) else (
+        set "BACKEND=cuda"
+    )
 ) else if /i "%BACKEND%"=="cpu" (
     choice /c PVC /m "Keep [P]ure CPU / [V]ulkan / [C]uda backend?"
     if errorlevel 3 (
@@ -76,8 +81,10 @@ if defined HM_NVIDIA (
         set "BACKEND=cpu"
     )
 ) else if /i "%BACKEND%"=="rocm" (
-    choice /c RVC /m "Keep [R]OCm / [V]ulkan / [C]uda backend?"
-    if errorlevel 3 (
+    choice /c RVCP /m "Keep [R]OCm / [V]ulkan / [C]uda / [P]ure CPU backend?"
+    if errorlevel 4 (
+        set "BACKEND=cpu"
+    ) else if errorlevel 3 (
         set "BACKEND=cuda"
     ) else if errorlevel 2 (
         set "BACKEND=vulkan"
@@ -86,9 +93,14 @@ if defined HM_NVIDIA (
     )
 ) else (
     echo  No NVIDIA GPU detected - Vulkan recommended for AMD/Intel.
-    choice /c VC /m "Update [V]ulkan (recommended) / [C]uda backend?"
-    set "BACKEND=vulkan"
-    if errorlevel 2 set "BACKEND=cuda"
+    choice /c VCP /m "Update [V]ulkan (recommended) / [C]uda / [P]ure CPU backend?"
+    if errorlevel 3 (
+        set "BACKEND=cpu"
+    ) else if errorlevel 2 (
+        set "BACKEND=cuda"
+    ) else (
+        set "BACKEND=vulkan"
+    )
 )
 
 echo.

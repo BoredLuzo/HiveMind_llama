@@ -1832,9 +1832,13 @@ async def _phase_model_flags(self, cmd, model: str, _model_base: str,
             logger.debug("[NGRAM] --ple help probe failed: %s", _ng_exc)
             _ple_ok = False
         if _ple_ok:
-            for _ngram_path in _ngram_paths:
-                cmd += ["--ple", str(_ngram_path)]
-                logger.info("[NGRAM] Auto-detected PLE table for %s: %s (--ple)", model, _ngram_path)
+            _has_ple_arg = any(tok == "--ple" or tok.startswith("--ple=") for tok in cmd)
+            if _has_ple_arg:
+                logger.info("[NGRAM] Skipping auto --ple for %s (already configured in cmd)", model)
+            else:
+                for _ngram_path in _ngram_paths:
+                    cmd += ["--ple", str(_ngram_path)]
+                    logger.info("[NGRAM] Auto-detected PLE table for %s: %s (--ple)", model, _ngram_path)
         else:
             logger.warning(
                 "[NGRAM] PLE table(s) detected for %s, but this llama.cpp does not support --ple: %s. "

@@ -1,5 +1,7 @@
 @echo off
 setlocal DisableDelayedExpansion
+set "MODELS_DIR="
+if not "%~1"=="" for %%I in ("%~1") do set "MODELS_DIR=%%~fI"
 cd /d "%~dp0"
 
 echo.
@@ -15,7 +17,6 @@ echo.
 REM ---- Models folder: arg > env > interactive prompt (Enter = the configured folder) ----
 REM This is the ONLY place the folder is asked. install.bat calls this script
 REM without arguments, so the prompt appears exactly once during an install.
-set "MODELS_DIR=%~1"
 if "%MODELS_DIR%"=="" set "MODELS_DIR=%HIVEMIND_MODELS_DIR%"
 if not "%MODELS_DIR%"=="" goto models_dir_clean
 set "DEFAULT_DIR="
@@ -44,24 +45,35 @@ if not exist "%MODELS_DIR%" (
     echo  [ERROR] Could not create the models folder.
     echo  Check the path - a typo would create a folder somewhere else.
     echo.
-    echo  Press any key to continue... & pause >nul & exit /b 1
+    if not defined HIVEMIND_NO_PAUSE (echo  Press any key to continue... & pause >nul)
+    exit /b 1
 )
 echo.
 
-REM ---- Find Python (venv preferred, then system) ----
-set "PY=python"
-if exist "%~dp0.venv\Scripts\python.exe" (
-    set "PY=%~dp0.venv\Scripts\python.exe"
-) else (
-    where python >nul 2>&1
-    if errorlevel 1 (
-        echo.
-        echo  [ERROR] Python not found. Please run install.bat first.
-        echo.
-        echo  Press any key to continue... & pause >nul & exit /b 1
+REM ---- Find Python (venv preferred, then py -3.14 / known paths / PATH) ----
+set "PY="
+if exist "%~dp0.venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
+if not defined PY (
+    py -3.14 --version >nul 2>&1
+    if not errorlevel 1 (
+        for /f "delims=" %%X in ('py -3.14 -c "import sys; print(sys.executable)" 2^>nul') do set "PY=%%X"
     )
 )
+if not defined PY if exist "C:\Program Files\Python314\python.exe" set "PY=C:\Program Files\Python314\python.exe"
+if not defined PY if exist "%LocalAppData%\Programs\Python\Python314\python.exe" set "PY=%LocalAppData%\Programs\Python\Python314\python.exe"
+if not defined PY (
+    where python >nul 2>&1
+    if not errorlevel 1 set "PY=python"
+)
+if not defined PY (
+    echo.
+    echo  [ERROR] Python not found. Please run install.bat first.
+    echo.
+    if not defined HIVEMIND_NO_PAUSE (echo  Press any key to continue... & pause >nul)
+    exit /b 1
+)
 
+set "STEP_OK=1"
 :menu
 REM ---- Catalog: single source of truth is fetch_models.py SPECS ----
 echo.
@@ -88,7 +100,6 @@ if errorlevel 4 goto custom_add
 if errorlevel 3 goto select_single
 if errorlevel 2 goto essential_set
 
-set "STEP_OK=1"
 echo.
 "%PY%" deploy\fetch_models.py --models-dir "%MODELS_DIR%" --only-missing
 if errorlevel 1 (
@@ -120,6 +131,7 @@ echo.
 set "MODELS_SEL="
 set /p "MODELS_SEL=Numbers: "
 if "%MODELS_SEL%"=="" goto import_only
+set "MODELS_SEL=%MODELS_SEL: =,%"
 "%PY%" deploy\fetch_models.py --models-dir "%MODELS_DIR%" --only "%MODELS_SEL%"
 if errorlevel 1 (
     set "STEP_OK=0"

@@ -15,14 +15,13 @@ Run:
     python tests/run_regressions.py --changed --changed-ref v1.5.5 # widen the diff
     python tests/run_regressions.py --flake-report [N]  # flake stats over the last N runs
     python tests/run_regressions.py --include-quarantined  # also run quarantined suites
+
+Temp files: see tests/_test_tmp.py (HIVEMIND_TEST_TMP moves them elsewhere).
 """
 import json
 import os
-import shutil
-import stat
 import subprocess
 import sys
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -36,6 +35,7 @@ from tests._silent_choice import (  # noqa: E402
     ensure_silent_choice_dir,
     prepend_silent_choice_to_path,
 )
+from tests._test_tmp import child_env, make_run_tmp, remove_tree, tmp_root  # noqa: E402
 
 # FLAKE HISTORY (B9, 2026-11-07): every run appends pass/fail/duration per
 # suite to a local, git-ignored file. `--flake-report` reads it; a suite that
@@ -489,6 +489,8 @@ SUITES = [
     ("ui_sources_harness", "tests/test_ui_sources_harness.py", 30),
     ("ui_playwright_smoke", "tests/test_ui_playwright_smoke.py", 90),
     ("silent_test_suite", "tests/test_silent_test_suite.py", 45),
+    ("test_tmp", "tests/test_test_tmp.py", 60),
+    ("audit_v185_fixes", "tests/test_audit_v185_fixes.py", 60),
     ("glm54_slice2a_fixes", "tests/test_glm54_slice2a_fixes.py", 60),
     ("audit_p0_p1_wave_infra", "tests/test_audit_p0_p1_wave_infra.py", 60),
     ("final_release_batch", "tests/test_final_release_batch.py", 60),
@@ -939,8 +941,8 @@ def main() -> int:
         print(f"CHANGED MODE: {len(changed)} file(s) -> {len(active)} suite(s)"
               f"  [ref: {changed_ref}]")
 
-    _silent_choice_dir = ensure_silent_choice_dir()
-    _run_tmp = tempfile.mkdtemp(prefix="hm_regr_")
+    _run_tmp = ""  # created right before the suites start
+    _silent_choice_dir = ensure_silent_choice_dir(tmp_root())
 
     # PARALLEL RUNNER (2026-11-05 maintainability audit): 313 sequential
     # subprocess suites took ~18 min wall clock. Suites are independent
@@ -1000,9 +1002,7 @@ def main() -> int:
             **os.environ,
             "PYTHONIOENCODING": "utf-8:replace",
             "HIVEMIND_NO_NOTIFY": "1",
-            "TMP": _run_tmp,
-            "TEMP": _run_tmp,
-            "TMPDIR": _run_tmp,
+            **child_env(_run_tmp),
         }
         if _silent_choice_dir:
             _suite_env["PATH"] = prepend_silent_choice_to_path(
@@ -1050,6 +1050,7 @@ def main() -> int:
         key=lambda item: _est_durs.get(item[1], 0.0),
         reverse=True,
     )
+    _run_tmp = make_run_tmp()
     try:
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             _light_futs = {
@@ -1076,13 +1077,8 @@ def main() -> int:
             _report(pos, name, ok, dur, r)
         _ran.extend(exclusive)
     finally:
-        def _rm_ro(_func, _path, _exc):
-            try:
-                os.chmod(_path, stat.S_IWRITE)
-                _func(_path)
-            except OSError:
-                pass
-        shutil.rmtree(_run_tmp, onexc=_rm_ro)
+        if not remove_tree(_run_tmp):
+            print(f"note: {_run_tmp} is still in use; a later run removes it")
 
     results = [r for r in results if r is not None]
     print("=" * 64)

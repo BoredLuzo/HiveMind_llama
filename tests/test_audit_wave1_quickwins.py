@@ -457,9 +457,9 @@ def test_duo_compress_cycle_reanchor_and_reset() -> None:
         asyncio.run(_run())
         has_inv = any("[PROJECT FILES" in str(m.get("content", "")) and "src/main.py" in str(m.get("content", ""))
                       for m in ps._dtool_msgs)
-        check("duo_compress_cycle: resets _coder_real_at_msgs_len and appends inventory on normal compress",
-              real_at_len[0] == 0 and has_inv,
-              f"real_at_len={real_at_len} has_inv={has_inv}")
+        check("duo_compress_cycle: rebases _coder_real_at_msgs_len to len(msgs) and appends inventory on normal compress",
+              real_at_len[0] == len(ps._dtool_msgs) and has_inv,
+              f"real_at_len={real_at_len} msgs={len(ps._dtool_msgs)} has_inv={has_inv}")
 
 
 # ── 8. chat_run: ctx_meter via emit() + direct_tools phase timer key ─────────

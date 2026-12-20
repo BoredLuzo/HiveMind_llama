@@ -153,11 +153,15 @@ check("emergency: focus paths are protected",
       _ev.calls[0]["protect_paths"] == ["src/app.py"])
 check("emergency: same messages list is mutated in place",
       _msgs[-1]["content"] == "[recall marker]" and len(_msgs) == 3)
-check("emergency: calibration rebased to post-evict estimate", _cpt[0] == 9500 and _car[0] == 9500)
+_exp3_r1 = int(round(9000 * min(1.35, max(1.0, 12345 / 12000))))
+_exp3_r2 = int(round(9500 * min(1.35, max(1.0, _exp3_r1 / 9000))))
+check("emergency: calibration rebased preserving real/est ratio",
+      _cpt[0] == _exp3_r2 and _car[0] == 9500,
+      f"cpt={_cpt[0]} exp={_exp3_r2} car={_car[0]}")
 check("emergency: est refreshed via calib (rebased baseline -> raw est)",
-      _r.est_tokens == 9500)
+      _r.est_tokens == _exp3_r2)
 check("emergency: guard updates across passes and reflects refreshed est",
-      _r.guard_tokens == 9500 and _dec.calls[1]["guard_tokens"] == 9000)
+      _r.guard_tokens == _exp3_r2 and _dec.calls[1]["guard_tokens"] == _exp3_r1)
 check("emergency: one status event per pass, exact order and text",
       [e["type"] for e in _r.events] == ["status", "status"]
       and [e["content"] for e in _r.events] == [
@@ -207,9 +211,11 @@ _cpt5 = [6500]
 _car5 = [5000]
 with _patched(_FakeDecide(_COMPRESS), _FakeEvict(3), _est_fake(6500)):
     _r = _run(coder_real_prompt_tokens=_cpt5, coder_est_at_real=_car5)
-check("mask: rebases stale calibration and refreshes guard/est",
-      _cpt5[0] == 6500 and _car5[0] == 6500
-      and _r.guard_tokens == 6500 and _r.est_tokens == 6500)
+_exp5 = int(round(6500 * min(1.35, max(1.0, 6500 / 5000))))
+check("mask: rebases stale calibration preserving ratio and refreshes guard/est",
+      _cpt5[0] == _exp5 and _car5[0] == 6500
+      and _r.guard_tokens == _exp5 and _r.est_tokens == _exp5,
+      f"cpt={_cpt5[0]} exp={_exp5} car={_car5[0]}")
 check("mask above threshold keeps compression on",
       _r.compress_ok is True and _r.masked_n == 3 and len(_r.events) == 1)
 

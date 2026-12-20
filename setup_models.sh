@@ -72,7 +72,7 @@ MODELS_DIR="${MODELS_DIR%\'}"
 MODELS_DIR="${MODELS_DIR#\'}"
 case "$MODELS_DIR" in
   "~")   MODELS_DIR="$HOME" ;;
-  "~/"*) MODELS_DIR="$HOME/${MODELS_DIR#~/}" ;;
+  "~/"*) MODELS_DIR="$HOME/${MODELS_DIR:2}" ;;
 esac
 if [[ "$MODELS_DIR" != /* ]]; then
   MODELS_DIR="$CALL_CWD/$MODELS_DIR"

@@ -84,10 +84,16 @@ def _profile_for(tag: str) -> dict:
 
 def _gguf_total_bytes(p: Path) -> int:
     try:
+        from backend.gguf_meta import _total_gguf_size_bytes
+        return _total_gguf_size_bytes(p, p.stat().st_size)
+    except (ImportError, OSError):
+        pass
+    try:
+        import glob as _glob
         from backend.llama_models import _SPLIT_SHARD_RE
         if _SPLIT_SHARD_RE.search(p.stem):
             prefix = _SPLIT_SHARD_RE.sub("", p.stem)
-            shards = list(p.parent.glob(f"{prefix}-*-of-*.gguf"))
+            shards = list(p.parent.glob(f"{_glob.escape(prefix)}-*-of-*.gguf"))
             if shards:
                 return sum(s.stat().st_size for s in shards if s.is_file())
     except (ImportError, OSError):

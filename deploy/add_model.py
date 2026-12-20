@@ -138,12 +138,18 @@ def _persist_models_dir(mdir: Path) -> None:
 def scan_ggufs(mdir: Path) -> list[Path]:
     if not mdir.is_dir():
         return []
+    try:
+        from backend.gguf_meta import probe_auxiliary_ngram_shard as _probe_aux_ngram
+    except ImportError:
+        _probe_aux_ngram = None
     out: list[Path] = []
     for p in sorted(mdir.rglob("*.gguf")):
         if is_non_model_gguf(p.name):
             continue
         sm = _SPLIT_SHARD_RE.search(p.stem)
         if sm and int(sm.group(1)) > 1:
+            continue
+        if _probe_aux_ngram is not None and _probe_aux_ngram(p):
             continue
         out.append(p)
     return out
@@ -304,7 +310,7 @@ def collect_config(gguf: Path, canonical: str, mdir: Path) -> dict:
     if moe:
         cfg["moe_cpu_experts"] = moe
     gpu_layers = _ask_int("GPU layers (--n-gpu-layers)", None)
-    if gpu_layers:
+    if gpu_layers is not None:
         cfg["gpu_layers"] = gpu_layers
     vram = _ask("VRAM override in GB (for display/planning)", "")
     if vram:
@@ -423,7 +429,8 @@ def main() -> int:
     path = save_profile(canonical, cfg)
     print(f"    model_configs/models/{path.name} written.")
 
-    assign_agent(canonical)
+    if not args.json:
+        assign_agent(canonical)
 
     print()
     print("[OK] Done. Model registered. Reload the UI if needed (F5).")

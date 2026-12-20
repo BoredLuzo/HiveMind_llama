@@ -815,13 +815,14 @@ CONCISE_WRITE_THINKING_HINT = (
 )
 
 
-def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ctx: bool) -> str:
+def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ctx: bool,
+                         read_only: bool = False) -> str:
     from hive_functions.prompts import PROMPTS
     from tools.definitions import _tool_names_for_mode
     _cfg = ctx.settings or {}
     # A tool sentence is only true when the toggle is on AND the tier has it.
     _names = _tool_names_for_mode(
-        resolve_coder_tool_mode(_cfg),
+        resolve_coder_tool_mode(_cfg, read_only=read_only),
         include_websearch=bool(_cfg.get("duo_websearch_enabled", False) and ctx.websearch_available),
     )
     parts = [
@@ -840,7 +841,8 @@ def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ct
             "takes 2 seconds. When in doubt: search."
         )
     try:
-        if ("send_file" in _names
+        if (not read_only
+                and "send_file" in _names
                 and str((ctx.settings or {}).get("source") or "").startswith("telegram")
                 and not bool((ctx.settings or {}).get("phone_restricted"))):
             parts.append(

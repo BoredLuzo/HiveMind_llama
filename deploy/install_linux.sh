@@ -63,6 +63,10 @@ while [ $# -gt 0 ]; do
       ;;
     --install-dir=*|--dir=*)
       INSTALL_DIR="${1#*=}"
+      if [ -z "$INSTALL_DIR" ]; then
+        echo "Error: --install-dir requires a directory path." >&2
+        exit 2
+      fi
       ;;
     --log-dir)
       shift
@@ -74,6 +78,10 @@ while [ $# -gt 0 ]; do
       ;;
     --log-dir=*)
       LOG_DIR="${1#*=}"
+      if [ -z "$LOG_DIR" ]; then
+        echo "Error: --log-dir requires a directory path." >&2
+        exit 2
+      fi
       ;;
     --models-dir)
       shift
@@ -85,6 +93,10 @@ while [ $# -gt 0 ]; do
       ;;
     --models-dir=*)
       MODELS_DIR_ARG="${1#*=}"
+      if [ -z "$MODELS_DIR_ARG" ]; then
+        echo "Error: --models-dir requires a directory path." >&2
+        exit 2
+      fi
       ;;
     --service-user)
       shift
@@ -96,6 +108,10 @@ while [ $# -gt 0 ]; do
       ;;
     --service-user=*)
       SVC_USER="${1#*=}"
+      if [ -z "$SVC_USER" ]; then
+        echo "Error: --service-user requires a username." >&2
+        exit 2
+      fi
       ;;
     --voice) VOICE=1 ;;
     --tts) TTS=1 ;;
@@ -286,25 +302,35 @@ for _grp in render video; do
   fi
 done
 
-# TRAVERSE-PREFLIGHT (audit 2026-12-17): custom systemd install dirs under a
-# private home (e.g. /home/alice/hivemind) fail at service start with CHDIR
-# when the service user cannot traverse the existing parent. Detect that now,
-# before packages or files are installed, and fail with an actionable hint.
-_traverse_probe="$INSTALL_DIR"
-while [ ! -e "$_traverse_probe" ] && [ "$_traverse_probe" != "/" ]; do
-  _traverse_probe="$(dirname "$_traverse_probe")"
-done
-_traverse_ok=0
-if command -v runuser >/dev/null 2>&1 && runuser -u "$SVC_USER" -- test -x "$_traverse_probe" 2>/dev/null; then
-  _traverse_ok=1
-elif su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' sh "$_traverse_probe" 2>/dev/null; then
-  _traverse_ok=1
-fi
-if [ "$_traverse_ok" -ne 1 ]; then
-  echo "Error: service user '$SVC_USER' cannot traverse '$_traverse_probe' (missing execute permission)." >&2
-  echo "       Choose an install directory under /opt or /srv (e.g. /opt/hivemind, /srv/hivemind)," >&2
-  echo "       or grant access first: sudo setfacl -m u:$SVC_USER:x '$_traverse_probe' (or chmod o+x)." >&2
-  exit 1
+# TRAVERSE-PREFLIGHT (audit 2026-12-17): custom systemd install/log/models dirs
+# under a private home (e.g. /home/alice/hivemind) fail at service start when
+# the service user cannot traverse the existing parent. Detect that now, before
+# packages or files are installed, and fail with an actionable hint.
+_check_svc_traverse() {
+  local kind="$1" dir="$2" probe ok=0
+  probe="$dir"
+  if [ -e "$probe" ] && [ "$probe" != "/" ]; then
+    probe="$(dirname "$probe")"
+  fi
+  while [ ! -e "$probe" ] && [ "$probe" != "/" ]; do
+    probe="$(dirname "$probe")"
+  done
+  if command -v runuser >/dev/null 2>&1 && runuser -u "$SVC_USER" -- test -x "$probe" 2>/dev/null; then
+    ok=1
+  elif su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' sh "$probe" 2>/dev/null; then
+    ok=1
+  fi
+  if [ "$ok" -ne 1 ]; then
+    echo "Error: service user '$SVC_USER' cannot traverse '$probe' for the $kind directory (missing execute permission)." >&2
+    echo "       Choose a $kind directory under /opt or /srv (e.g. /opt/hivemind, /srv/hivemind)," >&2
+    echo "       or grant access first: sudo setfacl -m u:$SVC_USER:x '$probe' (or chmod o+x)." >&2
+    exit 1
+  fi
+}
+_check_svc_traverse install "$INSTALL_DIR"
+_check_svc_traverse log "$LOG_DIR"
+if [ -n "$MODELS_DIR_ARG" ]; then
+  _check_svc_traverse models "$MODELS_DIR_ARG"
 fi
 
 echo "[2/8] Installing system dependencies..."

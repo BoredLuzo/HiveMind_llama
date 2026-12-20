@@ -698,6 +698,18 @@ def refresh_deps(base: Path) -> None:
     print("  Refreshing deps  : Python packages in .venv")
     uv = shutil.which("uv")
     if not uv:
+        extra_posix: list[Path] = []
+        if not _IS_WIN:
+            _orig_home = os.environ.get("HIVEMIND_ORIG_HOME", "")
+            if _orig_home:
+                extra_posix.append(Path(_orig_home) / ".local" / "bin" / "uv")
+            _sudo_user = os.environ.get("SUDO_USER", "")
+            if _sudo_user and sys.platform != "win32":
+                try:
+                    import pwd
+                    extra_posix.append(Path(pwd.getpwnam(_sudo_user).pw_dir) / ".local" / "bin" / "uv")
+                except (ImportError, KeyError, OSError):
+                    pass
         cands = (
             (
                 Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin" / "uv.exe",
@@ -705,6 +717,7 @@ def refresh_deps(base: Path) -> None:
             )
             if _IS_WIN
             else (
+                *extra_posix,
                 Path.home() / ".local" / "bin" / "uv",
                 Path("/usr/local/bin/uv"),
             )
@@ -1024,6 +1037,14 @@ def main(argv: list[str] | None = None) -> int:
             cand = (Path(call_cwd) / local_zip) if call_cwd else local_zip
             if cand.exists():
                 local_zip = cand
+
+    # Clear any stale self-swap shim from a previous interrupted update so a
+    # later no-op run never triggers an unexpected swap.
+    for _stale_shim in (".update_new.sh", ".update_new.bat"):
+        try:
+            (base / _stale_shim).unlink(missing_ok=True)
+        except OSError:
+            pass
 
     # -- 0. curl present? (required for GitHub release mode) ---------------
     if local_zip is None and shutil.which("curl") is None:

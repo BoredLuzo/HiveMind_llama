@@ -38,9 +38,21 @@ MISS_TTS=0
 MISS_DEC=0
 MISS_BROWSER=0
 
+_CACHE_HOME="$HOME"
+if [ "$(id -u)" -eq 0 ]; then
+  if [ -n "${HIVEMIND_ORIG_HOME:-}" ] && [ -d "$HIVEMIND_ORIG_HOME" ]; then
+    _CACHE_HOME="$HIVEMIND_ORIG_HOME"
+  elif [ -n "${SUDO_USER:-}" ]; then
+    _su_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)"
+    if [ -n "$_su_home" ] && [ -d "$_su_home" ]; then
+      _CACHE_HOME="$_su_home"
+    fi
+  fi
+fi
+
 # --- speech to text: binaries + at least one model ---
 STT_ROOT="${HIVEMIND_STT_DIR:-$SCRIPT_DIR/stt}"
-case "$STT_ROOT" in "~") STT_ROOT="$HOME" ;; "~/"*) STT_ROOT="$HOME/${STT_ROOT#~/}" ;; esac
+case "$STT_ROOT" in "~") STT_ROOT="$_CACHE_HOME" ;; "~/"*) STT_ROOT="$_CACHE_HOME/${STT_ROOT:2}" ;; esac
 HAVE_STT_BIN=0
 HAVE_STT_MODEL=0
 if [ -d "$STT_ROOT/bin" ] && [ -n "$({ find "$STT_ROOT/bin" -maxdepth 2 -type f -executable 2>/dev/null || true; } | head -n 1)" ]; then
@@ -54,12 +66,14 @@ if [ "$HAVE_STT_BIN" -eq 0 ] || [ "$HAVE_STT_MODEL" -eq 0 ]; then
 fi
 
 # --- text to speech: Pocket TTS cache OR Underdog Woof weights ---
-HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}/hub"
+HF_CACHE="${HF_HOME:-$_CACHE_HOME/.cache/huggingface}/hub"
+HF_ROOT_CACHE="$HOME/.cache/huggingface/hub"
 HF_LOCAL_CACHE="$SCRIPT_DIR/.cache/huggingface/hub"
 WOOF_ROOT="${HIVEMIND_WOOF_DIR:-$SCRIPT_DIR/voice_models/underdog_woof}"
-case "$WOOF_ROOT" in "~") WOOF_ROOT="$HOME" ;; "~/"*) WOOF_ROOT="$HOME/${WOOF_ROOT#~/}" ;; esac
+case "$WOOF_ROOT" in "~") WOOF_ROOT="$_CACHE_HOME" ;; "~/"*) WOOF_ROOT="$_CACHE_HOME/${WOOF_ROOT:2}" ;; esac
 HAVE_TTS=0
 if compgen -G "$HF_CACHE/models--kyutai--pocket-tts*" >/dev/null 2>&1 \
+  || compgen -G "$HF_ROOT_CACHE/models--kyutai--pocket-tts*" >/dev/null 2>&1 \
   || compgen -G "$HF_LOCAL_CACHE/models--kyutai--pocket-tts*" >/dev/null 2>&1; then
   HAVE_TTS=1
 elif [ -f "$WOOF_ROOT/woof_int8.npz" ]; then
@@ -71,13 +85,14 @@ fi
 
 # --- routing decider ---
 MODELS_ROOT="${HIVEMIND_MODELS_DIR:-$SCRIPT_DIR/models}"
-case "$MODELS_ROOT" in "~") MODELS_ROOT="$HOME" ;; "~/"*) MODELS_ROOT="$HOME/${MODELS_ROOT#~/}" ;; esac
+case "$MODELS_ROOT" in "~") MODELS_ROOT="$_CACHE_HOME" ;; "~/"*) MODELS_ROOT="$_CACHE_HOME/${MODELS_ROOT:2}" ;; esac
 HAVE_DEC=0
 if [ -d "$MODELS_ROOT/decider/gliner25-decide" ] && [ -n "$(ls -A "$MODELS_ROOT/decider/gliner25-decide" 2>/dev/null)" ]; then
   HAVE_DEC=1
 elif [ -d "$SCRIPT_DIR/models/decider/gliner25-decide" ] && [ -n "$(ls -A "$SCRIPT_DIR/models/decider/gliner25-decide" 2>/dev/null)" ]; then
   HAVE_DEC=1
 elif compgen -G "$HF_CACHE/models--fastino--GLiNER2.5-Decide*" >/dev/null 2>&1 \
+  || compgen -G "$HF_ROOT_CACHE/models--fastino--GLiNER2.5-Decide*" >/dev/null 2>&1 \
   || compgen -G "$HF_LOCAL_CACHE/models--fastino--GLiNER2.5-Decide*" >/dev/null 2>&1; then
   HAVE_DEC=1
 fi
@@ -97,11 +112,12 @@ fi
 HAVE_BROWSER=0
 if [ -n "$PY" ] && "$PY" -c "import os; import playwright.sync_api as sa; p = sa.sync_playwright().start(); ok = os.path.exists(p.chromium.executable_path); p.stop(); raise SystemExit(0 if ok else 1)" >/dev/null 2>&1; then
   HAVE_BROWSER=1
-elif compgen -G "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/chromium*" >/dev/null 2>&1 \
+elif compgen -G "${PLAYWRIGHT_BROWSERS_PATH:-$_CACHE_HOME/.cache/ms-playwright}/chromium*" >/dev/null 2>&1 \
+  || compgen -G "$HOME/.cache/ms-playwright/chromium*" >/dev/null 2>&1 \
   || compgen -G "$SCRIPT_DIR/.cache/ms-playwright/chromium*" >/dev/null 2>&1; then
   HAVE_BROWSER=1
 fi
-if [ "$HAVE_BROWSER" -eq 0 ]; then
+if [ "$HAVE_BROWSER" -eq 0 ] || [ "$HAVE_PW_PKG" -eq 0 ]; then
   MISS_BROWSER=1
 fi
 
@@ -173,10 +189,11 @@ if [ $((REP_STT + REP_DEC + REP_BROWSER)) -lt "$MISS_COUNT" ]; then
   case "$(ask "Install the missing components? [y] all  [s] select  [N] none: " n)" in
     y|yes) ;;
     s)
-      [ "$MISS_STT" -gt "$REP_STT" ] && [ "$(ask "  Install speech to text? [y/N] " n)" != "y" ] && MISS_STT=0
-      [ "$MISS_TTS" -eq 1 ] && [ "$(ask "  Install text to speech? [y/N] " n)" != "y" ] && MISS_TTS=0
-      [ "$MISS_DEC" -gt "$REP_DEC" ] && [ "$(ask "  Install routing decider? [y/N] " n)" != "y" ] && MISS_DEC=0
-      [ "$MISS_BROWSER" -gt "$REP_BROWSER" ] && [ "$(ask "  Install browser tool? [y/N] " n)" != "y" ] && MISS_BROWSER=0
+      _is_yes() { case "$1" in y|yes) return 0 ;; *) return 1 ;; esac; }
+      [ "$MISS_STT" -gt "$REP_STT" ] && ! _is_yes "$(ask "  Install speech to text? [y/N] " n)" && MISS_STT=0
+      [ "$MISS_TTS" -eq 1 ] && ! _is_yes "$(ask "  Install text to speech? [y/N] " n)" && MISS_TTS=0
+      [ "$MISS_DEC" -gt "$REP_DEC" ] && ! _is_yes "$(ask "  Install routing decider? [y/N] " n)" && MISS_DEC=0
+      [ "$MISS_BROWSER" -gt "$REP_BROWSER" ] && ! _is_yes "$(ask "  Install browser tool? [y/N] " n)" && MISS_BROWSER=0
       ;;
     *)
       echo ""

@@ -99,6 +99,10 @@ while [ $# -gt 0 ]; do
       ;;
     --move-to=*)
       MOVE_TO="${1#*=}"
+      if [ -z "$MOVE_TO" ]; then
+        echo "  [ERROR] --move-to requires a target directory path." >&2
+        exit 2
+      fi
       ;;
     --autofit)
       HM_PROFILE="autofit"
@@ -257,10 +261,51 @@ if [ "$USE_SYSTEMD" -eq 1 ]; then
     echo "  [..] Install directory: $TARGET_DIR"
   fi
   PASSTHROUGH_ARGS+=(--install-dir "$TARGET_DIR")
+  # Resolve relative or ~/ paths for --models-dir/--log-dir BEFORE sudo drops
+  # the caller's cwd and $HOME.
+  _resolved_args=()
+  _j=0
+  while [ $_j -lt ${#PASSTHROUGH_ARGS[@]} ]; do
+    _pa="${PASSTHROUGH_ARGS[$_j]}"
+    case "$_pa" in
+      --models-dir|--log-dir)
+        _resolved_args+=("$_pa")
+        if [ $((_j + 1)) -lt ${#PASSTHROUGH_ARGS[@]} ]; then
+          _j=$((_j + 1))
+          _resolved_args+=("$(_expand_and_resolve_dir "${PASSTHROUGH_ARGS[$_j]}")")
+        fi
+        ;;
+      --models-dir=*)
+        _val="${_pa#*=}"
+        if [ -z "$_val" ]; then
+          echo "  [ERROR] --models-dir requires a directory path." >&2
+          exit 2
+        fi
+        _resolved_args+=("--models-dir=$(_expand_and_resolve_dir "$_val")")
+        ;;
+      --log-dir=*)
+        _val="${_pa#*=}"
+        if [ -z "$_val" ]; then
+          echo "  [ERROR] --log-dir requires a directory path." >&2
+          exit 2
+        fi
+        _resolved_args+=("--log-dir=$(_expand_and_resolve_dir "$_val")")
+        ;;
+      *)
+        _resolved_args+=("$_pa")
+        ;;
+    esac
+    _j=$((_j + 1))
+  done
+  PASSTHROUGH_ARGS=("${_resolved_args[@]}")
   _sudo_env=()
   for _ev in HIVEMIND_INSTALL_DIR HIVEMIND_LOG_DIR HIVEMIND_MODELS_DIR HIVEMIND_SERVICE_USER HIVEMIND_GPU_BACKEND HIVEMIND_PROFILE HIVEMIND_VOICE HIVEMIND_TTS HIVEMIND_WOOF; do
     if [ "$_ev" = "HIVEMIND_INSTALL_DIR" ] && [ -n "$TARGET_DIR" ]; then
       _sudo_env+=("HIVEMIND_INSTALL_DIR=$TARGET_DIR")
+    elif [ "$_ev" = "HIVEMIND_MODELS_DIR" ] || [ "$_ev" = "HIVEMIND_LOG_DIR" ]; then
+      if [ -n "${!_ev:-}" ]; then
+        _sudo_env+=("${_ev}=$(_expand_and_resolve_dir "${!_ev}")")
+      fi
     elif [ -n "${!_ev:-}" ]; then
       _sudo_env+=("${_ev}=${!_ev}")
     fi

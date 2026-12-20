@@ -481,22 +481,35 @@ _WRAPPER_VAL_OPTS: dict[str, frozenset[str]] = {
 # blank, comment, or a word made of quoted and plain parts. A stray quote
 # counts as a plain character, so it cannot hide the commands after it.
 _SHELL_TOKEN_RE = re.compile(
-    r"(?P<sep>[;&|()\n]+)|(?P<skip>[<>]+(?:&\d+|&-)?|[ \t\r]+|(?<![^\s;&|()])#[^\n]*)"
+    r"(?P<sep>[;&|()\n]+)"
+    r"|(?P<redir>(?:(?<![^\s;&|()])(?:\d+|&))?[<>]+(?:&\d+|&-)?)"
+    r"|(?P<skip>[ \t\r]+|(?<![^\s;&|()])#[^\n]*)"
     r"|(?P<word>(?:\\.|\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;&|()<>\"'\\]|[\"'\\])+)",
     re.DOTALL)
 _QUOTED_PART_RE = re.compile(r"\"((?:\\.|[^\"\\])*)\"|'([^']*)'", re.DOTALL)
+_DBLQUOTE_ESCAPE_RE = re.compile(r'\\(["\\`$])')
 _LINE_CONTINUATION_RE = re.compile(r"[\\`^]\r?\n")
 
 
 def _tokenize_shell_segments(text: str) -> list[list[str]]:
     """Split a shell text into commands, each a list of unquoted words."""
     segs: list[list[str]] = [[]]
-    for m in _SHELL_TOKEN_RE.finditer(_LINE_CONTINUATION_RE.sub(" ", text)):
-        if m.lastgroup == "sep":
+    skip_redir_target = False
+    for m in _SHELL_TOKEN_RE.finditer(_LINE_CONTINUATION_RE.sub("", text)):
+        grp = m.lastgroup
+        if grp == "sep":
             segs.append([])
-        elif m.lastgroup == "word":
+            skip_redir_target = False
+        elif grp == "redir":
+            tok = m.group()
+            skip_redir_target = not (tok.endswith("&-") or re.search(r"&\d+$", tok) is not None)
+        elif grp == "word":
+            if skip_redir_target:
+                skip_redir_target = False
+                continue
             segs[-1].append(_QUOTED_PART_RE.sub(
-                lambda q: q.group(1) if q.group(1) is not None else q.group(2), m.group()))
+                lambda q: _DBLQUOTE_ESCAPE_RE.sub(r"\1", q.group(1))
+                if q.group(1) is not None else q.group(2), m.group()))
     return [s for s in segs if s]
 
 
@@ -535,7 +548,11 @@ def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
         bn = _cmd_basename(seg[i])
         if bn == "eval" or bn in _SUBSHELL_BINS:
             j = i if bn == "eval" else next(
-                (k for k in range(i + 1, n) if seg[k].lower() in _SUBSHELL_C_FLAGS), n)
+                (k for k in range(i + 1, n)
+                 if seg[k].lower() in _SUBSHELL_C_FLAGS
+                 or bool(re.fullmatch(r"-[a-z]*c", seg[k].lower()))),
+                n,
+            )
             sp, sf = _detect_bash_git_push(" ".join(seg[j + 1:]), _depth + 1)
             is_push, is_force = is_push or sp, is_force or sf
             continue

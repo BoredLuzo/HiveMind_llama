@@ -1,0 +1,321 @@
+# -*- coding: utf-8 -*-
+"""Regression suite for the v1.8.4 audit P1/P2 fixes."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+from tests._harness import Harness  # noqa: E402
+
+h = Harness(pad=True)
+check = h.check
+
+
+# ── 1. Push-guard bypass regressions ────────────────────────────────────────
+from tools.handlers.exec_tools import _detect_bash_git_push  # noqa: E402
+
+for _label, _cmd, _exp in (
+    ('escaped --force in bash -c', 'bash -c "git push \\"--force\\""', (True, True)),
+    ('escaped push in bash -c', 'bash -c "git \\"push\\" --force"', (True, True)),
+    ('line continuation in push', 'git pu\\\nsh --force', (True, True)),
+    ('combined flag bash -ec', 'bash -ec "git push --force"', (True, True)),
+    ('leading redirection', '>/dev/null git push --force', (True, True)),
+):
+    _got = _detect_bash_git_push(_cmd)
+    check(f"push-guard: {_label}", _got == _exp, f"got={_got} exp={_exp} cmd={_cmd!r}")
+
+
+# ── 2. Context calibration & shrink seam ────────────────────────────────────
+from context.ctx_guard import rebase_shrink_calibration  # noqa: E402
+import core.duo_ctx_meter as _dcm  # noqa: E402
+
+_rpt = [13000]
+_ear = [10000]
+_new_real = rebase_shrink_calibration(_rpt, _ear, 5000)
+check("rebase preserves measured real/est ratio (1.30x)",
+      _new_real == 6500 and _rpt[0] == 6500 and _ear[0] == 5000,
+      f"new={_new_real} rpt={_rpt} ear={_ear}")
+
+_rpt0, _ear0 = [0], [0]
+_new_real0 = rebase_shrink_calibration(_rpt0, _ear0, 5000)
+check("rebase with no prior measurement uses 1.0x",
+      _new_real0 == 5000 and _rpt0[0] == 5000 and _ear0[0] == 5000,
+      f"new={_new_real0} rpt={_rpt0} ear={_ear0}")
+
+_saved_dcm = (_dcm._decide_context_action, _dcm._evict_stale_tool_outputs, _dcm._estimate_ctx_tokens)
+try:
+    _dcm._decide_context_action = lambda **_kw: SimpleNamespace(action="compress", reason="threshold")
+    _dcm._evict_stale_tool_outputs = lambda **_kw: 2
+    _dcm._estimate_ctx_tokens = lambda _msgs: 4000
+    _msgs = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}, {"role": "tool", "content": "c"}]
+    _len_holder = [0]
+    _dcm._ctx_shrink_round(
+        dtool_ctx=10000, compress_threshold=6000,
+        est_tokens=7000, guard_tokens=7000,
+        can_compress=True, force_compress_next=False,
+        total_tool_rounds=2, dtool_msgs=_msgs,
+        tool_ctx_lru=SimpleNamespace(),
+        coder_real_prompt_tokens=[7000], coder_est_at_real=[6500],
+        recent_focus_paths=[], mask_enabled=True,
+        coder_real_at_msgs_len=_len_holder,
+    )
+    check("ctx_shrink_round updates coder_real_at_msgs_len on mask",
+          _len_holder[0] == len(_msgs), f"got={_len_holder[0]} exp={len(_msgs)}")
+finally:
+    (_dcm._decide_context_action, _dcm._evict_stale_tool_outputs, _dcm._estimate_ctx_tokens) = _saved_dcm
+
+
+# ── 3. Direct/Duo tool alignment ────────────────────────────────────────────
+from core.tool_guards import make_tool_context_compactor  # noqa: E402
+from core.duo_helpers import _build_duo_coder_sys  # noqa: E402
+
+_comp0 = make_tool_context_compactor(0, keep_recent_tools=2)
+_comp_neg = make_tool_context_compactor(-100, keep_recent_tools=2)
+_msgs_big = [
+    {"role": "system", "content": "sys"},
+    {"role": "user", "content": "u"},
+    {"role": "tool", "content": "x" * 10000},
+    {"role": "assistant", "content": "a1"},
+    {"role": "tool", "content": "t2"},
+    {"role": "assistant", "content": "a2"},
+    {"role": "tool", "content": "t3"},
+    {"role": "assistant", "content": "a3"},
+    {"role": "tool", "content": "t4"},
+    {"role": "assistant", "content": "a4"},
+    {"role": "tool", "content": "t5"},
+]
+_res0 = asyncio.run(_comp0([dict(m) for m in _msgs_big], 1))
+_res_neg = asyncio.run(_comp_neg([dict(m) for m in _msgs_big], 1))
+check("make_tool_compactor(0) clamps to 2048 instead of 8192",
+      len(str(_res0[2]["content"])) < 10000, f"len={len(str(_res0[2]['content']))}")
+check("make_tool_compactor(-100) clamps to 2048 instead of 8192",
+      len(str(_res_neg[2]["content"])) < 10000, f"len={len(str(_res_neg[2]['content']))}")
+
+_ro_ctx = SimpleNamespace(
+    settings={"source": "telegram", "phone_restricted": False, "duo_coder_tool_mode": "full"},
+    websearch_available=False,
+    active_preset="default",
+    use_learned=False,
+    duo_config=SimpleNamespace(test_feedback_chunk=False, test_feedback_final=False, until_finished=False),
+    get_effective_prompt_with_override=lambda *_a, **_k: "BASE",
+)
+_sys_ro = _build_duo_coder_sys(_ro_ctx, False, False, False, read_only=True)
+_sys_rw = _build_duo_coder_sys(_ro_ctx, False, False, False, read_only=False)
+check("_build_duo_coder_sys read_only=True suppresses FILE DELIVERY",
+      "FILE DELIVERY:" not in _sys_ro and "FILE DELIVERY:" in _sys_rw)
+
+
+# ── 4. GGUF ngram/PLE safety & glob escaping ────────────────────────────────
+from backend import gguf_meta as _gm  # noqa: E402
+from deploy import fetch_models as _fm  # noqa: E402
+from deploy import add_model as _am  # noqa: E402
+from deploy import recommend_models as _rm  # noqa: E402
+
+with tempfile.TemporaryDirectory(prefix="hm_v185_gguf_") as _td:
+    _root = Path(_td)
+    _sub = _root / "sub"
+    _sub.mkdir()
+    (_sub / "a.gguf").write_bytes(b"GGUF")
+    _link = _sub / "loop"
+    _symlink_ok = False
+    try:
+        _link.symlink_to(_root, target_is_directory=True)
+        _symlink_ok = True
+    except (OSError, NotImplementedError):
+        pass
+    if _symlink_ok:
+        _gm.clear_cache()
+        _cands = _gm._iter_ngram_candidates(_root)
+        check("_iter_ngram_candidates handles symlink loop",
+              len(_cands) == 1 and _cands[0].name == "a.gguf", f"cands={_cands}")
+    else:
+        check("_iter_ngram_candidates symlink test skipped (no privilege)", True)
+
+    _gm.clear_cache()
+    _aux = _root / "ple_aux.gguf"
+    _aux.write_bytes(b"GGUF")
+    _main = _root / "Qwen4-35B-Q4_K_M.gguf"
+    _main.write_bytes(b"GGUF")
+    with patch.object(_gm, "probe_auxiliary_ngram_shard",
+                      side_effect=lambda p: {"split_no": 1} if p.name == "ple_aux.gguf" else None):
+        _scanned = _am.scan_ggufs(_root)
+        check("add_model.scan_ggufs skips auxiliary ngram/PLE shard",
+              all(p.name != "ple_aux.gguf" for p in _scanned), f"scanned={_scanned}")
+        _out_json = _root / "models.json"
+        _fm.write_models_json(_root, out=_out_json)
+        _written = json.loads(_out_json.read_text(encoding="utf-8"))
+        check("fetch_models.write_models_json skips auxiliary ngram/PLE shard",
+              all("ple_aux.gguf" not in str(v) for v in _written.values()), f"written={_written}")
+
+    _glob_dir = _root / "glob"
+    _glob_dir.mkdir()
+    _g1 = _glob_dir / "model[q4]-00001-of-00002.gguf"
+    _g2 = _glob_dir / "model[q4]-00002-of-00002.gguf"
+    _g1.write_bytes(b"1" * 100)
+    _g2.write_bytes(b"2" * 200)
+    _total_b = _rm._gguf_total_bytes(_g1)
+    check("recommend_models._gguf_total_bytes handles glob metacharacters",
+          _total_b == 300, f"got={_total_b} exp=300")
+
+
+# ── 5. Gateway lockfile hardening ───────────────────────────────────────────
+from hivemind_gateway import main as _gwm  # noqa: E402
+
+with tempfile.TemporaryDirectory(prefix="hm_v185_lock_") as _td:
+    _lp = Path(_td) / "gateway.lock"
+    _lp.write_bytes(b"")
+    os.utime(_lp, (time.time(), time.time()))
+    with patch.object(_gwm.gw_state, "lock_path", return_value=_lp):
+        _raised_init = False
+        try:
+            _gwm.acquire_instance_lock()
+        except _gwm.StartupError:
+            _raised_init = True
+        check("acquire_instance_lock waits/refuses fresh 0-byte lockfile",
+              _raised_init and _lp.exists(), f"raised={_raised_init} exists={_lp.exists()}")
+
+    # stop_instance reports honestly when removal fails
+    _lp2 = Path(_td) / "gateway2.lock"
+    _lp2.write_text("not-json", encoding="utf-8")
+    with patch.object(_gwm.gw_state, "lock_path", return_value=_lp2), \
+         patch.object(_gwm, "_remove_lock_best_effort", return_value=False):
+        _msg = _gwm.stop_instance()
+        check("stop_instance reports honestly when lock cannot be removed",
+              "could not remove" in _msg and "— removed" not in _msg, f"msg={_msg!r}")
+
+
+# ── 6. Frontend JS destructive gate, card reuse & countdown ─────────────────
+_st_src = (ROOT / "static" / "js" / "stream_transport.js").read_text(encoding="utf-8")
+_sh_src = (ROOT / "static" / "js" / "stream_handlers.js").read_text(encoding="utf-8")
+check("stream_transport.js prefixes destructive decline notes with 'no: '",
+      "_sendAnswer(_note ? ('no: ' + _note) : 'no')" in _st_src
+      and "_sendAnswer(_t ? ('no: ' + _t) : 'no')" in _st_src)
+check("stream_transport.js checks decisionId and isDestructive on card reuse",
+      "_old.dataset.decisionId === (d.decision_id || '')" in _st_src
+      and "_old.classList.contains('ask-card-destructive') === !!_info.isDestructive" in _st_src)
+check("stream_handlers.js gates countdown on !d.destructive",
+      "if (!d.destructive && S.duoUntilFinished && S.askUserTimeoutSeconds > 0)" in _sh_src)
+
+try:
+    _nr = subprocess.run(["node", "--check", str(ROOT / "static" / "js" / "stream_transport.js")],
+                         capture_output=True, text=True, timeout=15)
+    check("node --check stream_transport.js", _nr.returncode == 0, _nr.stderr)
+    _nr2 = subprocess.run(["node", "--check", str(ROOT / "static" / "js" / "stream_handlers.js")],
+                          capture_output=True, text=True, timeout=15)
+    check("node --check stream_handlers.js", _nr2.returncode == 0, _nr2.stderr)
+except FileNotFoundError:
+    check("node --check skipped (node unavailable)", True)
+
+
+# ── 7. Deploy/Installer checks ──────────────────────────────────────────────
+from deploy import fetch_llamacpp as _fl  # noqa: E402
+from deploy import fetch_decider as _fd  # noqa: E402
+
+with tempfile.TemporaryDirectory(prefix="hm_v185_dep_") as _td:
+    _d = Path(_td)
+    # fetch_models: already-complete file short-circuits before disk-space check
+    _done_file = _d / "model.gguf"
+    _done_file.write_bytes(b"a" * 1024)
+    with patch.object(_fm, "disk_space_free_gb", return_value=0.1), \
+         patch.object(_fm, "_hf_lfs_sha256", return_value=""):
+        _ok = _fm.download_file("owner/repo", {"path": "model.gguf", "size": 1024}, _d, auto_yes=True)
+        check("fetch_models.download_file short-circuits complete file on low disk",
+              _ok is True, f"ok={_ok}")
+
+    # fetch_models: _opener.open retries transient URLError
+    _attempts = {"n": 0}
+
+    class _FakeResp:
+        status = 200
+        headers = {"Content-Length": "4"}
+        def __enter__(self): return self
+        def __exit__(self, *_a): return False
+        def read(self, _n=-1):
+            if self._sent:
+                return b""
+            self._sent = True
+            return b"test"
+        _sent = False
+
+    class _FakeOpener:
+        def open(self, *_a, **_k):
+            _attempts["n"] += 1
+            if _attempts["n"] == 1:
+                raise urllib.error.URLError("transient")
+            return _FakeResp()
+
+    with patch.object(_fm.urllib.request, "build_opener", return_value=_FakeOpener()), \
+         patch.object(_fm.time, "sleep", return_value=None), \
+         patch.object(_fm, "disk_space_free_gb", return_value=100.0), \
+         patch.object(_fm, "_hf_lfs_sha256", return_value=""):
+        _ok2 = _fm.download_file("owner/repo", {"path": "retry.gguf", "size": 4}, _d, auto_yes=True)
+        check("fetch_models.download_file retries transient URLError on open()",
+              _ok2 is True and _attempts["n"] == 2, f"ok={_ok2} attempts={_attempts['n']}")
+
+    # fetch_llamacpp: existing_build ignores parent path outside LLAMA_DIR
+    _llama_fake = _d / "cuda-user-b99999" / "llama"
+    _vul_dir = _llama_fake / "llama-b4321-bin-win-vulkan-x64"
+    _vul_dir.mkdir(parents=True)
+    (_vul_dir / _fl.SERVER_NAME).write_bytes(b"")
+    with patch.object(_fl, "LLAMA_DIR", _llama_fake):
+        _found_cuda = _fl.existing_build("cuda")
+        _found_vul = _fl.existing_build("vulkan")
+        check("fetch_llamacpp.existing_build ignores parent path backend/build",
+              _found_cuda is None and _found_vul is not None and _found_vul[0] == 4321,
+              f"cuda={_found_cuda} vul={_found_vul}")
+
+    # fetch_decider: checks sys.executable sibling dir
+    _bin_dir = _d / "venv_bin"
+    _bin_dir.mkdir()
+    _hf_name = "hf.exe" if os.name == "nt" else "hf"
+    _hf_bin = _bin_dir / _hf_name
+    _hf_bin.write_bytes(b"")
+    _fake_py = _bin_dir / ("python.exe" if os.name == "nt" else "python")
+    with patch.object(_fd.sys, "executable", str(_fake_py)):
+        _cli = _fd._hf_cli()
+        check("fetch_decider._hf_cli checks sys.executable sibling dir",
+              _cli == [str(_hf_bin)], f"cli={_cli}")
+
+    # add_model: --json skips interactive assign_agent
+    _gguf_json = _d / "custom.gguf"
+    _gguf_json.write_bytes(b"GGUF")
+    _cfg_json = _d / "cfg.json"
+    _cfg_json.write_text(json.dumps({"gguf": str(_gguf_json), "model": "custom:test"}), encoding="utf-8")
+    with patch.object(_am, "assign_agent") as _mock_assign, \
+         patch.object(_am, "write_models_json_entry"), \
+         patch.object(_am, "save_profile", return_value=_d / "custom.json"), \
+         patch.object(_am, "_persist_models_dir"), \
+         patch.object(sys, "argv", ["add_model.py", str(_d), "--json", str(_cfg_json)]):
+        _rc = _am.main()
+        check("add_model --json skips interactive assign_agent",
+              _rc == 0 and _mock_assign.call_count == 0, f"rc={_rc} calls={_mock_assign.call_count}")
+
+# ── 8. Shell scripts hygiene (#~/ and LF-only) ──────────────────────────────
+for _sh_rel in (
+    "setup_models.sh",
+    "deploy/check_optionals.sh",
+    "start_hivemind.sh",
+    "install.sh",
+    "deploy/install_linux.sh",
+    "update.sh",
+    "update_llama.sh",
+):
+    _sh_bytes = (ROOT / _sh_rel).read_bytes()
+    check(f"{_sh_rel}: LF-only (no CRLF)", b"\r\n" not in _sh_bytes)
+    check(f"{_sh_rel}: no broken #~/ expansion", b"#~/" not in _sh_bytes)
+
+
+sys.exit(h.finish("audit_v185_fixes"))

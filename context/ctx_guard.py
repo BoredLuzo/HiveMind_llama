@@ -228,15 +228,23 @@ def rebase_shrink_calibration(
 ) -> int:
     """Rebase real-token calibration after masking/compression rewrote the prompt.
 
-    The post-shrink estimate becomes the baseline (ratio 1.0) until the next
-    usage_meta reports real prompt tokens. A zero reset made the next round
-    use the 1.35 unknown-estimate factor, which can leave no headroom and
-    collapse max_tokens to 512 (thinking to 1 token).
+    Preserves the prior measured real/est ratio (clamped to [1.0, 1.35]) when a
+    server measurement already existed so tool-schema overhead is not erased.
+    When no prior real measurement existed, uses ratio 1.0 until the next
+    usage_meta arrives (a zero reset forced the 1.35 unknown-estimate factor
+    and could collapse max_tokens to 512).
     """
-    baseline = max(1, int(est_after_shrink or 0))
-    real_prompt_tokens[0] = baseline
-    est_at_real[0] = baseline
-    return baseline
+    raw_after = max(1, int(est_after_shrink or 0))
+    prev_real = int(real_prompt_tokens[0] or 0) if real_prompt_tokens else 0
+    prev_est = int(est_at_real[0] or 0) if est_at_real else 0
+    if prev_real > 0 and prev_est > 0:
+        ratio = max(1.0, min(1.35, prev_real / prev_est))
+        rebased_real = max(raw_after, int(round(raw_after * ratio)))
+    else:
+        rebased_real = raw_after
+    real_prompt_tokens[0] = rebased_real
+    est_at_real[0] = raw_after
+    return rebased_real
 
 
 def clamp_coder_ctx_to_slot(requested: int, actual: int) -> int:

@@ -541,9 +541,13 @@ def existing_build(backend: str | None = None) -> tuple[int, Path] | None:
                 continue
             if any(p.endswith((".staging", ".old")) for p in exe.parts):
                 continue
-            if not _matches_backend(str(exe.parent), backend):
+            try:
+                _rel_parent = str(exe.parent.relative_to(LLAMA_DIR))
+            except ValueError:
+                _rel_parent = exe.parent.name
+            if not _matches_backend(_rel_parent, backend):
                 continue
-            m = re.search(r"b(\d{4,})", str(exe.parent))
+            m = re.search(r"b(\d{4,})", _rel_parent)
             b = int(m.group(1)) if m else 0
             if best is None or b > best[0]:
                 best = (b, exe.parent)
@@ -807,10 +811,15 @@ def main(argv: list[str] | None = None) -> int:
             except RuntimeError as _cud_dig:
                 # DIGEST (audit r4): fail hard, do not install unverified code
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-                shutil.rmtree(exe.parent, ignore_errors=True)
+                shutil.rmtree(target, ignore_errors=True)
                 print(f"       [ERROR] {_cud_dig}")
                 return 1
             except Exception as _cud_err:
+                if not _IS_WIN:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                    shutil.rmtree(target, ignore_errors=True)
+                    print(f"       [ERROR] CUDA runtime download/extract failed: {_cud_err}")
+                    return 1
                 print(f"       [WARNING] CUDA runtime download/extract failed: {_cud_err}")
             finally:
                 _cu_zip.unlink(missing_ok=True)

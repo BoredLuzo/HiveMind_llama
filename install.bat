@@ -310,15 +310,23 @@ if defined HM_NVIDIA (
     echo   CUDA recommended for NVIDIA GPUs - the installer downloads the
     echo   llama.cpp build matching your driver's CUDA version automatically.
     echo.
-    choice /c CV /m "Choose backend (CUDA recommended / Vulkan)"
+    choice /c CVP /m "Choose backend ([C]UDA recommended / [V]ulkan / [P]ure CPU)"
     set "BACKEND=cuda"
-    if errorlevel 2 set "BACKEND=vulkan"
+    if errorlevel 3 (
+        set "BACKEND=cpu"
+    ) else if errorlevel 2 (
+        set "BACKEND=vulkan"
+    )
 ) else (
     echo   No NVIDIA GPU detected - Vulkan recommended for AMD/Intel.
     echo.
-    choice /c VC /m "Choose backend"
+    choice /c VCP /m "Choose backend ([V]ulkan recommended / [C]uda / [P]ure CPU)"
     set "BACKEND=vulkan"
-    if errorlevel 2 set "BACKEND=cuda"
+    if errorlevel 3 (
+        set "BACKEND=cpu"
+    ) else if errorlevel 2 (
+        set "BACKEND=cuda"
+    )
 )
 echo   Selected: %BACKEND%
 echo.

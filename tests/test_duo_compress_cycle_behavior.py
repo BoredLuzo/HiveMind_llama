@@ -188,8 +188,9 @@ check("2b happy path increments _ctx_compressions and resets round counters",
       and _ps_ok._compress_fail_streak == 0)
 check("2c happy path shrinks _est_tokens and rebases real-token calibration",
       _ps_ok._est_tokens < 5000
-      and _ps_ok._coder_real_prompt_tokens[0] == _ps_ok._est_tokens
-      and _ps_ok._coder_est_at_real[0] == _ps_ok._est_tokens,
+      and _ps_ok._coder_est_at_real[0] == _ps_ok._est_tokens
+      and _ps_ok._coder_real_prompt_tokens[0] >= _ps_ok._est_tokens
+      and _ps_ok._coder_real_prompt_tokens[0] <= int(round(_ps_ok._est_tokens * 1.35)),
       f"est={_ps_ok._est_tokens} cpt={_ps_ok._coder_real_prompt_tokens} car={_ps_ok._coder_est_at_real}")
 check("2d happy path clears loop/explore state and resets LRU",
       _ps_ok._call_sigs == []

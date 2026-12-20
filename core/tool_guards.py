@@ -88,7 +88,8 @@ def make_tool_context_compactor(num_ctx: int = 8192, keep_recent_tools: int = 6)
     import json as _json
     from utils.token import estimate_ctx_tokens as _est_tok
 
-    ctx_cap = max(2048, int(num_ctx or 8192))
+    _raw_ctx = 8192 if num_ctx is None else int(num_ctx)
+    ctx_cap = max(2048, _raw_ctx)
     trigger_tok = max(1024, int(ctx_cap * 0.72))
     target_tok = max(768, int(ctx_cap * 0.56))
 

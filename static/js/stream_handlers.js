@@ -1069,7 +1069,7 @@ var EVENT_HANDLERS = {
       destructive_reason: d.destructive_reason || '',
       destructive_cmd: d.destructive_cmd || ''
     });
-    if (S.duoUntilFinished && S.askUserTimeoutSeconds > 0) {
+    if (!d.destructive && S.duoUntilFinished && S.askUserTimeoutSeconds > 0) {
       startAskUserCountdown(S.askUserTimeoutSeconds);
     }
   },

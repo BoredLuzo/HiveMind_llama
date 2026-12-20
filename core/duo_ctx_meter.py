@@ -158,6 +158,7 @@ def _ctx_shrink_round(
     recent_focus_paths, mask_enabled, cache_horizon: int = 0,
     evicted_paths_out: list[str] | None = None,
     image_tokens: int = _IMAGE_TOKENS_ESTIMATE,
+    coder_real_at_msgs_len: list | None = None,
 ) -> _CtxShrinkResult:
     """Emergency-evict + mask-before-compress decision.
 
@@ -217,6 +218,8 @@ def _ctx_shrink_round(
             _rebase_shrink_calibration(
                 coder_real_prompt_tokens, coder_est_at_real, _raw_after,
             )
+            if coder_real_at_msgs_len:
+                coder_real_at_msgs_len[0] = len(dtool_msgs)
             res.est_tokens = _calib_tokens(
                 coder_real_prompt_tokens,
                 coder_est_at_real,
@@ -287,6 +290,8 @@ def _ctx_shrink_round(
             _rebase_shrink_calibration(
                 coder_real_prompt_tokens, coder_est_at_real, _raw_after,
             )
+            if coder_real_at_msgs_len:
+                coder_real_at_msgs_len[0] = len(dtool_msgs)
             res.est_tokens = _calib_tokens(
                 coder_real_prompt_tokens,
                 coder_est_at_real,

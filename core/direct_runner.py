@@ -453,9 +453,17 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             model_has_mmproj=_dt_has_mmproj(model),
         )
         if _dt_allow_view_image:
-            # added on top, not refitted: the prompt already names _tools
+            # added on top, not refitted: update the system prompt note so it
+            # matches the sent schema ("Never call a tool that is not listed above").
             from tools.definitions import _VIEW_IMAGE_TOOL
             _tools = [*_tools, _VIEW_IMAGE_TOOL]
+            if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
+                _s0 = str(msgs[0].get("content") or "")
+                if "view_image" not in _s0:
+                    msgs = [
+                        {**msgs[0], "content": _s0 + "\nExtra tool available: view_image (inspect an image file)."},
+                        *msgs[1:],
+                    ]
         _budget = int(_resolved_budget or 0)
         _base_tok = int(getattr(_agent, "max_tokens", 4096) or 4096)
         _max_tokens = _base_tok + (_budget if _think and _budget > 0 else 0)
@@ -569,7 +577,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             pause_gate=_tool_pause_gate,
             on_tool_result=_capture_tool_result,
             on_before_post=_capture_msgs,
-            on_compress=_make_tool_compactor(int(_num_ctx) - _tools_tok),
+            on_compress=_make_tool_compactor(max(1, int(_num_ctx) - _tools_tok)),
             # NO-PROGRESS (2026-11-08): identical repeated tool calls get one
             # nudge instead of silently burning rounds.
             on_after_round=_repeat_guard(),
@@ -1132,7 +1140,7 @@ async def _run_direct_inner(ctx):
         _append_direct_capability_trail(
             messages,
             names=_direct_names,
-            ws_ok=_direct_ws_enabled,
+            ws_ok=_direct_ws_tool,
             workspace_unlocked=_direct_ws_unlocked,
         )
         # FIX (2026-09-01): emit the "Answer" agent event BEFORE the direct
@@ -1197,7 +1205,7 @@ async def _run_direct_inner(ctx):
                     _append_direct_capability_trail(
                         messages,
                         names=_direct_names,
-                        ws_ok=_direct_ws_enabled,
+                        ws_ok=_direct_ws_tool,
                         workspace_unlocked=_direct_ws_unlocked,
                     )
                     yield await ctx.emit({"type": "status", "content": "✓ Web search complete"})

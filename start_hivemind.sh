@@ -168,7 +168,7 @@ fi
 _ll_bin="${HIVEMIND_LLAMA_BIN:-}"
 case "$_ll_bin" in
   "~")   _ll_bin="$HOME" ;;
-  "~/"*) _ll_bin="$HOME/${_ll_bin#~/}" ;;
+  "~/"*) _ll_bin="$HOME/${_ll_bin:2}" ;;
 esac
 if [ ! -d "$SCRIPT_DIR/llama" ] && { [ -z "$_ll_bin" ] || [ ! -f "$_ll_bin" ]; }; then
   echo "  [NOTE] Folder 'llama/' is missing - run ./install.sh first or"

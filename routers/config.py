@@ -240,6 +240,7 @@ async def _apply_preset_internal(name: str, *, persist: bool = True,
     presets = load_presets()
     if name not in presets:
         return False
+    _prev_pin_direct = bool(settings.get("pin_direct_after_response", False))
     p = presets[name]
     if "agents" in p:
         _agents_cfg = p["agents"]
@@ -343,6 +344,12 @@ async def _apply_preset_internal(name: str, *, persist: bool = True,
     global _settings_rev
     _settings_rev += 1
     settings["active_preset"] = name
+    if _prev_pin_direct and not bool(settings.get("pin_direct_after_response", False)):
+        try:
+            from core.direct_runner import unpin_previous_direct_model as _unpin_prev_direct
+            await _unpin_prev_direct("", evict=False)
+        except (ImportError, AttributeError, RuntimeError, OSError, ValueError) as _e:
+            logger.debug("[PRESET] direct pin release on toggle off skipped: %s", _e)
     if _state._WEBSEARCH_AVAILABLE:
         _ws_configure(
             host=settings.get("searxng_host", "http://localhost:8888"),

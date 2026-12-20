@@ -186,12 +186,29 @@ def _lock_holder_is_live(record: dict) -> bool:
 def _retire_stale_lock(p: Path) -> None:
     """Move a dead holder's lock out of the way before creating a fresh one.
 
-    Delete is normally enough. On Windows a scanner, backup or leftover
-    handle can deny DeleteFile while a rename still succeeds; the old code
-    swallowed that and then reported "gateway lock taken concurrently" while
-    the stale file stayed in place forever. Rename it aside, then let the
-    caller create the new lock; the retired file is removed best-effort.
+    On Windows, unlinking a file that another handle still holds can leave it
+    in ``STATUS_DELETE_PENDING`` and block an immediate ``O_CREAT|O_EXCL``.
+    Rename it aside first on Windows, then remove best-effort.
     """
+    if os.name == "nt":
+        _stale = p.with_name(
+            f"{p.name}.stale-{os.getpid()}-{time.time_ns()}")
+        try:
+            p.rename(_stale)
+        except FileNotFoundError:
+            return
+        except OSError as rexc:
+            raise StartupError(
+                f"stale gateway lock could not be replaced: {p} "
+                f"(move aside: {rexc}). No gateway is running; "
+                f"delete the file manually or close the program holding it."
+            ) from None
+        try:
+            _stale.unlink()
+        except OSError as cexc:
+            log.debug("[LOCK] retired stale lock left at %s: %s",
+                      _stale, cexc)
+        return
     try:
         p.unlink()
         return
@@ -199,9 +216,11 @@ def _retire_stale_lock(p: Path) -> None:
         return
     except OSError as exc:
         _stale = p.with_name(
-            f"{p.name}.stale-{os.getpid()}-{int(time.time() * 1000)}")
+            f"{p.name}.stale-{os.getpid()}-{time.time_ns()}")
         try:
             p.rename(_stale)
+        except FileNotFoundError:
+            return
         except OSError as rexc:
             raise StartupError(
                 f"stale gateway lock could not be replaced: {p} "
@@ -213,6 +232,42 @@ def _retire_stale_lock(p: Path) -> None:
         except OSError as cexc:
             log.debug("[LOCK] retired stale lock left at %s: %s",
                       _stale, cexc)
+
+
+def _read_lock_record_waiting(p: Path) -> dict:
+    """Read lock JSON, briefly waiting if another starter just created a 0-byte file."""
+    import json
+    for _attempt in range(5):
+        try:
+            raw = p.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            return {}
+        if raw.strip():
+            try:
+                rec = json.loads(raw)
+                return rec if isinstance(rec, dict) else {}
+            except ValueError:
+                return {}
+        try:
+            age = time.time() - p.stat().st_mtime
+        except OSError:
+            return {}
+        if age >= 1.0:
+            return {}
+        time.sleep(0.05)
+    return {}
+
+
+def _remove_lock_best_effort(p: Path) -> bool:
+    """Remove or retire a lock file and report whether the lock path is clear."""
+    try:
+        _retire_stale_lock(p)
+        return not p.exists()
+    except (OSError, StartupError) as exc:
+        log.warning("[LOCK] could not remove %s: %s", p, exc)
+        return not p.exists()
 
 
 def _cleanup_retired_locks(p: Path) -> None:
@@ -237,12 +292,15 @@ def acquire_instance_lock() -> None:
     p = gw_state.lock_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     if p.exists():
-        try:
-            record = json.loads(p.read_text(encoding="utf-8"))
-            if not isinstance(record, dict):
-                raise ValueError
-        except (OSError, ValueError):
-            record = {}
+        record = _read_lock_record_waiting(p)
+        if not record:
+            try:
+                if p.exists() and p.stat().st_size == 0 and (time.time() - p.stat().st_mtime) < 1.0:
+                    raise StartupError(
+                        "another gateway start is initializing the lock right now - "
+                        "retry in a few seconds") from None
+            except OSError:
+                pass
         if _lock_holder_is_live(record):
             raise StartupError(
                 f"another gateway instance seems to run (pid "
@@ -258,28 +316,29 @@ def acquire_instance_lock() -> None:
     birth = _process_birth(os.getpid())
     payload = json.dumps({"pid": os.getpid(), "birth": birth,
                           "cwd": os.getcwd()})
-    try:
-        fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(payload)
-    except FileExistsError:
-        # Another starter created the lock between our check and O_EXCL.
-        # Read it once so the message can say whether it is alive or whether
-        # a stale file is still wedged in the way.
+    for _try in range(2):
         try:
-            _other = json.loads(p.read_text(encoding="utf-8"))
-            if not isinstance(_other, dict):
-                _other = {}
-        except (OSError, ValueError):
-            _other = {}
-        if _lock_holder_is_live(_other):
+            fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(payload)
+            break
+        except PermissionError as exc:
+            if _try == 0:
+                time.sleep(0.05)
+                continue
             raise StartupError(
-                f"another gateway instance is starting (pid "
-                f"{_other.get('pid')}). Wait a few seconds and retry; if it "
-                f"is stuck, stop it first.") from None
-        raise StartupError(
-            "another gateway start is taking the lock at the same time - "
-            "retry in a few seconds") from None
+                f"gateway lock file is temporarily inaccessible ({p}: {exc}). "
+                f"Retry in a few seconds.") from None
+        except FileExistsError:
+            _other = _read_lock_record_waiting(p)
+            if _lock_holder_is_live(_other):
+                raise StartupError(
+                    f"another gateway instance is starting (pid "
+                    f"{_other.get('pid')}). Wait a few seconds and retry; if it "
+                    f"is stuck, stop it first.") from None
+            raise StartupError(
+                "another gateway start is taking the lock at the same time - "
+                "retry in a few seconds") from None
     _cleanup_retired_locks(p)
 
 
@@ -312,35 +371,28 @@ def stop_instance(killer=None) -> str:
         if not isinstance(rec, dict):
             raise ValueError
     except (OSError, ValueError):
-        try:
-            p.unlink()
-        except OSError:
-            pass
-        return "Lock file was unreadable — removed. You can start now."
+        if _remove_lock_best_effort(p):
+            return "Lock file was unreadable — removed. You can start now."
+        return f"Lock file was unreadable — could not remove {p}. Remove it manually."
     pid = rec.get("pid")
     if not isinstance(pid, int) or pid <= 0 or not _pid_alive(pid):
-        try:
-            p.unlink()
-        except OSError:
-            pass
-        return (f"Stale lock (pid {pid} is gone) — removed. "
-                "You can start now.")
+        if _remove_lock_best_effort(p):
+            return (f"Stale lock (pid {pid} is gone) — removed. "
+                    "You can start now.")
+        return f"Stale lock (pid {pid} is gone) — could not remove {p}. Remove it manually."
     real = _process_birth(pid)
     stored = rec.get("birth")
     if stored is not None and real is not None and real != stored:
-        try:
-            p.unlink()
-        except OSError:
-            pass
-        return (f"Stale lock (pid {pid} was recycled by another "
-                "process) — removed. You can start now.")
+        if _remove_lock_best_effort(p):
+            return (f"Stale lock (pid {pid} was recycled by another "
+                    "process) — removed. You can start now.")
+        return f"Stale lock (pid {pid} was recycled) — could not remove {p}. Remove it manually."
     killer(pid)
-    try:
-        p.unlink()
-    except OSError:
-        pass
+    if _remove_lock_best_effort(p):
+        return (f"Gateway instance stopped (pid {pid}, from "
+                f"{rec.get('cwd') or 'unknown folder'}).")
     return (f"Gateway instance stopped (pid {pid}, from "
-            f"{rec.get('cwd') or 'unknown folder'}).")
+            f"{rec.get('cwd') or 'unknown folder'}) — WARNING: could not remove lock {p}.")
 
 
 # -- rate limiting --------------------------------------------------------

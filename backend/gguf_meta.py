@@ -67,6 +67,8 @@ _AUX_NGRAM_CACHE: dict[tuple[str, int, int], dict[str, int] | None] = {}
 _MAIN_SPLIT_CACHE: dict[tuple[str, int, int], dict[str, Any] | None] = {}
 # Parent-dir listing cache for detect_sibling_files: parent_str -> (dir_mtime_ns, entries)
 _SIBLING_DIR_CACHE: dict[str, tuple[int, list[tuple[Path, bool, str, str | None]]]] = {}
+# Short-TTL cache for recursive ngram candidate scans: root_str -> (monotonic_ts, root_mtime_ns, paths)
+_NGRAM_SCAN_CACHE: dict[str, tuple[float, int, list[Path]]] = {}
 
 _TPL_COMMENT_RE = re.compile(r"\{#.*?#\}", re.S)
 _TPL_DEFAULT_PATS = tuple(
@@ -97,6 +99,7 @@ def clear_cache() -> None:
     _AUX_NGRAM_CACHE.clear()
     _MAIN_SPLIT_CACHE.clear()
     _SIBLING_DIR_CACHE.clear()
+    _NGRAM_SCAN_CACHE.clear()
     _REASONING_INFO_CACHE.clear()
 
 
@@ -605,18 +608,50 @@ def _ngram_search_root(main_abs: Path) -> Path:
 
 
 def _iter_ngram_candidates(root: Path) -> list[Path]:
-    """Recursively collect GGUF-ish files below root (hidden dirs skipped)."""
-    found: list[Path] = []
+    """Recursively collect GGUF-ish files below root (hidden dirs skipped, cycle-safe)."""
+    import time as _time
     try:
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        root_key = str(root.resolve())
+        root_mtime = root.stat().st_mtime_ns
+    except OSError:
+        return []
+    now = _time.monotonic()
+    cached = _NGRAM_SCAN_CACHE.get(root_key)
+    if cached and cached[1] == root_mtime and (now - cached[0]) < 2.0:
+        return list(cached[2])
+    found: list[Path] = []
+    visited: set[tuple[int, int]] = set()
+    try:
+        st_root = os.stat(root)
+        visited.add((st_root.st_dev, st_root.st_ino))
+    except OSError:
+        pass
+    try:
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+            kept: list[str] = []
+            for d in sorted(dirnames):
+                if d.startswith("."):
+                    continue
+                sub = os.path.join(dirpath, d)
+                try:
+                    st = os.stat(sub)
+                except OSError:
+                    continue
+                key = (st.st_dev, st.st_ino)
+                if key in visited:
+                    continue
+                visited.add(key)
+                kept.append(d)
+            dirnames[:] = kept
             for fn in sorted(filenames):
                 low = fn.lower()
                 if low.endswith(".gguf") or low.endswith(".gguf_file"):
                     found.append(Path(dirpath) / fn)
     except OSError:
         return found
-    return sorted(found, key=lambda p: str(p).lower())
+    result = sorted(found, key=lambda p: str(p).lower())
+    _NGRAM_SCAN_CACHE[root_key] = (now, root_mtime, result)
+    return list(result)
 
 
 def extra_ngram_shards(main_path: str | Path) -> list[Path]:

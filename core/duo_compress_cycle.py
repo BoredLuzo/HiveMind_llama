@@ -936,6 +936,11 @@ async def _duo_compress_cycle(ctx, ps):
         else:
             _append_or_merge_user_msg(_dtool_msgs, _repo_map_delta_block)
     _est_tokens = _est_tokens_after_compress
+    # Save pre-compress calibration before rebasing so a second rebase after
+    # post-compress re-anchors (inventory / plan-pin / freed notice) does not
+    # apply the real/est ratio twice.
+    _pre_compress_real = [int(_coder_real_prompt_tokens[0] or 0)]
+    _pre_compress_est = [int(_coder_est_at_real[0] or 0)]
     # METER-FIX (2026-08-25): real prompt tokens are STALE after compression.
     # Rebase to the post-compress estimate so the next round keeps the
     # calibrated clamp factor; the next usage_meta delivers the new real value.
@@ -944,7 +949,7 @@ async def _duo_compress_cycle(ctx, ps):
         int(_est_tokens_after_compress or 0),
     )
     if _coder_real_at_msgs_len:
-        _coder_real_at_msgs_len[0] = 0
+        _coder_real_at_msgs_len[0] = len(_dtool_msgs)
     # D1-DIAG: log the result (shrinkage).
     logger.info(
         "[CTX-COMPRESS] done before=%d after=%d condensed_files=%d mode=%s llm_fails=%d rule_fails=%d rule_used=%s",
@@ -1066,6 +1071,20 @@ async def _duo_compress_cycle(ctx, ps):
             _append_or_merge_user_msg(_dtool_msgs, _freed_notice)
     except (TypeError, ValueError, AttributeError) as _cf_err:
         logger.debug("[COMPRESS-FREED] notice skipped: %s", _cf_err)
+
+    # Re-anchor calibration to the final post-compress message list (after
+    # inventory, plan-pin, and freed-notice updates) using the saved
+    # pre-compress ratio so duo_loop_guards never double-counts.
+    if _compression_rewrote_msgs:
+        _final_post_est = int(_estimate_ctx_tokens(_dtool_msgs))
+        _coder_real_prompt_tokens[0] = _pre_compress_real[0]
+        _coder_est_at_real[0] = _pre_compress_est[0]
+        _rebase_shrink_calibration(
+            _coder_real_prompt_tokens, _coder_est_at_real, _final_post_est,
+        )
+        _est_tokens = _final_post_est
+    if _coder_real_at_msgs_len:
+        _coder_real_at_msgs_len[0] = len(_dtool_msgs)
 
     # ── sync back: everything the runner consumes after this block ──
     _sync_state()

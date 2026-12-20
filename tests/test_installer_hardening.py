@@ -243,10 +243,10 @@ check("su traverse check passes the path as $1 (sh as $0)",
       """su -s /bin/sh "$SVC_USER" -c 'test -x "$1"' sh "$INSTALL_DIR\"""" in SH
       and """'test -x "$1"' -- "$INSTALL_DIR\"""" not in SH)
 check("service-user traversal is checked before system packages/files are installed",
-      "_traverse_probe" in SH and "cannot traverse '$_traverse_probe'" in SH
-      and SH.index("cannot traverse '$_traverse_probe'") < SH.index("[2/8] Installing system dependencies"))
+      "_check_svc_traverse" in SH and "cannot traverse '$probe'" in SH
+      and SH.index("cannot traverse '$probe'") < SH.index("[2/8] Installing system dependencies"))
 check("traversal preflight checks as the service user and suggests ACL/chmod or /opt-/srv",
-      'runuser -u "$SVC_USER" -- test -x "$_traverse_probe"' in SH
+      'runuser -u "$SVC_USER" -- test -x "$probe"' in SH
       and "setfacl -m u:$SVC_USER:x" in SH and "chmod o+x" in SH
       and "under /opt or /srv" in SH)
 _upd_last = UPD_SH.rstrip().splitlines()[-1]

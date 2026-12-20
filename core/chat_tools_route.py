@@ -185,7 +185,7 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
                 workspace=_ws_str,
                 run_id=run_id,
                 abort_check=_aborted,
-                on_compress=_make_tool_compactor(_ta_ctx - estimate_tools_tokens(_active_tools)),
+                on_compress=_make_tool_compactor(max(1, int(_ta_ctx) - estimate_tools_tokens(_active_tools))),
                 on_after_round=_repeat_guard(),
             )
             _saw_tool_usage = False

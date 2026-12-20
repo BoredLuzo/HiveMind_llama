@@ -1,4 +1,5 @@
 @echo off
+setlocal
 :: Starts the HiveMind MCP HTTP server on port 8090 (no conflict with llama slots from 8101).
 :: Used by the IntelliJ AI Assistant.
 ::
@@ -9,6 +10,25 @@
 ::     (MCP_ALLOW_EXEC=1); query (Chat) opt-in via MCP_ALLOW_QUERY=1
 ::     (2026-08-31: query also works over HTTP when opted in).
 cd /d "%~dp0"
+
+set "AUTO_YES="
+set "EXTRA_ARGS="
+:parse_args
+if "%~1"=="" goto args_done
+if /i "%~1"=="-y" (
+    set "AUTO_YES=1"
+    shift
+    goto parse_args
+)
+if /i "%~1"=="--yes" (
+    set "AUTO_YES=1"
+    shift
+    goto parse_args
+)
+set "EXTRA_ARGS=%EXTRA_ARGS% "%~1""
+shift
+goto parse_args
+:args_done
 
 echo.
 echo  +=============================================================+
@@ -23,27 +43,49 @@ echo    - Access tiers are controlled via the MCP_ALLOW_* environment
 echo      variables described in the header comments above.
 echo.
 
-choice /c YN /n /m "Start the MCP server now? [Y/N] "
-if errorlevel 2 (
+if not defined AUTO_YES (
+    choice /c YN /n /m "Start the MCP server now? [Y/N] "
+    if errorlevel 2 (
+        echo.
+        echo  Aborted - server not started.
+        echo.
+        exit /b 0
+    )
     echo.
-    echo  Aborted - server not started.
-    echo.
-    exit /b 0
 )
-echo.
 REM UV-CONSISTENCY (2026-09-09): use the project venv like every other
 REM script - a bare `python` resolves to the system interpreter without the
 REM installed dependencies.
-set "PY=%~dp0.venv\Scripts\python.exe"
-if not exist "%PY%" set "PY=python"
+set "PY="
+if exist "%~dp0.venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
+if not defined PY (
+    py -3.14 --version >nul 2>&1
+    if not errorlevel 1 (
+        for /f "delims=" %%X in ('py -3.14 -c "import sys; print(sys.executable)" 2^>nul') do set "PY=%%X"
+    )
+)
+if not defined PY (
+    where python >nul 2>&1
+    if not errorlevel 1 set "PY=python"
+)
+if not defined PY (
+    echo  [ERROR] Python not found. Please run install.bat first.
+    echo.
+    if not defined HIVEMIND_NO_PAUSE (echo  Press any key to continue... & pause >nul)
+    exit /b 1
+)
 if not defined MCP_HTTP_PORT set "MCP_HTTP_PORT=8090"
 echo  [..] Starting MCP HTTP server on port %MCP_HTTP_PORT% (127.0.0.1)...
-"%PY%" infra/mcp_server.py --http --port %MCP_HTTP_PORT%
-if errorlevel 1 (
+"%PY%" infra/mcp_server.py --http --port %MCP_HTTP_PORT% %EXTRA_ARGS%
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" (
     echo.
     echo  [ERROR] MCP server exited with an error. Read the message above.
     echo.
-    echo  Press any key to continue...
-    pause >nul
+    if not defined HIVEMIND_NO_PAUSE (
+        echo  Press any key to continue...
+        pause >nul
+    )
 )
+exit /b %RC%
 

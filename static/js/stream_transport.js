@@ -591,7 +591,9 @@ function _renderAskCard(d) {
   var _old = document.getElementById('ask-user-card');
   if (_old) {
     if (_old.dataset.apLocked === '1') return;
-    if (_old.dataset.runId === _runId) {
+    if (_old.dataset.runId === _runId
+        && _old.dataset.decisionId === (d.decision_id || '')
+        && _old.classList.contains('ask-card-destructive') === !!_info.isDestructive) {
       var _qUp = _old.querySelector('[data-ask-q]');
       if (_qUp && _qUp.textContent !== _displayBody) _qUp.textContent = _displayBody;
       return;
@@ -669,7 +671,7 @@ function _renderAskCard(d) {
     _denyBtn.textContent = '\u2715 Decline';
     _denyBtn.onclick = function() {
       var _note = (_inp.value || '').trim();
-      _sendAnswer(_note || 'no');
+      _sendAnswer(_note ? ('no: ' + _note) : 'no');
     };
     _acts.appendChild(_allowBtn);
     _acts.appendChild(_denyBtn);
@@ -680,7 +682,7 @@ function _renderAskCard(d) {
       if (e.key === 'Enter') {
         e.preventDefault();
         var _t = (_inp.value || '').trim();
-        _sendAnswer(_t || 'no');
+        _sendAnswer(_t ? ('no: ' + _t) : 'no');
       }
     });
     _c.appendChild(_inp);

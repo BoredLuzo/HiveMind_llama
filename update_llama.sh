@@ -54,8 +54,11 @@ if [ -f "$SCRIPT_DIR/settings.json" ]; then
 fi
 
 HM_NVIDIA=0
-if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name --format=csv,noheader >/dev/null 2>&1; then
-  HM_NVIDIA=1
+if command -v nvidia-smi >/dev/null 2>&1; then
+  _nv_out="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || true)"
+  if [ -n "$_nv_out" ] && ! printf '%s\n' "$_nv_out" | grep -qiE 'ERROR:|Failed|No devices'; then
+    HM_NVIDIA=1
+  fi
 fi
 
 DEFAULT_KEY="V"
@@ -79,10 +82,18 @@ pick=""
 read -r -p "  Backend [C]UDA / [V]ulkan / [R]OCm / [P]ure CPU (default $DEFAULT_KEY): " pick || pick=""
 pick="$(printf '%s' "${pick:-$DEFAULT_KEY}" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
 case "$pick" in
-  C|CUDA) BACKEND="cuda" ;;
-  R|ROCM) BACKEND="rocm" ;;
-  P|CPU)  BACKEND="cpu" ;;
-  *)      BACKEND="vulkan" ;;
+  C|CUDA)   BACKEND="cuda" ;;
+  R|ROCM)   BACKEND="rocm" ;;
+  P|CPU)    BACKEND="cpu" ;;
+  V|VULKAN) BACKEND="vulkan" ;;
+  *)
+    case "$DEFAULT_KEY" in
+      C) BACKEND="cuda" ;;
+      R) BACKEND="rocm" ;;
+      P) BACKEND="cpu" ;;
+      *) BACKEND="vulkan" ;;
+    esac
+    ;;
 esac
 
 echo ""

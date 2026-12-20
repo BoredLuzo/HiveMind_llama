@@ -39,25 +39,31 @@ set "MISS_BROWSER="
 set "MISS_POSIX="
 
 REM --- speech to text: binaries and at least one model ------------------------
+set "STT_ROOT=stt"
+if defined HIVEMIND_STT_DIR set "STT_ROOT=%HIVEMIND_STT_DIR:"=%"
 set "HAVE_STT_BIN="
-for %%F in ("stt\bin\*.exe") do if exist "%%~F" set "HAVE_STT_BIN=1"
+for %%F in ("%STT_ROOT%\bin\*.exe") do if exist "%%~F" set "HAVE_STT_BIN=1"
 set "HAVE_STT_MODEL="
-for %%F in ("stt\models\*") do if exist "%%~F" set "HAVE_STT_MODEL=1"
+for %%F in ("%STT_ROOT%\models\*") do if exist "%%~F" set "HAVE_STT_MODEL=1"
 if not defined HAVE_STT_BIN set "MISS_STT=1"
 if not defined HAVE_STT_MODEL set "MISS_STT=1"
 
 REM --- text to speech: Pocket TTS cache OR Underdog Woof weights ---------------
 set "HF_CACHE=%USERPROFILE%\.cache\huggingface\hub"
+set "WOOF_ROOT=voice_models\underdog_woof"
+if defined HIVEMIND_WOOF_DIR set "WOOF_ROOT=%HIVEMIND_WOOF_DIR:"=%"
 set "HAVE_TTS="
 if exist "%HF_CACHE%\models--kyutai--pocket-tts*" set "HAVE_TTS=1"
 if not defined HAVE_TTS if defined HF_HOME if exist "%HF_HOME%\hub\models--kyutai--pocket-tts*" set "HAVE_TTS=1"
-if not defined HAVE_TTS if exist "voice_models\underdog_woof\woof_int8.npz" set "HAVE_TTS=1"
+if not defined HAVE_TTS if exist "%WOOF_ROOT%\woof_int8.npz" set "HAVE_TTS=1"
 if not defined HAVE_TTS set "MISS_TTS=1"
 
 REM --- routing decider -------------------------------------------------------
 set "DEC_DIR=models\decider\gliner25-decide"
+if defined HIVEMIND_MODELS_DIR set "DEC_DIR=%HIVEMIND_MODELS_DIR:"=%\decider\gliner25-decide"
 set "HAVE_DEC="
 for %%F in ("%DEC_DIR%\*") do if exist "%%~F" set "HAVE_DEC=1"
+if not defined HAVE_DEC if exist "models\decider\gliner25-decide\*" set "HAVE_DEC=1"
 if not defined HAVE_DEC if exist "%HF_CACHE%\models--fastino--GLiNER2.5-Decide*" set "HAVE_DEC=1"
 if not defined HAVE_DEC if defined HF_HOME if exist "%HF_HOME%\hub\models--fastino--GLiNER2.5-Decide*" set "HAVE_DEC=1"
 if not defined HAVE_DEC set "MISS_DEC=1"
@@ -80,6 +86,9 @@ set "HAVE_PW_PKG="
 if not errorlevel 1 set "HAVE_BROWSER=1"
 "%PY%" -c "import playwright" >nul 2>&1
 if not errorlevel 1 set "HAVE_PW_PKG=1"
+if not defined HAVE_BROWSER if defined PLAYWRIGHT_BROWSERS_PATH (
+    if exist "%PLAYWRIGHT_BROWSERS_PATH%\chromium*" set "HAVE_BROWSER=1"
+)
 if not defined HAVE_BROWSER (
     if exist "%LOCALAPPDATA%\ms-playwright\chromium*" set "HAVE_BROWSER=1"
 )

@@ -187,6 +187,7 @@ from core.duo_helpers import (
     build_steer_user_message as _build_steer_user_message,
     RE_THINK_CLEANUP as _re_think_cleanup,
     _preprocess_think_blocks, _calculate_thinking_tokens, _build_duo_coder_sys,
+    is_read_only_request as _is_read_only_request,
     resolve_user_planner_thinking_budget as _resolve_user_planner_thinking_budget,
     should_compress_after_truncated_drop as _should_compress_after_truncated_drop,
     _build_symbol_reference_hints,
@@ -4138,6 +4139,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             has_plan=_has_plan,
             has_subtasks=bool(_subtasks),
             has_explore_ctx=_explore_has_contents,
+            read_only=_is_read_only_request(ctx.user_input or ""),
         ) + _coder_dyn_hints + build_image_desc_block(getattr(ctx, "image_description", None))
         # VISION-TRUTH GATE pre-prompt (2026-10-04): read currently loaded
         # slot truth so STRICT-VISION never claims [VISION] before the slot
@@ -5013,6 +5015,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             cache_horizon=int(_coder_real_at_msgs_len[0] or 0),
                             evicted_paths_out=_shr_masked_paths,
                             image_tokens=int(_coder_img_tok_est[0]),
+                            coder_real_at_msgs_len=_coder_real_at_msgs_len,
                         )
                         _est_tokens = _shr.est_tokens
                         _guard_tokens = _shr.guard_tokens
