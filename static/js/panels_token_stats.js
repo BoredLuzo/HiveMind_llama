@@ -138,7 +138,8 @@ async function loadTokenStats() {
         var _tpsColor = f.tps >= 20 ? '#3a9960' : (f.tps >= 10 ? '#c0a020' : '#a06060');
         var _logSpeed = !f.hasDecode && f.speedSource === 'log';
         var _legacyPhase = !f.hasDecode && !_logSpeed && f.tps > 0;
-        var _cfColor = f.crashFree >= 0.8 ? '#3a9960' : (f.crashFree >= 0.6 ? '#c0a020' : '#a06060');
+        var _cfColor = !f.judged ? '#5a6a7a'
+          : (f.crashFree >= 0.8 ? '#3a9960' : (f.crashFree >= 0.6 ? '#c0a020' : '#a06060'));
         var _isActive = !!_filterTag && _filterTag === f.model;
         var _spdTip = f.hasDecode
           ? ('pure decode speed (excl. prefill & tools)'
@@ -160,7 +161,7 @@ async function loadTokenStats() {
           '<span style="flex:0 0 68px;text-align:right;color:#9a74dc" title="Prefill: recomputed prompt tokens per second (cached tokens excluded), aggregated over the same window.">' +
             (f.prefillTps ? f.prefillTps.toFixed(1) + ' tok/s' : '\u2013') + '</span>' +
           '<span style="flex:0 0 92px;text-align:right;color:' + _cfColor + '" title="completed runs / runs without your own stops (abort + graceful)">' +
-            Math.round(f.crashFree * 100) + '% <span style="color:#4a5a6a">(' + f.completed + '/' + f.judged + ')</span></span>' +
+            (f.judged ? Math.round(f.crashFree * 100) + '% <span style="color:#4a5a6a">(' + f.completed + '/' + f.judged + ')</span>' : '\u2013') + '</span>' +
         '</div>';
       }).join('');
       var _head = '<div style="display:flex;gap:8px;padding:0 0 4px;margin-bottom:1px;border-bottom:1px solid #16202a;' +
@@ -377,9 +378,10 @@ async function loadTokenStats() {
                          ';font-weight:600">' + _rtpsLeg.toFixed(1) + ' tok/s<sup style="font-size:6px;color:#5a6a7a">*</sup></span>');
             }
             var _ph = r.phases || {};
-            if (_ph.planner) _meta.push('<span style="color:#6a7a8a">P</span> <span style="color:#9ab0c4">' + _fmtTokens(_ph.planner) + 't</span>');
-            if (_ph.coder) _meta.push('<span style="color:#6a7a8a">C</span> <span style="color:#9ab0c4">' + _fmtTokens(_ph.coder) + 't</span>');
-            if (_ph.critic) _meta.push('<span style="color:#6a7a8a">K</span> <span style="color:#9ab0c4">' + _fmtTokens(_ph.critic) + 't</span>');
+            [['planner', 'P'], ['coder', 'C'], ['critic', 'Cr']].forEach(function (ph) {
+              if (_ph[ph[0]]) _meta.push('<span title="' + ph[0] + ' output tokens"><span style="color:#6a7a8a">' + ph[1] +
+                '</span> <span style="color:#9ab0c4">' + _fmtTokens(_ph[ph[0]]) + 't</span></span>');
+            });
             if (_pm.planner || _cSec) {
               var _dur = [];
               if (_pm.planner) _dur.push(_fmtDuration(_pm.planner / 1000));

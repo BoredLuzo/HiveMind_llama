@@ -1352,7 +1352,9 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
 /* ── Chunk-plan CSS removed — chunking runs invisibly in the background ──── */
 
 @media (max-width:1180px){
-  body{grid-template-columns:minmax(0,1fr) var(--sb-w);column-gap:10px;padding-right:8px}
+  /* keep the code panel column: without it the panel took the sidebar's
+     column and pushed the sidebar under a 2 px high chat */
+  body{grid-template-columns:minmax(0,1fr) var(--cp-w) var(--sb-w);column-gap:10px;padding-right:8px}
   .chat-col,#sidebar{margin:8px 0 10px}
 }
 @media (max-width:960px){
@@ -1360,6 +1362,9 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
   header{padding:0 10px;overflow-x:auto}
   .chat-col{grid-column:1;grid-row:2;margin:0;border-left:none;border-right:none;border-radius:0;box-shadow:none}
   #sidebar{grid-column:1;grid-row:3;margin:0;border-left:none;border-right:none;border-bottom:none;border-radius:0;box-shadow:none}
+  /* one column: an open code panel covers the chat, a closed one takes no row */
+  #code-panel{grid-column:1;grid-row:2;margin:0;border-radius:0;z-index:5}
+  body:not(.code-panel-open) #code-panel{display:none}
   .panel{padding:12px 12px 20px}
   #input-box{flex-direction:column;align-items:stretch;padding-right:0}
   #input-box .effort-wrap{align-self:flex-end;margin:0 6px 6px}

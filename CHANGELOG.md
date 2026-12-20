@@ -15,6 +15,8 @@
 - **Quick Start keeps Pipeline:** opening the Quick Start while Pipeline was active and saving switched the mode to Auto.
 - **A saved 0 stays 0:** "Planner Max Tokens" 0 (context as the limit) showed as 8000 after a reload, and "Idle close" for language servers could not be set to 0 (never close).
 - **Setting descriptions in releases:** the settings panel showed a description for only part of the settings in a release, partly with internal notes. All of them now come from the same source as `docs/settings.md`.
+- **Layout on medium and narrow windows:** between 961 and 1180 px width the hidden code panel took the sidebar's column, so the chat shrank to a 2 px strip and the sidebar slid under it with squeezed tabs. Below 960 px a closed code panel no longer leaves an empty row, and an open one covers the chat.
+- **Token stats:** a model without judged runs shows "–" instead of a red "0% (0/0)", and the critic's share of a run is marked "Cr" (was "K").
 - **A failed settings save says so:** the advanced settings showed "Saved" even when the server refused the change or could not be reached, or when a newer value from another tab won.
 - **Clearer labels:** the Quick Start says where the mode switch is (under Mode in the Agents tab), the empty model choice reads "(no change)", and the Basic chat tools read "web search, no files". The Pipeline role names are English everywhere ("Critic" instead of "Kritiker").
 - **Declining stays declining:** a note such as "ok" on a declined destructive command counted as a yes. A new question always gets its own card, and the auto-answer countdown no longer shows on destructive commands.

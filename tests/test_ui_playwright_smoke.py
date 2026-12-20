@@ -344,7 +344,7 @@ def _make_handler(
                 return
 
             if path in ("/soul/history", "/soul/insights", "/soul/learned", "/soul/skills"):
-                self._send_json({"items": [], "skills": [], "insights": []})
+                self._send_json({"items": [], "skills": [], "insights": [], "total": 0})
                 return
 
             if path == "/soul/token-stats":
@@ -1750,6 +1750,23 @@ def main() -> int:
                       and save_ui["stale"][0].startswith("Save failed")
                       and [v for _, v in (save_ui["http500"], save_ui["offline"], save_ui["stale"])] == [5, 5, 5]
                       and save_ui["ok"] == ["Saved", 9], repr(save_ui))
+                _layout_js = """() => {
+                    const r = (s) => document.querySelector(s).getBoundingClientRect();
+                    return {chatH: Math.round(r('.chat-col').height), sbLeft: Math.round(r('#sidebar').left),
+                            chatRight: Math.round(r('.chat-col').right),
+                            rows: getComputedStyle(document.body).gridTemplateRows.split(' ').length,
+                            tabsFit: document.querySelector('.tabs').scrollWidth <= document.querySelector('.tabs').clientWidth};
+                }"""
+                _vp = page.viewport_size
+                page.set_viewport_size({"width": 1024, "height": 768})
+                lay_mid = page.evaluate(_layout_js)
+                page.set_viewport_size({"width": 900, "height": 800})
+                lay_narrow = page.evaluate(_layout_js)
+                page.set_viewport_size(_vp)
+                check("8j5. medium and narrow windows: chat stays usable, sidebar beside or below it, no empty row",
+                      lay_mid["chatH"] > 300 and lay_mid["sbLeft"] >= lay_mid["chatRight"] and lay_mid["tabsFit"]
+                      and lay_narrow["rows"] == 3 and lay_narrow["chatH"] > 200 and lay_narrow["tabsFit"],
+                      repr((lay_mid, lay_narrow)))
                 mask_cut_ui = page.evaluate("""() => {
                     handleEvent({type: 'agent', content: 'direct', role: 'Direct'});
                     handleEvent({type: 'tool_call', name: 'edit_file', args: {path: 'src/a.js'}});
