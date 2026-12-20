@@ -137,8 +137,7 @@ fake_pipe = SimpleNamespace(memory=SimpleNamespace(
 ))
 m1 = CU._make_messages(fake_pipe, "STABLE_SYS", "Turn 1?", [], False, False)
 DR._append_direct_capability_trail(
-    m1, direct_tools_active=True, tool_mode="direct_research",
-    ws_ok=True, git_ok=False, send_file_ok=False,
+    m1, names=["read_file", "web_search", "web_fetch"], ws_ok=True,
 )
 n1 = normalize_system_messages(m1)
 
@@ -150,8 +149,7 @@ m2 = CU._make_messages(
     ],
 )
 DR._append_direct_capability_trail(
-    m2, direct_tools_active=True, tool_mode="direct_research",
-    ws_ok=True, git_ok=False, send_file_ok=False,
+    m2, names=["read_file", "web_search", "web_fetch"], ws_ok=True,
 )
 n2 = normalize_system_messages(m2)
 

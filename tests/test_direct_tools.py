@@ -51,13 +51,13 @@ check("direct_full = full inline + web + send_file",
 
 # 2026-11-08: direct is an ASSISTANT tier; the note must tell the model to
 # stop calling tools once it has the answer (fewer re-sent prompts).
-_note_full = _direct_tools_note("direct_full")
+_note_full = _direct_tools_note([t["function"]["name"] for t in _defs._get_inline_tools(mode="direct_full", include_websearch=False)])
 check("direct prompt has a stop rule",
       "WITHOUT calling another tool" in _note_full, f" ({_note_full[:60]!r})")
 check("readonly direct note advertises no write tools",
-      "edit_file" not in _direct_tools_note("direct", ws_ok=True))
+      "edit_file" not in _direct_tools_note([t["function"]["name"] for t in _defs._get_inline_tools(mode="direct", include_websearch=True)]))
 check("a chat that cannot write files points to Code mode, a full chat does not",
-      "Code mode" in _direct_tools_note("direct") and "Code mode" not in _note_full)
+      "Code mode" in _direct_tools_note([t["function"]["name"] for t in _defs._get_inline_tools(mode="direct", include_websearch=False)]) and "Code mode" not in _note_full)
 _names_plain = {t["function"]["name"]
                 for t in _defs._get_inline_tools(mode="direct_full")}
 _names_tg = {t["function"]["name"] for t in _defs._get_inline_tools(
@@ -288,11 +288,7 @@ try:
     ]
     _dr._append_direct_capability_trail(
         _turn1_msgs,
-        direct_tools_active=True,
-        tool_mode="direct",
-        ws_ok=True,
-        git_ok=False,
-        send_file_ok=False,
+        names=["ask_user", "web_search", "web_fetch"], ws_ok=True,
     )
     check("turn 1 without prior assistant history adds no redundant trail",
           "[SYSTEM TOOLS REMINDER]" not in _turn1_msgs[1]["content"]
@@ -307,19 +303,15 @@ try:
     ]
     _dr._append_direct_capability_trail(
         _turn2_msgs,
-        direct_tools_active=True,
-        tool_mode="direct_research",
-        ws_ok=True,
-        git_ok=False,
-        send_file_ok=False,
+        names=["read_file", "web_search", "web_fetch"], ws_ok=True,
     )
     check("turn 2+ injects live enabled websearch + upgraded tier into trailing system & user turn",
           "[SYSTEM TOOLS REMINDER]" in _turn2_msgs[-2]["content"]
-          and "web_search / web_fetch" in _turn2_msgs[-2]["content"]
+          and "web_search, web_fetch" in _turn2_msgs[-2]["content"]
           and "IS ENABLED" in _turn2_msgs[-2]["content"]
           and "read_file" in _turn2_msgs[-2]["content"]
           and "[System note: current active tools for this turn =" in _turn2_msgs[-1]["content"]
-          and "web_search / web_fetch" in _turn2_msgs[-1]["content"]
+          and "web_search, web_fetch" in _turn2_msgs[-1]["content"]
           and "Ignore earlier history" in _turn2_msgs[-1]["content"])
 finally:
     _lc.manager = _orig_mgr

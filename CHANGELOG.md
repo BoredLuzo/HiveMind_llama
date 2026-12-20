@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### Fixed
+- **Switched-on tools stay in small contexts:** web search, the git tools, the subagent, image viewing and Telegram file sending now come right after the five core tools when the tool list is fitted to the context. At 8k, web search and git were dropped from the Full toolset and from Code mode although they were switched on.
+- **Tools that cannot work are not offered:** with "Model may push" set to Never, `git_push` is no longer in the tool list, and the read-only Direct toolsets no longer list `get_background_output`, which needs a process they cannot start.
+- **Answers leave room for the tool list:** Direct and the tool agent now count the tool descriptions when they set the answer length and when they shrink old tool results. Before, a long chat with tools could run past the end of a small context.
+- **The system prompt follows the toggles:** Direct and the tool agent now name exactly the tools that are sent, and the web search and file delivery hints only appear when the model has those tools.
+
 ## [1.8.4] - 2026-12-17
 
 This follow-up makes Linux installs ask for their target folder, keeps normal

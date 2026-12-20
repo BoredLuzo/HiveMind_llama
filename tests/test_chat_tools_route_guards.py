@@ -25,14 +25,14 @@ h = Harness()
 check = h.check
 
 # ── prompt parity ──────────────────────────────────────────────────────────
-_prompt = _tool_system_prompt(False)
+_prompt = _tool_system_prompt(["read_file"])
 check("prompt: shares the direct-tools advertisement",
       "TOOLS ARE AVAILABLE" in _prompt, f" ({_prompt[:60]!r})")
 check("prompt: carries the stop rule", "STOP RULE" in _prompt)
 check("prompt: stop rule forbids another call when done",
       "do NOT call another tool" in _prompt)
 check("prompt: websearch variant still has the rule",
-      "STOP RULE" in _tool_system_prompt(True))
+      "STOP RULE" in _tool_system_prompt(["read_file", "web_search"]))
 
 # ── signatures ─────────────────────────────────────────────────────────────
 _msg = {"tool_calls": [{"function": {"name": "list_dir",

@@ -119,35 +119,43 @@ _DIRECT_WS_NOTE = (
     "cannot answer from your training data. Call the tools BEFORE answering."
 )
 
-def _direct_tool_summary(tool_mode: str, ws_ok: bool = False,
-                         git_ok: bool = False,
-                         send_file_ok: bool = False) -> str:
-    """Concise human-readable description of the active direct tool set."""
-    if tool_mode == "direct":
-        return ("web_search / web_fetch, dialog tools (ask_user, task_complete, get_datetime)"
-                if ws_ok
-                else "dialog tools (ask_user, task_complete, get_datetime); web search is currently off")
-    if tool_mode == "direct_research":
-        return ("read/search tools (read_file, list_dir, find_files, "
-                "search_code, get_signatures, find_references)"
-                + (", web_search / web_fetch" if ws_ok else "")
-                + (", git_status" if git_ok else ""))
-    if tool_mode == "direct_mcp":
-        return ("connected MCP server tools (mcp_*), read/search tools "
-                "(read_file, list_dir, find_files, search_code, get_signatures, "
-                "find_references), get_datetime, task_complete"
-                + (", send_file" if send_file_ok else "")
-                + (", web_search / web_fetch" if ws_ok else ""))
-    if tool_mode == "direct_python":
-        return ("read_file, list_dir, find_files, search_code, get_signatures, "
-                "find_references, run_python"
-                + (", web_search / web_fetch" if ws_ok else "")
-                + (", git_status" if git_ok else ""))
-    return ("connected MCP server tools (mcp_*), read/write/edit tools "
-            "(read_file, edit_file, write_file, ...), run_python, run_bash"
-            + (", send_file" if send_file_ok else "")
-            + (", web_search / web_fetch" if ws_ok else "")
-            + (", git_status / git_commit" if git_ok else ""))
+def _direct_tool_list(ctx, model: str, tool_mode: str) -> list:
+    """The tools a Direct run sends, after toggles and the context budget.
+
+    The system prompt names its tools from this list, so prompt and schema
+    cannot disagree."""
+    from tools.definitions import _get_inline_tools, git_tools_enabled
+    cfg = getattr(ctx, "settings", {}) or {}
+    # SCHEMA-FIT (2026-10-17): the direct tiers used to ship the FULL tool
+    # schema regardless of the window (direct_full = 25 tools / ~15.6k
+    # chars, i.e. ~2x the 8k budget). Fit it like the duo coder does.
+    try:
+        from core.budgets import schema_budget_for
+        budget = schema_budget_for(ctx.get_num_ctx(model, "direct") or 8192, model)
+    except (ImportError, AttributeError, TypeError, ValueError):
+        budget = 0
+    return _get_inline_tools(
+        include_websearch=bool(cfg.get("duo_websearch_enabled", False) and ctx.websearch_available),
+        mode=tool_mode,
+        budget_chars=budget or None,
+        include_send_file=(tool_mode in ("direct_full", "direct_mcp")
+                           and str(cfg.get("source") or "").startswith("telegram")),
+        include_git=git_tools_enabled(cfg),
+        settings=cfg)
+
+
+def _tool_names(tools: list) -> list[str]:
+    return [t["function"]["name"] for t in tools]
+
+
+def _direct_tool_summary(names: list[str]) -> str:
+    """The active tools as one line; the LSP and MCP families are folded."""
+    out = [n for n in names if not n.startswith(("lsp_", "mcp_"))]
+    if any(n.startswith("lsp_") for n in names):
+        out.append("code intelligence (lsp_*)")
+    if any(n.startswith("mcp_") for n in names):
+        out.append("connected MCP server tools (mcp_*)")
+    return ", ".join(out)
 
 
 def _resolve_direct_workspace(ctx) -> tuple[str, str | None, str]:
@@ -223,28 +231,21 @@ def _unlocked_pc_anchors(working_dir: str, *, access_verb: str) -> str:
     )
 
 
-def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
-                       git_ok: bool = False,
-                       send_file_ok: bool = False,
+def _direct_tools_note(names: list[str],
                        concise_write_thinking: bool = False,
                        workspace: str = "",
                        workspace_unlocked: bool = False) -> str:
-    """TIER-AWARE (2026-09-02): only advertise tools the selected direct tier
-    actually provides. The old note always listed read_file + web, which was
-    wrong for the Websearch-only tier (models then called read_file and hit
-    TOOL_NOT_ALLOWED)."""
-    _list = _direct_tool_summary(
-        tool_mode, ws_ok=ws_ok, git_ok=git_ok, send_file_ok=send_file_ok,
-    )
+    """System prompt part for the tools that are really sent (`names`)."""
     note = (
-        "\n\nTOOLS ARE AVAILABLE: " + _list + ".\n"
+        "\n\nTOOLS ARE AVAILABLE: " + _direct_tool_summary(names) + ".\n"
         "Use tools ONLY when they actually help — for pure knowledge, conversation, "
         "math or general questions answer directly from your knowledge. "
         "When you have the answer or the change is complete, reply in plain text "
         "WITHOUT calling another tool. "
         "Never call a tool that is not listed above."
     )
-    if tool_mode != "direct_full" and not send_file_ok:
+    can_write = "write_file" in names
+    if not can_write and "send_file" not in names:
         # Chat cannot write files: a beginner who asked Auto for a file got
         # a question back and a green "Run completed" (live 2026-12-11).
         note += (
@@ -253,11 +254,11 @@ def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
             "can create the file for them."
         )
     _ws_clean = str(workspace or "").strip()
-    if _ws_clean and tool_mode in ("direct_research", "direct_mcp", "direct_python", "direct_full"):
+    if _ws_clean and "read_file" in names:
         if workspace_unlocked:
-            _verb = "read/write/exec" if tool_mode == "direct_full" else "read/search"
+            _verb = "read/write/exec" if can_write else "read/search"
             note += _unlocked_pc_anchors(_ws_clean, access_verb=_verb)
-        elif tool_mode == "direct_full":
+        elif can_write:
             note += (
                 f"\nActive workspace: {_ws_clean} — you HAVE full read/write/exec access "
                 "inside this folder (relative paths resolve here; absolute paths inside it also work)."
@@ -267,13 +268,13 @@ def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
                 f"\nActive workspace: {_ws_clean} "
                 "(relative paths resolve inside this folder)."
             )
-    if tool_mode == "direct_full":
-        # SHELL-TRUTH (2026-12-09): only this tier has run_bash.
+    if "run_bash" in names:
+        # SHELL-TRUTH (2026-12-09)
         from infra.shell_env import current_hint as _shell_hint
         _sh = _shell_hint()
         if _sh:
             note += "\n" + _sh
-    if concise_write_thinking and tool_mode == "direct_full":
+    if concise_write_thinking and can_write:
         from core.duo_helpers import CONCISE_WRITE_THINKING_HINT
         note += "\n\n" + CONCISE_WRITE_THINKING_HINT
     return note
@@ -282,11 +283,8 @@ def _direct_tools_note(tool_mode: str, ws_ok: bool = False,
 def _append_direct_capability_trail(
     messages: list,
     *,
-    direct_tools_active: bool,
-    tool_mode: str,
+    names: list[str],
     ws_ok: bool,
-    git_ok: bool,
-    send_file_ok: bool,
     workspace_unlocked: bool = False,
 ) -> None:
     """Reinforce current tool & websearch permissions after seeded history.
@@ -295,16 +293,15 @@ def _append_direct_capability_trail(
     changed system prompt at token 0. Mirror DATE-TRAIL from chat_util: only
     when prior assistant turns exist, attach the live capability state to both
     the trailing system reminder and the final user turn.
+    `names` are the tools sent this turn; `ws_ok` covers a run without them.
     """
     if not messages or not any(m.get("role") == "assistant" for m in messages):
         return
-    if direct_tools_active:
-        summary = _direct_tool_summary(
-            tool_mode, ws_ok=ws_ok, git_ok=git_ok, send_file_ok=send_file_ok,
-        )
-        if ws_ok:
+    if names:
+        summary = _direct_tool_summary(names)
+        if "web_search" in names:
             summary += " (web search IS ENABLED — call web_search / web_fetch when needed)"
-        elif "web search is currently off" not in summary:
+        else:
             summary += "; web search is currently off"
         if workspace_unlocked:
             summary += "; workspace lock is OFF (full PC access via absolute paths, '~', or '..')"
@@ -375,7 +372,6 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
     """
     _said = False
     try:
-        from tools.definitions import _get_inline_tools as _tools_fn
         from backend.llama_client import manager as _mgr
         from core.tool_loop import ToolLoop, ToolLoopConfig
         from core.tool_guards import (
@@ -389,27 +385,9 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         return
 
     try:
-        from tools.definitions import git_tools_enabled as _gte
         _settings_dict = getattr(ctx, "settings", {}) or {}
-        _ws_avail = bool(_settings_dict.get("duo_websearch_enabled", False) and ctx.websearch_available)
-        _git_avail = _gte(_settings_dict)
         _num_ctx = ctx.get_num_ctx(model, "direct") or 8192
-        # SCHEMA-FIT (2026-10-17): the direct tiers used to ship the FULL tool
-        # schema regardless of the window (direct_full = 25 tools / ~15.6k
-        # chars, i.e. ~2x the 8k budget). Fit it like the duo coder does.
-        _schema_budget = 0
-        try:
-            from core.budgets import schema_budget_for
-            _schema_budget = schema_budget_for(_num_ctx, model)
-        except (ImportError, AttributeError, TypeError, ValueError):
-            _schema_budget = 0
-        _send_file_on = (tool_mode in ("direct_full", "direct_mcp")
-                         and str(_settings_dict.get("source") or "").startswith("telegram"))
-        _tools = _tools_fn(include_websearch=_ws_avail, mode=tool_mode,
-                           budget_chars=_schema_budget or None,
-                           include_send_file=_send_file_on,
-                           include_git=_git_avail,
-                           settings=_settings_dict)
+        _tools = _direct_tool_list(ctx, model, tool_mode)
         if not _tools:
             return
         # IMAGES (2026-10-03): raw parts need the projector — the CALLER
@@ -475,21 +453,16 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             model_has_mmproj=_dt_has_mmproj(model),
         )
         if _dt_allow_view_image:
-            _tools = _tools_fn(
-                include_websearch=_ws_avail,
-                mode=tool_mode,
-                budget_chars=_schema_budget or None,
-                include_send_file=_send_file_on,
-                include_view_image=True,
-                include_git=_git_avail,
-                settings=_settings_dict,
-            )
+            # added on top, not refitted: the prompt already names _tools
+            from tools.definitions import _VIEW_IMAGE_TOOL
+            _tools = [*_tools, _VIEW_IMAGE_TOOL]
         _budget = int(_resolved_budget or 0)
         _base_tok = int(getattr(_agent, "max_tokens", 4096) or 4096)
         _max_tokens = _base_tok + (_budget if _think and _budget > 0 else 0)
         from core.model_sampling import resolve_effort_max_tokens as _dt_resolve_eff_tok
-        from utils.token import estimate_ctx_tokens as _dt_est_ctx_tok
-        _dt_in_est = int(_dt_est_ctx_tok(msgs) * 1.1) if msgs else 0
+        from utils.token import estimate_ctx_tokens, estimate_tools_tokens
+        _tools_tok = estimate_tools_tokens(_tools)
+        _dt_in_est = int((estimate_ctx_tokens(msgs or []) + _tools_tok) * 1.1)
         _max_tokens = _dt_resolve_eff_tok(
             _max_tokens,
             _dt_user_eff,
@@ -558,6 +531,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                 result.pause_aborted = True
 
         _dt_ws, _dt_ws_lock, _ = _resolve_direct_workspace(ctx)
+        _names = _tool_names(_tools)
         _loop = ToolLoop(
             config=ToolLoopConfig(
                 stream=True, max_rounds=_rounds, max_post_attempts=3,
@@ -566,9 +540,9 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                 max_tokens=_max_tokens, num_ctx=_num_ctx,
                 thinking=_think, thinking_budget=_budget,
                 tools=_tools, tool_mode=tool_mode,
-                include_websearch=_ws_avail,
-                include_git=_git_avail,
-                allow_send_file=_send_file_on,
+                include_websearch="web_search" in _names,
+                include_git="git_status" in _names,
+                allow_send_file="send_file" in _names,
                 allow_view_image=_dt_allow_view_image,
                 settings=_settings_dict,
                 # Direct chat: a plain answer without tools is a valid final answer.
@@ -595,7 +569,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             pause_gate=_tool_pause_gate,
             on_tool_result=_capture_tool_result,
             on_before_post=_capture_msgs,
-            on_compress=_make_tool_compactor(int(_num_ctx or 8192)),
+            on_compress=_make_tool_compactor(int(_num_ctx) - _tools_tok),
             # NO-PROGRESS (2026-11-08): identical repeated tool calls get one
             # nudge instead of silently burning rounds.
             on_after_round=_repeat_guard(),
@@ -1073,30 +1047,28 @@ async def _run_direct_inner(ctx):
             _direct_ws_enabled
             and ctx.settings.get("pipeline_websearch_enabled", False)
         ) and not _direct_tools_active and not _direct_tier_off
-        if (_direct_ws_tool or (_direct_tools_active and _direct_ws_enabled)) \
+        # One list decides schema and prompt: every sentence below checks it.
+        _direct_names = (
+            _tool_names(_direct_tool_list(ctx, _direct_model, _direct_tool_mode))
+            if _direct_tools_active else []
+        )
+        if (_direct_ws_tool or "web_search" in _direct_names) \
                 and "WEB SEARCH IS AVAILABLE" not in sys_p:
             sys_p += _DIRECT_WS_NOTE
-        from tools.definitions import git_tools_enabled as _gte_direct
-        _direct_git_ok = _gte_direct(ctx.settings)
-        _direct_tg = str((getattr(ctx, "settings", {}) or {}).get("source") or "").startswith("telegram")
-        _direct_sf = _direct_tg and _direct_tool_mode in ("direct_full", "direct_mcp")
         _direct_ws_unlocked = False
-        if _direct_tools_active:
+        if _direct_names:
             _direct_ws, _direct_ws_lock, _direct_ws_mode = _resolve_direct_workspace(ctx)
             _direct_ws_unlocked = (_direct_ws_lock is None)
             sys_p += _direct_tools_note(
-                _direct_tool_mode,
-                ws_ok=_direct_ws_enabled,
-                git_ok=_direct_git_ok,
-                send_file_ok=_direct_sf,
+                _direct_names,
                 concise_write_thinking=bool((getattr(ctx, "settings", None) or {}).get("duo_concise_write_thinking", False)),
                 workspace=_direct_ws,
                 workspace_unlocked=(_direct_ws_lock is None),
             )
-            if _direct_sf:
+            if "send_file" in _direct_names:
                 _write_hint = (
                     "write it with write_file into the workspace and "
-                    if _direct_tool_mode == "direct_full"
+                    if "write_file" in _direct_names
                     else "from the workspace (do not call write_file — unavailable here) and "
                 )
                 sys_p += (
@@ -1159,11 +1131,8 @@ async def _run_direct_inner(ctx):
             messages[-1]["audio"] = list(_direct_audio)
         _append_direct_capability_trail(
             messages,
-            direct_tools_active=_direct_tools_active,
-            tool_mode=_direct_tool_mode,
+            names=_direct_names,
             ws_ok=_direct_ws_enabled,
-            git_ok=_direct_git_ok,
-            send_file_ok=_direct_sf,
             workspace_unlocked=_direct_ws_unlocked,
         )
         # FIX (2026-09-01): emit the "Answer" agent event BEFORE the direct
@@ -1227,11 +1196,8 @@ async def _run_direct_inner(ctx):
                         messages[-1]["audio"] = list(_direct_audio)
                     _append_direct_capability_trail(
                         messages,
-                        direct_tools_active=_direct_tools_active,
-                        tool_mode=_direct_tool_mode,
+                        names=_direct_names,
                         ws_ok=_direct_ws_enabled,
-                        git_ok=_direct_git_ok,
-                        send_file_ok=_direct_sf,
                         workspace_unlocked=_direct_ws_unlocked,
                     )
                     yield await ctx.emit({"type": "status", "content": "✓ Web search complete"})

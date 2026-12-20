@@ -319,9 +319,9 @@ def _cwt_ctx(flag: bool):
 
 _cwt_duo_off = _build_coder_sys_cwt(_cwt_ctx(False), False, False, False)
 _cwt_duo_on = _build_coder_sys_cwt(_cwt_ctx(True), False, False, False)
-_cwt_dir_full_off = _dt_note_cwt("direct_full", concise_write_thinking=False)
-_cwt_dir_full_on = _dt_note_cwt("direct_full", concise_write_thinking=True)
-_cwt_dir_ro_on = _dt_note_cwt("direct_readonly", concise_write_thinking=True)
+_cwt_dir_full_off = _dt_note_cwt(["read_file", "write_file"], concise_write_thinking=False)
+_cwt_dir_full_on = _dt_note_cwt(["read_file", "write_file"], concise_write_thinking=True)
+_cwt_dir_ro_on = _dt_note_cwt(["read_file"], concise_write_thinking=True)
 check(
     "duo_concise_write_thinking setting + Advanced/Agentic UI schema + Duo/Direct prompt wiring hold",
     _DS_CWT.get("duo_concise_write_thinking") is False

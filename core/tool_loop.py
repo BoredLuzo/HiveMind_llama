@@ -577,8 +577,9 @@ class ToolLoop:
             _payload["messages"] = normalize_system_messages(_msgs_to_parts(_tool_messages))
 
             if int(self.cfg.num_ctx or 0) > 0 and int(_payload.get("max_tokens") or 0) > 0:
-                from utils.token import estimate_ctx_tokens as _tl_est_ctx
-                _tl_in_est = int(_tl_est_ctx(_tool_messages) * 1.15)
+                from utils.token import estimate_ctx_tokens, estimate_tools_tokens
+                _tl_in_est = int((estimate_ctx_tokens(_tool_messages)
+                                  + estimate_tools_tokens(_payload.get("tools"))) * 1.15)
                 if _tl_in_est + int(_payload["max_tokens"]) + 256 > int(self.cfg.num_ctx):
                     _payload["max_tokens"] = max(256, int(self.cfg.num_ctx) - _tl_in_est - 256)
 

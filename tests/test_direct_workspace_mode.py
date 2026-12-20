@@ -173,8 +173,8 @@ def test_tool_loop_forwarding_and_prompt() -> None:
 
     from core.direct_runner import _append_direct_capability_trail
 
-    note_locked = _direct_tools_note("direct_full", workspace="/ws/p", workspace_unlocked=False)
-    note_unlocked = _direct_tools_note("direct_full", workspace="/ws/p", workspace_unlocked=True)
+    note_locked = _direct_tools_note(["read_file", "write_file", "run_bash"], workspace="/ws/p", workspace_unlocked=False)
+    note_unlocked = _direct_tools_note(["read_file", "write_file", "run_bash"], workspace="/ws/p", workspace_unlocked=True)
     check("locked prompt advertises Active workspace",
           "Active workspace: /ws/p" in note_locked and "workspace lock OFF" not in note_locked)
     check("unlocked prompt advertises workspace lock OFF + OS/Home anchors + recursive hint",
@@ -194,11 +194,7 @@ def test_tool_loop_forwarding_and_prompt() -> None:
     ]
     _append_direct_capability_trail(
         trail_msgs,
-        direct_tools_active=True,
-        tool_mode="direct_research",
-        ws_ok=False,
-        git_ok=False,
-        send_file_ok=False,
+        names=["read_file"], ws_ok=False,
         workspace_unlocked=True,
     )
     check("capability trail reinforces workspace lock OFF on follow-up turns",

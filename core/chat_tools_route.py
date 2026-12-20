@@ -37,11 +37,11 @@ _TOOL_STOP_RULE = (
 )
 
 
-def _tool_system_prompt(ws_ok: bool) -> str:
+def _tool_system_prompt(names: list[str]) -> str:
     """Tool advertisement shared with the direct route + the stop rule."""
     try:
         from core.direct_runner import _direct_tools_note
-        _note = _direct_tools_note("direct_full", ws_ok=ws_ok)
+        _note = _direct_tools_note(names)
     except (ImportError, AttributeError):
         _note = "\n\nTOOLS ARE AVAILABLE."
     return _note + _TOOL_STOP_RULE
@@ -126,18 +126,16 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
                                       budget_chars=_tool_schema_budget or None,
                                       include_git=_tool_git,
                                       settings=_eff_cfg)
-    _tool_names_txt = ", ".join(t["function"]["name"] for t in _active_tools)
     _tool_sys = (
         "Use the available tools to complete file and code operations. "
         "Be direct and concise.\n\n"
-        "Available tools: " + _tool_names_txt + "\n\n"
         "Workflow:\n"
         "  1. Explore first (list_dir / find_files / read_file)\n"
         "  2. Modify existing files with edit_file\n"
         "  3. After implementing, run tests (run_bash pytest / npm test)\n"
         "  4. On failure: re-read the region and edit_file again\n"
         "  Do not ask for confirmation - just act."
-    ) + _tool_system_prompt(_tool_ws)
+    ) + _tool_system_prompt([t["function"]["name"] for t in _active_tools])
     _tool_msgs = _make_messages(_state.pipeline, _tool_sys, user_input, effective_images, False, False)
     yield await emit({"type": "complexity", "content": "simple", "source": "tool"})
     yield await emit({"type": "agent", "content": "Tool Agent", "model": _tool_model})
@@ -165,6 +163,7 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
         async with httpx.AsyncClient(**_LOCAL_HTTP, timeout=_tool_http_timeout) as _tc:
             from core.tool_guards import make_tool_context_compactor as _make_tool_compactor
             from core.tool_loop import ToolLoop, ToolLoopConfig
+            from utils.token import estimate_tools_tokens
             _ta_ctx = int(_tool_opts.get("num_ctx", 4096) or 4096)
             _loop = ToolLoop(
                 config=ToolLoopConfig(
@@ -186,7 +185,7 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
                 workspace=_ws_str,
                 run_id=run_id,
                 abort_check=_aborted,
-                on_compress=_make_tool_compactor(_ta_ctx),
+                on_compress=_make_tool_compactor(_ta_ctx - estimate_tools_tokens(_active_tools)),
                 on_after_round=_repeat_guard(),
             )
             _saw_tool_usage = False

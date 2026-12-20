@@ -115,9 +115,9 @@ with tempfile.TemporaryDirectory(prefix="hm_git_") as _td:
             # one prompt, one truth: the hint must not contradict the shell line
             _et._run_bash_shell_mode = lambda: "bash"
             from core.direct_runner import _direct_tools_note
-            check("direct_full prompt carries the hint", _hb in _direct_tools_note("direct_full"))
+            check("direct_full prompt carries the hint", _hb in _direct_tools_note(["read_file", "run_bash"]))
             check("direct tiers without run_bash do not",
-                  _hb not in _direct_tools_note("direct_research"))
+                  _hb not in _direct_tools_note(["read_file"]))
         finally:
             _et._run_bash_shell_mode, _et._windows_bash_path = _mode_fn, _path_fn
         _old_pf = os.environ.get("ProgramFiles")

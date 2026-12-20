@@ -538,6 +538,8 @@ SUITES = [
     ("git_redesign", "tests/test_git_redesign.py", 45),
     ("github_errors_and_telegram_181", "tests/test_github_errors_and_telegram_181.py", 30),
     ("run_preflight", "tests/test_run_preflight.py", 30),
+    ("tool_toggles_prompt", "tests/test_tool_toggles_prompt.py", 30),
+    ("tool_schema_room", "tests/test_tool_schema_room.py", 30),
     ("desktop_shortcut", "tests/test_desktop_shortcut.py", 120),
     ("live_tool_args", "tests/test_live_tool_args.py", 30),
     ("agent_budgets", "tests/test_agent_budgets.py", 30),

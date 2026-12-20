@@ -817,6 +817,13 @@ CONCISE_WRITE_THINKING_HINT = (
 
 def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ctx: bool) -> str:
     from hive_functions.prompts import PROMPTS
+    from tools.definitions import _tool_names_for_mode
+    _cfg = ctx.settings or {}
+    # A tool sentence is only true when the toggle is on AND the tier has it.
+    _names = _tool_names_for_mode(
+        resolve_coder_tool_mode(_cfg),
+        include_websearch=bool(_cfg.get("duo_websearch_enabled", False) and ctx.websearch_available),
+    )
     parts = [
         PROMPTS.get("duo_coder_execution" if has_plan else "duo_coder_autonomous", "")
     ]
@@ -824,23 +831,17 @@ def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ct
         ctx.get_effective_prompt_with_override("duo_coder", ctx.active_preset, ctx.use_learned)
         or PROMPTS["duo_coder_base"]
     )
-    try:
-        _ws_available = bool(
-            (ctx.settings or {}).get("duo_websearch_enabled", False)
-            and ctx.websearch_available
+    if "web_search" in _names:
+        parts.append(
+            "WEB SEARCH IS AVAILABLE: use web_search / web_fetch for anything "
+            "you are not 100% certain about — unknown APIs, library signatures, "
+            "framework behavior, config options, error messages. PREFER LOOKUP "
+            "OVER GUESSING: a wrong API assumption breaks the build, a search "
+            "takes 2 seconds. When in doubt: search."
         )
-        if _ws_available:
-            parts.append(
-                "WEB SEARCH IS AVAILABLE: use web_search / web_fetch for anything "
-                "you are not 100% certain about — unknown APIs, library signatures, "
-                "framework behavior, config options, error messages. PREFER LOOKUP "
-                "OVER GUESSING: a wrong API assumption breaks the build, a search "
-                "takes 2 seconds. When in doubt: search."
-            )
-    except (AttributeError, KeyError, TypeError) as exc:
-        logger.debug("web-search availability hint skipped: %s", exc)
     try:
-        if (str((ctx.settings or {}).get("source") or "").startswith("telegram")
+        if ("send_file" in _names
+                and str((ctx.settings or {}).get("source") or "").startswith("telegram")
                 and not bool((ctx.settings or {}).get("phone_restricted"))):
             parts.append(
                 "FILE DELIVERY: when the task asks for a deliverable, write the "

@@ -100,9 +100,9 @@ _INLINE_CODING_TOOLS = [
         "description": (
             "Run shell command (Git Bash when installed on Windows, else PowerShell 5.1; bash on Linux/Mac). "
             "Prefer dedicated tools when available: content -> search_code, files -> find_files, "
-            "refs -> find_references, git -> git_status, installs -> install_package (only if it is in your tool list). "
+            "refs -> find_references, git -> git_status, installs -> install_package, long servers -> start_background (only if it is in your tool list). "
             "NEVER write files via run_bash (Windows '>' writes UTF-16) — use write_file/edit_file. "
-            "Use start_background for long servers. Check output before retrying."
+            "Check output before retrying."
         ),
         "parameters": {"type": "object", "properties": {
             "cmd": {"type": "string", "description": "Shell command (POSIX bash when Git Bash active, else PowerShell)"}
@@ -551,6 +551,9 @@ _READ_ONLY_INLINE_TOOL_NAMES = {
     "ask_user",
 }
 
+# These Direct tiers cannot start a background process, so there is none to read.
+_DIRECT_READ_TOOLS = _READ_ONLY_INLINE_TOOL_NAMES - {"get_background_output"}
+
 # ── LSP MODE-GATE GROUPS (2026-10-31) ───────────────────────────────────────
 # One broad, generic language-server surface, NO per-language flags. The
 # inspect tools and lsp_code_actions (returns action titles only, applies
@@ -626,14 +629,14 @@ _TOOL_MODE_ALLOWLISTS: dict[str, set[str]] = {
     # always dialog-level and must survive the web discard.
     "direct": {"web_search", "web_fetch",
                "ask_user", "task_complete", "get_datetime"},
-    "direct_python": set(_READ_ONLY_INLINE_TOOL_NAMES) | {"web_search", "web_fetch", "run_python"}
+    "direct_python": _DIRECT_READ_TOOLS | {"web_search", "web_fetch", "run_python"}
                      | _LSP_READ_TIER_EXTRAS,
     # RESEARCH TIER (2026-11-08): Direct is the web/research assistant. Web +
     # read/search only; no write/run/lsp/git/mcp. Token-saving middle ground
     # between "direct" (web only) and "direct_python".
-    "direct_research": set(_READ_ONLY_INLINE_TOOL_NAMES)
+    "direct_research": _DIRECT_READ_TOOLS
                        | {"web_search", "web_fetch", "task_complete"},
-    "direct_mcp": set(_READ_ONLY_INLINE_TOOL_NAMES)
+    "direct_mcp": _DIRECT_READ_TOOLS
                   | {"web_search", "web_fetch", "task_complete", "send_file"},
     "direct_full": set(_INLINE_TOOL_NAMES) | {"web_search", "web_fetch",
                                              "send_file"},
@@ -826,6 +829,8 @@ def _filter_tools_for_mode(
     allowed = _tool_names_for_mode(
         mode, include_websearch=include_websearch, include_git=_eff_git,
         include_subagent=_eff_sub, include_view_image=include_view_image)
+    if str((settings or {}).get("git_model_push_policy") or "").strip().lower() == "off":
+        allowed.discard("git_push")
     allow_mcp = (not mode or mcp_allowed_in_mode(mode))
     out = [
         t for t in tools
@@ -868,6 +873,13 @@ _TOOL_PRIORITY = [
 _TIER0_TOOLS = frozenset({
     "read_file", "edit_file", "write_file", "run_bash", "task_complete",
 })
+# Switched on by the user or the run (toggle, Telegram, vision). They are only
+# offered when they are on, so the fitter drops them after the rest,
+# the last one here first.
+_OPT_IN_TOOLS = (
+    "web_search", "web_fetch", "git_status", "git_commit", "send_file",
+    "view_image", "git_branch", "git_push", "git_repo", "subagent_research",
+)
 
 
 def _tool_priority(name: str, mode: str = "") -> int:
@@ -914,11 +926,16 @@ def fit_tools_to_budget(tools: list, budget_chars: int, *, mode: str = "") -> li
         variants[n] = v  # type: ignore[assignment]
         sizes[n] = (len(_json.dumps(v[0])), len(_json.dumps(v[1])), len(_json.dumps(v[2])))
 
+    def _rank(name: str) -> tuple:
+        if name in _OPT_IN_TOOLS:
+            return 1, _OPT_IN_TOOLS.index(name)
+        return (0 if name in _TIER0_TOOLS else 2), _tool_priority(name, mode)
+
     state = {n: 0 for n in order}
     cur_total = sum(sizes[n][0] for n in pool)
 
     # 1. drop non-core tools that keep the MINIMAL set over budget
-    for n in sorted(pool, key=lambda name: _tool_priority(name, mode), reverse=True):
+    for n in sorted(pool, key=_rank, reverse=True):
         if cur_total <= budget_chars:
             break
         if n in _TIER0_TOOLS:
@@ -929,7 +946,7 @@ def fit_tools_to_budget(tools: list, budget_chars: int, *, mode: str = "") -> li
 
     # 2. upgrade by priority, two steps (minimal -> sentence -> full)
     for target_level in (1, 2):
-        for n in sorted(pool, key=lambda name: _tool_priority(name, mode)):
+        for n in sorted(pool, key=_rank):
             old = state[n]
             if old >= target_level:
                 continue

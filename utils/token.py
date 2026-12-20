@@ -5,6 +5,7 @@
 gave ~2.7-2.9 chars/tok; 3.0 keeps the display close to the real value and stops
 the UI/guard estimator from undercounting by ~20%.
 """
+import json
 
 CHARS_PER_TOKEN = 3.0  # central constant (chars per token)
 
@@ -116,6 +117,11 @@ def estimate_ctx_tokens(messages: list[dict], image_tokens: int = IMAGE_TOKENS_E
         for _tc in (m.get("tool_calls") or []):
             total += len(str(_tc.get("function", {}).get("arguments", ""))) / CHARS_PER_TOKEN
     return total
+
+
+def estimate_tools_tokens(tools: list | None) -> int:
+    """Tokens the tool schemas take in the prompt; the messages do not show them."""
+    return int(len(json.dumps(tools)) / CHARS_PER_TOKEN) if tools else 0
 
 
 class ImageTokenCalibrator:
