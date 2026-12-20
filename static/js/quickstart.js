@@ -159,7 +159,8 @@ async function qsRescanModels() {
 
 function qsPickMode(mode) {
   var m = (mode === 'chat') ? 'simple' : (mode || 'auto');
-  if (m !== 'auto' && m !== 'simple' && m !== 'code_duo') m = 'auto';
+  // Pipeline has no card here: it stays selected until another card is picked.
+  if (['auto', 'simple', 'code_duo', 'pipeline'].indexOf(m) < 0) m = 'auto';
   var inp = _qsEl('qs-mode');
   if (inp) inp.value = m;
   ['auto', 'simple', 'code_duo'].forEach(function(k) {

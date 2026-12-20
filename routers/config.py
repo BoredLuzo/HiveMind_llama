@@ -3,7 +3,6 @@ import asyncio
 import copy
 import logging
 import math
-import re
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
@@ -11,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from backend.runtime_flags import RUNTIME_FLAG_KEYS as _RUNTIME_FLAG_KEYS
 from settings_defaults import SETTINGS_SCHEMA_EXCLUDED_KEYS, SETTINGS_UI_META
+from settings_descriptions import descriptions as setting_descriptions
 from settings import (
     save_settings,
     load_presets, save_presets,
@@ -686,34 +686,9 @@ def _infer_apply_mode(key: str, group: str) -> str:
     return "live"
 
 
-def _load_schema_descriptions() -> dict[str, str]:
-    try:
-        from deploy.gen_settings_docs import _clean_note, _comments
-        return {k: _clean_note(v) for k, v in _comments().items() if v}
-    except (ImportError, OSError):
-        # Release archives omit deploy/gen_settings_docs.py; parse inline comments directly.
-        defaults_path = Path(__file__).resolve().parent.parent / "settings_defaults.py"
-        if not defaults_path.is_file():
-            return {}
-        out: dict[str, str] = {}
-        in_defaults = False
-        for line in defaults_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("DEFAULT_SETTINGS = {"):
-                in_defaults = True
-                continue
-            if in_defaults and line.startswith("}"):
-                break
-            if not in_defaults:
-                continue
-            m = re.match(r'\s*"([a-z0-9_]+)":\s*[^#]*,\s*(?:#\s*(.*))?$', line)
-            if m and m.group(2):
-                out[m.group(1)] = m.group(2).strip()
-        return out
-
-
 def build_settings_schema() -> dict:
     """Build structured schema metadata for every user-configurable DEFAULT_SETTINGS key."""
-    descriptions = _load_schema_descriptions()
+    descriptions = setting_descriptions()
     entries: list[dict] = []
     seen_groups: list[str] = []
     seen_group_set: set[str] = set()

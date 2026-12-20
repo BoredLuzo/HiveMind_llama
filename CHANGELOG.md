@@ -12,6 +12,9 @@
 - **Model setup:** a failed download is reported as an error instead of a success, Enter keeps your configured models folder on Windows, and leaving the menu after a download still assigns the models to the roles.
 - **Switching the llama.cpp backend works:** `update_llama` saves the backend you pick. Before, HiveMind kept starting the old build.
 - **Updater:** the backup folder carries the version it contains, a second install in a folder with a similar name no longer blocks an update, and a stuck package download no longer reports the whole update as failed.
+- **Quick Start keeps Pipeline:** opening the Quick Start while Pipeline was active and saving switched the mode to Auto.
+- **A saved 0 stays 0:** "Planner Max Tokens" 0 (context as the limit) showed as 8000 after a reload, and "Idle close" for language servers could not be set to 0 (never close).
+- **Setting descriptions in releases:** the settings panel showed a description for only part of the settings in a release, partly with internal notes. All of them now come from the same source as `docs/settings.md`.
 - **Declining stays declining:** a note such as "ok" on a declined destructive command counted as a yes. A new question always gets its own card, and the auto-answer countdown no longer shows on destructive commands.
 - **Context counting in Code mode:** after a compression the same messages were counted twice, so the next compression came too early. The measured token ratio is kept.
 - **Read-only Code tasks:** the system prompt no longer names tools that a read-only run does not have.

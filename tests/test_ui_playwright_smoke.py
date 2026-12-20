@@ -1125,6 +1125,14 @@ def main() -> int:
                 # 8f. the first-run guide
                 payloads["problems"] = {"coder:14b": "Your llama.cpp (b5000) does not support coder:14b yet.\n"
                                                      "Close HiveMind, run update_llama.bat and start HiveMind again."}
+                qs_pipe = page.evaluate("""() => {
+                    const keep = S._lastSettings.mode;
+                    S._lastSettings.mode = 'pipeline'; openQuickStartModal(false);
+                    const r = {mode: document.getElementById('qs-mode').value,
+                               cards: document.querySelectorAll('#quickstart-modal [id^=qs-mode-card-].selected').length};
+                    closeQuickStartModal(false); S._lastSettings.mode = keep; return r; }""")
+                check("8f0. Quick Start keeps a Pipeline mode instead of switching to Auto",
+                      qs_pipe == {"mode": "pipeline", "cards": 0}, repr(qs_pipe))
                 page.evaluate("S._lastSettings.mode = 'chat'; openQuickStartModal(true); qsSetStep(1)")
                 warned = seen("does not support coder:14b yet")
                 qs_problem = page.evaluate("""() => [...document.querySelectorAll('#qs-model-problem .model-problem')]
@@ -1708,6 +1716,15 @@ def main() -> int:
                       ask_flow == {"questionCounts": True, "sameDecisionKeepsCard": True,
                                    "newDecisionNewCard": True, "dangerDoesNotCount": True,
                                    "sent": ["d2=no: ok", "d3=no: yes", "d4=yes"]}, repr(ask_flow))
+                _keep_settings = payloads["settings"]
+                payloads["settings"] = dict(_keep_settings, duo_planner_max_tokens=0, lsp_idle_timeout_s=0)
+                zero_ui = page.evaluate("""async () => { await loadSettings();
+                    return [S.duoPlannerMaxTokens, document.getElementById('duo-planner-maxtokens-inp').value,
+                            document.getElementById('lsp-idle-input').value]; }""")
+                payloads["settings"] = _keep_settings
+                page.evaluate("loadSettings()")
+                check("8j3. a saved 0 (no output limit, never close) is shown as 0",
+                      zero_ui == [0, "0", "0"], repr(zero_ui))
                 mask_cut_ui = page.evaluate("""() => {
                     handleEvent({type: 'agent', content: 'direct', role: 'Direct'});
                     handleEvent({type: 'tool_call', name: 'edit_file', args: {path: 'src/a.js'}});

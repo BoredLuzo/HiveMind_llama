@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -188,11 +189,16 @@ def _test_settings_schema_endpoint() -> None:
               comp["choices"] == ["auto", "mask_only", "partial", "full"]
               and comp["group"] == "compression" and comp["apply_mode"] == "live")
 
-        # Release-archive fallback when deploy.gen_settings_docs cannot be imported
-        with mock.patch.dict(sys.modules, {"deploy.gen_settings_docs": None}):
-            descs = rc._load_schema_descriptions()
-        check("2h _load_schema_descriptions works without deploy.gen_settings_docs",
-              bool(descs.get("llama_kv_cache_type")) and bool(descs.get("duo_compress_mode")))
+        # A release archive has no deploy/gen_settings_docs.py: the panel must not need it.
+        with mock.patch.dict(sys.modules, {"deploy.gen_settings_docs": None, "deploy": None}):
+            rel = {e["key"]: e for e in rc.build_settings_schema()["entries"]}
+        described = [k for k, e in rel.items() if e["description"]]
+        _attr = subprocess.run(["git", "check-attr", "export-ignore", "settings_descriptions.py"],
+                               cwd=ROOT, capture_output=True, text=True).stdout
+        check("2h settings keep their descriptions in a release archive, without dates",
+              len(described) >= 0.9 * len(rel) and "unspecified" in _attr
+              and not any(re.search(r"\b20\d\d-\d\d-\d\d\b", rel[k]["description"]) for k in described),
+              f"{len(described)}/{len(rel)} {_attr.strip()}")
     finally:
         rc.settings.clear()
         rc.settings.update(orig_settings)

@@ -1189,7 +1189,8 @@ async function loadSettings() {
     // Planner / coder model
     S.duoPlannerModel = s.duo_planner_model || '';
     // PLANNER-MAX-TOKENS (0.99.2): visible output budget (0 = context as limit)
-    S.duoPlannerMaxTokens = parseInt(s.duo_planner_max_tokens) || 8000;
+    var _pmt = parseInt(s.duo_planner_max_tokens, 10);
+    S.duoPlannerMaxTokens = isNaN(_pmt) ? 8000 : Math.max(0, _pmt);
     var dpmtEl = document.getElementById('duo-planner-maxtokens-inp');
     if (dpmtEl) dpmtEl.value = S.duoPlannerMaxTokens;
     S.duoCoderModel = s.duo_coder_model || (s.agents && s.agents.duo_coder && s.agents.duo_coder.model) || '';
@@ -1226,7 +1227,8 @@ async function loadSettings() {
     var _lspW = document.getElementById('lsp-wait-input');
     if (_lspW) _lspW.value = parseInt(s.lsp_diagnostics_wait_s, 10) || 5;
     var _lspI = document.getElementById('lsp-idle-input');
-    if (_lspI) _lspI.value = parseInt(s.lsp_idle_timeout_s, 10) || 600;
+    var _lspIdle = parseInt(s.lsp_idle_timeout_s, 10);
+    if (_lspI) _lspI.value = isNaN(_lspIdle) ? 600 : Math.max(0, _lspIdle);
     updateLspHint();
     S.llamaMlock = s.llama_mlock !== false;
     var mlockEl = document.getElementById('llama-mlock-toggle');

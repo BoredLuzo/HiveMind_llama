@@ -1872,13 +1872,13 @@
         </div>
         <div class="fld">
           <div class="fld-label">Idle close (s)</div>
-          <input class="fld-input" type="number" id="lsp-idle-input" min="60" max="7200" step="60"
-            onchange="postSettings({lsp_idle_timeout_s:parseInt(this.value,10)||600})">
+          <input class="fld-input" type="number" id="lsp-idle-input" min="0" max="7200" step="60"
+            onchange="var v=parseInt(this.value,10);postSettings({lsp_idle_timeout_s:isNaN(v)?600:Math.max(0,v)})">
         </div>
       </div>
       <div class="fld-hint">Wait: how long a cold <code>lsp_diagnostics</code> blocks for the first
         publication before answering "still analyzing". Idle: seconds without a call before the
-        server process is closed (it restarts lazily).</div>
+        server process is closed (it restarts lazily; 0 = never).</div>
     </div>
     <!-- Git Integration: identity, automation, remote, model permissions, manual actions -->
     <div class="cfg-card" id="git-cfg-card">
@@ -3517,7 +3517,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/scroll.js?v=20261220-01"></script>
         <script src="/static/js/reasoning.js?v=20261126-01"></script>
         <script src="/static/js/voice.js?v=20261214-02"></script>
-        <script src="/static/js/settings_io.js?v=20261214-11"></script>
+        <script src="/static/js/settings_io.js?v=20261220-01"></script>
         <script src="/static/js/agent_cards_presets.js?v=20261214-09"></script>
         <script src="/static/js/planner_ui.js?v=20261214-03"></script>
         <script src="/static/js/code_panel.js?v=20261220-01"></script>
@@ -3529,7 +3529,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261214-09"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261123-06"></script>
-        <script src="/static/js/quickstart.js?v=20261220-01"></script>
+        <script src="/static/js/quickstart.js?v=20261220-02"></script>
         <script src="/static/js/stream_transport.js?v=20261220-01"></script>
         <script src="/static/js/stream_handlers.js?v=20261220-01"></script>
         <script src="/static/app.js?v=20261214-04"></script>
