@@ -1196,24 +1196,6 @@ def test_soul_endpoints():
               and captured_total_runs == [201],
               f"(ev_res={ev_res}, captured={captured_total_runs})")
 
-        # GET /soul/skills handles empty **Pfade:** cleanly without bleeding lines
-        skills_dir = SE._skills_dir(RS._BASE_FILE)
-        skills_dir.mkdir(parents=True, exist_ok=True)
-        (skills_dir / "skill_00_demo.md").write_text(
-            "# Skill: Demo\n\n"
-            "**Relevanz:** 0.85  **Gesehen:** 3x  **Quelle:** auto\n\n"
-            "Always read files first.\n\n"
-            "**Pfade:** \n",
-            encoding="utf-8",
-        )
-        skills = asyncio.run(RS.get_soul_skills())
-        check("9g GET /soul/skills parses fields and empty Pfade cleanly",
-              len(skills) == 1
-              and skills[0]["relevance_score"] == 0.85
-              and skills[0]["merge_count"] == 3
-              and skills[0]["source"] == "auto"
-              and skills[0]["trigger_paths"] == [],
-              f"(skills={skills})")
     finally:
         RS._BASE_FILE = orig_base
         RS.load_settings = orig_load_settings

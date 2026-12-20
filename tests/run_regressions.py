@@ -199,6 +199,7 @@ SUITES = [
     ("bat_block_parens",       "tests/test_bat_block_parens.py",           20),
     ("lfm3_tool_calls",        "tests/test_lfm3_tool_calls.py",            20),
     ("memory_fts",             "tests/test_memory_fts.py",                 30),
+    ("insights_per_project",   "tests/test_insights_per_project.py",       30),
     ("safety_review_fixes",    "tests/test_safety_review_fixes.py",        30),
     ("coder_plan_dup_guard",   "tests/test_coder_plan_dup_guard.py",        20),
     ("preseed_context",        "tests/test_preseed_context.py",            30),

@@ -807,7 +807,7 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
 .chat-name-btn:hover{border-color:var(--amber);color:var(--amber)}
 .chat-hist-ws{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);margin-top:2px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chat-hist-ws.empty{opacity:.65}
+.chat-hist-ws.no-ws{opacity:.65}
 .chat-hist-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}
 .chat-hist-edit{background:none;border:none;color:var(--tx2);cursor:pointer;
   font-size:12px;flex-shrink:0;transition:color .15s;padding:0 3px;line-height:1}

@@ -9,7 +9,7 @@ import os
 import re
 from pathlib import Path
 
-from utils.file import _is_junction
+from utils.file import _is_junction, project_key
 
 logger = logging.getLogger("hivemind.skills")
 
@@ -185,14 +185,17 @@ def set_skill_enabled(skill_path: str, enabled: bool) -> bool:
 # ── Phase 2: Distillation from success patterns ────────────────────────────────
 
 
-def select_skill_candidates(insights: list[dict], max_candidates: int = 3) -> list[dict]:
+def select_skill_candidates(insights: list[dict], max_candidates: int = 3,
+                            workspace: str = "") -> list[dict]:
+    """Recurring, confident insights of this project (workspace) not yet made into a skill."""
+    _project = project_key(workspace)
 
 
     candidates: list[dict] = []
     for ins in insights:
         if not isinstance(ins, dict):
             continue
-        if ins.get("distilled_skill"):
+        if ins.get("distilled_skill") or ins.get("workspace", "") != _project:
             continue
         src = str(ins.get("source", ""))
         if src == "critic_fail_fix_loop":

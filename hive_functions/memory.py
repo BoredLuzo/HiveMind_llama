@@ -14,7 +14,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from utils.file import norm_rel_path, paths_match, write_json_atomic
+from utils.file import norm_rel_path, paths_match, project_key, write_json_atomic
 
 logger = logging.getLogger("hivemind.memory")
 
@@ -330,11 +330,14 @@ class Memory:
             self._insights_dirty = True
             self._do_persist_insights()
 
-    def remember_repo_insight(self, insight: str, trigger_path: str = '', source: str = 'critic', relevance_score: float = 1.0) -> bool:
+    def remember_repo_insight(self, insight: str, trigger_path: str = '', source: str = 'critic',
+                              relevance_score: float = 1.0, workspace: str = '') -> bool:
         """
         Saves a compact repository insight in a lightweight vector store.
         relevance_score: Initial score (0.0-1.0). Insight Extractor seeds this
         with its confidence; other callers default to 1.0.
+        workspace: the project the insight belongs to; it is only shown again
+        in runs on that project.
         Thread-safe: protected by _insight_lock.
         """
         txt = (insight or '').strip()
@@ -343,6 +346,7 @@ class Memory:
         rec = {
             'insight': txt[:400],
             'trigger_path': _norm_path(trigger_path),
+            'workspace': project_key(workspace),
             'source': str(source or 'critic')[:40],
             'saved_at': _now_iso(),
             'embedding': _hash_embedding(txt),
@@ -366,14 +370,16 @@ class Memory:
             self._maybe_persist_insights()
         return True
 
-    def query_repo_insights(self, query: str, trigger_path: str = '', top_k: int = 2, min_score: float = 0.12) -> list[dict]:
+    def query_repo_insights(self, query: str, trigger_path: str = '', top_k: int = 2,
+                            min_score: float = 0.12, workspace: str = '') -> list[dict]:
         """
         Returns top-k relevant insights by cosine similarity.
-        Prefer same-path hints when available.
+        Only insights of the same project (workspace); same-path hints first.
         Thread-safe: reads _insights under lock.
         """
+        _project = project_key(workspace)
         with self._insight_lock:
-            insights_snapshot = list(self._insights)
+            insights_snapshot = [r for r in self._insights if r.get('workspace', '') == _project]
         if not insights_snapshot:
             return []
         q = (query or '').strip()

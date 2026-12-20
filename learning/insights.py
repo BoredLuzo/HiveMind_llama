@@ -1,4 +1,4 @@
-"""Insight-Extractor (aus server.py extrahiert)."""
+"""Insight extractor and skill distillation that run after a completed Code run."""
 from __future__ import annotations
 
 import asyncio, ctypes, json, logging, re, sys
@@ -24,7 +24,8 @@ class _InsightMemory(Protocol):
 
     def remember_repo_insight(self, insight: str, trigger_path: str = "",
                               source: str = "critic",
-                              relevance_score: float = 1.0) -> bool: ...
+                              relevance_score: float = 1.0,
+                              workspace: str = "") -> bool: ...
 
 
 _bg_insight_sem: asyncio.Semaphore | None = None
@@ -32,17 +33,17 @@ _registry_get: Callable[[str], str] | None = None
 _pipeline: _PipelineLike | None = None
 _memory: _InsightMemory | None = None
 
-# POST-RUN-GUARD (2026-09-04): Nach langen Runs ist der Arbeitsspeicher durch
-# den (mlock) evicted Big-Model oft noch nicht wieder frei (live: ram_free 1.4GB
-# -> lfm2.5 llama-server hing 240s im Startup und der InsightExtractor wartete
-# in den Leerlauf). Unterhalb dieser Schwelle wird die Extraktion/Destillation
-# uebersprungen statt ein neues Modell in knappem RAM zu laden.
+# POST-RUN-GUARD (2026-09-04): after long runs the RAM of an evicted (mlock)
+# big model is often not free yet (live: 1.4 GB free -> a small llama-server
+# hung 240 s at startup and the insight extractor waited for it). Below this
+# threshold extraction and distillation are skipped instead of loading a new
+# model into scarce RAM.
 _INSIGHT_MIN_RAM_GB = 3.5
 
 
 def _available_ram_gb() -> float | None:
-    """Verfuegbarer physischer RAM in GB (Windows via GlobalMemoryStatusEx,
-    Linux via /proc/meminfo). None wenn nicht bestimmbar."""
+    """Available physical RAM in GB (Windows via GlobalMemoryStatusEx,
+    Linux via /proc/meminfo). None when it cannot be determined."""
     try:
         if sys.platform == "win32":
             class _MEMORYSTATUSEX(ctypes.Structure):
@@ -93,7 +94,7 @@ def _post_run_worker_model() -> str:
 
 
 def _loaded_model_name() -> str | None:
-    """Erstes aktuell geladenes llama-Modell (kein neuer Load noetig)."""
+    """First llama model that is loaded right now (no new load needed)."""
     try:
         from backend.llama_server_manager import manager as _lsm
         for _s in (getattr(_lsm, "_slots", None) or []):
@@ -106,12 +107,11 @@ def _loaded_model_name() -> str | None:
 
 
 def _low_ram_skip() -> bool:
-    """True wenn zu wenig RAM fuer EINEN ZUSAETZLICHEN Load frei ist UND kein
-    Modell bereits geladen ist (dann wird das warme Modell weitergenutzt).
+    """True when there is too little RAM for ONE MORE load AND no model is
+    loaded yet (a loaded model is reused instead).
 
-    Live-Befund: nach langen Runs haelt der evicted Big-Model (mlock) den RAM
-    noch ~17GB -> ein neuer lfm2.5-Load hing 240s und der InsightExtractor
-    blockierte den Leerlauf.
+    Seen live: after long runs the evicted big model (mlock) still held ~17 GB
+    of RAM, a new small-model load hung 240 s and the extractor blocked idle.
     """
     try:
         _avail = _available_ram_gb()
@@ -148,6 +148,7 @@ async def _run_insight_extractor(
     critic_verdict: str,
     critic_issues: list[str],
     workspace: str,
+    changes: str = "",
 ):
     """Extract structured insights from a completed agentic loop and save them.
 
@@ -160,7 +161,7 @@ async def _run_insight_extractor(
     _sem = _bg_insight_sem
     if _sem is None or _sem.locked():
         return
-    # POST-RUN-GUARD: kein neues Modell in knappem RAM laden (sonst 240s-Stall)
+    # POST-RUN-GUARD: no new model load into scarce RAM (240 s stall otherwise)
     if _low_ram_skip():
         return
 
@@ -179,14 +180,15 @@ async def _run_insight_extractor(
         f"Files changed:\n{_files_str}\n\n"
         f"Critic verdict: {_verdict_str}\n"
         f"Issues: {_issues_str}\n"
+        + (f"\nChanges (diff excerpts):\n{changes[:4000]}\n" if changes else "")
     )
 
     # POST-RUN-WORKER (2026-10-21): warm model first, judge only as last resort
     _extractor_model = _post_run_worker_model()
     if not _extractor_model:
         return
-    # POST-RUN-GUARD: bei knappem RAM das bereits geladene (warme) Modell
-    # weiternutzen statt ein neues zu laden (verhindert den 240s-Stall).
+    # POST-RUN-GUARD: with scarce RAM keep using the loaded (warm) model
+    # instead of loading a new one (avoids the 240 s stall).
     _avail_gb = _available_ram_gb()
     if _avail_gb is not None and _avail_gb < _INSIGHT_MIN_RAM_GB:
         _warm = _loaded_model_name()
@@ -263,6 +265,7 @@ async def _run_insight_extractor(
                     trigger_path=_trigger_path,
                     source=_source[:40],
                     relevance_score=_confidence,
+                    workspace=workspace,
                 )
                 if _saved:
                     _saved_count += 1
@@ -275,6 +278,28 @@ async def _run_insight_extractor(
             logger.debug("[InsightExtractor] Timeout (30s) — skipping")
         except Exception as _ie_err:
             logger.warning("[InsightExtractor] Failed: %s", _ie_err)
+
+
+def changes_excerpt(files: list[str], workspace: str, tx=None, max_chars: int = 4000) -> str:
+    """What a run changed, for the extractor: per file a unified diff against
+    the state the run found (when *tx* saw the file), else its first lines."""
+    from pathlib import Path
+    parts: list[str] = []
+    room = max_chars
+    for f in files[:8]:
+        p = Path(f) if Path(f).is_absolute() or not workspace else Path(workspace) / f
+        text = tx.run_diff(p) if tx is not None else ""
+        if not text:
+            try:
+                head = p.read_text(encoding="utf-8", errors="replace").splitlines()[:30]
+            except OSError:
+                continue
+            text = f"--- {f} (as it is now, first lines)\n" + "\n".join(head)
+        if room < 200:
+            break
+        parts.append(text[:room])
+        room -= len(parts[-1])
+    return "\n\n".join(parts)
 
 
 def _slugify(text: str) -> str:
@@ -312,7 +337,7 @@ async def _run_skill_distillation(workspace: str):
     # guard above is the single init check for this task.
     _pipe = _pipeline
     _mem = _memory
-    # POST-RUN-GUARD: kein neues Modell in knappem RAM laden (sonst 240s-Stall)
+    # POST-RUN-GUARD: no new model load into scarce RAM (240 s stall otherwise)
     if _low_ram_skip():
         return
     from hive_functions.skills import select_skill_candidates, skill_file_exists, write_skill_md
@@ -333,7 +358,7 @@ async def _run_skill_distillation(workspace: str):
     except Exception:
         _insights = list(getattr(_memory, "_insights", []) or [])
 
-    _candidates = select_skill_candidates(_insights, max_candidates=3)
+    _candidates = select_skill_candidates(_insights, max_candidates=3, workspace=workspace)
     if not _candidates:
         return
 
@@ -341,8 +366,8 @@ async def _run_skill_distillation(workspace: str):
     _distiller_model = _post_run_worker_model()
     if not _distiller_model:
         return
-    # POST-RUN-GUARD: bei knappem RAM das bereits geladene (warme) Modell
-    # weiternutzen statt ein neues zu laden (verhindert den 240s-Stall).
+    # POST-RUN-GUARD: with scarce RAM keep using the loaded (warm) model
+    # instead of loading a new one (avoids the 240 s stall).
     _avail_gb = _available_ram_gb()
     if _avail_gb is not None and _avail_gb < _INSIGHT_MIN_RAM_GB:
         _warm = _loaded_model_name()
@@ -393,12 +418,12 @@ async def _run_skill_distillation(workspace: str):
         if _ok:
             _name = str(_skill["name"]).strip()
             _mark_insight_distilled(_cand, _name)
-            logger.info("[SkillDistillation] Skill '%s' aus Insight destilliert (enabled=false)", _name)
-            return  # max 1 Skill pro Run
+            logger.info("[SkillDistillation] Skill '%s' distilled from an insight (enabled=false)", _name)
+            return  # at most one skill per run
 
 
 def _mark_insight_distilled(insight: dict, skill_name: str) -> None:
-    """Markiert das Insight-Objekt als destilliert (verhindert Re-Destillation)."""
+    """Mark the insight as distilled (no second distillation)."""
     try:
         if not _memory:
             return

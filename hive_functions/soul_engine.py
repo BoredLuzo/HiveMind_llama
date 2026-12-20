@@ -2,7 +2,6 @@
 
 
 import json
-import re
 import time
 import logging
 from contextlib import nullcontext
@@ -201,60 +200,6 @@ async def maybe_evolve_soul(
         return None
 
 
-# ── Skill Distillation + Skill Writing ────────────────────────────────────────
-
-SKILLS_DIR_NAME = "learning_logs/skills"
-
-
-def _skills_dir(base_path: Path) -> Path:
-    """Return path to skills directory relative to server.py."""
-    return base_path.parent / SKILLS_DIR_NAME
-
-
-def _write_skills(insights: list[dict], base_path: Path | None = None):
-    """Write top-20 insights as .md skill files.
-
-    Args:
-        insights: List of insight dicts from Memory._insights.
-        base_path: Path to server.py (for resolving skills dir).
-    """
-    if base_path is None:
-        return
-    skills_dir = _skills_dir(base_path)
-    skills_dir.mkdir(parents=True, exist_ok=True)
-
-    top = sorted(insights, key=lambda x: float(x.get('relevance_score', 0)), reverse=True)[:20]
-
-    existing = set(skills_dir.glob('skill_*.md'))
-    written = set()
-
-    for i, ins in enumerate(top):
-        slug = re.sub(r'[^a-z0-9]+', '_', ins.get('insight', '')[:40].lower()).strip('_')
-        if not slug:
-            slug = f"skill_{i:02d}"
-        fname = skills_dir / f"skill_{i:02d}_{slug}.md"
-        content = (
-            f"# Skill: {ins.get('insight', '')[:80]}\n\n"
-            f"**Relevanz:** {ins.get('relevance_score', 0):.2f}  "
-            f"**Gesehen:** {ins.get('merge_count', 1)}x  "
-            f"**Quelle:** {ins.get('source', '?')}\n\n"
-            f"{ins.get('insight', '')}\n\n"
-            f"**Pfade:** {', '.join(p for p in (ins.get('trigger_paths') or [ins.get('trigger_path', '')]) if p)}\n"
-        )
-        try:
-            fname.write_text(content, encoding='utf-8')
-            written.add(fname)
-        except (OSError, TypeError, ValueError) as e:
-            _logger.warning("Skill write failed for %s: %s", fname.name, e)
-
-    # Remove old skill files that are no longer in top-20
-    for old in existing - written:
-        try:
-            old.unlink()
-        except OSError:
-            pass
-
-
 def resolve_reflection_model(
     settings_dict: dict,
     direct_model: str | None,
@@ -282,17 +227,13 @@ def resolve_reflection_model(
     return raw
 
 
-def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None, base_path: Path | None = None):
-    """Run Skill Distillation and optional Skill Writing after Soul Evolution.
-
-    This is an add-on to the existing Soul Evolution logic.
-    Called by server.py after each completed Duo loop.
+def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None):
+    """Weaken, merge and thin out the stored insights after a completed run.
 
     Args:
         memory: Memory instance (has ._insights, ._persist_insights(), ._insight_lock).
-        settings: Settings dict (contains soul_skill_distillation, soul_skill_writing toggles).
-        focus_paths: List of currently active file paths (from agentic loop / git diff).
-        base_path: Path to server.py (for resolving skills dir).
+        settings: Settings dict (soul_skill_distillation switches the pass on).
+        focus_paths: Files the run worked on; their insights gain weight.
     """
     _focus_paths = list(focus_paths or [])
     # Distillation: Decay, Merge, Evict
@@ -313,20 +254,6 @@ def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None,
                         len(_current_insights), _focus_paths[:3])
         except Exception as e:
             _logger.warning("[SkillDistiller] Failed: %s", e)
-
-    # Skill Writing: Top-20 insights as .md files (opt-in)
-    # Uses a snapshot taken under lock — avoids reading memory._insights without
-    # the lock while remember_repo_insight could be modifying it from another thread.
-    if settings.get('soul_skill_writing', False):
-        if not _current_insights:
-            with lock:
-                _current_insights = list(memory._insights)
-        if _current_insights and base_path is not None:
-            try:
-                _write_skills(_current_insights, base_path=base_path)
-                _logger.info("[SkillWriting] Wrote skill files to %s", _skills_dir(base_path))
-            except Exception as e:
-                _logger.warning("[SkillWriting] Failed: %s", e)
 
     # PERF-3: If distillation was disabled or skipped but insights are dirty,
     # flush them to disk so no data is lost between cycles.

@@ -94,6 +94,17 @@ def norm_rel_path(path: str) -> str:
     return _RE_LEADING_DOTSLASH.sub("", s)
 
 
+def project_key(workspace: str | Path | None) -> str:
+    """Comparable key of a project folder ('' for none): absolute, slashes, lower case."""
+    if not workspace:
+        return ""
+    try:
+        resolved = str(Path(workspace).expanduser().resolve())
+    except (OSError, RuntimeError, ValueError):
+        resolved = str(workspace)
+    return norm_rel_path(resolved).rstrip("/")
+
+
 def paths_match(a: str, b: str) -> bool:
     """Return True when two paths refer to the same file across relative/absolute forms."""
     na = norm_rel_path(a).rstrip("/")

@@ -744,46 +744,13 @@ async function setSoulTab(tab, btn) {
     await loadSoulHistory();
   }
   if (tab === 'skills') {
-    await loadSkills();
+    await loadSkillsUI('skills-list-soul');
   }
   if (tab === 'insights') {
     await loadSoulInsights();
   }
   if (tab === 'tokens') {
     await loadTokenStats();
-  }
-}
-
-// ── Skills Viewer ─────────────────────────────────────────────────────────
-async function loadSkills() {
-  try {
-    const res = await fetch('/soul/skills');
-    const skills = await res.json();
-    // SOUL tab: own list element. It used to share the id with the Agents
-  // card, so whichever loaded last overwrote the other view.
-  const container = document.getElementById('skills-list-soul')
-    || document.getElementById('skills-list');
-
-    if (!skills.length) {
-      container.innerHTML = '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:#7a8fa8;padding:8px">No skills available. Enable Skill Writing to generate skills.</div>';
-      return;
-    }
-
-    container.innerHTML = skills.map(s => {
-      const scoreColor = s.relevance_score > 0.7 ? 'var(--green)' : s.relevance_score > 0.4 ? 'var(--amber)' : '#7a8fa8';
-      const preview = (s.insight || '').slice(0, 120) + ((s.insight || '').length > 120 ? '\u2026' : '');
-      const paths = (s.trigger_paths || []).join(', ');
-      return '<div style="border-bottom:1px solid #1e2a38;padding:6px 2px">' +
-        '<span style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:' + scoreColor + ';font-weight:600">' + s.relevance_score.toFixed(2) + '</span>' +
-        '<span style="font-family:\'IBM Plex Mono\',monospace;font-size:9px;color:#7a8fa8;margin-left:6px">\u00d7' + s.merge_count + ' \u00b7 ' + esc(s.source) + '</span>' +
-        '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:9px;color:#c8d8e8;margin-top:2px">' + esc(preview) + '</div>' +
-        (paths ? '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:8px;color:#5a6a7a;margin-top:1px">' + esc(paths) + '</div>' : '') +
-      '</div>';
-    }).join('');
-  } catch(e) {
-    const container = document.getElementById('skills-list-soul')
-      || document.getElementById('skills-list');
-    if (container) container.innerHTML = '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:#c05050;padding:8px">Error loading: ' + esc(e.message) + '</div>';
   }
 }
 
@@ -1176,8 +1143,9 @@ async function triggerSoulEvolution(force) {
 
 
 // ── Skills (C-6, Phase 1) ────────────────────────────────────────────────
-async function loadSkillsUI() {
-  const listEl = document.getElementById('skills-list');
+// listId: the Agents card list (default) or the SOUL tab list.
+async function loadSkillsUI(listId) {
+  const listEl = document.getElementById(listId || 'skills-list');
   if (!listEl) return;
   try {
     const r = await fetch('/skills');

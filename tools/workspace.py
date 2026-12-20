@@ -154,6 +154,22 @@ class WorkspaceTransaction:
                 added += j2 - j1
         return (added, removed, "edited")
 
+    def run_diff(self, filepath: str | Path, max_chars: int = 3000) -> str:
+        """Unified diff of *filepath* against its first snapshot in this
+        transaction ('' when the transaction did not see the file)."""
+        import difflib
+        p = Path(filepath).resolve()
+        if str(p) not in self._initial_snapshots:
+            return ""
+        before = (self._initial_snapshots[str(p)] or b"").decode("utf-8", errors="replace")
+        try:
+            after = p.read_bytes().decode("utf-8", errors="replace") if p.exists() else ""
+        except OSError:
+            return ""
+        lines = difflib.unified_diff(before.splitlines(), after.splitlines(),
+                                     fromfile=f"a/{p.name}", tofile=f"b/{p.name}", lineterm="", n=2)
+        return "\n".join(lines)[:max_chars]
+
     @property
     def has_changes(self) -> bool:
         return len(self._snapshots) > 0

@@ -705,8 +705,8 @@ DEFAULT_SETTINGS = {
     # DEFAULT OFF: the distiller spends one extra LLM call after a run. It is
     # useful, but a fresh install should not grow background model work
     # nobody asked for - switch it on in the SOUL tab.
-    "soul_skill_distillation": False,
-    "soul_skill_writing":      False,  # Write recurring patterns from your projects as skill files after a run.
+    "soul_skill_distillation": False,  # After a Code run, note what was learned about the project; old notes lose weight, similar ones merge.
+    "soul_skill_writing":      False,  # Turn a recurring note into a skill file in the project's .hivemind/skills/ (off until enabled).
     "learning_preset_mode":    False,  # Use the learned SOUL text instead of the normal one.
 
     # ════════════════════════════════════════════════════════════════════════

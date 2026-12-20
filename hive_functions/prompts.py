@@ -54,7 +54,7 @@ Respond ONLY with JSON:
 
 INSIGHT_EXTRACTOR = BASE_BEHAVIOR + """
 You extract structured learnings from a completed agentic coding task.
-You see: the task, the files changed, the critic verdict, and relevant snippets.
+You see: the task, the files changed, the critic verdict, and excerpts of the changes (diffs).
 
 Output ONLY a JSON array. Max 8 entries. No preamble, no markdown.
 

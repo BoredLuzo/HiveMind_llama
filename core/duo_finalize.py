@@ -228,23 +228,26 @@ async def _duo_run_finalize(ctx, ps):
         or ctx.settings.get("soul_skill_writing", False)
     )
     if _distill_on and ps._written_files and ctx.duo_stop_reason == "completed" and not is_ctx_aborted(ctx):
+        from learning.insights import changes_excerpt
+        from tools.workspace import get_transaction
         spawn(ctx.run_insight_extractor(
             task=ctx.user_input,
             written_files=list(ps._written_files),
             critic_verdict=ps.carry.get("final_verdict"),
             critic_issues=list(ps.carry.get("critic_issues") or []),
             workspace=ps._ws_str,
+            changes=changes_excerpt(list(ps._written_files), ps._ws_str, get_transaction()),
         ))
     if _distill_on and ctx.pipeline.memory and ctx.duo_stop_reason == "completed":
         spawn(asyncio.to_thread(
             ctx.run_soul_cycle, ctx.pipeline.memory, ctx.settings,
-            list(ps.carry.get("_recent_focus_paths") or []), ps.carry["this_file"]
+            list(ps.carry.get("_recent_focus_paths") or []),
         ))
     elif (not _distill_on and ctx.pipeline.memory
           and hasattr(ctx.pipeline.memory, "flush_insights_if_dirty")):
         spawn(asyncio.to_thread(ctx.pipeline.memory.flush_insights_if_dirty))
     # ── Skill distillation (phase 2): recurring patterns → real skills ──
-    # Gated by soul_skill_writing (repurposed as "auto-distillation"). Max 1
+    # Gated by soul_skill_writing. At most one new skill per run.
     if (ctx.pipeline.memory and ctx.duo_stop_reason == "completed"
             and not is_ctx_aborted(ctx) and ctx.settings.get("soul_skill_writing", False)):
         spawn(ctx.run_skill_distillation(ps._ws_str))

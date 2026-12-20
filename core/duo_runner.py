@@ -2345,6 +2345,7 @@ async def _duo_build_preloop_hints(
                 trigger_path=_ws_str,
                 top_k=_repo_mem_top_k,
                 min_score=float(ctx.settings.get("duo_repo_memory_min_score", 0.12) or 0.12),
+                workspace=_ws_str,
             )
         except Exception as _e:
             if isinstance(_e, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
@@ -4866,7 +4867,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         emit=_coder_emit_fn,
                         is_aborted=lambda cid: bool(is_ctx_aborted(ctx) or (cid and ctx.is_aborted_chat(cid))),
                         on_tool_result=_stuck_handler,
-                        remember_insight=ctx.memory.remember_repo_insight,
+                        remember_insight=partial(ctx.memory.remember_repo_insight, workspace=_ws_str),
                         evict_model=partial(evict_model_handler, ctx),
                     )
                     # Dynamic bound: honors in-loop replan bonuses to _max_tool_rounds

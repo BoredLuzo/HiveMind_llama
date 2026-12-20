@@ -74,6 +74,9 @@ class SkillDistiller:
                     continue
                 # Cheap path-filter: only compute cosine if paths overlap
                 # or if one of them has no path (generic insights match all)
+                # notes of different projects never merge
+                if ins_a.get('workspace', '') != ins_b.get('workspace', ''):
+                    continue
                 path_b = paths[j]
                 _paths_related = (
                     not path_a or not path_b

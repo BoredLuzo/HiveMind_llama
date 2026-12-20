@@ -262,8 +262,8 @@ its comment) in either file, then re-run the generator.
 | `smart_preload_enabled` | bool | `False` | yes | OFF by default: prefetch/keep-warm loads the NEXT agent's model while the current one works - great on a big card, but on a tight VRAM budget it can evict the model that is actually answering. Opt in when the card has room. |
 | `smart_preload_keep_alive` | str | `10m` | yes | How long models stay loaded after a Code or Pipeline run releases them. |
 | `soul_evolve_agent` | object | `{...}` | yes | Model that rewrites the SOUL text from what was learned. |
-| `soul_skill_distillation` | bool | `False` | yes | The distiller spends one extra LLM call after a run. It is useful, but a fresh install should not grow background model work nobody asked for - switch it on in the SOUL tab. |
-| `soul_skill_writing` | bool | `False` | yes | Write recurring patterns from your projects as skill files after a run. |
+| `soul_skill_distillation` | bool | `False` | yes | After a Code run, note what was learned about the project; old notes lose weight, similar ones merge. |
+| `soul_skill_writing` | bool | `False` | yes | Turn a recurring note into a skill file in the project's .hivemind/skills/ (off until enabled). |
 | `spec_decode_mode` | str | `auto` | yes | Speculative decoding mode ("auto" or "off"). |
 | `startup_preload_enabled` | bool | `False` | yes | Load the planner model when HiveMind starts. Needs an own planner model. |
 | `stt_custom_model` | str | `` | yes | Model name sent to the custom speech-to-text server. Empty = whisper-1. |

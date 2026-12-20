@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261220-03">
+  <link rel="stylesheet" href="/static/style.css?v=20261221-01">
 </head>
 <body>
 <header>
@@ -1681,7 +1681,7 @@
             </label>
           </div>
           <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;margin-bottom:8px">
-            Insights are covered, merged and thinned out per soul cycle.
+            After each completed Code run a small model notes what it learned about the project. Old notes lose weight, similar ones are merged. The coder sees up to two matching notes of the same project.
           </div>
           <div class="cfl-row" style="margin-bottom:4px;padding:0 2px">
             <label>Skill Writing</label>
@@ -1693,7 +1693,7 @@
             </label>
           </div>
           <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;margin-bottom:4px">
-            Top-20 skills are written as .md into learning_logs/skills/.
+            A note that keeps coming back becomes a skill file in the project's <code>.hivemind/skills/</code> folder, switched off until you enable it under Skills. Add the folder to <code>.gitignore</code> if it should not be committed.
           </div>
           <div class="cfl-row" style="margin:6px 0 4px;padding:0 2px">
             <label>Peer-Ratings (Agentic)</label>
@@ -2839,7 +2839,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
     <!-- Skills -->
     <div id="soul-tab-skills" class="soul-tab-content" style="display:none">
       <!-- second list: own id, else getElementById always finds the first one -->
-      <div id="skills-list-soul" style="padding:8px 0"></div>
+      <div id="skills-list-soul" style="display:flex;flex-direction:column;gap:4px;padding:8px 0"></div>
     </div>
 
     <!-- Insights -->
@@ -3520,8 +3520,8 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/agent_cards_presets.js?v=20261214-09"></script>
         <script src="/static/js/planner_ui.js?v=20261214-03"></script>
         <script src="/static/js/code_panel.js?v=20261220-01"></script>
-        <script src="/static/js/chats_history.js?v=20261220-01"></script>
-        <script src="/static/js/panels_learning.js?v=20261220-02"></script>
+        <script src="/static/js/chats_history.js?v=20261221-01"></script>
+        <script src="/static/js/panels_learning.js?v=20261220-03"></script>
         <script src="/static/js/panels_token_stats.js?v=20261220-01"></script>
         <script src="/static/js/panels_automations.js?v=20261126-01"></script>
         <script src="/static/js/panels_special_agents.js?v=20261126-01"></script>

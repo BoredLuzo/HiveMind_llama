@@ -13,6 +13,7 @@ from __future__ import annotations
 import http.server
 import json
 import mimetypes
+import re
 import os
 import socketserver
 import sys
@@ -1750,6 +1751,32 @@ def main() -> int:
                       and save_ui["stale"][0].startswith("Save failed")
                       and [v for _, v in (save_ui["http500"], save_ui["offline"], save_ui["stale"])] == [5, 5, 5]
                       and save_ui["ok"] == ["Saved", 9], repr(save_ui))
+                chat_cards = page.evaluate("""async () => {
+                    const keep = window.fetch;
+                    const one = (id, ws) => ({id, title: 'Chat ' + id, workspace: ws, msg_count: 1, tokens: 300,
+                                              bytes: 4900, updated_at: '2026-12-20T04:28:11'});
+                    window.fetch = async (u, o) => String(u).startsWith('/chats')
+                        ? new Response(JSON.stringify({chats: [one('w1', 'C:/work/proj'), one('w2', '')]}))
+                        : keep(u, o);
+                    const backTo = document.querySelector('.tab.on');
+                    document.querySelector('.tab[data-p="chats"]').click();
+                    await loadChatHistory();
+                    window.fetch = keep;
+                    const cards = [...document.querySelectorAll('#chat-history-list .chat-hist-item')].map(it => {
+                        const ws = it.querySelector('.chat-hist-ws');
+                        return {h: Math.round(it.getBoundingClientRect().height), ws: ws.textContent,
+                                align: getComputedStyle(ws).textAlign,
+                                meta: it.querySelector('.chat-hist-meta').textContent};
+                    });
+                    if (backTo) backTo.click();
+                    return cards;
+                }""")
+                page.evaluate("loadChatHistory()")
+                check("8j6. chat cards: the default-workspace line is a normal line, the time has no 'T'",
+                      len(chat_cards) == 2 and min(c["h"] for c in chat_cards) > 20 and all(c["align"] != "center" for c in chat_cards)
+                      and max(c["h"] for c in chat_cards) - min(c["h"] for c in chat_cards) < 12
+                      and not any(re.search(r"\d{4}-\d\d-\d\dT\d", c["meta"]) for c in chat_cards),
+                      repr(chat_cards))
                 _layout_js = """() => {
                     const r = (s) => document.querySelector(s).getBoundingClientRect();
                     return {chatH: Math.round(r('.chat-col').height), sbLeft: Math.round(r('#sidebar').left),

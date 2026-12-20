@@ -1,7 +1,6 @@
 """Soul API-Router."""
 import asyncio
 import logging
-import re
 import time
 from pathlib import Path
 
@@ -10,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from hive_functions.soul_engine import (
     load_soul, save_soul, reset_soul, get_soul_summary,
-    maybe_evolve_soul, resolve_reflection_model, _skills_dir,
+    maybe_evolve_soul, resolve_reflection_model,
     MIN_RUNS_FOR_EVOLUTION,
 )
 from hive_functions.prompts import HIVEMIND_SOUL
@@ -26,44 +25,6 @@ logger = logging.getLogger("hivemind.server")
 router = APIRouter(prefix="/soul", tags=["Soul"])
 
 _BASE_FILE = Path(__file__).parent.parent / "server.py"
-
-
-def _parse_md_field(text: str, field: str, strip: str = "") -> str:
-    m = re.search(rf"\*\*{re.escape(field)}:\*\*[ \t]*([^\s*\n][^\n*]*)", text)
-    val = (m.group(1) if m else "").strip()
-    if strip:
-        val = val.rstrip(strip).strip()
-    return val
-
-
-@router.get("/skills")
-async def get_soul_skills():
-    skills_dir = _skills_dir(_BASE_FILE)
-    if not skills_dir.exists():
-        return []
-
-    result = []
-    for f in sorted(skills_dir.glob("skill_*.md")):
-        try:
-            text = f.read_text(encoding="utf-8")
-            relevance = float(_parse_md_field(text, "Relevanz") or 0)
-            merge_count = int(_parse_md_field(text, "Gesehen", strip="x") or 1)
-            source = _parse_md_field(text, "Quelle") or "?"
-            paths = _parse_md_field(text, "Pfade") or ""
-            lines = text.split("\n")
-            insight = next((l for l in lines if l and not l.startswith("#") and not l.startswith("**")), "")
-            result.append({
-                "filename": f.name,
-                "insight": insight.strip(),
-                "relevance_score": relevance,
-                "merge_count": merge_count,
-                "source": source.strip(),
-                "trigger_paths": [p.strip() for p in paths.split(",") if p.strip()],
-            })
-        except Exception:
-            continue
-
-    return result
 
 
 @router.get("")

@@ -932,7 +932,7 @@ function searchChatHistory(q) {
         var _sMeta = [ch.match_in || 'title'];
         var _sWs = _fmtWorkspaceLabel(ch.workspace || '');
         if (_sWs) _sMeta.push(_sWs);
-        if (ch.updated_at) _sMeta.push(String(ch.updated_at).slice(0, 16));
+        if (ch.updated_at) _sMeta.push(String(ch.updated_at).slice(0, 16).replace('T', ' '));
         meta.textContent = _sMeta.join(' \u00B7 ');
         const actions = document.createElement('div'); actions.className = 'chat-hist-actions';
         const editBtn = document.createElement('button'); editBtn.className = 'chat-hist-edit';
@@ -983,7 +983,8 @@ async function loadChatHistory() {
       const title = document.createElement('div'); title.className = 'chat-hist-title'; title.textContent = ch.title;
       const wsEl  = document.createElement('div');
       var _wsRaw = String(ch.workspace || '').trim();
-      wsEl.className = 'chat-hist-ws' + (_wsRaw ? '' : ' empty');
+      // not 'empty': that global class is the big centred empty-list text
+      wsEl.className = 'chat-hist-ws' + (_wsRaw ? '' : ' no-ws');
       wsEl.textContent = _wsRaw ? ('\uD83D\uDCC1 ' + _fmtWorkspaceLabel(_wsRaw)) : 'Default workspace';
       if (_wsRaw) wsEl.title = _wsRaw;
       const meta  = document.createElement('div'); meta.className = 'chat-hist-meta';
@@ -993,7 +994,7 @@ async function loadChatHistory() {
       if (_tokN > 0) _metaParts.push('~' + _fmtTokCount(_tokN) + ' tok');
       // CHAT SIZE (2026-10-05, user): json + blobs, right after the date
       if (ch.bytes > 0) _metaParts.push(_fmtSize(ch.bytes));
-      _metaParts.push((ch.updated_at || '').slice(0, 16));
+      _metaParts.push(String(ch.updated_at || '').slice(0, 16).replace('T', ' '));
       meta.textContent = _metaParts.join(' \u00B7 ');
       if (ch.interrupted) {
         const bad = document.createElement('span');
