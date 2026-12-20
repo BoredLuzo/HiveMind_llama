@@ -46,7 +46,7 @@ async function loadPrefetchAvgs() {
     var lead = d.prefetch_lead_seconds || 8.0;
     var agentLabels = {analyst:'Analyst', refiner:'Refiner', critic:'Critic', synthesizer:'Synthesizer'};
     var html = '<div style="font-size:9px;color:#7a8fa8;text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">'
-             + 'Avg Laufzeiten · Lead: <b style="color:#e09030">' + lead.toFixed(1) + 's</b>'
+             + 'Avg run times · Lead: <b style="color:#e09030">' + lead.toFixed(1) + 's</b>'
              + (d.runs_logged > 0 ? ' · ' + d.runs_logged + ' agents with data' : ' · no data yet')
              + '</div>';
     for (var ag in d.agents) {

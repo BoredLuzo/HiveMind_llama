@@ -82,7 +82,7 @@ def render_dashboard() -> None:
 
     log_file = ROOT / "bench_full.log"
     recent_lines = []
-    current_action = "Warte auf nächsten Task..."
+    current_action = "Waiting for the next task..."
 
     if log_file.is_file():
         text = log_file.read_text(encoding="utf-8", errors="replace")
@@ -98,12 +98,12 @@ def render_dashboard() -> None:
     print(f"\n--- Aktueller Task ---")
     print(current_action)
 
-    print(f"\n--- Letzte Log-Aktivitäten ---")
+    print(f"\n--- Latest log activity ---")
     if recent_lines:
         for l in recent_lines[-8:]:
             print(f"  {l}")
     else:
-        print("  (Noch keine Aktivitäten in bench_full.log)")
+        print("  (No activity in bench_full.log yet)")
 
     latest_json = get_latest_results_file()
     if latest_json and latest_json.is_file():
@@ -123,7 +123,7 @@ def render_dashboard() -> None:
             pass
 
     print("\n" + "=" * 76)
-    print("(Aktualisiert alle 10s. Beenden mit Strg+C — Benchmark läuft im Hintergrund weiter!)")
+    print("(Refreshes every 10s. Quit with Ctrl+C; the benchmark keeps running in the background.)")
 
 
 def main():
@@ -132,7 +132,7 @@ def main():
             render_dashboard()
             time.sleep(10)
     except KeyboardInterrupt:
-        print("\nMonitor gestoppt. Benchmark läuft im Hintergrund weiter.")
+        print("\nMonitor stopped. The benchmark keeps running in the background.")
 
 
 if __name__ == "__main__":
