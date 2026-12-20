@@ -762,22 +762,40 @@ async function loadSoulInsights() {
     const totalEl = document.getElementById('insights-total');
     const listEl = document.getElementById('insights-list');
 
-    totalEl.textContent = data.total + ' insights stored';
+    totalEl.textContent = (data.total || 0) + ' insights stored';
 
     if (!data.insights || !data.insights.length) {
       listEl.innerHTML = '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:#7a8fa8;padding:8px">No insights available. They are generated automatically after agentic loops.</div>';
       return;
     }
 
-    listEl.innerHTML = data.insights.map(function(ins) {
-      const scoreColor = ins.relevance_score > 0.7 ? 'var(--green)' : ins.relevance_score > 0.4 ? 'var(--amber)' : '#7a8fa8';
-      const preview = esc((ins.insight || '').slice(0, 100));
-      return '<div style="border-bottom:1px solid #1e2a38;padding:5px 2px">' +
-        '<span style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:' + scoreColor + ';font-weight:600">' + ins.relevance_score.toFixed(2) + '</span>' +
-        '<span style="font-family:\'IBM Plex Mono\',monospace;font-size:9px;color:#7a8fa8;margin-left:4px">\u00d7' + ins.merge_count + ' \u00b7 ' + esc(ins.source) + '</span>' +
-        '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:9px;color:#c8d8e8;margin-top:2px">' + preview + '</div>' +
-        (ins.trigger_path ? '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:8px;color:#5a6a7a;margin-top:1px">' + esc(ins.trigger_path) + '</div>' : '') +
-      '</div>';
+    // One group per project, the project with the newest note first;
+    // inside a group the newest note first (the server sends them that way).
+    const groups = [];
+    const byWs = {};
+    data.insights.forEach(function(ins) {
+      const ws = String(ins.workspace || '');
+      if (!byWs[ws]) { byWs[ws] = []; groups.push(ws); }
+      byWs[ws].push(ins);
+    });
+    const mono = 'font-family:\'IBM Plex Mono\',monospace;';
+    listEl.innerHTML = groups.map(function(ws, gi) {
+      const label = ws ? ('\uD83D\uDCC1 ' + esc(_fmtWorkspaceLabel(ws))) : 'No project (older notes)';
+      const rows = byWs[ws].map(function(ins) {
+        const scoreColor = ins.relevance_score > 0.7 ? 'var(--green)' : ins.relevance_score > 0.4 ? 'var(--amber)' : '#7a8fa8';
+        const when = String(ins.saved_at || '').slice(0, 16).replace('T', ' ');
+        return '<div class="insight-row" style="border-bottom:1px solid #1e2a38;padding:5px 2px">' +
+          '<span style="' + mono + 'font-size:10px;color:' + scoreColor + ';font-weight:600">' + ins.relevance_score.toFixed(2) + '</span>' +
+          '<span style="' + mono + 'font-size:9px;color:#7a8fa8;margin-left:4px">\u00d7' + ins.merge_count + ' \u00b7 ' + esc(ins.source) +
+            (when ? ' \u00b7 ' + esc(when) : '') + '</span>' +
+          '<div style="' + mono + 'font-size:9px;color:#c8d8e8;margin-top:2px">' + esc((ins.insight || '').slice(0, 100)) + '</div>' +
+          (ins.trigger_path ? '<div style="' + mono + 'font-size:8px;color:#5a6a7a;margin-top:1px">' + esc(ins.trigger_path) + '</div>' : '') +
+        '</div>';
+      }).join('');
+      return '<details class="insight-group"' + (gi === 0 ? ' open' : '') + ' style="margin:0 0 6px">' +
+        '<summary title="' + esc(ws) + '" style="' + mono + 'font-size:10px;color:#c8d4e0;cursor:pointer;padding:3px 0">' +
+          label + ' <span style="color:#5a6a7a">(' + byWs[ws].length + ')</span></summary>' +
+        rows + '</details>';
     }).join('');
   } catch(e) {
     const listEl = document.getElementById('insights-list');

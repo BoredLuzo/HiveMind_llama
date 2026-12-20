@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """File utilities (extracted from server.py)."""
 from __future__ import annotations
+import functools
 import hashlib as _hashlib
 import json
 import os
@@ -94,15 +95,20 @@ def norm_rel_path(path: str) -> str:
     return _RE_LEADING_DOTSLASH.sub("", s)
 
 
+@functools.lru_cache(maxsize=256)
+def _project_key_cached(workspace: str) -> str:
+    try:
+        resolved = str(Path(workspace).expanduser().resolve())
+    except (OSError, RuntimeError, ValueError):
+        resolved = workspace
+    return norm_rel_path(resolved).rstrip("/")
+
+
 def project_key(workspace: str | Path | None) -> str:
     """Comparable key of a project folder ('' for none): absolute, slashes, lower case."""
     if not workspace:
         return ""
-    try:
-        resolved = str(Path(workspace).expanduser().resolve())
-    except (OSError, RuntimeError, ValueError):
-        resolved = str(workspace)
-    return norm_rel_path(resolved).rstrip("/")
+    return _project_key_cached(str(workspace))
 
 
 def paths_match(a: str, b: str) -> bool:

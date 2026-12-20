@@ -7,6 +7,7 @@ Pinned here:
   3. skill candidates come only from the project the skill is written into
   4. the insight extractor sees what the run changed (a diff, not only names)
   5. the old top-20 skill dump is gone: a soul cycle writes no skill files
+  6. the Insights view gets every note with its project, newest first
 """
 import asyncio
 import sys
@@ -113,7 +114,8 @@ with tempfile.TemporaryDirectory(prefix="hm_insights_") as _td:
         LI._bg_insight_sem, LI._pipeline, LI._memory, LI._registry_get, LI._low_ram_skip = _keep
     check("4c the extractor prompt carries the diff", "+value = 2" in sent.get("user", ""))
     check("4d the saved note belongs to the run's project",
-          [n["workspace"] for n in m2._insights] == [M.project_key(str(A))])
+          [M.project_key(n["workspace"]) for n in m2._insights] == [M.project_key(str(A))]
+          and m2._insights[0]["workspace"] == str(A.resolve()))
 
     # 5. no skill files from a soul cycle
     class _Mem:
@@ -127,6 +129,32 @@ with tempfile.TemporaryDirectory(prefix="hm_insights_") as _td:
     existed = legacy.exists()
     run_soul_cycle(_Mem(), {"soul_skill_distillation": True, "soul_skill_writing": True}, [])
     check("5 a soul cycle writes no skill files", legacy.exists() == existed and not existed)
+
+# 6. the endpoint behind the Insights view
+import threading  # noqa: E402
+import core.state as _state  # noqa: E402
+import routers.soul as RS  # noqa: E402
+
+class _MemView:
+    _insight_lock = threading.Lock()
+    _insights = [
+        {"insight": "old a", "workspace": "C:/p/a", "saved_at": "2026-12-01T10:00:00", "relevance_score": 0.9},
+        {"insight": "new b", "workspace": "C:/p/b", "saved_at": "2026-12-20T10:00:00", "relevance_score": 0.2},
+        {"insight": "new a", "workspace": "C:/p/a", "saved_at": "2026-12-10T10:00:00", "relevance_score": 0.5},
+    ]
+
+class _PipeView:
+    memory = _MemView()
+
+_keep_pipe = _state.pipeline
+try:
+    _state.pipeline = _PipeView()
+    view = asyncio.run(RS.get_soul_insights())
+finally:
+    _state.pipeline = _keep_pipe
+check("6 the Insights view lists every note with its project, newest first",
+      [(i["insight"], i["workspace"]) for i in view["insights"]]
+      == [("new b", "C:/p/b"), ("new a", "C:/p/a"), ("old a", "C:/p/a")] and view["total"] == 3)
 
 print(f"\nSUMMARY insights_per_project: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

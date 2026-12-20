@@ -195,7 +195,7 @@ def select_skill_candidates(insights: list[dict], max_candidates: int = 3,
     for ins in insights:
         if not isinstance(ins, dict):
             continue
-        if ins.get("distilled_skill") or ins.get("workspace", "") != _project:
+        if ins.get("distilled_skill") or project_key(ins.get("workspace")) != _project:
             continue
         src = str(ins.get("source", ""))
         if src == "critic_fail_fix_loop":

@@ -346,7 +346,8 @@ class Memory:
         rec = {
             'insight': txt[:400],
             'trigger_path': _norm_path(trigger_path),
-            'workspace': project_key(workspace),
+            # readable path for the Insights view; compared via project_key
+            'workspace': str(Path(workspace).resolve()) if workspace else '',
             'source': str(source or 'critic')[:40],
             'saved_at': _now_iso(),
             'embedding': _hash_embedding(txt),
@@ -379,7 +380,7 @@ class Memory:
         """
         _project = project_key(workspace)
         with self._insight_lock:
-            insights_snapshot = [r for r in self._insights if r.get('workspace', '') == _project]
+            insights_snapshot = [r for r in self._insights if project_key(r.get('workspace')) == _project]
         if not insights_snapshot:
             return []
         q = (query or '').strip()

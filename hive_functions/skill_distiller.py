@@ -1,6 +1,8 @@
 
 
 
+from utils.file import project_key
+
 from .memory import _cosine, _hash_embedding
 import time as _time_mod
 
@@ -75,7 +77,7 @@ class SkillDistiller:
                 # Cheap path-filter: only compute cosine if paths overlap
                 # or if one of them has no path (generic insights match all)
                 # notes of different projects never merge
-                if ins_a.get('workspace', '') != ins_b.get('workspace', ''):
+                if project_key(ins_a.get('workspace')) != project_key(ins_b.get('workspace')):
                     continue
                 path_b = paths[j]
                 _paths_related = (

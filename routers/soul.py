@@ -200,7 +200,7 @@ async def get_soul_insights():
         return {"insights": [], "total": 0}
     with _state.pipeline.memory._insight_lock:
         snapshot = list(_state.pipeline.memory._insights)
-    snapshot.sort(key=lambda x: float(x.get("relevance_score", 0)), reverse=True)
+    snapshot.sort(key=lambda x: str(x.get("saved_at", "")), reverse=True)
     return {
         "total": len(snapshot),
         "insights": [
@@ -211,8 +211,9 @@ async def get_soul_insights():
                 "trigger_path": ins.get("trigger_path", ""),
                 "merge_count": ins.get("merge_count", 1),
                 "saved_at": ins.get("saved_at", ""),
+                "workspace": ins.get("workspace", ""),
             }
-            for ins in snapshot[:50]
+            for ins in snapshot[:500]
         ],
     }
 

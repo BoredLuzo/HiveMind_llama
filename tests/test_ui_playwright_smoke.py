@@ -1777,6 +1777,27 @@ def main() -> int:
                       and max(c["h"] for c in chat_cards) - min(c["h"] for c in chat_cards) < 12
                       and not any(re.search(r"\d{4}-\d\d-\d\dT\d", c["meta"]) for c in chat_cards),
                       repr(chat_cards))
+                insight_groups = page.evaluate("""async () => {
+                    const keep = window.fetch;
+                    const n = (t, ws, at) => ({insight: t, workspace: ws, saved_at: at, relevance_score: 0.5,
+                                              merge_count: 1, source: 'insight_extractor:pattern', trigger_path: ''});
+                    window.fetch = async (u, o) => String(u).startsWith('/soul/insights')
+                        ? new Response(JSON.stringify({total: 3, insights: [
+                            n('newest b', 'C:/work/b', '2026-12-20T10:00:00'),
+                            n('newer a', 'C:/work/a', '2026-12-10T10:00:00'),
+                            n('older a', 'C:/work/a', '2026-12-01T10:00:00')]}))
+                        : keep(u, o);
+                    await loadSoulInsights();
+                    window.fetch = keep;
+                    return [...document.querySelectorAll('#insights-list .insight-group')].map(g => ({
+                        title: g.querySelector('summary').title, open: g.open,
+                        rows: [...g.querySelectorAll('.insight-row')].map(r => r.textContent.includes('2026-12')
+                            ? r.textContent.match(/(newest b|newer a|older a)/)[0] : '?')}));
+                }""")
+                check("8j7. insights grouped by project, the newest group open, newest note first",
+                      insight_groups == [{"title": "C:/work/b", "open": True, "rows": ["newest b"]},
+                                         {"title": "C:/work/a", "open": False, "rows": ["newer a", "older a"]}],
+                      repr(insight_groups))
                 _layout_js = """() => {
                     const r = (s) => document.querySelector(s).getBoundingClientRect();
                     return {chatH: Math.round(r('.chat-col').height), sbLeft: Math.round(r('#sidebar').left),
