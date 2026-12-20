@@ -271,6 +271,7 @@ TARGETS = [
     "model_configs/models_registry.py",
     "model_configs/profile_validation.py",
     "settings_defaults.py",
+    "settings_descriptions.py",
     "tools/sync_to_installs.py",
     "vram/loader.py",
     "core/duo/preflight.py",
