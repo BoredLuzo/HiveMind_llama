@@ -186,7 +186,7 @@ def test_frontend_app_js_fixes() -> None:
     html = (ROOT / "index.html").read_text(encoding="utf-8")
 
     # Verify loadSkillsUI uses addEventListener instead of inline onchange
-    skills_block = js.split("async function loadSkillsUI()", 1)[1].split("async function toggleSkill", 1)[0]
+    skills_block = js.split("async function loadSkillsUI(", 1)[1].split("async function toggleSkill", 1)[0]
     check("loadSkillsUI uses addEventListener instead of inline onchange XSS",
           'onchange="toggleSkill' not in skills_block
           and "addEventListener('change'" in skills_block)
