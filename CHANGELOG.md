@@ -5,6 +5,14 @@
 - **Tools that cannot work are not offered:** with "Model may push" set to Never, `git_push` is no longer in the tool list, and the read-only Direct toolsets no longer list `get_background_output`, which needs a process they cannot start.
 - **Answers leave room for the tool list:** Direct and the tool agent now count the tool descriptions when they set the answer length and when they shrink old tool results. Before, a long chat with tools could run past the end of a small context.
 - **The system prompt follows the toggles:** Direct and the tool agent now name exactly the tools that are sent, and the web search and file delivery hints only appear when the model has those tools.
+- **"Model may push" covers every way to write a push:** a `git push` on its own line, in brackets, behind `if`, `for`, `eval` or `cmd /c` was not recognized, so "Never", the approval question and the force-push ban did not apply to it.
+- **The routing decider is found after an update:** the updater stores its model in the install folder, but "auto" looked only in the Hugging Face cache, so the decider stayed off.
+- **Optional parts can be picked one by one:** after an update you choose all, single parts or none. Windows now offers Underdog Woof (no login) for voice output like Linux does, and incomplete earlier installs are repaired either way.
+- **Model recommendations match the hardware:** after a speed test the advisor proposed a 1.7B model for the main chat; it now keeps the tested defaults. Qwen3.6 and Qwen4 are no longer labelled as fitting on GPUs that are too small for them.
+- **Model setup:** a failed download is reported as an error instead of a success, Enter keeps your configured models folder on Windows, and leaving the menu after a download still assigns the models to the roles.
+- **Switching the llama.cpp backend works:** `update_llama` saves the backend you pick. Before, HiveMind kept starting the old build.
+- **Updater:** the backup folder carries the version it contains, a second install in a folder with a similar name no longer blocks an update, and a stuck package download no longer reports the whole update as failed.
+- **Installers:** an invalid port is refused right away, single steps find `uv` in an older terminal, Arch gets the AMD and Intel Vulkan drivers, and moving a systemd install also moves the home folder of the service user.
 
 ## [1.8.4] - 2026-12-17
 

@@ -353,13 +353,11 @@ def check() -> int:
         p = model_path(key)
         print(f"{key:<14} {m.size_mb:>5} MB {'yes' if p else 'NO':<10} "
               f"{m.wer * 100:4.1f} %  {m.filename}")
-    missing = [k for k in MODELS if not model_path(k)]
     print()
     if binary_path("whisper-cli") and model_path(resolve_model({})):
         print("[OK] speech-to-text can run")
         return 0
-    print(f"[INFO] run: python deploy/fetch_whisper.py"
-          f"{' --model ' + missing[0] if missing else ''}")
+    print("[INFO] run: python deploy/fetch_whisper.py  (picks the model for your RAM)")
     return 1
 
 

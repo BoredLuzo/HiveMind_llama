@@ -152,23 +152,41 @@ fi
 # REPAIR: a component counts as "had" when part of it is still there (model
 # kept in models/, package lost with a rebuilt .venv). Those come back
 # without a question; only components never installed are asked.
-REPAIR_COUNT=0
-[ "$MISS_STT" -eq 1 ] && { [ "$HAVE_STT_BIN" -eq 1 ] || [ "$HAVE_STT_MODEL" -eq 1 ]; } && REPAIR_COUNT=$((REPAIR_COUNT + 1))
-[ "$MISS_DEC" -eq 1 ] && { [ "$HAVE_DEC" -eq 1 ] || [ "$HAVE_DEC_PKG" -eq 1 ]; } && REPAIR_COUNT=$((REPAIR_COUNT + 1))
-[ "$MISS_BROWSER" -eq 1 ] && [ "$HAVE_PW_PKG" -eq 1 ] && REPAIR_COUNT=$((REPAIR_COUNT + 1))
-ans=""
-if [ "$REPAIR_COUNT" -eq "$MISS_COUNT" ]; then
-  echo "   These were installed before and are incomplete - repairing them now."
-  ans="y"
-else
-  read -r -p "Install the missing optional components now? [y/N] " ans || ans="n"
-fi
-ans="$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-if [ "$ans" != "y" ] && [ "$ans" != "yes" ]; then
-  echo ""
-  echo "   Skipped. Add them later with ./install.sh --optionals"
-  echo ""
-  exit 0
+REP_STT=0
+REP_DEC=0
+REP_BROWSER=0
+[ "$MISS_STT" -eq 1 ] && { [ "$HAVE_STT_BIN" -eq 1 ] || [ "$HAVE_STT_MODEL" -eq 1 ]; } && REP_STT=1
+[ "$MISS_DEC" -eq 1 ] && { [ "$HAVE_DEC" -eq 1 ] || [ "$HAVE_DEC_PKG" -eq 1 ]; } && REP_DEC=1
+[ "$MISS_BROWSER" -eq 1 ] && [ "$HAVE_PW_PKG" -eq 1 ] && REP_BROWSER=1
+[ "$REP_STT" -eq 1 ]     && echo "   [repair] speech to text was installed before and is incomplete."
+[ "$REP_DEC" -eq 1 ]     && echo "   [repair] routing decider was installed before and is incomplete."
+[ "$REP_BROWSER" -eq 1 ] && echo "   [repair] browser tool was installed before and is incomplete."
+
+# $1 = text, $2 = answer when nothing can be read; prints it lower case
+ask() {
+  local _a=""
+  read -r -p "$1" _a || _a="$2"
+  printf '%s' "${_a:-$2}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]'
+}
+
+if [ $((REP_STT + REP_DEC + REP_BROWSER)) -lt "$MISS_COUNT" ]; then
+  case "$(ask "Install the missing components? [y] all  [s] select  [N] none: " n)" in
+    y|yes) ;;
+    s)
+      [ "$MISS_STT" -gt "$REP_STT" ] && [ "$(ask "  Install speech to text? [y/N] " n)" != "y" ] && MISS_STT=0
+      [ "$MISS_TTS" -eq 1 ] && [ "$(ask "  Install text to speech? [y/N] " n)" != "y" ] && MISS_TTS=0
+      [ "$MISS_DEC" -gt "$REP_DEC" ] && [ "$(ask "  Install routing decider? [y/N] " n)" != "y" ] && MISS_DEC=0
+      [ "$MISS_BROWSER" -gt "$REP_BROWSER" ] && [ "$(ask "  Install browser tool? [y/N] " n)" != "y" ] && MISS_BROWSER=0
+      ;;
+    *)
+      echo ""
+      echo "   Skipped. Add them later: ./deploy/check_optionals.sh"
+      MISS_STT=$REP_STT
+      MISS_TTS=0
+      MISS_DEC=$REP_DEC
+      MISS_BROWSER=$REP_BROWSER
+      ;;
+  esac
 fi
 
 if [ "$MISS_STT" -eq 1 ]; then
@@ -182,10 +200,7 @@ if [ "$MISS_TTS" -eq 1 ]; then
   echo "  --- text to speech -----------------------------------------"
   echo "   [W] Underdog Woof (recommended, ~41 MB, no Hugging Face login)"
   echo "   [P] Pocket TTS    (gated Hugging Face model)"
-  tts_ans=""
-  read -r -p "   Provider [W/P, default W]: " tts_ans || tts_ans="W"
-  tts_ans="$(printf '%s' "${tts_ans:-W}" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
-  if [ "$tts_ans" = "P" ]; then
+  if [ "$(ask "   Provider [W/P, default W]: " w)" = "p" ]; then
     HIVEMIND_NO_PAUSE=1 bash "$SCRIPT_DIR/deploy/setup_voice.sh" --tts || true
   else
     HIVEMIND_NO_PAUSE=1 bash "$SCRIPT_DIR/deploy/setup_voice.sh" --woof || true
@@ -211,7 +226,12 @@ if [ "$MISS_DEC" -eq 1 ] && [ -n "$PY" ]; then
       "$PY" -m pip install -r requirements-decider.txt || true
     fi
   fi
-  if [ "$HAVE_DEC" -eq 0 ] && [ -f "deploy/fetch_decider.py" ]; then
+  # without the package the ~1.9 GB model would be of no use
+  if [ "$HAVE_DEC_PKG" -eq 0 ] && [ -f "requirements-decider.txt" ] \
+    && ! "$PY" -c "import torch, gliner2; from gliner2 import AutoExtractor" >/dev/null 2>&1; then
+    echo "   [WARN] routing decider package install failed - the model was not downloaded."
+    echo "          Check the messages above, then run ./deploy/check_optionals.sh again."
+  elif [ "$HAVE_DEC" -eq 0 ] && [ -f "deploy/fetch_decider.py" ]; then
     "$PY" deploy/fetch_decider.py || true
   fi
 fi

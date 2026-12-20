@@ -135,13 +135,13 @@ with mock.patch.object(U, "__file__", str(_fake / "deploy" / "updater.py")), \
 
 check("main(local zip) exits 0", _rc == 0, f" (rc={_rc})")
 check("backup before apply", len(_calls) >= 2
-      and "update_backup_2.0.0" in str(_calls[0])
+      and "update_backup_1.0.0" in str(_calls[0])
       and "update_backup_" not in str(_calls[1]), f" ({_calls[:2]})")
 check("backup uses the install as source", _calls and Path(_calls[0][1]) == _fake)
 check("apply uses the extracted zip tree",
       len(_calls) > 1 and "extracted" in str(_calls[1][1]))
 check("backup directory exists",
-      (_fake / "update_backup_2.0.0" / ".backup_marker").exists())
+      (_fake / "update_backup_1.0.0" / ".backup_marker").exists())
 check("new core module applied", (_fake / "core" / "new_module.py").exists())
 check("settings.json untouched (apply exclude)",
       (_fake / "settings.json").read_text(encoding="utf-8") == '{"user": "data"}\n')

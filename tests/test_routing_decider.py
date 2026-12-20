@@ -117,6 +117,18 @@ _empty = _tf.mkdtemp()
 check("auto + no model files = off", D.decider_installed(_empty) is False)
 check("auto + an unknown hub id = off", D.decider_installed("nobody/not-downloaded-model") is False)
 D._INSTALLED.clear()
+# check_optionals stores the default model in the install folder, not in the HF cache.
+from unittest import mock as _mock  # noqa: E402
+_local = Path(_empty) / "gliner25-decide"
+_local.mkdir()
+with _mock.patch.object(D, "_LOCAL_MODEL_DIR", _local), \
+     _mock.patch("importlib.util.find_spec", return_value=object()):
+    check("default model without a local copy stays the hub id", D._model_from({}) == D._DEFAULT_MODEL)
+    (_local / "model.safetensors").write_bytes(b"x")
+    check("a local copy of the default model is used", D._model_from({}) == str(_local))
+    check("auto + local copy = on", D.decider_installed(D._DEFAULT_MODEL) is True)
+    check("another model is left alone", D._model_from({"routing_decider_model": "a/b"}) == "a/b")
+D._INSTALLED.clear()
 
 # ── shadow: computes, but does not decide ────────────────────────────────
 enc = FakeEncoder("agentic", 0.99)

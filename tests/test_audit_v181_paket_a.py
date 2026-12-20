@@ -142,6 +142,18 @@ _F02_CASES = [
     ("bash -c 'git push -f'", (True, True)),
     ("git status && git diff", (False, False)),
     ("echo git push", (False, False)),
+    # a newline, a bracket or a shell keyword starts a new command
+    ("git add .\ngit commit -m x\ngit push --force", (True, True)),
+    ("git status # it's fine\ngit push", (True, False)),
+    ("(git push)", (True, False)),
+    ("if true; then git push -f; fi", (True, True)),
+    ("for r in a b; do git push $r; done", (True, False)),
+    ("{ git push; }", (True, False)),
+    ("eval 'git push -f'", (True, True)),
+    ("cmd /c git push", (True, False)),
+    ("git \\\n  push --force", (True, True)),
+    ("git commit -m \"first\ngit push notes\"", (False, False)),
+    ("git push 2>&1 | tee push.log", (True, False)),
 ]
 for _cmd, _want in _F02_CASES:
     _got = _detect_bash_git_push(_cmd)

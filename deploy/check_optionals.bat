@@ -30,6 +30,7 @@ for /f "usebackq delims=" %%U in (`where uv 2^>nul`) do (
     if not defined UV_EXE set "UV_EXE=%%U"
 )
 if not defined UV_EXE if exist "%USERPROFILE%\.local\bin\uv.exe" set "UV_EXE=%USERPROFILE%\.local\bin\uv.exe"
+if not defined UV_EXE if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\uv.exe" set "UV_EXE=%LOCALAPPDATA%\Microsoft\WinGet\Links\uv.exe"
 
 set "MISS_STT="
 set "MISS_TTS="
@@ -130,7 +131,7 @@ if "%MISS_COUNT%"=="0" (
     goto :eof
 )
 if defined MISS_STT     echo   [missing] speech to text    - local Whisper/Parakeet binaries + model
-if defined MISS_TTS     echo   [missing] text to speech    - gated Pocket TTS model ^(or UI Underdog Woof^)
+if defined MISS_TTS     echo   [missing] text to speech    - Underdog Woof ^(~41 MB^) or Pocket TTS
 if defined MISS_DEC     echo   [missing] routing decider   - GLiNER2 model + gliner2[local]/PyTorch ^(~2.5 GB^)
 if defined MISS_BROWSER echo   [missing] browser tool      - Playwright Chromium
 if defined MISS_POSIX   echo   [missing] POSIX tools       - Git Bash or Microsoft CoreUtils
@@ -148,17 +149,28 @@ if /i "%~1"=="--dry-run" (
     echo.
     goto :eof
 )
-if not "%REPAIR_COUNT%"=="%MISS_COUNT%" goto ask_optionals
-echo   These were installed before and are incomplete - repairing them now.
+if defined REP_STT     echo   [repair] speech to text was installed before and is incomplete.
+if defined REP_DEC     echo   [repair] routing decider was installed before and is incomplete.
+if defined REP_BROWSER echo   [repair] browser tool was installed before and is incomplete.
+if "%REPAIR_COUNT%"=="%MISS_COUNT%" goto do_optionals
+choice /c YSN /n /m "Install the missing components? [Y] all  [S] select  [N] none: "
+if errorlevel 3 goto skip_new
+if not errorlevel 2 goto do_optionals
+if defined MISS_STT if not defined REP_STT call :ask_one MISS_STT "speech to text"
+if defined MISS_TTS call :ask_one MISS_TTS "text to speech"
+if defined MISS_DEC if not defined REP_DEC call :ask_one MISS_DEC "routing decider"
+if defined MISS_BROWSER if not defined REP_BROWSER call :ask_one MISS_BROWSER "browser tool"
+if defined MISS_POSIX call :ask_one MISS_POSIX "POSIX tools"
 goto do_optionals
-:ask_optionals
-choice /c YN /n /m "Install the missing optional components now? [Y/N] "
-if errorlevel 2 (
-    echo.
-    echo   Skipped. Add them later with the commands above.
-    echo.
-    goto :eof
-)
+
+:skip_new
+echo.
+echo   Skipped. Add them later: deploy\check_optionals.bat
+if not defined REP_STT set "MISS_STT="
+set "MISS_TTS="
+if not defined REP_DEC set "MISS_DEC="
+if not defined REP_BROWSER set "MISS_BROWSER="
+set "MISS_POSIX="
 
 :do_optionals
 set "HIVEMIND_NO_PAUSE=1"
@@ -167,15 +179,16 @@ if defined MISS_STT (
     echo  --- speech to text -----------------------------------------
     call "%~dp0setup_voice.bat"
 )
-if defined MISS_TTS (
-    echo.
-    echo  --- text to speech -----------------------------------------
-    echo   Text to speech uses a gated model ^(Pocket TTS^).
-    echo   The setup below walks you through the one-time Hugging Face
-    echo   login: accept the terms, create a Read token, paste it when
-    echo   asked. HiveMind never creates a token; public models need none.
-    call "%~dp0setup_voice.bat" --tts
-)
+if not defined MISS_TTS goto after_tts
+echo.
+echo  --- text to speech -----------------------------------------
+echo   [W] Underdog Woof  recommended, ~41 MB, no Hugging Face login
+echo   [P] Pocket TTS     gated model, the setup walks you through the login
+set "TTS_ARG=--woof"
+choice /c WP /n /m "  Provider [W/P]: "
+if errorlevel 2 if not errorlevel 3 set "TTS_ARG=--tts"
+call "%~dp0setup_voice.bat" %TTS_ARG%
+:after_tts
 set "HIVEMIND_NO_PAUSE="
 if not defined MISS_DEC goto after_dec
 echo.
@@ -252,6 +265,12 @@ echo.
 echo  Optional components handled.
 echo.
 endlocal
+goto :eof
+
+:ask_one
+REM %1 = flag to clear on "no", %2 = name shown to the user
+choice /c YN /n /m "  Install %~2? [Y/N] "
+if errorlevel 2 set "%~1="
 goto :eof
 
 :check_engine

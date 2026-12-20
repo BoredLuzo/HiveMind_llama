@@ -221,7 +221,7 @@ check("ldconfig -p is never piped into grep -q (pipefail SIGPIPE)",
 check("vulkan runtime installed by the package step",
       "_apt_vk=(libvulkan1 mesa-vulkan-drivers)" in SH
       and "_dnf_vk=(vulkan-loader mesa-vulkan-drivers)" in SH
-      and "_pac_vk=(vulkan-icd-loader)" in SH)
+      and "_pac_vk=(vulkan-icd-loader vulkan-radeon vulkan-intel)" in SH)
 _pkg_i = SH.index("[2/8] Installing system dependencies")
 _vk_fb = SH.find('LLAMA_BACKEND="cpu"', _pkg_i)
 check("vulkan verified via libvulkan.so.1 after packages, cpu fallback before llama fetch",

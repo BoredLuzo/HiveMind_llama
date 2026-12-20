@@ -211,7 +211,14 @@ def _pick_roles_from_rows(rows: list[dict], vram_total: float, vram_free: float,
         "duo_coder": prefs.get("duo_coder") or ["qwen3.5:4b-mtp", "nvidia-nemotron-3.5-bolt:e4b", "nemotron-3.5-bolt:e4b", "gemma-4:e4b-it-qat"],
         "planner": prefs.get("duo_coder") or ["qwen3.5:4b-mtp", "nvidia-nemotron-3.5-bolt:e4b", "nemotron-3.5-bolt:e4b", "gemma-4:e4b-it-qat"],
     }
-    pick_curated = lambda role: next((t for t in curated_orders.get(role, ()) if t in usable_tags), "")  # noqa: E731
+    # The tested choice for the role first (the one setup_models assigns), and
+    # of those one that runs on the GPU. Own measurements decide for the rest.
+    gpu_tags = {r["tag"] for r in usable if r["score"] >= 3}
+
+    def pick_curated(role: str) -> str:
+        order = [t for t in curated_orders.get(role, ()) if t in usable_tags]
+        return next((t for t in order if t in gpu_tags), order[0] if order else "")
+
     heavy_moe = ""
     if tier.get("id") in ("8gb_32gb", "12gb_16gb", "24gb_plus"):
         heavy_moe = next((t for t in ("qwen3.6:35b-a3b-mtp", "inkling-2-mini", "air:26b-a4b") if t in usable_tags), "")
@@ -221,8 +228,8 @@ def _pick_roles_from_rows(rows: list[dict], vram_total: float, vram_free: float,
     )
     return {
         "direct": (
-            next((r["tag"] for r in usable if r["measured_tps"] >= 20), "")
-            or pick_curated("direct")
+            pick_curated("direct")
+            or pick_desc(lambda r: r["measured_tps"] >= 20 and r["gb"] <= max_direct_gb)
             or pick_desc(lambda r: r["gb"] <= max_direct_gb and r["gb"] >= 1.5)
             or usable[-1]["tag"]
         ),
@@ -232,14 +239,14 @@ def _pick_roles_from_rows(rows: list[dict], vram_total: float, vram_free: float,
             or usable[0]["tag"]
         ),
         "duo_coder": (
-            next((r["tag"] for r in by_largest if r["measured_tps"] >= 15 and not r.get("moe_cpu_experts") and r["gb"] <= max_coder_gb), "")
-            or pick_curated("duo_coder")
+            pick_curated("duo_coder")
+            or pick_desc(lambda r: r["measured_tps"] >= 15 and not r.get("moe_cpu_experts") and r["gb"] <= max_coder_gb)
             or pick_desc(lambda r: r["gb"] <= max_coder_gb)
             or by_largest[0]["tag"]
         ),
         "planner": (
-            next((r["tag"] for r in by_largest if r["measured_tps"] >= 15 and r["gb"] <= max_direct_gb), "")
-            or pick_curated("planner")
+            pick_curated("planner")
+            or pick_desc(lambda r: r["measured_tps"] >= 15 and r["gb"] <= max_direct_gb)
             or pick_desc(lambda r: r["gb"] <= max_direct_gb)
             or usable[0]["tag"]
         ),
@@ -294,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     for r in rows:
         print(f"{r['tag'][:45]:<46}{r['gb']:>6.1f}{r['moe_cpu_experts']:>5}"
               f"{(('%.1f' % r['measured_tps']) if r['measured_tps'] else '-'):>7}  {r['verdict']}")
-    print("\nProposal from installed models (Recommended Default - 100% VRAM):")
+    print("\nProposal from installed models (recommended default):")
     for role in ("direct", "judge", "duo_coder", "planner"):
         print(f"  {role:<10} {rec[role] or '(no matching model found)'}")
     if rec.get("duo_coder_heavy_moe") or rec.get("power_8gb"):

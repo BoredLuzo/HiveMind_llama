@@ -423,7 +423,7 @@ def running_install_processes(base: Path) -> list[str]:
     try:
         r = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
-             "$b = [IO.Path]::GetFullPath($env:HM_UPD_BASE).TrimEnd('\\').ToLowerInvariant(); "
+             "$b = [IO.Path]::GetFullPath($env:HM_UPD_BASE).TrimEnd('\\').ToLowerInvariant() + '\\'; "
              "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
              "Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and "
              "($_.CommandLine.ToLowerInvariant().Contains($b) -or "
@@ -695,7 +695,7 @@ def arm_watchdog(base: Path) -> None:
 
 def refresh_deps(base: Path) -> None:
     """Refresh .venv deps into the existing venv (never removes packages)."""
-    print("  Refreshing deps  : requirements.txt into .venv")
+    print("  Refreshing deps  : Python packages in .venv")
     uv = shutil.which("uv")
     if not uv:
         cands = (
@@ -743,8 +743,13 @@ def refresh_deps(base: Path) -> None:
     else:
         cmd = [uv, "pip", "install", "--python", str(target_py),
                "-r", str(base / "requirements.txt"), "--quiet"]
-    r = subprocess.run(cmd, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=3600, env=env)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=3600, env=env)
+    except subprocess.TimeoutExpired:
+        print("  [WARN] Dependency refresh took over an hour and was stopped.")
+        print(f"         The new files are installed. Run: {inst_hint}  (it repairs the venv)")
+        return
     if r.returncode != 0:
         print("  [WARN] Dependency refresh failed. HiveMind may miss new imports.")
         for line in ((r.stderr or r.stdout or "").strip().splitlines()[-4:]):
@@ -1112,6 +1117,7 @@ def main(argv: list[str] | None = None) -> int:
         if not tag.startswith("v"):
             print(f'  [ERROR] Unexpected release tag "{tag}" - aborting. Download the')
             print(f"         zip manually from https://github.com/{REPO}/releases/latest")
+            shutil.rmtree(tmpdir, ignore_errors=True)
             return 1
         tagnum = tag[1:]
         print(f"  Latest release    : {tagnum}")
@@ -1171,9 +1177,10 @@ def main(argv: list[str] | None = None) -> int:
         info("3-4 done: latest release fetched + version compared.")
 
     # -- 5. Backup the current code (user data is excluded) ------------------
-    bk = f"update_backup_{tagnum}"
+    # Named after the version inside it: that is the one a rollback restores.
+    bk = f"update_backup_{current}"
     if (base / bk).exists():
-        bk = f"update_backup_{tagnum}_{int(time.time())}"
+        bk = f"update_backup_{current}_{int(time.time())}"
     print(f"  Backing up code   : {bk}{_SEP}")
     if run_backup(base, bk) >= 8:
         print("  [ERROR] Backup failed - nothing was changed.")
@@ -1208,7 +1215,9 @@ def main(argv: list[str] | None = None) -> int:
             print("  [ERROR] Release metadata carries no sha256 digest - refusing unverified download.")
             print("         Nothing was changed. Backup is in", bk)
             return 1
-    info("6 done: release zip downloaded + verified.")
+        info("6 done: release zip downloaded + verified.")
+    else:
+        info("6 done: using the local zip.")
 
     # -- 7. Extract (zip carries a version root folder) ----------------------
     if exroot is None:
@@ -1320,7 +1329,7 @@ def main(argv: list[str] | None = None) -> int:
     refresh_uv_path()
 
     # -- 9c. Optional components ----------------------------------------------
-    info("deps refreshed + BUILD_INFO written.")
+    info("BUILD_INFO written.")
     # Old batch ran this in the SAME console: the [missing] table and the
     # Y/N choice prompt must be visible; capture would hide them (the
     # choice silently waited forever). No timeout: decider/voice downloads

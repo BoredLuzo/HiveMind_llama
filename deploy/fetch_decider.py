@@ -10,9 +10,8 @@ Usage:
     python deploy/fetch_decider.py --dry-run      # only shows what would happen
     python deploy/fetch_decider.py --model fastino/GLiNER2.5-multi-Decide
 
-Then in the settings:
-    routing_decider_model = "models/decider/gliner25-decide"     (relative to the install)
-    routing_decider       = "shadow"                             (compare first)
+Auto mode uses the default model by itself after the next start. Another
+--model or --dir has to be named in the settings as routing_decider_model.
 
 The Python dependency (gliner2 + torch, ~2.5 GB) is NOT part of the normal
 installation and is installed via uv:
@@ -80,8 +79,8 @@ def _hf_cli() -> list[str] | None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Download the decider checkpoint (optional)")
-    ap.add_argument("--model", default=DEFAULT_MODEL, help=f"HF-Repo (Default: {DEFAULT_MODEL})")
-    ap.add_argument("--dir", default="", help="Zielordner (Default: models/decider/gliner25-decide)")
+    ap.add_argument("--model", default=DEFAULT_MODEL, help=f"Hugging Face repo (default: {DEFAULT_MODEL})")
+    ap.add_argument("--dir", default="", help="target folder (default: models/decider/gliner25-decide)")
     ap.add_argument("--dry-run", action="store_true", help="show only, download nothing")
     args = ap.parse_args(argv)
 
@@ -123,7 +122,10 @@ def main(argv: list[str] | None = None) -> int:
         return rc
 
     print()
-    print("Done. Set these in the settings:")
+    if target.resolve() == (MODELS_DIR / "gliner25-decide").resolve():
+        print("Done. Auto mode uses the decider after the next start of HiveMind.")
+        return 0
+    print("Done. Set this in the settings (Auto mode then uses it):")
     # CRASH-FIX (audit r4): target.relative_to(ROOT) raised ValueError for a
     # --dir outside the install root - AFTER the download had succeeded.
     # Fall back to the absolute path instead of crashing on the success path.
@@ -132,9 +134,6 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         _rel = str(target)
     print(f"  routing_decider_model = \"{_rel}\"")
-    print("  routing_decider       = \"shadow\"    # compare first, then \"on\"")
-    print("Note: the encoder runs on the CPU (~0.5-1.2 s per decision) and uses")
-    print("no VRAM. Without it the LLM judge decides as before.")
     return 0
 
 

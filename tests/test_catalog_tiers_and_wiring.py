@@ -211,4 +211,18 @@ check("recommend_models keeps core GPU defaults and surfaces MoE RAM offload as 
       and _roles_8gb32["duo_coder_heavy_moe"] == "qwen3.6:35b-a3b-mtp",
       f"({_roles_8gb32})")
 
+# Measured speeds must not push a tiny model into the main chat role.
+_fast_rows = [{**r, "measured_tps": 120.0 - 5 * r["gb"]} for r in _sample_rows]
+_roles_fast = rm._pick_roles_from_rows(_fast_rows, 8.0, 7.0, 32.0, fm.detect_hardware_tier(8.0, 32.0))
+check("recommend_models proposes the same roles after a benchmark",
+      _roles_fast == _roles_8gb32, f"({_roles_fast})")
+
+# The label next to a model has to agree with the needs printed below it.
+for _key, _vram, _ram, _label in (
+        ("qwen3.6:35b-a3b-mtp", 16.0, 16.0, "NEEDS"), ("qwen3.6:35b-a3b-mtp", 24.0, 32.0, "FITS VRAM"),
+        ("qwen4:35b-a3b", 8.0, 32.0, "NEEDS"), ("qwen4:35b-a3b", 16.0, 64.0, "RAM OFFLOAD"),
+        ("qwen4:35b-a3b", 24.0, 32.0, "NEEDS"), ("qwen4:35b-a3b", 32.0, 64.0, "FITS VRAM")):
+    _badge = fm.model_fit_badge(_specs_by_key[_key], _vram, _ram)
+    check(f"{_key} with {_vram:.0f} GB VRAM and {_ram:.0f} GB RAM: {_label}", _label in _badge, f"({_badge})")
+
 sys.exit(h.finish("catalog_tiers_and_wiring"))

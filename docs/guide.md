@@ -233,7 +233,7 @@ Three ways, easiest first.
 
 Drop a `.gguf` into the models folder (`models\`, or `HIVEMIND_MODELS_DIR`).
 The filename becomes the canonical tag (`Qwen3.5-4B-Q4_K_M.gguf` ->
-`qwen3.5:4b-mtp`) and the model appears in the UI — no config needed.
+`qwen3.5:4b`) and the model appears in the UI — no config needed.
 
 ### 2. Wizard: `setup_models.bat` -> `[C]ustom`
 
@@ -562,7 +562,7 @@ Each script exists as `.bat` for Windows and `.sh` for Linux, unless noted.
 
 Run `update.bat` (Windows) or `./update.sh` (Linux). It downloads the latest
 release, checks it, backs up the current program files to
-`update_backup_<version>` and installs the new version. Settings, chats, models
+`update_backup_<version>` (the version you had before) and installs the new one. Settings, chats, models
 and voice files are not touched.
 
 - **systemd:** `./update.sh` stops the service, updates it as the service user and

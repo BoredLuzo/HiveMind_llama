@@ -91,6 +91,7 @@ fi
 echo ""
 
 STEP_OK=1
+STEPS=0
 
 while true; do
   echo ""
@@ -174,6 +175,8 @@ while true; do
       fi
       ;;
     A|"")
+      # after a finished step the roles still have to be assigned below
+      [ "$STEPS" -gt 0 ] && break
       echo "  Aborted - nothing was downloaded."
       pause_if_interactive
       exit 0
@@ -183,6 +186,7 @@ while true; do
       continue
       ;;
   esac
+  STEPS=$((STEPS + 1))
 
   echo ""
   echo "  --------------------------------------------------------------------"

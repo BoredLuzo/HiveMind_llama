@@ -23,6 +23,7 @@ Covered here because a real run is unsafe or the failure was live:
 
 Run: python tests/test_installer_sim.py
 """
+import json
 import os
 import shutil
 import subprocess
@@ -145,6 +146,30 @@ def case_setup_models_mkdir_failure():
               "[ERROR] Could not create the models folder" in r.stdout)
         check(f"{label}: the blocker file was not touched",
               (sim / "blocker").is_file())
+    finally:
+        shutil.rmtree(sim, ignore_errors=True)
+
+
+def case_setup_models_configured_folder():
+    """Enter keeps the folder from settings.json; leaving after a finished
+    step still assigns the models to the roles."""
+    label = "setup_models with a configured folder"
+    sim = Path(tempfile.mkdtemp(prefix="hmsim_cfg_"))
+    own = sim / "Modelle ü"
+    try:
+        shutil.copy2(ROOT / "setup_models.bat", sim / "setup_models.bat")
+        (sim / "deploy").mkdir()
+        (sim / "deploy" / "fetch_models.py").write_text(FAKE_FETCH_MODELS, encoding="utf-8")
+        (sim / "deploy" / "apply_model_defaults.py").write_text("print('ROLES ASSIGNED')\n", encoding="utf-8")
+        (sim / "settings.json").write_text(json.dumps({"models_dir": str(own)}, ensure_ascii=False), encoding="utf-8")
+        r = run_cmd(sim, "setup_models.bat", stdin="\n")  # set /p takes the whole pipe, choice sees its end
+        check(f"{label}: Enter keeps it", own.is_dir() and not (sim / "models").exists(), r.stdout[-300:])
+        check(f"{label}: a direct abort changes nothing",
+              r.returncode == 0 and "ROLES ASSIGNED" not in r.stdout)
+        r = run_cmd(sim, "setup_models.bat", args=[str(own)], stdin="RMA")
+        check(f"{label}: roles are assigned after [M] then [A]",
+              r.returncode == 0 and "ROLES ASSIGNED" in r.stdout and "nothing was downloaded" not in r.stdout,
+              r.stdout[-300:])
     finally:
         shutil.rmtree(sim, ignore_errors=True)
 
@@ -399,6 +424,7 @@ def main() -> int:
             return h.finish("installer_sim")
     case_setup_models_paren_path()
     case_setup_models_mkdir_failure()
+    case_setup_models_configured_folder()
     case_lsp_bad_token()
     case_voice_stt_default()
     case_voice_tts_happy()

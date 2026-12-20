@@ -27,7 +27,7 @@ SCRIPT = SCRIPT_PATH.read_text(encoding="utf-8", errors="replace") if SCRIPT_PAT
 check("1a the updater calls the optional step", "check_optionals.bat" in UPDATE)
 _i = UPDATE.index("check_optionals.bat") if "check_optionals.bat" in UPDATE else -1
 check("1b it runs after the dependency refresh",
-      _i > 0 and UPDATE.index("Refreshing deps  : requirements.txt") < _i)
+      _i > 0 and UPDATE.index("Refreshing deps  : ") < _i)
 check("1c it runs before the watchdog re-arm (the shim self-swap is a shim step)",
       _i > 0 and "arm_watchdog(base)" in UPDATE[_i:])
 check("1d the call is guarded (older zips without the file still update)",
@@ -46,7 +46,6 @@ for marker, what in (
 # ── 3. install actions ──────────────────────────────────────────────────────
 for action, what in (
         ("setup_voice.bat\"", "voice download"),
-        ("setup_voice.bat\" --tts", "TTS pre-warm"),
         ("fetch_decider.py", "decider download"),
         ("playwright install chromium", "browser install"),
         ("winget install --id Microsoft.CoreUtils", "POSIX tools")):
@@ -54,16 +53,88 @@ for action, what in (
 check("3f every install is failure-tolerant (no bare exit /b)",
       "exit /b" not in SCRIPT)
 
-# ── 4. the question is asked, and only when something is missing ────────────
-check("4a there is a single Y/N question",
-      SCRIPT.count("choice /c YN") == 1)
-check("4b nothing is installed without the answer",
-      SCRIPT.index("choice /c YN") < SCRIPT.index('setup_voice.bat"'))
-check("4c an equipped install exits before the question",
-      "Everything optional is already installed" in SCRIPT and
-      SCRIPT.index("Everything optional is already installed") < SCRIPT.index("choice /c YN"))
-check("4d a skipped answer names the manual commands",
-      "Add them later with the commands above" in SCRIPT)
+# ── 4. the answers decide what is installed (real script, stubbed installers) ─
+import os as _os  # noqa: E402
+import shutil as _shutil  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
+
+
+def _git_bash() -> str | None:
+    if _os.name != "nt":
+        return _shutil.which("bash")
+    cand = Path(_os.environ.get("ProgramFiles", "C:/Program Files")) / "Git" / "bin" / "bash.exe"
+    return str(cand) if cand.is_file() else None
+
+
+def _answer(stdin: str, shell: str = "bat", stt_bin: bool = False) -> tuple[list[str], str]:
+    """Run check_optionals with every part missing; (installers started, output)."""
+    with _tempfile.TemporaryDirectory(prefix="hvm_ans_") as td:
+        root, home = Path(td) / "inst", Path(td) / "home"
+        deploy, log = root / "deploy", Path(td) / "log.txt"
+        deploy.mkdir(parents=True)
+        home.mkdir()
+        (deploy / "fetch_decider.py").write_text(
+            f"open({str(log)!r}, 'a').write('decider\\n')\n", encoding="utf-8")
+        if stt_bin:
+            (root / "stt" / "bin").mkdir(parents=True)
+            (root / "stt" / "bin" / "whisper.exe").write_bytes(b"MZ")
+        env = dict(_os.environ, USERPROFILE=str(home), HOME=home.as_posix(), LOCALAPPDATA=str(home),
+                   HF_HOME=str(home / "hf"), PLAYWRIGHT_BROWSERS_PATH=(home / "pw").as_posix())
+        for name in ("HIVEMIND_STT_DIR", "HIVEMIND_WOOF_DIR", "HIVEMIND_MODELS_DIR", "VIRTUAL_ENV"):
+            env.pop(name, None)
+        if shell == "bat":
+            lib = Path(td) / "lib"
+            lib.mkdir()
+            (lib / "gliner2.py").write_text("raise ImportError('missing')\n", encoding="utf-8")
+            (lib / "playwright.py").write_text(
+                "if __name__ != '__main__':\n    raise ImportError('missing')\n"
+                f"open({str(log)!r}, 'a').write('browser\\n')\n", encoding="utf-8")
+            (deploy / "setup_voice.bat").write_text(
+                f'@echo off\r\n>>"{log}" echo voice[%*]\r\n', encoding="ascii")
+            _shutil.copy2(SCRIPT_PATH, deploy / "check_optionals.bat")
+            windir = _os.environ.get("WINDIR", "C:/Windows")
+            env.update(PYTHONPATH=str(lib), ProgramFiles=str(home), PATH=_os.pathsep.join(
+                [d for d in (ensure_silent_choice_dir(),) if d]
+                + [str(Path(sys.executable).parent), str(Path(windir) / "System32")]))
+            env["ProgramFiles(x86)"] = str(home)
+            cmd = ["cmd", "/d", "/c", str(deploy / "check_optionals.bat")]
+        else:
+            py = root / ".venv" / "bin" / "python"
+            py.parent.mkdir(parents=True)
+            py.write_text('#!/usr/bin/env bash\ncase "$*" in\n  -c*) exit 1 ;;\n'
+                          f'  *fetch_decider*) echo decider >> "{log.as_posix()}" ;;\n'
+                          f'  *playwright*) echo browser >> "{log.as_posix()}" ;;\nesac\n',
+                          encoding="utf-8", newline="\n")
+            py.chmod(0o755)
+            (deploy / "setup_voice.sh").write_text(
+                f'echo "voice[$*]" >> "{log.as_posix()}"\n', encoding="utf-8", newline="\n")
+            _shutil.copy2(ROOT / "deploy" / "check_optionals.sh", deploy / "check_optionals.sh")
+            cmd = [str(_git_bash()), str(deploy / "check_optionals.sh")]
+        r = subprocess.run(cmd, cwd=str(root), env=env, input=stdin, capture_output=True,
+                           text=True, errors="replace", timeout=60)
+        started = log.read_text(encoding="utf-8").split() if log.exists() else []
+        return started, (r.stdout or "") + (r.stderr or "")
+
+
+_ALL_WOOF = ["voice[]", "voice[--woof]", "decider", "browser"]
+for _sh, _nl in (("bat", ""), ("sh", "\n")):
+    if (_os.name != "nt") if _sh == "bat" else (_git_bash() is None):
+        continue
+    _posix = "N" if _sh == "bat" else ""  # only Windows asks for the POSIX tools
+    _got, _out = _answer("N" + _nl, _sh)
+    check(f"4a {_sh}: none installs nothing and says how to add it later",
+          _got == [] and "check_optionals" in _out, f"({_got})")
+    _got, _out = _answer("", _sh)
+    check(f"4b {_sh}: no answer at all installs nothing", _got == [], f"({_got})")
+    _got, _out = _answer(_nl.join("YW") + _nl, _sh)
+    check(f"4c {_sh}: all installs every part, voice output without a login",
+          _got == _ALL_WOOF, f"({_got})")
+    _got, _out = _answer(_nl.join("SNYNN" + _posix + "P") + _nl, _sh)
+    check(f"4d {_sh}: select installs only the chosen part", _got == ["voice[--tts]"], f"({_got})")
+    if _sh == "bat":  # "executable" has no meaning for a plain file in Git Bash
+        _got, _out = _answer("N", _sh, stt_bin=True)
+        check("4e bat: an incomplete earlier install is repaired even with none",
+              _got == ["voice[]"], f"({_got})")
 
 # ── 5. dry run really installs nothing ─────────────────────────────────────
 if SCRIPT_PATH.exists():
@@ -102,10 +173,6 @@ check("6g fetch_decider checks torch + AutoExtractor",
       and "AutoExtractor" in FETCH_DEC)
 
 # Sandbox check: check_optionals detects broken vs working decider via PYTHONPATH
-import os as _os  # noqa: E402
-import shutil as _shutil  # noqa: E402
-import tempfile as _tempfile  # noqa: E402
-
 with _tempfile.TemporaryDirectory(prefix="hvm_opt_") as _td:
     _sim = Path(_td) / "inst"
     (_sim / "deploy").mkdir(parents=True)

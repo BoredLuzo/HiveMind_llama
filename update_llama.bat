@@ -5,13 +5,14 @@ cd /d "%~dp0"
 echo.
 echo  +=============================================================+
 echo  ^|    HIVEMIND - llama.cpp UPDATE                              ^|
-echo  ^|    Download the latest llama.cpp build                      ^|
+echo  ^|    Download a new llama.cpp build                           ^|
 echo  +=============================================================+
 echo.
 echo  What this does:
 echo    - Detects your GPU (NVIDIA vs. AMD/Intel) for the right default.
-echo    - Downloads the newest llama.cpp build for the selected backend
-echo      (CUDA for NVIDIA, Vulkan otherwise) and installs it into \llama.
+echo    - Downloads llama.cpp for the selected backend (CUDA for NVIDIA,
+echo      Vulkan otherwise) into \llama: the newest build, or the tested
+echo      one if llama_update_channel is set to pinned.
 echo    - Old builds are kept - delete old llama-bXXXX-* folders
 echo      manually to free disk space.
 echo.
@@ -93,7 +94,7 @@ if defined HM_NVIDIA (
 echo.
 echo  [..] Updating llama.cpp (%BACKEND%, configured update channel)...
 echo   Target: %~dp0llama\
-"%PY%" deploy\fetch_llamacpp.py --backend %BACKEND% --force %*
+"%PY%" deploy\fetch_llamacpp.py --backend %BACKEND% --force --save-backend %*
 if errorlevel 1 (
     echo.
     echo  [ERROR] Update failed. See the message above.

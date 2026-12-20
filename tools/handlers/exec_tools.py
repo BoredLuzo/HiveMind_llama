@@ -465,6 +465,8 @@ _GIT_GLOBAL_VAL_OPTS = frozenset({
 })
 _SUBSHELL_BINS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd", "cmd.exe"})
 _SUBSHELL_C_FLAGS = frozenset({"-c", "-lc", "-ic", "/c", "-command"})
+# Words that can stand before the real command.
+_SHELL_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "$"})
 _WRAPPER_VAL_OPTS: dict[str, frozenset[str]] = {
     "env": frozenset({"-u", "--unset"}),
     "command": frozenset(), "exec": frozenset({"-a"}), "nohup": frozenset(),
@@ -475,25 +477,27 @@ _WRAPPER_VAL_OPTS: dict[str, frozenset[str]] = {
 }
 
 
+# One shell token: separator (a newline ends a command too), redirection,
+# blank, comment, or a word made of quoted and plain parts. A stray quote
+# counts as a plain character, so it cannot hide the commands after it.
+_SHELL_TOKEN_RE = re.compile(
+    r"(?P<sep>[;&|()\n]+)|(?P<skip>[<>]+(?:&\d+|&-)?|[ \t\r]+|(?<![^\s;&|()])#[^\n]*)"
+    r"|(?P<word>(?:\\.|\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;&|()<>\"'\\]|[\"'\\])+)",
+    re.DOTALL)
+_QUOTED_PART_RE = re.compile(r"\"((?:\\.|[^\"\\])*)\"|'([^']*)'", re.DOTALL)
+_LINE_CONTINUATION_RE = re.compile(r"[\\`^]\r?\n")
+
+
 def _tokenize_shell_segments(text: str) -> list[list[str]]:
-    import shlex
-    try:
-        lx = shlex.shlex(text, posix=True, punctuation_chars=";&|\n")
-        lx.whitespace_split = True
-        tokens = list(lx)
-    except ValueError:
-        tokens = [t.strip("\"'`") for s in re.split(r"[;&|\n]+", text) for t in (*s.split(), ";")]
-    segs, cur = [], []
-    for tok in tokens:
-        if tok in (";", "&", "&&", "|", "||", "\n") or all(ch in ";&|\n" for ch in tok):
-            if cur:
-                segs.append(cur)
-                cur = []
-        else:
-            cur.append(tok)
-    if cur:
-        segs.append(cur)
-    return segs
+    """Split a shell text into commands, each a list of unquoted words."""
+    segs: list[list[str]] = [[]]
+    for m in _SHELL_TOKEN_RE.finditer(_LINE_CONTINUATION_RE.sub(" ", text)):
+        if m.lastgroup == "sep":
+            segs.append([])
+        elif m.lastgroup == "word":
+            segs[-1].append(_QUOTED_PART_RE.sub(
+                lambda q: q.group(1) if q.group(1) is not None else q.group(2), m.group()))
+    return [s for s in segs if s]
 
 
 def _cmd_basename(tok: str) -> str:
@@ -514,7 +518,7 @@ def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
     for seg in _tokenize_shell_segments(text):
         i, n = 0, len(seg)
         while i < n:
-            if _ENV_ASSIGN_RE.match(seg[i]):
+            if _ENV_ASSIGN_RE.match(seg[i]) or seg[i] in _SHELL_KEYWORDS:
                 i += 1
                 continue
             bn = _cmd_basename(seg[i])
@@ -529,12 +533,11 @@ def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
         if i >= n:
             continue
         bn = _cmd_basename(seg[i])
-        if bn in _SUBSHELL_BINS:
-            for j in range(i + 1, n - 1):
-                if seg[j].lower() in _SUBSHELL_C_FLAGS:
-                    sp, sf = _detect_bash_git_push(seg[j + 1], _depth + 1)
-                    is_push, is_force = is_push or sp, is_force or sf
-                    break
+        if bn == "eval" or bn in _SUBSHELL_BINS:
+            j = i if bn == "eval" else next(
+                (k for k in range(i + 1, n) if seg[k].lower() in _SUBSHELL_C_FLAGS), n)
+            sp, sf = _detect_bash_git_push(" ".join(seg[j + 1:]), _depth + 1)
+            is_push, is_force = is_push or sp, is_force or sf
             continue
         if bn not in ("git", "git.exe"):
             continue

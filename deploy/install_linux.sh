@@ -322,7 +322,7 @@ _pac_vk=()
 if [ "$LLAMA_BACKEND" = "vulkan" ]; then
   _apt_vk=(libvulkan1 mesa-vulkan-drivers)
   _dnf_vk=(vulkan-loader mesa-vulkan-drivers)
-  _pac_vk=(vulkan-icd-loader)
+  _pac_vk=(vulkan-icd-loader vulkan-radeon vulkan-intel)
 fi
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq || echo "  [WARN] apt-get update failed (offline?) - continuing" >&2
@@ -352,7 +352,7 @@ if [ "$LLAMA_BACKEND" = "vulkan" ]; then
     else
       echo "  [WARN] vulkan backend unusable: $_vk_problem - falling back to cpu." >&2
       echo "         Install the Vulkan runtime (apt: libvulkan1 mesa-vulkan-drivers |" >&2
-      echo "         dnf: vulkan-loader mesa-vulkan-drivers | pacman: vulkan-icd-loader)" >&2
+      echo "         dnf: vulkan-loader mesa-vulkan-drivers | pacman: vulkan-icd-loader vulkan-radeon vulkan-intel)" >&2
       echo "         and re-run with HIVEMIND_GPU_BACKEND=vulkan to use the GPU." >&2
       LLAMA_BACKEND="cpu"
     fi
@@ -746,8 +746,8 @@ echo "  sudo systemctl start hivemind    # Start"
 echo "  sudo systemctl stop hivemind     # Stop"
 echo "  sudo systemctl restart hivemind  # Restart"
 echo "  sudo systemctl status hivemind   # Status"
-echo "  journalctl -u hivemind -f        # Live logs"
-echo "  tail -f \"$LOG_DIR/hivemind.log\"    # Log file"
+echo "  tail -f \"$LOG_DIR/hivemind.log\"    # Live log"
+echo "  journalctl -u hivemind           # Service start/stop messages"
 echo "  cd \"$INSTALL_DIR\" && sudo ./update.sh            # Update (stops/updates/restarts the service)"
 echo "  cd \"$INSTALL_DIR\" && sudo ./install.sh --move-to DIR  # Move the install incl. data"
 echo ""
@@ -758,4 +758,6 @@ echo "  - MemoryMax=$_MEM_MAX_GB (adjust in $SERVICE_FILE for your RAM)"
 echo ""
 echo "Models: copy GGUFs into the models folder or run the interactive menu as $SVC_USER:"
 echo "  sudo -H -u \"$SVC_USER\" bash -lc 'cd \"\$1\" && ./setup_models.sh' _ \"$INSTALL_DIR\""
+echo "Optional parts later (voice, routing decider, browser tool):"
+echo "  sudo -H -u \"$SVC_USER\" bash -lc 'cd \"\$1\" && ./deploy/check_optionals.sh' _ \"$INSTALL_DIR\""
 echo "After editing the unit: sudo systemctl daemon-reload && sudo systemctl restart hivemind"

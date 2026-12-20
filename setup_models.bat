@@ -9,21 +9,24 @@ echo  ^|    Download / register GGUF models                          ^|
 echo  +=============================================================+
 echo.
 echo  Registers and downloads the GGUF models used by HiveMind.
-echo  Target folder: argument 1 ^> env HIVEMIND_MODELS_DIR ^> default \models
+echo  Target folder: argument 1 ^> env HIVEMIND_MODELS_DIR ^> settings.json ^> \models
 echo.
 
-REM ---- Models folder: arg > env > interactive prompt > default <root>\models ----
+REM ---- Models folder: arg > env > interactive prompt (Enter = the configured folder) ----
 REM This is the ONLY place the folder is asked. install.bat calls this script
 REM without arguments, so the prompt appears exactly once during an install.
 set "MODELS_DIR=%~1"
 if "%MODELS_DIR%"=="" set "MODELS_DIR=%HIVEMIND_MODELS_DIR%"
 if not "%MODELS_DIR%"=="" goto models_dir_clean
+set "DEFAULT_DIR="
+for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "if (Test-Path settings.json) { (Get-Content settings.json -Raw -Encoding UTF8 | ConvertFrom-Json).models_dir }"`) do set "DEFAULT_DIR=%%D"
+if not defined DEFAULT_DIR set "DEFAULT_DIR=%~dp0models"
 echo  Where should models be downloaded / searched?
 echo  Existing GGUFs in that folder get registered automatically.
 echo.
 set "MODELS_DIR="
-set /p "MODELS_DIR=Folder [Enter = %~dp0models]: "
-if "%MODELS_DIR%"=="" set "MODELS_DIR=%~dp0models"
+set /p "MODELS_DIR=Folder [Enter = %DEFAULT_DIR%]: "
+if "%MODELS_DIR%"=="" set "MODELS_DIR=%DEFAULT_DIR%"
 
 :models_dir_clean
 REM Strip outer/embedded quotes safely without EnableDelayedExpansion (protects `!` in paths).
@@ -79,7 +82,7 @@ echo.
 echo    Vision projectors and MTP drafters are downloaded with their model.
 echo.
 choice /c DESCRA /m "Your choice"
-if errorlevel 6 exit /b 0
+if errorlevel 6 goto abort
 if errorlevel 5 goto import_only
 if errorlevel 4 goto custom_add
 if errorlevel 3 goto select_single
@@ -151,6 +154,7 @@ if errorlevel 1 (
 )
 
 :more_models
+set "STEP_DONE=1"
 REM Step finished. Ask explicitly: more models, or move on. Two named keys beat
 REM a [Y/N] that does not say what "no" does.
 echo.
@@ -164,6 +168,13 @@ echo.
 choice /c MP /n /m "Your choice [M/P] "
 if not errorlevel 2 goto menu
 goto done
+
+:abort
+REM After a finished step the roles still have to be assigned.
+if defined STEP_DONE goto done
+echo.
+echo  Aborted - nothing was downloaded.
+exit /b 0
 
 :done
 echo.

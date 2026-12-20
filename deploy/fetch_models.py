@@ -550,30 +550,41 @@ def detect_hardware_tier(vram_gb: float, ram_gb: float) -> dict:
     return by_id["low_vram"]
 
 
+# Large MoE models: VRAM that holds them completely, or the system RAM that
+# their CPU experts need next to an 8 GB card. Same numbers as their hw_req.
+_MOE_NEEDS = {
+    "qwen3.6:35b-a3b-mtp": (24, 32),
+    "inkling-2-mini": (16, 32),
+    "qwen4:35b-a3b": (32, 48),
+}
+
+
 def model_fit_badge(spec: dict, vram_gb: float, ram_gb: float) -> str:
     """Return a clear ASCII fit/guidance badge for a catalog model on this hardware."""
     key = str(spec.get("key") or "")
     is_ess = key in ESSENTIAL_KEYS
-    if key in ("air:26b-a4b", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b"):
-        if vram_gb >= 16.0:
-            return "[FITS VRAM / HIGH-VRAM MOE]"
-        if vram_gb >= 6.8 and ram_gb >= 28.0:
-            return "[WORKS VIA 32GB RAM OFFLOAD (CPU-MoE)]"
-        return "[NEEDS 32GB+ RAM OR 16GB+ VRAM (still downloadable)]"
+    if key in _MOE_NEEDS:
+        full_vram, moe_ram = _MOE_NEEDS[key]
+        # a "24 GB" card or "32 GB" of RAM reports a little less
+        if vram_gb >= full_vram * 0.94:
+            return "[FITS VRAM]"
+        if vram_gb >= 6.8 and ram_gb >= moe_ram * 0.88:
+            return f"[WORKS VIA {moe_ram}GB RAM OFFLOAD (CPU-MoE)]"
+        return f"[NEEDS {moe_ram}GB+ RAM OR {full_vram}GB+ VRAM (still downloadable)]"
     if key == "qwen3.5:9b-mtp":
         if vram_gb >= 10.5:
             return "[FITS VRAM]"
         if vram_gb >= 6.8:
             return "[FITS VRAM (tight on 8 GB - 16k ctx, 12GB+ ideal)]"
         return "[HEAVY FOR THIS GPU (still downloadable)]"
-    if key in ("nvidia-nemotron-3.5-bolt:e4b", "twil:8b"):
+    if key == "nvidia-nemotron-3.5-bolt:e4b":
         if vram_gb >= 6.8:
             return "[FITS VRAM]"
         return "[NEEDS ~8GB VRAM (still downloadable)]"
     if key in ("lfm3-omni:2b", "lfm3:1.7b-uncensored-ad"):
         return "[FITS VRAM]" if vram_gb >= 3.5 else "[FITS RAM / CPU]"
     if is_ess:
-        if vram_gb >= 6.0 or (key in ("minicpm5:2b-sharp", "lfm3:1.7b-qad") and vram_gb >= 3.5):
+        if vram_gb >= 6.0 or (key == "lfm3:1.7b-qad" and vram_gb >= 3.5):
             return "[RECOMMENDED DEFAULT | FITS VRAM]"
         return "[RECOMMENDED DEFAULT | CPU/TIGHT VRAM]"
     return "[FITS VRAM]" if vram_gb >= 6.8 else "[TRYABLE]"
@@ -605,7 +616,7 @@ def format_hardware_plan(vram_gb: float | None = None, ram_gb: float | None = No
         num = idx_map.get(k, 0)
         badge = model_fit_badge(sp, vram_gb, ram_gb) if sp else ""
         lines.append(f"    [{num:>2}] {k:<30} {badge}")
-    lines.append("  Default Recommended Roles (100% GPU VRAM - Fast):")
+    lines.append("  Recommended Roles for this hardware:")
     for role, rec in tier["roles"].items():
         lines.append(f"    {role:<20} -> {rec}")
     lines.append(f"  Note: All recommendations are visual guidance only - you can download and try any model [1]-[{len(SPECS)}].")
@@ -747,7 +758,8 @@ def _sha256_file(path: Path) -> str:
 
 
 def download_file(repo: str, f: dict, dest_dir: Path, auto_yes: bool,
-                  _no_resume: bool = False, dest_name: str | None = None) -> bool:
+                  _no_resume: bool = False, dest_name: str | None = None) -> bool | None:
+    """True = complete on disk, False = failed, None = the user said no."""
     url = HF_RESOLVE.format(repo=repo, path=urllib.parse.quote(str(f["path"]), safe="/"))
     size_gb = int(f.get("size") or 0) / (1024 ** 3)
     dest = dest_dir / (dest_name or f.get("dest_name") or Path(f["path"]).name)
@@ -758,9 +770,9 @@ def download_file(repo: str, f: dict, dest_dir: Path, auto_yes: bool,
             ans = input(f"    {Path(f['path']).name} is {size_gb:.1f} GB large. Download? [Y/n] ").strip().lower()
         except EOFError:
             print("    [WARNING] no interactive stdin - skipping the large file (use --yes)")
-            return False
+            return None
         if ans in ("n", "no"):
-            return False
+            return None
     # DISK-SPACE-CHECK (2026-08-26): check free space before every download
     # (download + 1GB buffer). Live finding: a 25GB set on a nearly full disk
     # only failed mid-write and left partial files behind.
@@ -1167,7 +1179,7 @@ def main() -> int:
     ap.add_argument("--print-essential", action="store_true",
                     help="print the essential-set models (key + size) and exit")
     ap.add_argument("--essential", action="store_true",
-                    help="skip the optional omni vision worker - core models only")
+                    help="only the starter set")
     ap.add_argument("--list-only", action="store_true")
     ap.add_argument("--scan-only", action="store_true",
                     help="Only scan local GGUFs + write models.json, NO download, NO network")
@@ -1187,7 +1199,7 @@ def main() -> int:
     if SKIP_DRAFTERS:
         print("    [WARN] --no-drafters: speculative decoding stays off for "
               "every model that needs a drafter sidecar")
-        print("           (Gemma-4 MTP and the DSpark models lose ~50 % decode).")
+        print("           (they generate up to ~50 % slower).")
 
     if getattr(args, "print_tiers", False):
         print(format_hardware_plan())
@@ -1236,14 +1248,14 @@ def main() -> int:
         print(f"  Visual guidance only - you can pick and test ANY model number [1]-[{len(SPECS)}] below.")
         print()
         groups = [
-            ("--- [A] CORE RECOMMENDED DEFAULTS (100% GPU VRAM, Fast) ---",
+            ("--- [A] CORE RECOMMENDED DEFAULTS (small and fast, fit an 8 GB GPU) ---",
              lambda s: s["key"] in ESSENTIAL_KEYS),
             ("--- [B] COMPACT & SPECIALIST WORKERS (4-6 GB VRAM) ---",
              lambda s: s["key"] in ("lfm3-omni:2b", "lfm3:1.7b-uncensored-ad")),
-            ("--- [C] 8-12 GB DENSE POWER UPGRADES (100% GPU VRAM) ---",
-             lambda s: s["key"] in ("nvidia-nemotron-3.5-bolt:e4b", "twil:8b", "qwen3.5:9b-mtp")),
-            ("--- [D] HYBRID CPU-MoE FLAGSHIPS (Work on 8 GB GPU ONLY via 32+ GB System RAM) ---",
-             lambda s: s["key"] in ("air:26b-a4b", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b")),
+            ("--- [C] STRONGER MODELS FOR 8-12 GB VRAM ---",
+             lambda s: s["key"] in ("nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp")),
+            ("--- [D] LARGE MoE MODELS (big GPU, or 8 GB VRAM plus a lot of system RAM) ---",
+             lambda s: s["key"] in _MOE_NEEDS),
         ]
         for banner, pred in groups:
             print(f"  {banner}")
@@ -1397,6 +1409,7 @@ def main() -> int:
             repos = pick_repos(spec)
             if not repos:
                 print("    [ERROR] No matching repo found — load manually from huggingface.co.")
+                incomplete.append(spec["key"])
                 continue
 
         # The top repo can contain a GGUF that does not match file_regex
@@ -1429,6 +1442,7 @@ def main() -> int:
             for f in first_files[:15]:
                 if f.get("type") == "file":
                     print(f"      - {f['path']}")
+            incomplete.append(spec["key"])
             continue
         # the candidate loop above assigns repo together with main_file;
         # normalize once so both download calls below take a plain str
@@ -1551,6 +1565,8 @@ def main() -> int:
                 if not _main_ok:
                     print("    Skipped - model not downloaded "
                           "(projector/drafter/registration skipped too)")
+                    if _main_ok is not None:
+                        incomplete.append(spec["key"])
                     continue
                 local_files[main_file["path"].lower()] = mdir / _main_dest
                 local_files[_main_dest.lower()] = mdir / _main_dest
@@ -1623,7 +1639,7 @@ def main() -> int:
     print(f"[OK] models.json written: {n} entries -> {ROOT / 'models.json'}")
     _check_engine(ask=not args.yes)
     if incomplete:
-        print(f"[ERROR] Not complete, will not load: {', '.join(incomplete)}")
+        print(f"[ERROR] Not downloaded completely: {', '.join(incomplete)}")
         print("        Run the same download again - it resumes where it stopped.")
         return 1
     return 0

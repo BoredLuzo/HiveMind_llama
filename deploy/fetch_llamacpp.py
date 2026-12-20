@@ -210,6 +210,25 @@ ASSET_REGEX = {
 }
 
 
+def _remember_backend(backend: str) -> None:
+    """Save the backend in settings.json: HiveMind starts the build of its
+    configured backend, so a switched one would be downloaded but never used."""
+    path = ROOT / "settings.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("gpu_backend") == backend:
+            return
+        data["gpu_backend"] = backend
+        tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        print(f"     GPU backend in settings.json: {backend}")
+    except FileNotFoundError:
+        return  # not set up yet: the installer writes it
+    except (OSError, ValueError) as exc:
+        print(f"[WARNING] Could not save the backend ({exc}). Set GPU backend to {backend} in the settings.")
+
+
 def _cuda_version_of(name: str, rx) -> tuple[int, ...]:
     """CUDA version from the asset name (e.g. 13.3 -> (13, 3)); (0,) otherwise."""
     m = rx.match(name or "")
@@ -587,6 +606,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="Install newest nightly (default; kept for backward compatibility)")
     ap.add_argument("--pinned", action="store_true",
                     help="Use the pinned build tag from deploy/llama_build_pin.txt")
+    ap.add_argument("--save-backend", action="store_true",
+                    help="make the backend the configured one after a successful install")
     args = ap.parse_args(argv)
 
     have = existing_build(args.backend)
@@ -671,7 +692,13 @@ def main(argv: list[str] | None = None) -> int:
     if not url:
         print("[ERROR] Asset without download URL.")
         return 1
-    download(url, tmp_zip)
+    try:
+        download(url, tmp_zip)
+    except (OSError, http.client.HTTPException):
+        shutil.rmtree(tmp_dir, ignore_errors=True)  # download() named the error
+        print("        Check the connection and run this again, or get the build from")
+        print("        https://github.com/ggml-org/llama.cpp/releases")
+        return 1
 
     _base_name = re.sub(r"\.(zip|tar\.gz)$", "", asset["name"], flags=re.IGNORECASE)
     target = LLAMA_DIR / _base_name
@@ -819,6 +846,8 @@ def main(argv: list[str] | None = None) -> int:
         print()
         print(f"[OK] llama.cpp b{build_num} installed.")
         print(f"     llama-server: {exe}")
+        if args.save_backend:
+            _remember_backend(args.backend)
         if have and build_num < have[0]:
             print(f"     NOTE: b{have[0]} is newer and stays in place (auto-discovery picks the highest build).")
         return 0
@@ -882,16 +911,13 @@ if __name__ == "__main__":
         # Never die with a raw traceback in the installer — print a clear,
         # actionable message and suggest the manual path.
         _py_cmd = "python deploy\\fetch_llamacpp.py" if _IS_WIN else "python3 deploy/fetch_llamacpp.py"
-        _arc_example = (
-            "llama-bXXXX-bin-win-vulkan-x64.zip"
-            if _IS_WIN
-            else "llama-bXXXX-bin-ubuntu-vulkan-x64.tar.gz"
-        )
+        _args = " ".join(sys.argv[1:]) or "--backend vulkan"
+        _arc_example = f"llama-bXXXX-bin-{_OS_TAG}-<backend>-x64" + (".zip" if _IS_WIN else ".tar.gz")
         _llama_folder = "llama\\" if _IS_WIN else "llama/"
         print()
         print(f"[ERROR] llama.cpp downloader crashed: {type(e).__name__}: {e}")
         print("  This is usually transient (network/API) — just run the command again:")
-        print(f"    {_py_cmd} --backend vulkan --force")
+        print(f"    {_py_cmd} {_args}")
         print("  Or download the matching build manually from:")
         print("    https://github.com/ggml-org/llama.cpp/releases")
         print(f"  (pick the newest `{_arc_example}`, extract it into")

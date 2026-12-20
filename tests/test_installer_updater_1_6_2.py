@@ -225,6 +225,17 @@ def test_fetchers_hardening() -> None:
               picked is not None and picked["name"] == "llama-b12001-bin-win-cuda-12.4-x64.zip",
               f"got {picked}")
 
+        # update_llama: the chosen backend becomes the configured one
+        with mock.patch.object(fl, "ROOT", root):
+            fl._remember_backend("cuda")
+            check("fetch_llamacpp: no settings.json is created before the setup",
+                  not (root / "settings.json").exists())
+            (root / "settings.json").write_text('{"gpu_backend": "vulkan", "theme": "dunkel ü"}', encoding="utf-8")
+            fl._remember_backend("cuda")
+            check("fetch_llamacpp: backend saved, other settings kept",
+                  json.loads((root / "settings.json").read_text(encoding="utf-8"))
+                  == {"gpu_backend": "cuda", "theme": "dunkel ü"})
+
         cpu_rels = [{"tag_name": "b13269", "assets": [
             {"name": f"llama-b13269-bin-{fl._OS_TAG}-cpu-arm64.zip"},
             {"name": f"llama-b13269-bin-{fl._OS_TAG}-cpu-x64.zip"},

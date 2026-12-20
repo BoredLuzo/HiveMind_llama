@@ -109,4 +109,26 @@ check("no: nothing is fetched, no error", rc == 0 and len(asked) == 1 and not go
 rc, asked, got = ask("y", free_gb=25.0)
 check("room for one file only: nothing is fetched", rc == 1 and not got, str((rc, asked, got)))
 
+
+
+# A failed download is an error, a declined one is not.
+def single(result: bool | None) -> int:
+    plain = {**SPEC, "sidecar": []}
+    with tempfile.TemporaryDirectory() as td, mock.patch.multiple(
+            fm, ROOT=Path(td), SPECS=[plain], download_file=lambda *_a, **_kw: result,
+            disk_space_free_gb=lambda _p: 100.0, _persist_models_dir=lambda _p: None,
+            _seed_spec_default_profile=lambda _s: None, write_models_json=lambda _p: 0,
+            list_repo_files=lambda _r: [{"type": "file", "path": MAIN, "size": 30}]), \
+            mock.patch.object(sys, "argv", ["x", "--models-dir", str(Path(td) / "m")]), \
+            contextlib.redirect_stdout(io.StringIO()):
+        return fm.main()
+
+
+check("failed single-file download: error", single(False) == 1)
+check("declined single-file download: no error", single(None) == 0)
+with tempfile.TemporaryDirectory() as _td, mock.patch("builtins.input", lambda *_a: "n"), \
+        contextlib.redirect_stdout(io.StringIO()):
+    check("the question before a large file answers None on no",
+          fm.download_file("demo/demo", {"path": MAIN, "size": 9 * 1024 ** 3}, Path(_td), False) is None)
+
 sys.exit(h.finish("fetch_required_sidecar"))

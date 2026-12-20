@@ -138,7 +138,9 @@ Options:
   --lsp                     Run language-server (LSP) setup only
   --step N                  Run only step N (1-9)
   --systemd [ARGS]          Headless system-wide install via sudo deploy/install_linux.sh;
-                            asks for the install directory (default /opt/hivemind)
+                            asks for the install directory (default /opt/hivemind).
+                            ARGS: --log-dir DIR, --models-dir DIR, --service-user USER,
+                            --voice, --tts, --woof, --both
   -h, --help                Show this help
 
   Without --install-dir (or HIVEMIND_INSTALL_DIR), a full interactive install
@@ -215,6 +217,10 @@ if [ -n "$MOVE_TO" ]; then
     if [ ${#_mv_info[@]} -ge 2 ]; then
       chown -R "${_mv_info[0]}:${_mv_info[1]}" "$MOVE_TO" \
         || echo "  [WARN] could not chown $MOVE_TO to ${_mv_info[0]}" >&2
+      # the service user's home was the old folder (install_linux.sh sets it)
+      if [ "$(getent passwd "${_mv_info[0]}" 2>/dev/null | cut -d: -f6)" = "$SCRIPT_DIR" ]; then
+        usermod -d "$MOVE_TO" "${_mv_info[0]}" || echo "  [WARN] could not update the home folder of ${_mv_info[0]}" >&2
+      fi
     fi
     if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
       systemctl daemon-reload || echo "  [WARN] systemctl daemon-reload failed" >&2
@@ -363,7 +369,7 @@ _sync_to_target_dir() {
     exit 1
   fi
   _EXCLUDES=(
-    .git .venv __pycache__ node_modules settings.json presets.json gateway.toml BUILD_INFO.txt
+    .git .venv node_modules settings.json presets.json gateway.toml BUILD_INFO.txt
     sessions logs stt models llama .cache .local voice_models tts-venv models.json default_workspace
     memory.json soul.json automations.json memories_db.json vision_model.json routing_weights.json
     gateway_state.json gateway_audit.jsonl gateway.disabled gateway.pid gateway.lock
@@ -377,6 +383,7 @@ _sync_to_target_dir() {
   if command -v rsync >/dev/null 2>&1; then
     _ex_args=()
     for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "/$_e"); done
+    _ex_args+=(--exclude __pycache__)
     if ! rsync -a "${_ex_args[@]}" "$SCRIPT_DIR"/ "$TARGET_DIR"/; then
       echo "  [ERROR] Copying HiveMind to '$TARGET_DIR' failed (rsync)." >&2
       exit 1
@@ -384,6 +391,7 @@ _sync_to_target_dir() {
   else
     _ex_args=()
     for _e in "${_EXCLUDES[@]}"; do _ex_args+=(--exclude "./$_e"); done
+    _ex_args+=(--exclude __pycache__)
     if ! tar -C "$SCRIPT_DIR" "${_ex_args[@]}" -cf - . | tar -C "$TARGET_DIR" -xf -; then
       echo "  [ERROR] Copying HiveMind to '$TARGET_DIR' failed (tar)." >&2
       exit 1
@@ -490,7 +498,7 @@ hm_print_vulkan_runtime_hint() {
   echo "   Install the Vulkan runtime, then re-run this step:"
   echo "     Debian/Ubuntu: sudo apt-get install libvulkan1 mesa-vulkan-drivers"
   echo "     Fedora:        sudo dnf install vulkan-loader mesa-vulkan-drivers"
-  echo "     Arch:          sudo pacman -S --needed vulkan-icd-loader"
+  echo "     Arch:          sudo pacman -S --needed vulkan-icd-loader vulkan-radeon   (Intel: vulkan-intel)"
 }
 
 init_resume_env() {
@@ -771,13 +779,17 @@ step_2() {
   if [ -z "$VRAM" ]; then
     VRAM="8.0"
   fi
-  echo "   VRAM budget: $VRAM GB (auto-detected; adjustable in Quick Start / Models tab)"
+  local vram_src="auto-detected"
+  [ -n "$VRAM_FROM_SETTINGS" ] && vram_src="kept from settings.json"
+  echo "   VRAM budget: $VRAM GB ($vram_src; adjustable in Quick Start / Models tab)"
   echo ""
 
   local port_in=""
   read -r -p "Server port [Enter = keep $HM_PORT]: " port_in || port_in=""
-  if [ -n "$port_in" ]; then
-    HM_PORT="$port_in"
+  if [[ "$port_in" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$port_in))" -ge 1 ] && [ "$((10#$port_in))" -le 65535 ]; then
+    HM_PORT="$((10#$port_in))"
+  elif [ -n "$port_in" ]; then
+    echo "   [WARN] '$port_in' is not a port (1-65535) - keeping $HM_PORT."
   fi
   echo ""
 

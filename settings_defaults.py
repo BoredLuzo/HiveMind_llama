@@ -754,8 +754,7 @@ DEFAULT_SETTINGS = {
     # the run sat idle for 10 minutes before failing closed. This is an
     # optional CAP on that wait: 0 = keep the legacy pause timeout, N > 0 =
     # wait at most N seconds (never longer than pause_timeout_s; it can only
-    # shorten the wait). The live install is set to 60 s; raise it if you
-    # often need more time to confirm a dangerous action. The env override
+    # shorten the wait). The env override
     # HIVEMIND_DESTRUCTIVE_GATE_TIMEOUT_S wins over this setting.
     "duo_destructive_gate_timeout_s": 0,
     # EVICT-ON-PAUSE (2026-11-02): while a run waits for an ask_user answer

@@ -36,8 +36,9 @@ REM script - a bare `python` resolves to the system interpreter without the
 REM installed dependencies.
 set "PY=%~dp0.venv\Scripts\python.exe"
 if not exist "%PY%" set "PY=python"
-echo  [..] Starting MCP HTTP server on port 8090 (127.0.0.1)...
-"%PY%" infra/mcp_server.py --http --port 8090
+if not defined MCP_HTTP_PORT set "MCP_HTTP_PORT=8090"
+echo  [..] Starting MCP HTTP server on port %MCP_HTTP_PORT% (127.0.0.1)...
+"%PY%" infra/mcp_server.py --http --port %MCP_HTTP_PORT%
 if errorlevel 1 (
     echo.
     echo  [ERROR] MCP server exited with an error. Read the message above.

@@ -332,7 +332,9 @@ if defined VRAM set "VRAM_FROM_SETTINGS=1"
 if not defined VRAM if /i "%HM_PROFILE%"=="8gb" set "VRAM=7.5"
 if not defined VRAM for /f "usebackq delims=" %%V in (`powershell -NoProfile -Command "& $env:PY -c 'from deploy.fetch_models import probe_hardware; v = probe_hardware()[0] or 0; print(v if v >= 2 else str())'" 2^>nul`) do set "VRAM=%%V"
 if not defined VRAM set "VRAM=8.0"
-echo   VRAM budget: %VRAM% GB ^(auto-detected; adjustable in Quick Start / Models tab^)
+set "VRAM_SRC=auto-detected"
+if defined VRAM_FROM_SETTINGS set "VRAM_SRC=kept from settings.json"
+echo   VRAM budget: %VRAM% GB ^(%VRAM_SRC%; adjustable in Quick Start / Models tab^)
 echo.
 
 REM Optional server port
@@ -341,7 +343,10 @@ for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$s = if (Test
 if not defined HM_PORT set "HM_PORT=8001"
 set "PORT_IN="
 set /p "PORT_IN=Server port [Enter = keep %HM_PORT%]: "
-if defined PORT_IN set "HM_PORT=!PORT_IN!"
+set "PORT_OK="
+if defined PORT_IN for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$p = $env:PORT_IN.Trim(); if ($p -match '^\d{1,5}$' -and [int]$p -ge 1 -and [int]$p -le 65535) { [int]$p }"`) do set "PORT_OK=%%P"
+if defined PORT_OK set "HM_PORT=%PORT_OK%"
+if defined PORT_IN if not defined PORT_OK echo   [WARN] That is not a port from 1 to 65535 - keeping %HM_PORT%.
 echo.
 
 REM SearXNG port: fixed default, only relevant if SearXNG is set up later -
@@ -886,6 +891,12 @@ if "%SINGLE_STEP%"=="9" goto step_9
 goto install_summary
 
 :init_resume_env
+REM uv may be missing from the PATH of an older terminal; the single steps need it.
+where uv >nul 2>&1
+if not errorlevel 1 goto resume_uv_ok
+if exist "%USERPROFILE%\.local\bin\uv.exe" set "PATH=%PATH%;%USERPROFILE%\.local\bin"
+if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\uv.exe" set "PATH=%PATH%;%LOCALAPPDATA%\Microsoft\WinGet\Links"
+:resume_uv_ok
 if not defined PY if exist "%~dp0.venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
 if not defined BACKEND (
     set "BACKEND=vulkan"

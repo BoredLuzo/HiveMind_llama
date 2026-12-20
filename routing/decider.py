@@ -73,6 +73,8 @@ def _encoder_planner_flag(details: dict | None, route: str | None = None) -> boo
     label = str(((details or {}).get("planner") or {}).get("label") or "").strip().lower()
     return label in PLANNER_POSITIVE_LABELS
 
+_DEFAULT_MODEL = "fastino/GLiNER2.5-Decide"
+_LOCAL_MODEL_DIR = Path(__file__).resolve().parent.parent / "models" / "decider" / "gliner25-decide"
 _MODES = ("off", "shadow", "on")
 _PLANNER_SOURCES = ("auto", "heuristic", "decider", "judge", "always", "never")
 
@@ -117,7 +119,11 @@ def _threshold_from(settings: dict) -> float:
 def _model_from(settings: dict) -> str:
     raw = (settings or {}).get("routing_decider_model")
     if raw is None or str(raw).strip() == "":
-        raw = _default("routing_decider_model", "fastino/GLiNER2.5-Decide")
+        raw = _default("routing_decider_model", _DEFAULT_MODEL)
+    # fetch_decider.py stores the default model in the install folder, the
+    # installer in the Hugging Face cache. Both count as installed.
+    if str(raw) == _DEFAULT_MODEL and any(_LOCAL_MODEL_DIR.glob("*.safetensors")):
+        return str(_LOCAL_MODEL_DIR)
     return str(raw)
 
 
@@ -169,8 +175,7 @@ def decider_installed(model: str = "") -> bool:
     are there (local folder, or the Hugging Face cache for a hub id)."""
     import importlib.util
     import os
-    from pathlib import Path
-    model = model or _configured_model()
+    model = _model_from({"routing_decider_model": model}) if model else _configured_model()
     if model in _INSTALLED:
         return _INSTALLED[model]
     ok = False
