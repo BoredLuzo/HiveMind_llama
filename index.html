@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261220-01">
+  <link rel="stylesheet" href="/static/style.css?v=20261220-02">
 </head>
 <body>
 <header>
@@ -174,11 +174,10 @@
       <div class="mbtn" data-mode="code_duo" onclick="setMode('code_duo',this)" style="color:#20b0a0;border-color:rgba(32,176,160,.35)" title="Code — coding mode with Agentic solo loop or Critic-Duo review (optional Planner)">&#9889; Code</div>
     </div>
     <div id="mode-desc" style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2);margin:-4px 0 9px;line-height:1.5"></div>
-    <!-- ROUTING (2026-10-21): wer entscheidet, wenn der Modus "auto" ist.
-         Steht bewusst hier unter MODE und nicht in den Configs: die
-         Frage "wer routet?" gehoert zur Moduswahl. -->
+    <!-- ROUTING (2026-10-21): who decides when the mode is "auto".
+         Placed under MODE on purpose, not in the configs: "who routes?"
+         belongs to the choice of mode. -->
     <div id="mode-routing" style="display:none">
-      <!-- ROUTING (2026-10-21): wer entscheidet, wenn der Modus "auto" ist -->
       <div id="routing-card" class="ctx-card mode-routing">
         <div class="ctx-card-head">
           <span class="ctx-card-title">Routing: who decides</span>
@@ -768,7 +767,7 @@
       </div>
     </div>
 
-    <!-- Duo Optionen — nur wenn code_duo aktiv -->
+    <!-- Duo options, only when code_duo is active -->
     <div class="duo-row" id="duo-pair-row" style="flex-direction:column;align-items:stretch;gap:5px">
       <!-- Planner Model -->
       <div style="display:flex;align-items:center;gap:7px">
@@ -815,7 +814,7 @@
       Coder writes → Critic reviews → Coder fixes. Tool calls optional.
     </div>
 
-    <!-- Critic-Duo Optionen -->
+    <!-- Critic-Duo options -->
     <div id="dmo-critic-opts">
 
       <!-- ── Coder ────────────────────────────────── -->
@@ -874,7 +873,7 @@
 
     </div>
 
-    <!-- Agentic Optionen -->
+    <!-- Agentic options -->
     <div id="dmo-agent-opts" style="display:none;min-width:0;width:100%;box-sizing:border-box">
 
       <!-- ── Execution ────────────────────────────── -->
@@ -1045,8 +1044,8 @@
           </label>
         </div>
 
-        <!-- CONTEXT-SLOT (2026-10-20): Planner-/Coder-Context gehoert hierher,
-             nicht in die Advanced-Leiste. Wird im Agentic-Modus befuellt. -->
+        <!-- CONTEXT-SLOT (2026-10-20): planner/coder context belongs here,
+             not in the Advanced bar. Filled in agentic mode. -->
         <div id="code-ctx-slot" style="margin-top:10px;padding-top:10px;border-top:1px solid #1a2430"></div>
 
 
@@ -2839,7 +2838,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
 
     <!-- Skills -->
     <div id="soul-tab-skills" class="soul-tab-content" style="display:none">
-      <!-- zweite Liste: eigene id, sonst greift getElementById immer die erste -->
+      <!-- second list: own id, else getElementById always finds the first one -->
       <div id="skills-list-soul" style="padding:8px 0"></div>
     </div>
 
@@ -3439,7 +3438,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             <div class="fld-label">Direct Chat Tools</div>
             <select id="qs-direct-tools-tier" class="fld-input">
               <option value="off">Off (no tools)</option>
-              <option value="readonly">Basic (read-only)</option>
+              <option value="readonly">Basic (web search, no files)</option>
               <option value="research">Research (read + search + web)</option>
               <option value="python">Python (+ code execution)</option>
               <option value="mcp">MCP (+ external servers)</option>
@@ -3517,21 +3516,21 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/scroll.js?v=20261220-01"></script>
         <script src="/static/js/reasoning.js?v=20261126-01"></script>
         <script src="/static/js/voice.js?v=20261214-02"></script>
-        <script src="/static/js/settings_io.js?v=20261220-01"></script>
+        <script src="/static/js/settings_io.js?v=20261220-02"></script>
         <script src="/static/js/agent_cards_presets.js?v=20261214-09"></script>
         <script src="/static/js/planner_ui.js?v=20261214-03"></script>
         <script src="/static/js/code_panel.js?v=20261220-01"></script>
-        <script src="/static/js/chats_history.js?v=20261214-04"></script>
-        <script src="/static/js/panels_learning.js?v=20261129-03"></script>
+        <script src="/static/js/chats_history.js?v=20261220-01"></script>
+        <script src="/static/js/panels_learning.js?v=20261220-01"></script>
         <script src="/static/js/panels_token_stats.js?v=20261209-01"></script>
         <script src="/static/js/panels_automations.js?v=20261126-01"></script>
         <script src="/static/js/panels_special_agents.js?v=20261126-01"></script>
         <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261214-09"></script>
-        <script src="/static/js/advanced_and_profiles.js?v=20261123-06"></script>
-        <script src="/static/js/quickstart.js?v=20261220-02"></script>
+        <script src="/static/js/advanced_and_profiles.js?v=20261220-01"></script>
+        <script src="/static/js/quickstart.js?v=20261220-03"></script>
         <script src="/static/js/stream_transport.js?v=20261220-01"></script>
         <script src="/static/js/stream_handlers.js?v=20261220-01"></script>
-        <script src="/static/app.js?v=20261214-04"></script>
+        <script src="/static/app.js?v=20261220-01"></script>
 </body>
 </html>

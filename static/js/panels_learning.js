@@ -44,7 +44,7 @@ async function loadPrefetchAvgs() {
   try {
     var d = await fetch('/prefetch/stats').then(function(r){return r.json();});
     var lead = d.prefetch_lead_seconds || 8.0;
-    var agentLabels = {analyst:'Analyst', refiner:'Refiner', critic:'Kritiker', synthesizer:'Synthesizer'};
+    var agentLabels = {analyst:'Analyst', refiner:'Refiner', critic:'Critic', synthesizer:'Synthesizer'};
     var html = '<div style="font-size:9px;color:#7a8fa8;text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">'
              + 'Avg Laufzeiten · Lead: <b style="color:#e09030">' + lead.toFixed(1) + 's</b>'
              + (d.runs_logged > 0 ? ' · ' + d.runs_logged + ' agents with data' : ' · no data yet')
@@ -84,7 +84,7 @@ function buildCfgAgentSelector() {
   var sel = document.getElementById('cfg-agent-sel');
   sel.innerHTML = '';
   var agents = ['analyst','refiner','critic','synthesizer','direct','judge'];
-  var labels  = ['Analyst','Refiner','Kritiker','Synthesizer','Direkt','Judge'];
+  var labels  = ['Analyst','Refiner','Critic','Synthesizer','Direct','Judge'];
   for (var i = 0; i < agents.length; i++) {
     var opt = document.createElement('option');
     opt.value = agents[i]; opt.textContent = labels[i];

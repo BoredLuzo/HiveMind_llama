@@ -1390,7 +1390,7 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
 }
 .tool-call-chip .tc-detail { color: #4a8a84; white-space: nowrap; flex-shrink: 0; }
 
-/* Read-Tools — erkennbar aber nicht aufdringlich */
+/* Read tools: visible but not loud */
 .tool-call-chip.tc-read {
   background: rgba(90,110,130,.06); border-color: rgba(90,110,130,.16);
   font-size: 11px; padding: 3px 8px 3px 6px;

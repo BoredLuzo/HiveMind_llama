@@ -21,7 +21,7 @@ async function init() {
   _step('loadChatHistory', loadChatHistory);  // non-blocking: populate Saved Chats immediately alongside model/settings boot
   await Promise.all([
     _step('loadModels', loadModels),
-    _step('clear_session', () => fetch('/memory/clear_session', {method:'POST'}).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); })),  // Seitenreload = neuer Chat
+    _step('clear_session', () => fetch('/memory/clear_session', {method:'POST'}).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); })),  // page reload = new chat
     _step('loadAgentMap', loadAgentMap)
   ]);
   await _step('loadSettings', loadSettings);    // renderAgentCards now uses S.currentAssignments

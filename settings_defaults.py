@@ -44,7 +44,7 @@ OLD_AGENT_MAX_TOKENS = {
 
 DEFAULT_SETTINGS = {
     # ════════════════════════════════════════════════════════════════════════
-    # A) WORKSPACE & BASIS
+    # A) WORKSPACE & BASICS
     # ════════════════════════════════════════════════════════════════════════
     "workspace":               "",  # Project folder for Code, and for Chat when its workspace access is set to the project folder. Empty = the isolated default workspace.
     "workspace_force_ui":      True,  # On = runs always use the workspace set here. Off = a project path in the prompt can win. Chat mode ignores this.
@@ -132,7 +132,7 @@ DEFAULT_SETTINGS = {
     # pre-flight still fits (compute-buffer surcharge ~0.28 MiB per ubatch
     # unit above 256); otherwise the load silently keeps duo_ubatch. Small
     # cards are unaffected: models without a profile "ubatch" key keep
-    # duo_ubatch (256 shipped default).
+    # duo_ubatch (512 shipped default).
     "duo_ubatch_moe":          0,
     # HOST-RAM / VRAM TREND (2026-10-27): llama.cpp keeps context checkpoints
     # and a host-side prompt cache per slot, and both grow with how much a slot
@@ -158,14 +158,15 @@ DEFAULT_SETTINGS = {
     "default_unprofiled_sampling": {"temperature": 0.7, "top_p": 0.9, "top_k": 40, "min_p": 0.05, "repeat_penalty": 1.05, "presence_penalty": 0.0},  # Default sampling parameters for unprofiled GGUF models.
 
     # ════════════════════════════════════════════════════════════════════════
+    # C) CODE AGENT: TOOLS, ROLES & ROUTING
     # ════════════════════════════════════════════════════════════════════════
     # Agentic tool rounds per chunk. 50 (2026-10-31): a fresh install must
     # be able to write files; 0 silently disabled the whole tool loop and
     # chunking then produced text-only "implementations".
     "duo_tool_rounds":         50,
-    # CORE CODER TIER: default "core" (19 base tools incl. read/edit/apply_patch/
-    # write/run/tests/lsp_diagnostics + optional subagent) instead of "full"
-    # (33 base + git/web/MCP/browser/LSP extras). Full is opt-in.
+    # CORE CODER TIER: default "core" (read/edit/apply_patch/write/run/tests/
+    # lsp_diagnostics + optional subagent) instead of "full" (adds git, web,
+    # MCP, browser and the other LSP tools). Full is opt-in.
     "duo_coder_tool_tier":     "core",
     "duo_use_pipeline":        False,  # Run the Pipeline agents before the coder in Critic-Duo.
     "duo_critic_tools":        False,  # Let the critic read files with tools instead of judging from the text alone.
@@ -193,7 +194,7 @@ DEFAULT_SETTINGS = {
     # (GLiNER2.5, CPU, ~0.5-1.2 s, no VRAM) and is optional
     # (pip install hivemind[decider]). Each can be turned off on its own;
     # "shadow" computes and logs but does not decide.
-    #   off | shadow | on
+    #   auto (on when the decider is installed) | off | shadow | on
     "routing_decider":          "auto",
     "routing_judge":            "on",  # Judge model that routes Auto messages the rules and the decider leave open: off, shadow (log only) or on.
     # Who decides whether a planner is needed?
@@ -217,6 +218,7 @@ DEFAULT_SETTINGS = {
     "duo_pyright_path":         "",  # Full path of pyright when HiveMind does not find it by itself.
 
     # ════════════════════════════════════════════════════════════════════════
+    # D) RUN LIMITS & CONTEXT COMPRESSION
     # ════════════════════════════════════════════════════════════════════════
     "duo_run_timeout_seconds": 420,  # Time limit in seconds of a Code run when Until Finished is off.
     "duo_run_timeout_critical_seconds": 900,  # Time limit in seconds of a run with the critical profile.
@@ -239,9 +241,9 @@ DEFAULT_SETTINGS = {
     # LEGACY-REMOVAL (2026-09-09): duo_cache_friendly_ctx was removed —
     # compression-first is the only regime.
     # - duo_partial_compression: condense only the old part and keep the raw
-    #   tail byte-identical at the end (KV shift reuse). Recommended ON:
-    #   preserves the llama.cpp prefix cache and the raw tail stays readable
-    #   for the coder; telemetry phase is done (2026-09-09).
+    #   tail byte-identical at the end (KV shift reuse). Keeps the llama.cpp
+    #   prefix cache and a readable raw tail, but frees less space; off by
+    #   default (see below).
     # - duo_compress_threshold > 0 = exact override in absolute tokens
     #   (settings.json / power user, Advanced Settings);
     #   0 = auto: headroom-derived trigger from core/budgets.py (mode-aware
@@ -255,11 +257,11 @@ DEFAULT_SETTINGS = {
     #   summary call routinely runs into the read timeout (MoE with CPU
     #   experts, slow prefill): there the LLM attempt only costs dead time
     #   and the local summary is also more cache-friendly.
-    # SHIPPED DEFAULT CHANGE (2026-10-08, owner): full compression only.
-    # Partial kept the raw tail for prefix-cache reuse, but on slow-prefill
-    # hardware (Vulkan) the barely-shrunken large prompts cost far more in
-    # per-round prefill/decode than the occasional cache miss - and the
-    # owner's live test read the full mode as "fast + actually empties".
+    # SHIPPED DEFAULT CHANGE (2026-10-08): full compression only. Partial
+    # kept the raw tail for prefix-cache reuse, but on slow-prefill hardware
+    # (Vulkan) the barely-shrunken large prompts cost far more in per-round
+    # prefill/decode than the occasional cache miss; in a live test the full
+    # mode was fast and actually freed the context.
 
     # Compress only the older part of the history and keep the recent messages
     # unchanged (more prompt cache reuse, less space freed).
@@ -361,6 +363,7 @@ DEFAULT_SETTINGS = {
     "plan_tracker_classifier": "heuristic",
 
     # ════════════════════════════════════════════════════════════════════════
+    # G) CODER & MODEL SLOTS
     # ════════════════════════════════════════════════════════════════════════
     # SERIAL-SLOTS (2026-09-10): unload the planner when the coder phase
     # starts and the models differ (frees VRAM for coder ctx; costs one
@@ -783,7 +786,7 @@ DEFAULT_SETTINGS = {
     "duo_max_tool_errors": 12,
 
     # ════════════════════════════════════════════════════════════════════════
-    # P) TELEGRAM GATEWAY
+    # P3) TELEGRAM GATEWAY
     # ════════════════════════════════════════════════════════════════════════
     # Gateway-owned keys (phone UI and /gate write them).
     # telegram_gateway_enabled is deliberately NOT defaulted: the gateway
@@ -795,7 +798,7 @@ DEFAULT_SETTINGS = {
     "telegram_phone_restricted":  True,  # Limit phone runs to web search and text.
 
     # ════════════════════════════════════════════════════════════════════════
-    # Q) MCP & AGENT-SUB-KONFIGURATIONEN
+    # Q) MCP & AGENT SUB-CONFIGURATIONS
     # ════════════════════════════════════════════════════════════════════════
     #   {"name": "...", "command": "npx", "args": ["-y", "@playwright/mcp@latest"]}   (stdio)
     #   {"name": "...", "url": "http://localhost:9000/mcp"}                            (streamable HTTP)

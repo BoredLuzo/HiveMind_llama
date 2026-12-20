@@ -7,10 +7,10 @@ var _qsInitial = {};
 var _qsDetectedVramGb = null;
 
 var _QS_MODE_DESCS = {
-  auto: 'You can switch modes anytime in the top bar. Auto routes simple prompts to Chat and coding tasks to Code.',
-  simple: 'You can switch modes anytime in the top bar. Chat uses one fast model with optional tools and workspace access.',
-  code_duo: 'You can switch modes anytime in the top bar. Code runs the autonomous Coder agent (with optional Planner and Critic) in your project folder.',
-  pipeline: 'You can switch modes anytime in the top bar. Pipeline runs Analyst -> Refiner -> Critic -> Synthesizer.'
+  auto: 'You can switch modes anytime under Mode in the Agents tab. Auto routes simple prompts to Chat and coding tasks to Code.',
+  simple: 'You can switch modes anytime under Mode in the Agents tab. Chat uses one fast model with optional tools and workspace access.',
+  code_duo: 'You can switch modes anytime under Mode in the Agents tab. Code runs the autonomous Coder agent (with optional Planner and Critic) in your project folder.',
+  pipeline: 'You can switch modes anytime under Mode in the Agents tab. Pipeline runs Analyst -> Refiner -> Critic -> Synthesizer.'
 };
 
 function _qsEl(id) {
@@ -23,7 +23,7 @@ function _qsPopulateModelSelect(sel, models, currentVal, allowAuto) {
   if (allowAuto) {
     var autoOpt = document.createElement('option');
     autoOpt.value = '';
-    autoOpt.textContent = '(Auto / keep current)';
+    autoOpt.textContent = '(no change)';
     sel.appendChild(autoOpt);
   }
   var list = Array.isArray(models) ? models : [];

@@ -50,7 +50,11 @@ async function _advSaveEntry(entry, newVal, rowStatusEl, modBadgeEl, resetBtnEl)
   try {
     var patch = {};
     patch[entry.key] = newVal;
-    await postSettings(patch);
+    var res = await postSettings(patch);
+    if (res && res.ok === false) throw new Error(res.error || 'not saved');
+    if (res && (res.stripped || []).indexOf(entry.key) >= 0) {
+      throw new Error('a newer value was set elsewhere, reload the page (F5)');
+    }
     entry.value = newVal;
     var modified = !_advDeepEqual(entry.value, entry.default);
     if (modBadgeEl) modBadgeEl.style.display = modified ? 'inline-block' : 'none';

@@ -4,7 +4,7 @@
 const PIPELINE_AGENTS = [
   {key:'analyst',     label:'Analyst',     color:'#4878c0'},
   {key:'refiner',     label:'Refiner',     color:'#3a9960'},
-  {key:'critic',      label:'Kritiker',    color:'#b04040'},
+  {key:'critic',      label:'Critic',      color:'#b04040'},
   {key:'synthesizer', label:'Synthesizer', color:'#e09030'},
 ];
 
@@ -1624,8 +1624,11 @@ async function _doFlushQueuedSettings() {
       var _payload = _settingsPatchQueue;
       _settingsPatchQueue = {};
       var _waiters = _settingsPostWaiters.splice(0);
+      // What every waiting postSettings() resolves to: callers that show
+      // "Saved" check ok and stripped instead of assuming success.
+      var _result = {ok: true, error: '', stripped: []};
       if (!_payload || !Object.keys(_payload).length) {
-        _waiters.forEach(function(_resolve){ try { _resolve(); } catch(e) {} });
+        _waiters.forEach(function(_resolve){ try { _resolve(_result); } catch(e) {} });
       } else {
         // UI-REV (2026-09-09): tag the patch with the loaded settings revision —
         // the server strips protected keys from stale revisions (old tabs).
@@ -1644,6 +1647,7 @@ async function _doFlushQueuedSettings() {
               if (_ej && (_ej.error || _ej.detail)) _errDetail = String(_ej.error || _ej.detail);
             } catch (_eje) {}
             console.warn('postSettings HTTP error:', _errDetail);
+            _result = {ok: false, error: _errDetail, stripped: []};
             try { showInfo('⚠ Settings change could NOT be saved (' + _errDetail + ').'); } catch (_se) {}
           } else {
             try {
@@ -1656,6 +1660,7 @@ async function _doFlushQueuedSettings() {
               // STALE-SNAPSHOT WARNING (2026-10-07, user feedback: git fields must not reset on save): the server strips protected keys from an
               // older tab's patch - the user must know the save did NOT take.
               if (_rj && Array.isArray(_rj.stripped) && _rj.stripped.length) {
+                _result.stripped = _rj.stripped.slice();
                 if (_rj.settings_rev !== undefined && _rj.settings_rev !== null) {
                   var _sRev = parseInt(_rj.settings_rev, 10);
                   if (!isNaN(_sRev) && _sRev >= 0) S.settingsRev = _sRev;
@@ -1670,9 +1675,10 @@ async function _doFlushQueuedSettings() {
           }
         } catch(e) {
           console.warn('postSettings flush failed:', e);
+          _result = {ok: false, error: String(e && e.message || e), stripped: []};
           try { showInfo('⚠ Settings change could NOT be saved (' + (e && e.message || e) + ').'); } catch (_se) {}
         }
-        _waiters.forEach(function(_resolve){ try { _resolve(); } catch(e) {} });
+        _waiters.forEach(function(_resolve){ try { _resolve(_result); } catch(e) {} });
       }
       if (_settingsFlushPending || (!_settingsPostTimer && Object.keys(_settingsPatchQueue).length)) {
         continue;

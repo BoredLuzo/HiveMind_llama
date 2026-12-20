@@ -1725,6 +1725,31 @@ def main() -> int:
                 page.evaluate("loadSettings()")
                 check("8j3. a saved 0 (no output limit, never close) is shown as 0",
                       zero_ui == [0, "0", "0"], repr(zero_ui))
+                save_ui = page.evaluate("""async () => {
+                    const keep = window.fetch;
+                    const row = () => { const el = document.createElement('span'); return el; };
+                    const save = async (reply) => {
+                        window.fetch = async () => reply();
+                        const entry = {key: 'lsp_wait_s_demo', value: 5, default: 5, apply_mode: 'live'};
+                        const st = row();
+                        await _advSaveEntry(entry, 9, st, null, null);
+                        return [st.textContent, entry.value];
+                    };
+                    const out = {
+                        http500: await save(() => new Response('{"error": "disk full"}', {status: 500})),
+                        offline: await save(() => { throw new Error('offline'); }),
+                        stale: await save(() => new Response(JSON.stringify({stripped: ['lsp_wait_s_demo']}))),
+                        ok: await save(() => new Response('{"settings_rev": 1}')),
+                    };
+                    window.fetch = keep;
+                    return out;
+                }""")
+                check("8j4. a failed or stale settings save says so and keeps the old value",
+                      save_ui["http500"][0].startswith("Save failed") and "disk full" in save_ui["http500"][0]
+                      and save_ui["offline"][0].startswith("Save failed")
+                      and save_ui["stale"][0].startswith("Save failed")
+                      and [v for _, v in (save_ui["http500"], save_ui["offline"], save_ui["stale"])] == [5, 5, 5]
+                      and save_ui["ok"] == ["Saved", 9], repr(save_ui))
                 mask_cut_ui = page.evaluate("""() => {
                     handleEvent({type: 'agent', content: 'direct', role: 'Direct'});
                     handleEvent({type: 'tool_call', name: 'edit_file', args: {path: 'src/a.js'}});

@@ -1062,8 +1062,8 @@ async function loadChat(chatId, live) {
     setStopBtnState('idle');
     stopAskUserCountdown();
 
-    // UI-WORKSPACE (2026-08-07): Feld zeigt den im Chat persistierten Workspace
-    // (sonst das globale Setting) — Anzeige nur, das Setting bleibt unveraendert.
+    // UI-WORKSPACE (2026-08-07): the field shows the workspace saved with the
+    // chat (else the global setting); display only, the setting stays as it is.
     var _wsField = document.getElementById('workspace-input');
     if (_wsField) _wsField.value = (chat.workspace || S.workspace || '');
     // CHAT-WS-PRESERVE (2026-10-25 audit): remember the chat's OWN workspace;

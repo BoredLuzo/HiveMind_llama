@@ -55,7 +55,7 @@ its comment) in either file, then re-run the generator.
 | `duo_coder_model` | str | `` | yes | Automatic/override keys that DEFAULT_SETTINGS now exposes explicitly (previously only implicit read fallbacks in the consumers). |
 | `duo_coder_tool_thinking` | bool | `False` | yes | Let the coder think before every tool call. |
 | `duo_coder_tool_thinking_auto_mode` | str | `off` | yes | When the coder thinks before a tool call: off, on_fail (after a failed call) or always. |
-| `duo_coder_tool_tier` | str | `core` | yes | Default "core" (19 base tools incl. read/edit/apply_patch/ write/run/tests/lsp_diagnostics + optional subagent) instead of "full" (33 base + git/web/MCP/browser/LSP extras). Full is opt-in. |
+| `duo_coder_tool_tier` | str | `core` | yes | Default "core" (read/edit/apply_patch/write/run/tests/ lsp_diagnostics + optional subagent) instead of "full" (adds git, web, MCP, browser and the other LSP tools). Full is opt-in. |
 | `duo_coder_ttl_seconds` | int | `0` | yes | 0 = auto (420s), >0 = Override |
 | `duo_coding_mode` | bool | `True` | yes | Treat Code runs as coding tasks (files, tests). Off = the critic judges general answers. |
 | `duo_compress_llm_timeout_s` | int | `180` | yes | Longest wait in seconds for the summary before a simple built-in one is used. |
