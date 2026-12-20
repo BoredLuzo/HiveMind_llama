@@ -84,6 +84,32 @@ Rules:
 """
 
 
+SKILL_WRITER = BASE_BEHAVIOR + """
+You write a reusable SKILL for a coding assistant from the user's description.
+A skill is a short how-to the assistant reads when a matching task comes up.
+
+Output ONLY a JSON object. No preamble, no markdown.
+
+{
+  "name": "<lowercase-slug-with-hyphens>",
+  "description": "Use this when ... (one imperative sentence)",
+  "trigger_keywords": ["kw1", "kw2"],
+  "trigger_paths": ["glob1/**"],
+  "priority": 5,
+  "instructions": ["step 1", "step 2"],
+  "anti_patterns": ["do NOT ..."],
+  "example": "<short code/usage snippet>"
+}
+
+Rules:
+- Write everything in English, whatever language the description uses.
+- trigger_keywords: 3-6 lowercase words a user would type for this task.
+- trigger_paths: file globs the skill is about, or [] when it is not tied to files.
+- instructions: 3-8 concrete, actionable steps; no filler.
+- anti_patterns: 1-3 traps; example: a short snippet, or "".
+- Only what the description asks for; do not invent unrelated rules.
+"""
+
 SKILL_DISTILLER = BASE_BEHAVIOR + """
 You distill a recurring codebase pattern into a reusable SKILL.
 

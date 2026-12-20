@@ -1,9 +1,9 @@
-"""Skills API router — list + toggle (C-6, phase 1)."""
+"""Skills API router: list, toggle, import and write skills."""
 import logging
 
 from fastapi import APIRouter, Request
 
-from hive_functions.skills import load_skills, set_skill_enabled
+from hive_functions.skills import import_skill, load_skills, set_skill_enabled, skills_root, write_skill_md
 
 logger = logging.getLogger("hivemind.server")
 
@@ -56,9 +56,73 @@ async def list_skills(workspace: str = ""):
             "source": s["source"],
             "version": s["version"],
             "path": s.get("_path", ""),
+            "scope": "global" if _in_dir(s.get("_path", ""), skills_root("global", ws)) else "project",
+            "derived_triggers": bool(s.get("derived_triggers")),
+            "body": s.get("body", "")[:4000],
         }
         for s in skills
     ]}
+
+
+def _in_dir(path: str, root) -> bool:
+    from pathlib import Path as _P
+    try:
+        _P(path).resolve().relative_to(root.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _scope(body: dict) -> str:
+    return "global" if str(body.get("scope", "")).strip() == "global" else "project"
+
+
+@router.post("/import")
+async def import_skill_ep(req: Request):
+    """Copy a skill from another tool (a .md file or a folder with SKILL.md)."""
+    body = await req.json()
+    ws, err = _resolve_ws_param(body.get("workspace"))
+    if err:
+        return {"ok": False, "error": err}
+    import asyncio
+    name, error = await asyncio.to_thread(import_skill, body.get("path", ""), _scope(body), ws or _workspace())
+    return {"ok": not error, "name": name, "error": error}
+
+
+@router.post("/write")
+async def write_skill_ep(req: Request):
+    """Let the loaded (or a role) model write a skill from a description."""
+    body = await req.json()
+    request = str(body.get("request", "")).strip()
+    if len(request) < 10:
+        return {"ok": False, "error": "describe what the skill should do (a sentence or more)"}
+    ws, err = _resolve_ws_param(body.get("workspace"))
+    if err:
+        return {"ok": False, "error": err}
+    import asyncio
+    import core.state as _st
+    from hive_functions.prompts import SKILL_WRITER
+    from learning.insights import _parse_skill_json, _post_run_worker_model
+    model = _post_run_worker_model()
+    pipe = getattr(_st, "pipeline", None)
+    if not model or pipe is None:
+        return {"ok": False, "error": "no model available; load a model first"}
+    try:
+        raw = await asyncio.wait_for(pipe.ollama.chat(
+            model=model,
+            messages=[{"role": "system", "content": SKILL_WRITER},
+                      {"role": "user", "content": request[:6000]}],
+            temperature=0.3, max_tokens=1500), timeout=240.0)
+    except (asyncio.TimeoutError, OSError, RuntimeError, ValueError) as e:
+        return {"ok": False, "error": f"the model did not answer: {e}"}
+    skill = _parse_skill_json(raw)
+    if skill is None or not str(skill.get("name", "")).strip():
+        return {"ok": False, "error": "the model's answer was not a skill; try again or rephrase"}
+    skill.update({"enabled": False, "source": "written", "version": "1.0.0"})
+    root_base = skills_root(_scope(body), ws or _workspace()).parent.parent
+    if not await asyncio.to_thread(write_skill_md, root_base, skill):
+        return {"ok": False, "error": "the skill file could not be written"}
+    return {"ok": True, "name": str(skill["name"]), "model": model}
 
 
 @router.post("/toggle")

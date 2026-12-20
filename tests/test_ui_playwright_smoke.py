@@ -344,7 +344,7 @@ def _make_handler(
                 self._send_json({"text": "Default soul prompt for smoke test."})
                 return
 
-            if path in ("/soul/history", "/soul/insights", "/soul/learned", "/soul/skills"):
+            if path in ("/soul/history", "/soul/insights", "/soul/learned"):
                 self._send_json({"items": [], "skills": [], "insights": [], "total": 0})
                 return
 
@@ -1798,6 +1798,45 @@ def main() -> int:
                       insight_groups == [{"title": "C:/work/b", "open": True, "rows": ["newest b"]},
                                          {"title": "C:/work/a", "open": False, "rows": ["newer a", "older a"]}],
                       repr(insight_groups))
+                skill_rows = page.evaluate("""async () => {
+                    const keep = window.fetch;
+                    const posted = [];
+                    window.fetch = async (u, o) => {
+                        if (String(u) === '/skills') return new Response(JSON.stringify({skills: [
+                            {name: 'pdf-tools', description: 'Work with PDF files.', trigger_keywords: ['pdf tools'],
+                             trigger_paths: [], enabled: false, source: 'user', scope: 'global',
+                             derived_triggers: true, path: 'C:/h/.hivemind/skills/pdf-tools/SKILL.md', body: '# PDF\\nUse pypdf.'}]}));
+                        if (String(u) === '/skills/toggle') { posted.push(JSON.parse(o.body)); return new Response('{"ok":true}'); }
+                        return keep(u, o);
+                    };
+                    const backTo = document.querySelector('.tab.on');
+                    document.querySelector('.tab[data-p="agents"]').click();
+                    const sab = document.getElementById('special-agents-body');
+                    const sabWas = sab.style.display;
+                    sab.style.display = 'block';
+                    await loadSkillsUI();
+                    const item = document.querySelector('#skills-list details.skill-item');
+                    const sw = item.querySelector('label.cfl-sw');
+                    sw.click();
+                    await new Promise(r => setTimeout(r, 50));
+                    const openAfterSwitch = item.open;
+                    item.querySelector('summary').click();
+                    const res = {tools: !!document.querySelector('#skills-list .skill-tools .skill-import'),
+                                 openAfterSwitch, open: item.open, posted,
+                                 body: item.querySelector('.skill-body').textContent,
+                                 bodyVisible: item.querySelector('.skill-body').getBoundingClientRect().height > 0,
+                                 head: item.querySelector('summary').textContent};
+                    window.fetch = keep;
+                    sab.style.display = sabWas;
+                    if (backTo) backTo.click();
+                    return res;
+                }""")
+                check("8j8. skills: a row per skill, the switch toggles without opening, the row opens to the text",
+                      skill_rows["tools"] and not skill_rows["openAfterSwitch"] and skill_rows["open"]
+                      and skill_rows["posted"] == [{"name": "pdf-tools", "enabled": True}]
+                      and skill_rows["body"] == "# PDF\nUse pypdf." and skill_rows["bodyVisible"]
+                      and "pdf-tools" in skill_rows["head"] and "all projects" in skill_rows["head"],
+                      repr(skill_rows))
                 _layout_js = """() => {
                     const r = (s) => document.querySelector(s).getBoundingClientRect();
                     return {chatH: Math.round(r('.chat-col').height), sbLeft: Math.round(r('#sidebar').left),

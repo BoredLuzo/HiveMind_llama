@@ -38,10 +38,15 @@ def parse_skill(text: str, path: str = "") -> dict | None:
     except Exception as _e:
         logger.warning("[SKILLS] Malformed YAML frontmatter in %s: %s", path, _e)
         return None
-    if not isinstance(fm, dict) or not fm.get("name"):
+    if not isinstance(fm, dict):
+        return None
+    _name = str(fm.get("name", "") or "").strip()
+    if not _name and Path(path).name == "SKILL.md":
+        _name = Path(path).parent.name  # folder skill (Claude format)
+    if not _name:
         return None
     skill = _default_skill()
-    skill["name"] = str(fm.get("name", "")).strip()
+    skill["name"] = _name
     skill["description"] = str(fm.get("description", "")).strip()
     skill["trigger_keywords"] = [str(k).strip().lower() for k in (fm.get("trigger_keywords") or []) if str(k).strip()]
     skill["trigger_paths"] = [str(p).strip() for p in (fm.get("trigger_paths") or []) if str(p).strip()]
@@ -54,6 +59,12 @@ def parse_skill(text: str, path: str = "") -> dict | None:
     skill["version"] = str(fm.get("version", "1.0.0")).strip() or "1.0.0"
     skill["body"] = body.strip()
     skill["_path"] = path
+    # A skill from another tool has no HiveMind triggers: its name in the
+    # prompt picks it ("pdf", "frontend design").
+    skill["derived_triggers"] = not skill["trigger_keywords"] and not skill["trigger_paths"]
+    if skill["derived_triggers"]:
+        _spoken = re.sub(r"[-_]+", " ", _name.lower()).strip()
+        skill["trigger_keywords"] = sorted({_spoken, _name.lower()})
     return skill
 
 
@@ -76,7 +87,8 @@ def load_skills(workspace_root: str | Path, include_disabled: bool = False) -> l
     for _d in _skill_dirs(workspace_root):
         if not _d.exists():
             continue
-        for _f in sorted(_d.glob("*.md")):
+        # flat HiveMind skills and folder skills (<name>/SKILL.md, Claude format)
+        for _f in sorted(_d.glob("*.md")) + sorted(_d.glob("*/SKILL.md")):
             try:
                 _text = _f.read_text(encoding="utf-8")
             except (OSError, ValueError):
@@ -140,7 +152,10 @@ def match_skills(skills: list[dict], user_input: str, accessed_paths: list[str] 
     user_low = (user_input or "").lower()
     matched: list[dict] = []
     for s in skills:
-        _kw_hit = any(k in user_low for k in s.get("trigger_keywords", []))
+        if s.get("derived_triggers"):  # a bare name: whole words only ("ui" not in "build")
+            _kw_hit = any(re.search(r"\b" + re.escape(k) + r"\b", user_low) for k in s.get("trigger_keywords", []))
+        else:
+            _kw_hit = any(k in user_low for k in s.get("trigger_keywords", []))
         _path_hit = any(
             _glob_match(p, a)
             for p in s.get("trigger_paths", [])
@@ -152,8 +167,14 @@ def match_skills(skills: list[dict], user_input: str, accessed_paths: list[str] 
     return matched
 
 
+SKILL_BODY_MAX_CHARS = 6000
+
+
 def format_skill_coder(skill: dict) -> str:
-    return f"### Skill: {skill['name']}\n{skill['body']}"
+    body = skill.get("body", "")
+    if len(body) > SKILL_BODY_MAX_CHARS:
+        body = body[:SKILL_BODY_MAX_CHARS] + f"\n[... cut; full skill: {skill.get('_path', '')}]"
+    return f"### Skill: {skill['name']}\n{body}"
 
 
 def format_skill_planner(skill: dict) -> str:
@@ -168,18 +189,67 @@ def set_skill_enabled(skill_path: str, enabled: bool) -> bool:
         if not p.exists():
             return False
         text = p.read_text(encoding="utf-8")
-        new_text = re.sub(
-            r"^enabled:\s*(true|false)",
-            f"enabled: {'true' if enabled else 'false'}",
-            text, count=1, flags=re.MULTILINE | re.IGNORECASE,
-        )
+        _line = f"enabled: {'true' if enabled else 'false'}"
+        m = _FRONTMATTER_RE.match(text)
+        if m and not re.search(r"^enabled:", m.group(1), flags=re.MULTILINE | re.IGNORECASE):
+            # skills from other tools have no switch yet: add one
+            new_text = "---\n" + m.group(1).rstrip("\n") + "\n" + _line + "\n---\n" + m.group(2)
+        else:
+            new_text = re.sub(r"^enabled:\s*(true|false)", _line,
+                              text, count=1, flags=re.MULTILINE | re.IGNORECASE)
         if new_text == text:
-            return False
+            return text.find(_line) >= 0
         p.write_text(new_text, encoding="utf-8")
         return True
     except Exception as e:
         logger.warning("[SKILLS] Toggle failed for %s: %s", skill_path, e)
         return False
+
+
+def skills_root(scope: str, workspace_root: str | Path) -> Path:
+    """The skills folder of a scope: 'global' (all projects) or the project."""
+    base = Path.home() if scope == "global" else Path(workspace_root)
+    return base / SKILLS_DIR_NAME
+
+
+SKILL_IMPORT_MAX_BYTES = 20 * 1024 * 1024
+
+
+def import_skill(source: str | Path, scope: str, workspace_root: str | Path) -> tuple[str, str]:
+    """Copy a skill (a .md file, or a folder with SKILL.md and its files) into
+    the scope's skills folder, switched off. Returns (name, error)."""
+    import shutil
+    src = Path(str(source).strip().strip('"')).expanduser()
+    entry = src / "SKILL.md" if src.is_dir() else src
+    if not entry.is_file() or entry.suffix.lower() != ".md":
+        return "", f"no skill found at {src} (a .md file or a folder with SKILL.md)"
+    try:
+        skill = parse_skill(entry.read_text(encoding="utf-8"), str(entry))
+    except (OSError, UnicodeDecodeError) as e:
+        return "", f"cannot read {entry}: {e}"
+    if skill is None:
+        return "", f"{entry.name} has no frontmatter with a name"
+    slug = _safe_skill_slug(skill["name"])
+    if not slug:
+        return "", "the skill name is not usable as a file name"
+    root = skills_root(scope, workspace_root)
+    target = root / slug if src.is_dir() else root / f"{slug}.md"
+    if target.exists() or (root / f"{slug}.md").exists() or (root / slug).exists():
+        return "", f"a skill called {slug} already exists in {root}"
+    if src.is_dir():
+        files = [f for f in src.rglob("*") if f.is_file() and not f.is_symlink()]
+        if any(_is_junction(d) or d.is_symlink() for d in src.rglob("*") if d.is_dir()):
+            return "", "the folder contains links; copy it without them"
+        if sum(f.stat().st_size for f in files) > SKILL_IMPORT_MAX_BYTES:
+            return "", "the folder is larger than 20 MB"
+        shutil.copytree(src, target, symlinks=True)
+        new_entry = target / "SKILL.md"
+    else:
+        root.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(entry, target)
+        new_entry = target
+    set_skill_enabled(str(new_entry), False)
+    return slug, ""
 
 
 # ── Phase 2: Distillation from success patterns ────────────────────────────────
