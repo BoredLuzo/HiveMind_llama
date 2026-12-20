@@ -1197,7 +1197,10 @@ async function loadSkillsUI(listId) {
             badge(sk.scope === 'global' ? 'all projects' : 'this project', '#3a7aba') +
             (sk.source && sk.source !== 'user' ? badge(esc(sk.source), '#9060f0') : '') +
           '</span>' +
-          '<label class="cfl-sw" title="On: the coder may use this skill"><input type="checkbox"' + (sk.enabled ? ' checked' : '') + '><span class="sl"></span></label>' +
+          '<span style="' + mono + 'font-size:8px;color:#7a8fa8">auto</span>' +
+          '<label class="cfl-sw skill-auto" title="Auto: added by itself when its trigger matches. Off: only when the model picks it">' +
+            '<input type="checkbox"' + (sk.auto !== false ? ' checked' : '') + '><span class="sl"></span></label>' +
+          '<label class="cfl-sw skill-on" title="On: the coder may use this skill"><input type="checkbox"' + (sk.enabled ? ' checked' : '') + '><span class="sl"></span></label>' +
         '</summary>' +
         '<div style="' + mono + 'font-size:9px;color:#9fb0c4;padding:4px 0 2px 12px;line-height:1.5">' +
           '<div>' + esc(sk.description || '(no description)') + '</div>' +
@@ -1206,10 +1209,10 @@ async function loadSkillsUI(listId) {
           '<pre class="skill-body" style="white-space:pre-wrap;max-height:220px;overflow:auto;margin:4px 0 0;padding:6px;background:#0a0e14;border:1px solid #1e2a38;border-radius:3px;color:#c8d6e8"></pre>' +
         '</div>';
       item.querySelector('.skill-body').textContent = sk.body || '';
-      const _cb = item.querySelector('input[type="checkbox"]');
-      _cb.addEventListener('change', function() { toggleSkill(this, sk.name); });
-      // the switch must not open or close the row
-      item.querySelector('label.cfl-sw').addEventListener('click', function(e) { e.stopPropagation(); });
+      item.querySelector('.skill-on input').addEventListener('change', function() { toggleSkill(this, sk.name, 'enabled'); });
+      item.querySelector('.skill-auto input').addEventListener('change', function() { toggleSkill(this, sk.name, 'auto'); });
+      // the switches must not open or close the row
+      item.querySelectorAll('label.cfl-sw').forEach(function(l) { l.addEventListener('click', function(e) { e.stopPropagation(); }); });
       listEl.appendChild(item);
     });
   } catch (e) {
@@ -1263,12 +1266,15 @@ function _skillTools(listId) {
   return box;
 }
 
-async function toggleSkill(el, name) {
+// key: 'enabled' (the skill is on) or 'auto' (added by its trigger)
+async function toggleSkill(el, name, key) {
+  const body = {name: name};
+  body[key || 'enabled'] = el.checked;
   try {
     const r = await fetch('/skills/toggle', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name: name, enabled: el.checked})
+      body: JSON.stringify(body)
     });
     const data = await r.json();
     if (!data.ok) { el.checked = !el.checked; showInfo('⚠ Skill toggle failed'); }

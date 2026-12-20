@@ -1717,11 +1717,22 @@
             <div class="acard-role">Reusable how-tos for the coder: .hivemind/skills/</div>
             <button onclick="loadSkillsUI()" style="margin-left:auto;font-size:10px;padding:2px 8px;background:transparent;border:0.5px solid #3a7aba;color:#3a7aba;border-radius:4px;cursor:pointer">&#8635;</button>
           </div>
+          <div class="cfl-row" style="margin:6px 0 2px;padding:0 2px">
+            <label>Model picks skills</label>
+            <label class="cfl-sw">
+              <input type="checkbox" id="skills-model-select-toggle"
+                onchange="postSettings({skills_model_select:this.checked})">
+              <span class="sl"></span>
+            </label>
+          </div>
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;margin-bottom:4px">
+            Like Claude: the coder sees name and description of every switched-on skill and reads the one it needs. Costs about 40 tokens per skill each run.
+          </div>
           <div id="skills-list" style="display:flex;flex-direction:column;gap:4px;margin:6px 0">
             <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8">No skills loaded.</div>
           </div>
           <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;line-height:1.5">
-            Picked by keywords in the prompt or by the files a run touches; skills from other tools (a folder with SKILL.md) by their name. Switch on = the coder may use it.
+            First switch: the skill is on. Auto: it is added by itself when the prompt has its keywords or the run touches its files (skills from other tools: their name). Auto off = only when the model picks it.
           </div>
         </div>
 
@@ -3521,10 +3532,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/planner_ui.js?v=20261214-03"></script>
         <script src="/static/js/code_panel.js?v=20261220-01"></script>
         <script src="/static/js/chats_history.js?v=20261221-01"></script>
-        <script src="/static/js/panels_learning.js?v=20261221-02"></script>
+        <script src="/static/js/panels_learning.js?v=20261221-03"></script>
         <script src="/static/js/panels_token_stats.js?v=20261220-01"></script>
         <script src="/static/js/panels_automations.js?v=20261126-01"></script>
-        <script src="/static/js/panels_special_agents.js?v=20261126-01"></script>
+        <script src="/static/js/panels_special_agents.js?v=20261221-01"></script>
         <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261214-09"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261220-01"></script>

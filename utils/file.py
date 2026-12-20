@@ -376,6 +376,14 @@ def _is_junction(p: Path) -> bool:
         return False
 
 
+def _inside(p: Path, root: Path) -> bool:
+    try:
+        p.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError, RuntimeError):
+        return False
+
+
 def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
     _raw_str = _strip_win_extended_prefix(str(p))
     if str(p).startswith(("\\\\?\\", "//?/", "\\\\.\\", "//./")):
@@ -437,19 +445,19 @@ def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
         _check_p = _parent
     if workspace_lock is None:
         return None
-    try:
-        p.resolve().relative_to(Path(workspace_lock).resolve())
+    # skills for all projects (~/.hivemind/skills): read, never write
+    if _inside(p, Path(workspace_lock)) or (
+            tool_name == "read_file" and _inside(p, Path.home() / ".hivemind" / "skills")):
         return None
-    except (ValueError, OSError, RuntimeError):
-        from tools.errors import tool_error_response as _tool_error_response
-        return _tool_error_response(
-            "PATH_OUTSIDE_WORKSPACE",
-            f"Path '{p}' is outside workspace '{workspace_lock}'. "
-            f"Write files with a RELATIVE path (e.g. 'index.html' or "
-            f"'src/main.py') — they are created inside the workspace root.",
-            tool=tool_name,
-            details={"path": str(p), "workspace": str(workspace_lock)},
-        )
+    from tools.errors import tool_error_response as _tool_error_response
+    return _tool_error_response(
+        "PATH_OUTSIDE_WORKSPACE",
+        f"Path '{p}' is outside workspace '{workspace_lock}'. "
+        f"Write files with a RELATIVE path (e.g. 'index.html' or "
+        f"'src/main.py') — they are created inside the workspace root.",
+        tool=tool_name,
+        details={"path": str(p), "workspace": str(workspace_lock)},
+    )
 
 
 def normalize_tool_path(file_path: str, workspace: str | Path | None = None) -> str:

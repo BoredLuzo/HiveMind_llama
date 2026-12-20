@@ -21,7 +21,7 @@ _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n(.*)$", re.DOTALL)
 def _default_skill() -> dict:
     return {
         "name": "", "description": "", "trigger_keywords": [],
-        "trigger_paths": [], "priority": 5, "enabled": True,
+        "trigger_paths": [], "priority": 5, "enabled": True, "auto": True,
         "source": "user", "version": "1.0.0", "body": "", "_path": "",
     }
 
@@ -55,6 +55,7 @@ def parse_skill(text: str, path: str = "") -> dict | None:
     except (AttributeError, TypeError, ValueError, KeyError):
         skill["priority"] = 5
     skill["enabled"] = bool(fm.get("enabled", True))
+    skill["auto"] = bool(fm.get("auto", True))  # off: never by trigger, only when the model picks it
     skill["source"] = str(fm.get("source", "user")).strip() or "user"
     skill["version"] = str(fm.get("version", "1.0.0")).strip() or "1.0.0"
     skill["body"] = body.strip()
@@ -152,6 +153,8 @@ def match_skills(skills: list[dict], user_input: str, accessed_paths: list[str] 
     user_low = (user_input or "").lower()
     matched: list[dict] = []
     for s in skills:
+        if not s.get("auto", True):
+            continue
         if s.get("derived_triggers"):  # a bare name: whole words only ("ui" not in "build")
             _kw_hit = any(re.search(r"\b" + re.escape(k) + r"\b", user_low) for k in s.get("trigger_keywords", []))
         else:
@@ -177,25 +180,52 @@ def format_skill_coder(skill: dict) -> str:
     return f"### Skill: {skill['name']}\n{body}"
 
 
+SKILL_MENU_MAX = 20
+
+
+def format_skill_menu(skills: list[dict], workspace_root: str | Path) -> str:
+    """Claude-style choice: name, description and where to read each skill.
+    The model reads the one it needs with read_file (skill folders included)."""
+    lines = []
+    ws = Path(workspace_root)
+    for s in skills[:SKILL_MENU_MAX]:
+        p = Path(s.get("_path", ""))
+        try:
+            where = p.resolve().relative_to(ws.resolve()).as_posix()
+        except (OSError, ValueError):
+            try:
+                where = "~/" + p.resolve().relative_to(Path.home().resolve()).as_posix()
+            except (OSError, ValueError):
+                where = p.as_posix()
+        desc = str(s.get("description", "")).replace("\n", " ").strip()[:200]
+        lines.append(f"- {s['name']}: {desc} (read_file {where})")
+    if not lines:
+        return ""
+    return ("[Skills you can use: read a skill's file with read_file before a task it fits; "
+            "files next to it (templates, scripts) are readable too]\n" + "\n".join(lines) + "\n[End skills]")
+
+
 def format_skill_planner(skill: dict) -> str:
     _desc = skill.get("description", "").replace("\n", " ").strip()
     return f"- {skill['name']}: {_desc[:200]}"
 
 
-def set_skill_enabled(skill_path: str, enabled: bool) -> bool:
-    """Rewrites the `enabled:` field in the skill .md frontmatter (UI toggle)."""
+def set_skill_flag(skill_path: str, key: str, value: bool) -> bool:
+    """Set a true/false field (`enabled` or `auto`) in the skill's frontmatter (UI switch)."""
     try:
         p = Path(skill_path)
         if not p.exists():
             return False
         text = p.read_text(encoding="utf-8")
-        _line = f"enabled: {'true' if enabled else 'false'}"
+        if key not in ("enabled", "auto"):
+            return False
+        _line = f"{key}: {'true' if value else 'false'}"
         m = _FRONTMATTER_RE.match(text)
-        if m and not re.search(r"^enabled:", m.group(1), flags=re.MULTILINE | re.IGNORECASE):
-            # skills from other tools have no switch yet: add one
+        if m and not re.search(rf"^{key}:", m.group(1), flags=re.MULTILINE | re.IGNORECASE):
+            # the field is missing (skills from other tools): add it
             new_text = "---\n" + m.group(1).rstrip("\n") + "\n" + _line + "\n---\n" + m.group(2)
         else:
-            new_text = re.sub(r"^enabled:\s*(true|false)", _line,
+            new_text = re.sub(rf"^{key}:\s*(true|false)", _line,
                               text, count=1, flags=re.MULTILINE | re.IGNORECASE)
         if new_text == text:
             return text.find(_line) >= 0
@@ -248,7 +278,7 @@ def import_skill(source: str | Path, scope: str, workspace_root: str | Path) -> 
         root.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(entry, target)
         new_entry = target
-    set_skill_enabled(str(new_entry), False)
+    set_skill_flag(str(new_entry), "enabled", False)
     return slug, ""
 
 

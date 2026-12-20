@@ -1816,8 +1816,8 @@ def main() -> int:
                     sab.style.display = 'block';
                     await loadSkillsUI();
                     const item = document.querySelector('#skills-list details.skill-item');
-                    const sw = item.querySelector('label.cfl-sw');
-                    sw.click();
+                    item.querySelector('label.skill-on').click();
+                    item.querySelector('label.skill-auto').click();
                     await new Promise(r => setTimeout(r, 50));
                     const openAfterSwitch = item.open;
                     item.querySelector('summary').click();
@@ -1833,7 +1833,8 @@ def main() -> int:
                 }""")
                 check("8j8. skills: a row per skill, the switch toggles without opening, the row opens to the text",
                       skill_rows["tools"] and not skill_rows["openAfterSwitch"] and skill_rows["open"]
-                      and skill_rows["posted"] == [{"name": "pdf-tools", "enabled": True}]
+                      and skill_rows["posted"] == [{"name": "pdf-tools", "enabled": True},
+                                                   {"name": "pdf-tools", "auto": False}]
                       and skill_rows["body"] == "# PDF\nUse pypdf." and skill_rows["bodyVisible"]
                       and "pdf-tools" in skill_rows["head"] and "all projects" in skill_rows["head"],
                       repr(skill_rows))

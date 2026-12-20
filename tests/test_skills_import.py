@@ -10,6 +10,9 @@ Pinned here:
   4. a long skill body is cut in the coder prompt, with the path to the rest
   5. "Write skill" stores the model's skill switched off; a non-skill answer
      is reported and writes nothing
+  6. auto off: the trigger no longer adds the skill, the model can still pick it
+  7. the skill menu (Model picks skills) lists name, description and a path
+     read_file can open; read_file reads the all-projects folder, writes do not
 """
 import asyncio
 import os
@@ -64,13 +67,13 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
               and "pdf tools" in sk["trigger_keywords"])
 
         # 3: the switch adds the missing line, then flips it
-        check("3a switching on works", SK.set_skill_enabled(sk["_path"], True)
+        check("3a switching on works", SK.set_skill_flag(sk["_path"], "enabled", True)
               and [s["name"] for s in SK.load_skills(ws)] == ["pdf-tools"])
         check("1b the name in the prompt picks it",
               [s["name"] for s in SK.match_skills(SK.load_skills(ws), "fill the form with pdf tools")] == ["pdf-tools"]
               and SK.match_skills(SK.load_skills(ws), "fix the login page") == []
               and SK.match_skills([dict(sk, trigger_keywords=["ui"])], "build the parser") == [])
-        check("3b switching on twice is still ok", SK.set_skill_enabled(sk["_path"], True))
+        check("3b switching on twice is still ok", SK.set_skill_flag(sk["_path"], "enabled", True))
 
         name2, err2 = SK.import_skill(src, "project", ws)
         check("2c the same name twice is refused", name2 == "" and "already exists" in err2, err2)
@@ -83,6 +86,46 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
         name4, err4 = SK.import_skill(flat, "global", ws)
         check("2e a single file goes to the all-projects folder",
               name4 == "commit-style" and (home / ".hivemind" / "skills" / "commit-style.md").is_file(), err4)
+
+        # 6: auto off
+        check("6 auto off: the trigger no longer adds it", SK.set_skill_flag(sk["_path"], "auto", False)
+              and SK.match_skills(SK.load_skills(ws), "fill the form with pdf tools") == []
+              and [s["name"] for s in SK.load_skills(ws)] == ["pdf-tools"])
+
+        # 7: menu + read access
+        from utils.file import _inline_check_workspace
+        menu = SK.format_skill_menu(SK.load_skills(ws, include_disabled=True), ws)
+        check("7a the menu names each skill with a path read_file can open",
+              "- pdf-tools: Work with PDF files. (read_file .hivemind/skills/pdf-tools/SKILL.md)" in menu
+              and "(read_file ~/.hivemind/skills/commit-style.md)" in menu, menu)
+        g = home / ".hivemind" / "skills" / "commit-style.md"
+        check("7b read_file may read the all-projects skills, write_file may not",
+              _inline_check_workspace(g, str(ws), "read_file") is None
+              and "PATH_OUTSIDE_WORKSPACE" in str(_inline_check_workspace(g, str(ws), "write_file"))
+              and "PATH_OUTSIDE_WORKSPACE" in str(_inline_check_workspace(home / "other.txt", str(ws), "read_file")))
+
+        # 7c: the coder prompt gets the menu only with the option on
+        import contextlib
+        from types import SimpleNamespace
+        from core.duo_runner import _duo_build_preloop_hints
+
+        async def _emit(ev):
+            return ev
+
+        async def _hints(on: bool) -> str:
+            out: dict = {}
+            ctx = SimpleNamespace(settings={"duo_repo_memory_enabled": False, "duo_symbol_ref_enabled": False,
+                                            "skills_model_select": on},
+                                  user_input="write the release notes", emit=_emit)
+            gen = _duo_build_preloop_hints(ctx, str(ws), False, out)
+            async with contextlib.aclosing(gen):
+                _ = [ev async for ev in gen]
+            return out["coder_dyn_hints"]
+
+        on_hints, off_hints = asyncio.run(_hints(True)), asyncio.run(_hints(False))
+        check("7c Model picks skills: the coder sees the menu only when on",
+              "[Skills you can use" in on_hints and "- pdf-tools:" in on_hints
+              and "[Skills you can use" not in off_hints, on_hints[-300:])
 
         # 4: body cut
         long_sk = dict(sk, body="x" * (SK.SKILL_BODY_MAX_CHARS + 500))

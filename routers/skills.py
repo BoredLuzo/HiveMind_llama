@@ -3,7 +3,7 @@ import logging
 
 from fastapi import APIRouter, Request
 
-from hive_functions.skills import import_skill, load_skills, set_skill_enabled, skills_root, write_skill_md
+from hive_functions.skills import import_skill, load_skills, set_skill_flag, skills_root, write_skill_md
 
 logger = logging.getLogger("hivemind.server")
 
@@ -53,6 +53,7 @@ async def list_skills(workspace: str = ""):
             "trigger_paths": s["trigger_paths"],
             "priority": s["priority"],
             "enabled": s["enabled"],
+            "auto": s.get("auto", True),
             "source": s["source"],
             "version": s["version"],
             "path": s.get("_path", ""),
@@ -129,7 +130,8 @@ async def write_skill_ep(req: Request):
 async def toggle_skill(req: Request):
     body = await req.json()
     name = str(body.get("name", "")).strip()
-    enabled = bool(body.get("enabled", True))
+    key = "auto" if "auto" in body else "enabled"
+    value = bool(body.get(key, True))
     if not name:
         return {"ok": False, "reason": "name required"}
     ws, err = _resolve_ws_param(body.get("workspace"))
@@ -142,5 +144,5 @@ async def toggle_skill(req: Request):
     if target is None:
         return {"ok": False, "reason": f"skill '{name}' not found"}
     path = target.get("_path", "")
-    ok = set_skill_enabled(path, enabled) if path else False
-    return {"ok": ok, "name": name, "enabled": enabled}
+    ok = set_skill_flag(path, key, value) if path else False
+    return {"ok": ok, "name": name, key: value}

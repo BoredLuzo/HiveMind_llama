@@ -2436,6 +2436,11 @@ async def _duo_build_preloop_hints(
                     "type": "status",
                     "content": f"🧩 Loaded {min(len(_matched_skills), 3)} matched skill(s).",
                 })
+            if ctx.settings.get("skills_model_select", False):
+                from hive_functions.skills import format_skill_menu
+                _menu = format_skill_menu([s for s in _skills_loaded if s not in _matched_skills[:3]], _ws_str)
+                if _menu:
+                    _coder_dyn_hints += "\n\n" + _menu + "\n"
     except Exception as _sk_err:
         if isinstance(_sk_err, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
             raise
