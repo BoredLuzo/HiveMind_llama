@@ -70,7 +70,7 @@ def _comments() -> dict[str, str]:
         lines.extend(_defaults_lines(_src))
     out: dict[str, str] = {}
     for i, line in enumerate(lines):
-        m = re.match(r'\s*"([a-z0-9_]+)":\s*[^#]*,\s*(?:#\s*(.*))?$', line)
+        m = re.match(r'\s*"([a-z0-9_]+)":\s*[^#]*[,{]\s*(?:#\s*(.*))?$', line)
         if not m:
             continue
         note = (m.group(2) or "").strip()

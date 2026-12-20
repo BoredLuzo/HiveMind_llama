@@ -3,7 +3,8 @@
 
 Every tests/test_*.py used to carry its own copy of the `check()` counter +
 summary boilerplate. This module is the ONE implementation; it imports
-nothing from the project, adds no checks of its own and does not change any
+nothing from the project (only tests/_test_tmp.py, the temp folder rule), adds no
+checks of its own and does not change any
 assertion - suites keep their output shape and exit codes:
 
     from tests._harness import Harness
@@ -33,7 +34,10 @@ Constructor knobs reproduce the historical per-suite line formats:
 
 import os
 
+from tests._test_tmp import use_run_tmp
+
 os.environ.setdefault("HIVEMIND_NO_NOTIFY", "1")
+use_run_tmp()
 
 
 class Harness:

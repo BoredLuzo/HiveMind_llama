@@ -78,7 +78,6 @@ def test_hardware_autofit_tiers_and_validation() -> None:
     check("A100 80GB tier sets datacenter defaults",
           t80 == "datacenter_40gb_plus"
           and p80["vram_budget_gb"] == 75.2
-          and p80["max_concurrent_models"] == 4
           and p80["llama_max_slots"] == 4
           and p80["duo_ubatch"] == 1024
           and p80["llama_kv_cache_type"] == "q8_0"
@@ -87,10 +86,10 @@ def test_hardware_autofit_tiers_and_validation() -> None:
           and p80["llama_cache_ram_mib"] == 4096)
     check("A100 40GB tier scales budget to 37.6GB",
           t40 == "datacenter_40gb_plus" and p40["vram_budget_gb"] == 37.6)
-    check("24GB GPU tier sets 22.1GB + concurrency 3",
+    check("24GB GPU tier sets 22.1GB + slots 3",
           t24 == "high_vram_24gb"
           and p24["vram_budget_gb"] == 22.1
-          and p24["max_concurrent_models"] == 3
+          and p24["llama_max_slots"] == 3
           and p24["duo_ubatch"] == 1024)
     check("16GB GPU tier sets 14.4GB + q4_0",
           t16 == "mid_vram_12_16gb"
@@ -102,8 +101,7 @@ def test_hardware_autofit_tiers_and_validation() -> None:
     check("explicit 8gb profile ignores 80GB GPU and applies 7.5GB reference defaults",
           t_ref == "8gb_reference"
           and p_ref["vram_budget_gb"] == 7.5
-          and p_ref["max_model_size_gb"] == 6.0
-          and p_ref["prefer_smaller_models"] is True
+          and p_ref["llama_max_slots"] == 3
           and p_ref["duo_parallel_preexplore"] is False
           and p_ref["llama_kv_cache_type"] == "q4_0")
 

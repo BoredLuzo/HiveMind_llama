@@ -212,6 +212,7 @@ _*.py
 !tools/handlers/_win_shims.py
 !tests/_harness.py
 !tests/_silent_choice.py
+!tests/_test_tmp.py
 *.zip
 dist/
 *.bundle

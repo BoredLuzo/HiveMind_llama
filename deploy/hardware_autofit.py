@@ -138,12 +138,8 @@ def _reference_8gb_patch() -> dict[str, object]:
     """Exact 8 GB reference defaults aligned with settings_defaults.py."""
     return {
         "vram_budget_gb": 7.5,
-        "max_model_size_gb": 6.0,
-        "prefer_smaller_models": True,
-        "max_concurrent_models": 2,
         "llama_max_slots": 3,
         "duo_ubatch": 512,
-        "llama_ubatch_size": 512,
         "duo_parallel_preexplore": False,
         "duo_evict_planner_on_coder": True,
         "llama_kv_cache_type": "q4_0",
@@ -185,12 +181,8 @@ def compute_profile_patch(
         tier = "datacenter_40gb_plus"
         patch = {
             "vram_budget_gb": round(vram_val * 0.94, 1),
-            "max_model_size_gb": round(vram_val * 0.85, 1),
-            "prefer_smaller_models": False,
-            "max_concurrent_models": 4,
             "llama_max_slots": 4,
             "duo_ubatch": 1024,
-            "llama_ubatch_size": 1024,
             "duo_parallel_preexplore": False,
             "duo_evict_planner_on_coder": False,
             "llama_kv_cache_type": "q8_0",
@@ -200,12 +192,8 @@ def compute_profile_patch(
         tier = "high_vram_24gb"
         patch = {
             "vram_budget_gb": round(vram_val * 0.92, 1),
-            "max_model_size_gb": round(vram_val * 0.82, 1),
-            "prefer_smaller_models": False,
-            "max_concurrent_models": 3,
             "llama_max_slots": 3,
             "duo_ubatch": 1024,
-            "llama_ubatch_size": 1024,
             "duo_parallel_preexplore": False,
             "duo_evict_planner_on_coder": False,
             "llama_kv_cache_type": "q8_0",
@@ -215,12 +203,8 @@ def compute_profile_patch(
         tier = "mid_vram_12_16gb"
         patch = {
             "vram_budget_gb": round(vram_val * 0.90, 1),
-            "max_model_size_gb": round(vram_val * 0.78, 1),
-            "prefer_smaller_models": False,
-            "max_concurrent_models": 2,
             "llama_max_slots": 3,
             "duo_ubatch": 512,
-            "llama_ubatch_size": 512,
             "duo_parallel_preexplore": False,
             "duo_evict_planner_on_coder": True,
             "llama_kv_cache_type": "q4_0",

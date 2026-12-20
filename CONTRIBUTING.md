@@ -94,6 +94,15 @@ Every measured process writes its own parallel `.coverage.*` file (via
 runs and the release zip are untouched: `.coveragerc`, the helper scripts and
 `requirements-dev.txt` are `export-ignore`, the data files are gitignored.
 
+## Temporary test files
+
+The suites write only below `%LOCALAPPDATA%\Temp\hivemind_tests` (the system temp
+folder on Linux), never into the checkout, which Windows Search would index. Set
+`HIVEMIND_TEST_TMP` to use another folder, for example on a second SSD or a RAM
+disk. Each run deletes its own folder; what a killed run leaves behind is removed
+by the first run a day later. Create scratch folders with `tempfile` and without
+a `dir=` inside the project.
+
 ## Before a release
 
 1. `python tests\run_regressions.py` — offline suite (no LLM, no models).

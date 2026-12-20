@@ -166,7 +166,7 @@ def _is_valid_exe(path: Path) -> bool:
         return False
 
 
-def ensure_silent_choice_dir() -> str | None:
+def ensure_silent_choice_dir(base: Path | None = None) -> str | None:
     """Return a directory containing a silent ``choice.exe`` shim on Windows.
 
     Returns ``None`` on non-Windows platforms or if compilation fails.
@@ -174,7 +174,7 @@ def ensure_silent_choice_dir() -> str | None:
     if os.name != "nt":
         return None
     digest = hashlib.sha256(_CHOICE_CS.encode("utf-8")).hexdigest()[:12]
-    cache_dir = Path(tempfile.gettempdir()) / f"hivemind_silent_choice_{digest}"
+    cache_dir = (base or Path(tempfile.gettempdir())) / f"hivemind_silent_choice_{digest}"
     target_exe = cache_dir / "choice.exe"
     if _is_valid_exe(target_exe):
         return str(cache_dir)
@@ -194,8 +194,8 @@ def ensure_silent_choice_dir() -> str | None:
             res = subprocess.run(
                 [str(csc), "/nologo", "/optimize+", f"/out:{tmp_exe.name}", tmp_cs.name],
                 cwd=str(cache_dir),
-                capture_output=True,
-                text=True,
+                env={**os.environ, "TMP": str(cache_dir), "TEMP": str(cache_dir)},
+                capture_output=True,  # bytes: csc prints in the OEM code page
                 timeout=30,
             )
             if res.returncode != 0 or not _is_valid_exe(tmp_exe):

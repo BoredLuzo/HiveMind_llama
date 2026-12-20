@@ -46,15 +46,15 @@ DEFAULT_SETTINGS = {
     # ════════════════════════════════════════════════════════════════════════
     # A) WORKSPACE & BASIS
     # ════════════════════════════════════════════════════════════════════════
-    "workspace":               "",
-    "workspace_force_ui":      True,
+    "workspace":               "",  # Project folder for Code, and for Chat when its workspace access is set to the project folder. Empty = the isolated default workspace.
+    "workspace_force_ui":      True,  # On = runs always use the workspace set here. Off = a project path in the prompt can win. Chat mode ignores this.
     "server_port":             8001,
     "models_dir":              "",
-    "agents":                  DEFAULT_AGENT_CFG,
+    "agents":                  DEFAULT_AGENT_CFG,  # Model, temperature, output budget and thinking per role. The agent cards edit this.
     # CARD-BOOKKEEPING (written by the agent-card save path; read by presets)
     "agents_user_model_choice": {},
     "agents_user_sampling_choice": {},
-    "max_iterations":          2,
+    "max_iterations":          2,  # Refiner and critic passes in Pipeline, coder and critic rounds in Critic-Duo.
     # DEFAULT-MODE: chat, auto, pipeline or code_duo. "simple" is the old name of chat.
     "mode":                    "chat",
     "active_preset":           None,
@@ -62,10 +62,10 @@ DEFAULT_SETTINGS = {
     # ════════════════════════════════════════════════════════════════════════
     # B) VRAM & GPU
     # ════════════════════════════════════════════════════════════════════════
-    "vram_budget_gb":          7.5,
+    "vram_budget_gb":          7.5,  # GPU memory HiveMind may use for models. About 0.5 GB below the card's total leaves room for the desktop.
     "safe_profile_policy":     "default_8gb_v1",
     "safe_profile_matrix_file": "model_configs/safe_profile_matrix.json",
-    "default_keep_alive":      "10m",
+    "default_keep_alive":      "10m",  # How long an unused model stays loaded (10m, 300 for seconds; a negative number = never unload).
     # DEBUG-DUMP (2026-10-16): request instrumentation. Off by default; when
     # set, every model request is written to
     # logs/telemetry/dump_<role>_<chatid>_<ts>.json exactly as sent
@@ -73,21 +73,16 @@ DEFAULT_SETTINGS = {
     # the switch is discoverable and round-trips through settings.json instead
     # of requiring a hand-edited file.
     "debug_dump_request":      False,
-    "smart_preload_keep_alive": "10m",
-    "max_concurrent_models":   2,
-    "allow_cpu_offload":       True,
-    "warn_on_cpu_offload":     True,
-    "max_model_size_gb":       6.0,
-    "prefer_smaller_models":   True,
-    "pin_direct_after_response": False,
-    "judge_keepalive_enabled": False,
+    "smart_preload_keep_alive": "10m",  # How long models stay loaded after a Code or Pipeline run releases them.
+    "pin_direct_after_response": False,  # Keep the Chat model loaded after an answer, so the next message starts faster.
+    "judge_keepalive_enabled": False,  # Keep the judge model loaded between runs when it fits next to the others.
     "duo_worker_slots":        2,
-    "moe_cpu_experts":         {},
+    "moe_cpu_experts":         {},  # Per model: how many expert layers of a MoE model stay in system RAM. Empty = the model profile decides.
     # EXPERT-CACHE (2026-11-03): opt-in llama.cpp --moe-cache-mib. Keeps hot
     # MoE experts in VRAM (decode only, small batches). 0 = off. Vulkan builds
     # can crash at load (#30697); the loader retries once without the flag.
     "moe_cache_mib":           0,
-    "llama_mlock":             True,
+    "llama_mlock":             True,  # Lock model memory in RAM so Windows or Linux cannot swap it out.
     # LARGE-MOE MLOCK SKIP: llama_mlock=True forces --load-mode mmap+mlock,
     # which on large MoE GGUFs (>12 GB, experts streamed from RAM) measures
     # up to 4.7x slower decode than load-mode none (llama-bench tg128 on the
@@ -109,8 +104,8 @@ DEFAULT_SETTINGS = {
     # distribution (moe_cpu_experts) or a fixed --n-gpu-layers. Target is the
     # per-device margin in MiB (0 = llama default).
     "llama_fit":               True,
-    "llama_fit_target_mib":    0,
-    "gpu_backend":             "",
+    "llama_fit_target_mib":    0,  # Free VRAM in MiB that llama.cpp auto-fit leaves on the card (0 = llama.cpp default).
+    "gpu_backend":             "",  # llama.cpp build to use: vulkan, cuda, rocm or cpu. Empty = detect. update_llama saves the build it installed.
     # VULKAN-WDDM-PIN (2026-11-17): on Windows Vulkan (AMD/Intel/Nvidia dGPUs
     # with ReBAR), ggml-vulkan prefers HOST_VISIBLE|DEVICE_LOCAL heaps that WDDM
     # can silently demote into shared system RAM under GPU commit pressure
@@ -125,11 +120,10 @@ DEFAULT_SETTINGS = {
     # offloading (fewer RAM-streaming passes over the expert weights), at the
     # cost of a larger VRAM compute buffer. Test lever for slow post-compression
     # prefill; revert to 256 if a load OOMs on tight GPUs.
-    # Canonical key (the older llama_ubatch_size below stays as the alias).
+    # Canonical key (legacy llama_ubatch_size in old settings/presets is still accepted as an alias).
     # 512 is the shipped >=6 GB baseline (+~70% prefill on 4B vs unset/256 for
     # ~72 MiB compute buffer); tight <6 GB GPUs can lower to 256.
     "duo_ubatch":              512,
-    "llama_ubatch_size":       512,
     # MoE UBATCH RAISE: 0 = the model profile decides ("ubatch" key, MoE
     # models only — e.g. the 35B-A3B profile ships 512 for the measured
     # +24..55% prefill); a value > 0 forces this ubatch for every MoE model;
@@ -144,7 +138,7 @@ DEFAULT_SETTINGS = {
     # and a host-side prompt cache per slot, and both grow with how much a slot
     # has processed. A long run got slower the longer it ran. 0 disables.
     "llama_ctx_checkpoints":   4,
-    "llama_cache_ram_mib":     1024,
+    "llama_cache_ram_mib":     1024,  # System RAM in MiB for llama.cpp's prompt cache per model (0 = off).
     # VRAM pre-flight gate (2026-10-11): when True (default), loads estimated
     # not to fit are refused before llama-server starts (estimate can be
     # wrong for foreign models - turning this OFF makes the engine attempt
@@ -173,14 +167,14 @@ DEFAULT_SETTINGS = {
     # write/run/tests/lsp_diagnostics + optional subagent) instead of "full"
     # (33 base + git/web/MCP/browser/LSP extras). Full is opt-in.
     "duo_coder_tool_tier":     "core",
-    "duo_use_pipeline":        False,
-    "duo_critic_tools":        False,
+    "duo_use_pipeline":        False,  # Run the Pipeline agents before the coder in Critic-Duo.
+    "duo_critic_tools":        False,  # Let the critic read files with tools instead of judging from the text alone.
     # CHUNKING DEFAULT OFF (2026-10-27, owner): stays a working opt-in, but a
     # fresh install runs one coder pass (the planner subtasks are skipped
     # with an honest status) instead of silently chunking.
     "duo_chunking":            False,
-    "duo_coding_mode":         True,
-    "duo_pre_explore":         False,
+    "duo_coding_mode":         True,  # Treat Code runs as coding tasks (files, tests). Off = the critic judges general answers.
+    "duo_pre_explore":         False,  # Let explorer models read the project before the planner starts.
     # UI state only: remembers the Duo "pair" selector position. The same
     # request also sets agents.duo_coder.model, which IS what the engine reads.
     "duo_pair":                "focused",
@@ -188,8 +182,8 @@ DEFAULT_SETTINGS = {
     # instead of stopping at the round limit. Turn off for a quick answer.
     "until_finished":          True,
     "duo_runtime_profile":     "balanced",
-    "duo_profile_speed_model": "",
-    "duo_profile_quality_model": "",
+    "duo_profile_speed_model": "",  # Model behind the Speed entry of the Critic-Duo model pair.
+    "duo_profile_quality_model": "",  # Model behind the Quality entry of the Critic-Duo model pair.
     # DEFAULT-SUBMODE: the agentic coder (one model, solo in VRAM) is the
     # default; the Critic-Duo is one click away and costs a second model.
     "duo_agentic_mode":        True,
@@ -201,46 +195,46 @@ DEFAULT_SETTINGS = {
     # "shadow" computes and logs but does not decide.
     #   off | shadow | on
     "routing_decider":          "auto",
-    "routing_judge":            "on",
+    "routing_judge":            "on",  # Judge model that routes Auto messages the rules and the decider leave open: off, shadow (log only) or on.
     # Who decides whether a planner is needed?
     #   auto    = decider when running, otherwise judge (avoids the GPU hit)
     #   decider | judge = fixed
     #   always | never  = planner always / never
     "routing_planner":          "auto",
-    "routing_decider_model":    "fastino/GLiNER2.5-Decide",
+    "routing_decider_model":    "fastino/GLiNER2.5-Decide",  # Decider model: a Hugging Face name or a local folder.
     # Below this confidence the decision is marked uncertain (and goes to
     # the judge when active). Calibrated on the multi-label action labels:
     # hits were 0.49-0.92 (median 0.72) - 0.85 would have escalated almost
     # everything.
     "routing_decider_threshold": 0.55,
-    "duo_agentic_thinking":    False,
+    "duo_agentic_thinking":    False,  # Let the planner think before it writes the plan.
     "_thinking_before_chunking": None,  # persisted user-preference before chunking forced thinking ON
     # Automatic/override keys that DEFAULT_SETTINGS now exposes explicitly
     # (previously only implicit read fallbacks in the consumers).
     "duo_coder_model":          "",
-    "duo_critic_model":         "",
+    "duo_critic_model":         "",  # Critic model in Critic-Duo. Empty = the coder's model.
     "duo_caps":                 {},
-    "duo_pyright_path":         "",
+    "duo_pyright_path":         "",  # Full path of pyright when HiveMind does not find it by itself.
 
     # ════════════════════════════════════════════════════════════════════════
     # ════════════════════════════════════════════════════════════════════════
-    "duo_run_timeout_seconds": 420,
-    "duo_run_timeout_critical_seconds": 900,
-    "duo_until_finished_cap":  999999,
+    "duo_run_timeout_seconds": 420,  # Time limit in seconds of a Code run when Until Finished is off.
+    "duo_run_timeout_critical_seconds": 900,  # Time limit in seconds of a run with the critical profile.
+    "duo_until_finished_cap":  999999,  # Most tool rounds of an Until Finished run.
     # UNTIL-FINISHED-BOUND (2026-11-02): until-finished runs are meant to work
     # for hours - the owner can always kill a run (/stop, the Stop button, the
     # phone). The wall clock is therefore generous by default (24 h) and only
     # there so a wedged model cannot hold the machine forever; raise it up to
     # 72 h when a task genuinely needs it.
     "duo_until_finished_max_hours": 24,
-    "duo_rounds_balanced_cap": 3,
-    "duo_read_timeout":        390,
-    "duo_run_bash_build_timeout_s": 600,
-    "duo_llm_slow_timeout_s":  300,
-    "duo_max_tool_rounds_runtime_cap": 300,
-    "duo_max_tool_rounds":     64,
-    "duo_tool_output_ttl":     3,
-    "duo_compress_threshold":  0,
+    "duo_rounds_balanced_cap": 3,  # Most coder and critic rounds in Critic-Duo with the balanced profile.
+    "duo_read_timeout":        390,  # Longest wait in seconds for the next piece of model output during coder tool rounds.
+    "duo_run_bash_build_timeout_s": 600,  # Time limit in seconds for build and install commands in run_bash.
+    "duo_llm_slow_timeout_s":  300,  # Longest wait in seconds for model output in Chat, critic and vision calls.
+    "duo_max_tool_rounds_runtime_cap": 300,  # Upper limit for tool rounds of a run when Until Finished is off.
+    "duo_max_tool_rounds":     64,  # Tool rounds of a run when Until Finished is off (the balanced profile uses 70 % of it).
+    "duo_tool_output_ttl":     3,  # How many rounds an old tool output stays in full before it may be shortened.
+    "duo_compress_threshold":  0,  # Tokens at which the coder's history is compressed (0 = automatic, from the context size).
     # CACHE-FRIENDLY (2026-09-04): protect the llama.cpp prefix cache.
     # LEGACY-REMOVAL (2026-09-09): duo_cache_friendly_ctx was removed —
     # compression-first is the only regime.
@@ -276,15 +270,15 @@ DEFAULT_SETTINGS = {
     # summary and can resolve the threshold crossing without it — no LLM
     # call, no slot evict.
     "duo_mask_before_compress":  True,
-    "duo_compress_overflow_reserve": 1024,
+    "duo_compress_overflow_reserve": 1024,  # Tokens kept free for the answer when the compression point is calculated.
     # Chars kept from tool output when a compression tail-caps it (read by
     # duo_runner with an 8000 fallback).
     "duo_compress_tail_tool_max_chars": 8000,
-    "duo_max_compressions":      40,
-    "duo_compress_model":        "auto",
-    "duo_compress_llm_timeout_s": 180,
-    "duo_compress_local_only":   False,
-    "session_compress_threshold": 20,
+    "duo_max_compressions":      40,  # Most compressions per run.
+    "duo_compress_model":        "auto",  # Model that writes the summary. auto = a light model when it fits, else the coder's model.
+    "duo_compress_llm_timeout_s": 180,  # Longest wait in seconds for the summary before a simple built-in one is used.
+    "duo_compress_local_only":   False,  # Skip the model summary and always use the fast built-in one.
+    "session_compress_threshold": 20,  # Number of chat messages after which older ones are summarized.
     # Fixed token budget for the direct-mode chat history; 0 (default) uses
     # history_reinject_pct_direct instead.
     "session_history_budget_tokens": 0,
@@ -295,18 +289,18 @@ DEFAULT_SETTINGS = {
     # newest turns; the agentic coder gets them as a marked block that
     # survives compression.
     "history_reinject_pct_direct": "auto",
-    "history_anchor_direct": True,
+    "history_anchor_direct": True,  # Always keep the first prompt of the chat in a Chat run's history.
     # Direct mode: summarize the turns that no longer fit (direct model).
     "history_summarize_direct": True,
-    "history_reinject_pct_agentic": "auto",
-    "history_anchor_agentic": True,
+    "history_reinject_pct_agentic": "auto",  # Chat history a Code run sees: off, auto (10 %) or a share of the coder's context in percent.
+    "history_anchor_agentic": True,  # Always keep the first prompt of the chat in a Code run's history.
 
     # ════════════════════════════════════════════════════════════════════════
     # E) EXPLORE, REPO-MAP & MEMORY
     # ════════════════════════════════════════════════════════════════════════
-    "duo_tree_scout_enabled":  True,
-    "duo_tree_scout_max_depth": 4,
-    "duo_tree_scout_max_files": 200,
+    "duo_tree_scout_enabled":  True,  # Give the explorers a listing of the project tree.
+    "duo_tree_scout_max_depth": 4,  # Folder levels in that listing.
+    "duo_tree_scout_max_files": 200,  # Files in that listing.
     "duo_static_map_chars":    0,   # 0 = tier-derived (rich: 8000); >0 = explicit static repo-map char budget
     # REPO-MAP-PIN (2026-09-06): put "## Static Repo-Map" into the system message
     # (byte-stable = cache-stable across compressions). Deltas/TODO consolidation
@@ -314,34 +308,34 @@ DEFAULT_SETTINGS = {
     # post-compress cached was ~6905/7137 (system+tools) and rose to ~8003 with
     # pinning - reference value in case a change breaks prefix stability.
     "duo_pin_static_map":      True,
-    "duo_coder_explore_chars": 0,
-    "duo_parallel_preexplore": False,
-    "duo_partition_max_files": 30,
-    "duo_pass_explore_files":  "touched",
-    "duo_pre_explore_timeout_seconds": 600,
-    "duo_pre_explore_max_tools": 20,
-    "duo_pre_explore_ctx":     4096,
-    "duo_pre_explore_ctx_char_ratio": 3.0,
-    "duo_pre_explore_tokens":  700,
-    "duo_pre_explore_llm_timeout_s": 600,
-    "duo_pre_explore_max_files_est": 15,
-    "duo_pre_explore_timeout_per_file_s": 20,
-    "duo_repo_memory_enabled": True,
-    "duo_repo_memory_top_k":   2,
-    "duo_repo_memory_min_score": 0.12,
-    "duo_symbol_ref_enabled":  True,
-    "duo_symbol_ref_top_k":    2,
-    "duo_symbol_ref_max_items": 120,
+    "duo_coder_explore_chars": 0,  # Characters of explorer notes the coder receives (0 = from the context size).
+    "duo_parallel_preexplore": False,  # Run several explorers at once. Needs VRAM for each of them.
+    "duo_partition_max_files": 30,  # Most files one explorer is given.
+    "duo_pass_explore_files":  "touched",  # Explorer file contents the coder receives: all, touched (files the plan changes) or none.
+    "duo_pre_explore_timeout_seconds": 600,  # Time limit in seconds for the whole exploration; large projects get more.
+    "duo_pre_explore_max_tools": 20,  # Most tool calls per explorer.
+    "duo_pre_explore_ctx":     4096,  # Context size in tokens of an explorer.
+    "duo_pre_explore_ctx_char_ratio": 3.0,  # Characters counted per token when explorer input is cut to size (1.8 to 8).
+    "duo_pre_explore_tokens":  700,  # Most output tokens of one explorer answer.
+    "duo_pre_explore_llm_timeout_s": 600,  # Longest wait in seconds for one explorer answer.
+    "duo_pre_explore_max_files_est": 15,  # File count assumed when the exploration time limit is estimated.
+    "duo_pre_explore_timeout_per_file_s": 20,  # Seconds added to the exploration time limit per file.
+    "duo_repo_memory_enabled": True,  # Show the coder notes from earlier runs in the same project.
+    "duo_repo_memory_top_k":   2,  # How many of these notes (1 to 4).
+    "duo_repo_memory_min_score": 0.12,  # How well a note must match the task (0 to 1).
+    "duo_symbol_ref_enabled":  True,  # Show the coder where the functions it will touch are used.
+    "duo_symbol_ref_top_k":    2,  # How many of these hints (1 to 4).
+    "duo_symbol_ref_max_items": 120,  # Most symbols searched for these hints (40 to 400).
 
     # ════════════════════════════════════════════════════════════════════════
     # F) PLANNER
     # ════════════════════════════════════════════════════════════════════════
-    "duo_planner_use_exec_model": True,
-    "duo_planner_model":       None,
-    "duo_planner_default_thinking": True,
-    "duo_planner_max_steps":   0,
-    "duo_thinking_per_chunk":  False,
-    "disable_thinking_in_planner": False,
+    "duo_planner_use_exec_model": True,  # Planner runs on the model that executes the plan. The two planner model settings below win over it.
+    "duo_planner_model":       None,  # Own model for the planner. Empty = the coder's model.
+    "duo_planner_default_thinking": True,  # Planner thinks by default when Planner Thinking was never set.
+    "duo_planner_max_steps":   0,  # Most steps in a plan (0 = the planner decides).
+    "duo_thinking_per_chunk":  False,  # Think again before each step when the plan runs in chunks.
+    "disable_thinking_in_planner": False,  # Planner does not think unless Planner Thinking is on.
     # PLANNER-OUTPUT-BUDGET (0.99.2, user decision): visible task budget
     "duo_planner_max_tokens":  8000,
     # Planner on/off for the request path (server.py reads this key).
@@ -350,12 +344,12 @@ DEFAULT_SETTINGS = {
     "duo_planner_enabled":     True,
     # Thinking budget of the planner. 4k was too tight for complex plans.
     "duo_planner_thinking_budget": 8000,
-    "duo_planner_ctx_cap":     None,
-    "duo_planner_ctx_target":  None,
-    "duo_planner_use_coder_ctx": True,
-    "duo_planner_ensure_load_timeout_s": 300,
-    "duo_planner_thinking_timeout_s": 600,
-    "duo_soft_planner_wall_timeout_s": 300,
+    "duo_planner_ctx_cap":     None,  # Upper limit in tokens for the planner's context. Empty = no limit of its own.
+    "duo_planner_ctx_target":  None,  # Planner context in tokens when it does not share the coder's. Empty = automatic.
+    "duo_planner_use_coder_ctx": True,  # Planner shares the coder's model and context, so no second model is loaded.
+    "duo_planner_ensure_load_timeout_s": 300,  # Longest wait in seconds until the planner model is loaded.
+    "duo_planner_thinking_timeout_s": 600,  # Time limit in seconds for a plan with thinking.
+    "duo_soft_planner_wall_timeout_s": 300,  # Time limit in seconds for a plan without thinking.
     "duo_planner_ttl_seconds": 0,    # 0 = auto (450s), >0 = Override
     "duo_coder_ttl_seconds":   0,    # 0 = auto (420s), >0 = Override
     # Preload --mmproj on the coder slot even on text-only tasks so mid-run
@@ -372,10 +366,10 @@ DEFAULT_SETTINGS = {
     # starts and the models differ (frees VRAM for coder ctx; costs one
     # reload when switching back).
     "duo_evict_planner_on_coder": True,
-    "duo_coder_ctx_agentic":   None,
-    "duo_coder_ctx_normal":    None,
-    "duo_coder_tool_thinking": False,
-    "duo_coder_tool_thinking_auto_mode": "off",
+    "duo_coder_ctx_agentic":   None,  # Coder context in tokens for agentic runs. Empty = automatic.
+    "duo_coder_ctx_normal":    None,  # Coder context in tokens for Critic-Duo. Empty = automatic.
+    "duo_coder_tool_thinking": False,  # Let the coder think before every tool call.
+    "duo_coder_tool_thinking_auto_mode": "off",  # When the coder thinks before a tool call: off, on_fail (after a failed call) or always.
     # REASONING-EFFORT (2026-11-22): template-driven composer reasoning effort /
     # thinking toggle ("auto" inherits per-agent sidebar/card settings + model
     # profile defaults; independent of Think-Budget sliders). A number between
@@ -403,15 +397,15 @@ DEFAULT_SETTINGS = {
     # coupled to the token budget: max_chars ~ budget_tokens * factor - overhead.
     # Step; cap 3.3 (documented measured value).
     "duo_write_chars_per_token": 2.5,
-    "duo_coder_fallback_model": "",
-    "duo_critic_ctx":          None,
+    "duo_coder_fallback_model": "",  # Model to use when the planner's model cannot be loaded. Empty = pick an installed one.
+    "duo_critic_ctx":          None,  # Critic context in tokens. Empty = same as the Critic-Duo coder.
 
     # ════════════════════════════════════════════════════════════════════════
     # H) CRITIC, TESTS & PEER-RATINGS
     # ════════════════════════════════════════════════════════════════════════
-    "duo_peer_ratings_agentic": False,
-    "duo_tool_autopromote_max_rounds": 4,
-    "duo_test_feedback":       False,
+    "duo_peer_ratings_agentic": False,  # Let models rate each other after agentic runs too, not only after Critic-Duo.
+    "duo_tool_autopromote_max_rounds": 4,  # Tool rounds a run may add by itself when the coder is still making progress (0 = none).
+    "duo_test_feedback":       False,  # Old switch for both test settings. Only used when the two below are missing.
     # TEST-CHUNK-INVARIANT (2026-12-09): per-chunk tests require chunking.
     # With duo_chunking=false the value is forced off on settings load, POST
     # and preset apply, and the coder gates on it - a saved/preset true used
@@ -455,8 +449,8 @@ DEFAULT_SETTINGS = {
     # duo_auto_test_max_per_run auto-tests per run (unchanged files are never
     # re-tested) so edit/test loops stay impossible.
     "duo_auto_test_on_edit":   False,
-    "duo_auto_test_max_per_run": 2,
-    "duo_auto_test_timeout":   60,
+    "duo_auto_test_max_per_run": 2,  # Most automatic test runs per Code run.
+    "duo_auto_test_timeout":   60,  # Time limit in seconds for one automatic test run (10 to 180).
     # ERROR ROLLUP (2026-09-06): deterministic dedup of repeating test/compile
     # failures in the fix-loop (core/error_rollup.py). First failure full,
     # repeats rendered as PERSISTS/FIXED/REOPENED. Runtime state per run.
@@ -470,7 +464,7 @@ DEFAULT_SETTINGS = {
     # ════════════════════════════════════════════════════════════════════════
     # I) GIT, SANDBOX & SYSTEM
     # ════════════════════════════════════════════════════════════════════════
-    "duo_git_autocommit":      False,
+    "duo_git_autocommit":      False,  # Commit the changed files after a Code run.
     # Safety snapshots that Undo can go back to. Not commits: they do not show
     # in the git history and are never pushed (refs/hivemind/checkpoints/).
     "duo_git_checkpoints":     False,
@@ -483,7 +477,7 @@ DEFAULT_SETTINGS = {
     "duo_tool_sandbox":        True,
     # Job resource limits (0 = unlimited) for run_bash/run_python/background.
     "duo_tool_sandbox_max_mem_mb": 4096,
-    "duo_tool_sandbox_max_procs": 64,
+    "duo_tool_sandbox_max_procs": 64,  # Most processes one command may start (0 = no limit).
     # POSIX only (Linux/macOS): RLIMIT_CPU seconds per tool child. 0 = unset.
     "duo_tool_sandbox_max_cpu_s": 0,
     # POSIX only: opt-in enforcement of RLIMIT_AS/RLIMIT_NPROC (off by default).
@@ -494,7 +488,7 @@ DEFAULT_SETTINGS = {
     # and /budget/debug expose internals - all on an unauthenticated loopback API.
     # Off by default; the router is not even mounted until this is true.
     "debug_api_enabled":       False,
-    "read_guard_enabled":      True,
+    "read_guard_enabled":      True,  # Skip reading a file again that has not changed since the model last read it.
     # WRITE-GUARD duo_full (2026-09-06): blocks write_file on existing files
     # never seen in this run (rollback lever like duo_error_rollup /
     # duo_pin_static_map). False = old behavior (blind write_file allowed).
@@ -507,14 +501,14 @@ DEFAULT_SETTINGS = {
     # that edit to a fresh-context fix agent (same model weights, clean window).
     # Default ON (includes run_bash wedges; see EDIT_FAMILY_TOOLS).
     "duo_wedge_handoff_enabled":         True,
-    "duo_wedge_handoff_streak_threshold": 4,
-    "duo_wedge_handoff_max_per_run":     2,
-    "duo_wedge_handoff_timeout_s":       900,
-    "duo_wedge_handoff_max_rounds":      10,
+    "duo_wedge_handoff_streak_threshold": 4,  # Failed edits on one file in a row before the fix agent takes over.
+    "duo_wedge_handoff_max_per_run":     2,  # How often the fix agent may step in per run.
+    "duo_wedge_handoff_timeout_s":       900,  # Time limit in seconds for the fix agent.
+    "duo_wedge_handoff_max_rounds":      10,  # Tool rounds of the fix agent.
     # Output limit of the fix agent per round.
     "duo_wedge_handoff_max_tokens":      1200,
     "duo_wedge_handoff_model":           "",   # empty = coder model (fresh context, same weights)
-    "keep_awake_during_run":   True,
+    "keep_awake_during_run":   True,  # Keep the PC from going to sleep while a run is active.
     # Windows toasts for run start/end and approval cards.
     "desktop_notifications":   True,
     # UI-side only (B5, 2026-11-07): gates the browser's chat autosave - it
@@ -526,14 +520,14 @@ DEFAULT_SETTINGS = {
     # UI-side only: VRAM panel refresh interval (static/app.js). The engine
     # never reads it; listed so the postSettings key is discoverable.
     "vram_refresh_interval_s": 8,
-    "constraint_mode":         True,
-    "git_repo_url":            "",
-    "git_username":            "",
-    "git_email":               "",
+    "constraint_mode":         True,  # Pipeline: later passes only fix what the critic found instead of rewriting the answer.
+    "git_repo_url":            "",  # Remote repository to push to.
+    "git_username":            "",  # Name for commits, and the GitHub account for pushes.
+    "git_email":               "",  # Email address for commits.
     "git_token":               "",
-    "git_default_branch":      "main",
-    "git_commit_prefix":       "hivemind:",
-    "git_auto_push":           False,
+    "git_default_branch":      "main",  # Branch name for new repositories.
+    "git_commit_prefix":       "hivemind:",  # Text in front of automatic commit messages.
+    "git_auto_push":           False,  # Push after every automatic commit.
     # GIT-TOOLS-GATE (2026-11-12): git_status/git_commit require configured
     # git credentials (repo_url / username / email / token) AND not being
     # toggled off ("false"). Without credentials they remain effectively off.
@@ -542,7 +536,7 @@ DEFAULT_SETTINGS = {
     # ════════════════════════════════════════════════════════════════════════
     # J) WEBSEARCH & SEARXNG
     # ════════════════════════════════════════════════════════════════════════
-    "searxng_host":            "http://localhost:8888",
+    "searxng_host":            "http://localhost:8888",  # Address of your SearXNG server for web search.
     # --- Voice: speech-to-text (English only) ----------------------------
     # English only: one CLI call per request, tier chosen by RAM unless set.
     "stt_enabled":              False,
@@ -551,15 +545,15 @@ DEFAULT_SETTINGS = {
     "stt_translate":            False,   # whisper --translate (English target; whisper tiers only)
     "stt_threads":              0,        # 0 = min(4, cpu//2)
     "stt_preload":              False,    # warm whisper-server (whisper models only)
-    "stt_max_seconds":          300,
-    "stt_timeout_s":            120,
-    "stt_log_transcripts":      False,
+    "stt_max_seconds":          300,  # Longest recording in seconds.
+    "stt_timeout_s":            120,  # Time limit in seconds for one transcription.
+    "stt_log_transcripts":      False,  # Write recognized text to the log. Off keeps it private.
     # Send recorded mic WAV directly as input_audio to an audio-capable chat
     # model instead of running a separate STT transcription step first.
     "stt_direct_audio":         False,
     # Optional custom OpenAI-compatible STT HTTP server (when stt_model == "custom_http").
     "stt_custom_url":           "",
-    "stt_custom_model":         "",
+    "stt_custom_model":         "",  # Model name sent to the custom speech-to-text server. Empty = whisper-1.
     # --- Voice: text-to-speech (Pocket TTS, Underdog Woof, Active Audio Slot, or Custom HTTP) ---
     # Opt-in like STT: nothing starts until tts_enabled is on.
     # Default voice is anna (CC BY 4.0) at 1.08x; WSOLA applies speed factor.
@@ -567,25 +561,25 @@ DEFAULT_SETTINGS = {
     # TTS engine: "pocket", "woof", "audio_slot" (active audio-capable model slot),
     # or "custom_http" (any OpenAI-compatible /v1/audio/speech server).
     "tts_backend":               "pocket",
-    "tts_custom_url":            "",
-    "tts_custom_model":          "",
-    "tts_custom_voice":          "",
-    "tts_voice":                 "anna",
-    "tts_speed":                 1.08,
-    "tts_timeout_s":             120,
-    "tts_idle_stop_s":           900,
+    "tts_custom_url":            "",  # Address of a custom OpenAI-compatible text-to-speech server.
+    "tts_custom_model":          "",  # Model name sent to that server. Empty = tts-1.
+    "tts_custom_voice":          "",  # Voice name sent to that server.
+    "tts_voice":                 "anna",  # Voice used for reading aloud.
+    "tts_speed":                 1.08,  # Speaking speed (1.0 = normal).
+    "tts_timeout_s":             120,  # Time limit in seconds for one sentence.
+    "tts_idle_stop_s":           900,  # Stop the voice engine after this many seconds without use.
     # Read-aloud (frontend): what the UI speaks on its own when TTS is on.
     # Direct = the whole answer; agentic = the plan first, then the coder's
     # answer; ask/gate read the interactive cards. All default off.
     "tts_read_direct":           False,
-    "tts_read_agentic":          False,
-    "tts_read_ask":              False,
-    "tts_read_gate":             False,
+    "tts_read_agentic":          False,  # Read the plan and the answer of Code runs aloud.
+    "tts_read_ask":              False,  # Read questions from the model aloud.
+    "tts_read_gate":             False,  # Read approval requests aloud.
     # Telegram gateway voice (per bot, opt-in). The gateway reads these from
     # the engine, so the UI switches drive it; greying follows stt_enabled /
     # tts_enabled (a voice note needs STT, a voice answer needs TTS).
     "telegram_voice_in":         False,
-    "telegram_voice_out":        False,
+    "telegram_voice_out":        False,  # Send answers to the phone as voice notes too. Needs text-to-speech.
     # IMAGES (2026-11-01): a photo sent to the bot becomes a run with the
     # caption as prompt and the picture attached (engine /stream images).
     # Needs a vision-capable model for the active route, or a configured
@@ -594,13 +588,13 @@ DEFAULT_SETTINGS = {
     # PDF/text extraction limits (engine /documents/extract). The gateway
     # sends bytes, the engine answers text or a DOC_* code.
     "document_max_chars":        120000,
-    "document_max_pages":        40,
+    "document_max_pages":        40,  # Most pages read from an uploaded document.
     # What a phone run sends back (1.4.2). "both" = text + voice note, "text" =
     # text only, "voice" = only the model-generated answer as a voice note (the
     # progress lines stay text). telegram_progress_msgs turns the info lines off
     # entirely for a pure "results only" channel.
     "telegram_result_mode":      "both",
-    "telegram_progress_msgs":    True,
+    "telegram_progress_msgs":    True,  # Send progress messages to the phone during a run.
     # Warm the TTS engine when a run starts instead of when the first chunk is
     # ready - the sidecar then needs ~1 s per sentence instead of a 12 s cold
     # start. Useful for phone runs where nobody touched the PC.
@@ -619,33 +613,31 @@ DEFAULT_SETTINGS = {
     # regardless of host IP geolocation (multilingual engines like yahoo and
     # duckduckgo web still return native results when querying in German).
     "searxng_language":        "en",
-    "pipeline_websearch_enabled": True,
-    "duo_websearch_enabled":   False,
-    "websearch_auto_trigger":  True,
-    "duo_websearch_max_calls": 20,
-    "duo_install_max_calls":   3,
-    "duo_websearch_timeout_seconds": 20,
-    "duo_websearch_timeout_fast_seconds": 13,
-    "duo_websearch_timeout_critical_seconds": 24,
+    "pipeline_websearch_enabled": True,  # Web search in Pipeline runs.
+    "duo_websearch_enabled":   False,  # Web search tools in Chat and Code.
+    "websearch_auto_trigger":  True,  # Pipeline searches the web by itself when the question needs it. Off = only with /search.
+    "duo_websearch_max_calls": 20,  # Most web searches per run.
+    "duo_install_max_calls":   3,  # Most package installs per run.
+    "duo_websearch_timeout_seconds": 20,  # Time limit in seconds for one web search (5 to 60).
 
     # ════════════════════════════════════════════════════════════════════════
     # J2) DIRECT-CHAT-TOOLS (Simple/Direct-Mode Tool-Use, 2026-08-31)
     # ════════════════════════════════════════════════════════════════════════
-    "direct_tools_enabled":    True,
+    "direct_tools_enabled":    True,  # Let the Chat model use tools. Which ones is set by the tools tier.
     # run_bash shell on Windows: "auto" = Git Bash when present (small
     # models emit POSIX bash; powershell chokes on every line), else
     # powershell. "bash"/"powershell" force one.
     "run_bash_shell":          "auto",
     "direct_tools_tier":       "readonly",   # off | readonly | research | python | mcp | full
-    "direct_tools_max_rounds": 12,
+    "direct_tools_max_rounds": 12,  # Most tool rounds for one Chat answer.
     "direct_workspace_mode":   "temp",       # temp | workspace | unlocked
 
     # ════════════════════════════════════════════════════════════════════════
     # K) VISION
     # ════════════════════════════════════════════════════════════════════════
-    "vision_agent_enabled":    False,
+    "vision_agent_enabled":    False,  # Let a vision model describe images for models that cannot see them.
     "vision_agent_model":      "",  # Vision agent model ("" = auto-pick smallest capable installed model).
-    "vision_agent_mode":       "sequential",
+    "vision_agent_mode":       "sequential",  # Pipeline: describe the image before the analyst (sequential) or at the same time (parallel, needs VRAM for both).
     # MMPROJ ON TEXT-ONLY LOADS (default False = skip): the vision projector
     # (--mmproj, ~0.8-1.3 GB VRAM) is attached only when the request actually
     # carries images; a text-only load of a vision-capable model starts
@@ -655,13 +647,13 @@ DEFAULT_SETTINGS = {
     # gemma-4, hermes, llava, ...) always carry the projector even for pure
     # text/code runs.
     "vision_mmproj_always":    False,
-    "vision_preprocess_timeout_seconds": 30,
-    "vision_preprocess_load_timeout_seconds": 120,
+    "vision_preprocess_timeout_seconds": 30,  # Time limit in seconds for describing images, at least the load limit below.
+    "vision_preprocess_load_timeout_seconds": 120,  # Longest wait in seconds until the vision model is loaded.
     # PIPELINE-VISION (2026-08-19): feed images directly to multimodal pipeline agents?
     "pipeline_vision_direct":  False,
     # Per-role direct-image flags, e.g. {"analyst": true}.
     "pipeline_vision_roles":   {},
-    "image_desc_full_pipeline": False,
+    "image_desc_full_pipeline": False,  # Give the image description to every Pipeline agent, not only the analyst.
 
     # ════════════════════════════════════════════════════════════════════════
     # L) PRELOAD & PREFETCH
@@ -671,23 +663,23 @@ DEFAULT_SETTINGS = {
     # VRAM budget it can evict the model that is actually answering. Opt in when
     # the card has room.
     "smart_preload_enabled":   False,
-    "startup_preload_enabled": False,
-    "ui_low_vram_app_window":  False,
-    "ui_quickstart_done":      False,
+    "startup_preload_enabled": False,  # Load the planner model when HiveMind starts. Needs an own planner model.
+    "ui_low_vram_app_window":  False,  # Open HiveMind in a browser window that does not use the GPU. Frees about 300 to 500 MB of VRAM.
+    "ui_quickstart_done":      False,  # Quick Start was finished or skipped. Off = it opens again on the next page load.
     # auto = open while the model thinks, closed when it is done
     "ui_thinking_blocks":      "auto",
     # OFF (2026-10-18): warms the judge model before the routing decision - pure
     # latency win on a big card, an eviction risk on a small one. Opt-in.
     "judge_prefetch_before_complexity": False,
     "prefetch_agent_avgs":     {},
-    "prefetch_lead_seconds":   8.0,
-    "preload_workers_after_run": False,
+    "prefetch_lead_seconds":   8.0,  # How many seconds before an agent is due its model starts loading.
+    "preload_workers_after_run": False,  # Load the explorer models again after a run, ready for the next one.
 
     # ════════════════════════════════════════════════════════════════════════
     # M) AUTOMAP / ROUTING
     # ════════════════════════════════════════════════════════════════════════
     "automap_excluded":        [],
-    "model_capability_overrides": {},
+    "model_capability_overrides": {},  # Per model: correct what HiveMind assumes about tools, thinking or vision.
 
     # ════════════════════════════════════════════════════════════════════════
     # N) SUBAGENT-LITE
@@ -696,13 +688,13 @@ DEFAULT_SETTINGS = {
     # default off so fresh installs do not spawn extra delegate loads unless enabled.
     "subagent_lite_enabled":   False,
     "subagent_lite_model_ladder": [],  # Ordered model ladder for subagent-lite ([] = auto-pick).
-    "subagent_lite_ctx_default": 8192,
-    "subagent_lite_min_free_ram_gb": 5.0,
-    "subagent_lite_max_tools": 12,
-    "subagent_lite_max_tokens": 700,
-    "subagent_lite_timeout_s": 120,
-    "subagent_lite_cooldown_s": 60,
-    "subagent_lite_safety_margin_mib": 256,
+    "subagent_lite_ctx_default": 8192,  # Context in tokens of the helper agent.
+    "subagent_lite_min_free_ram_gb": 5.0,  # Free system RAM in GB needed to start the helper agent.
+    "subagent_lite_max_tools": 12,  # Most tool calls of the helper agent.
+    "subagent_lite_max_tokens": 700,  # Most output tokens per helper agent answer.
+    "subagent_lite_timeout_s": 120,  # Time limit in seconds for one helper agent answer.
+    "subagent_lite_cooldown_s": 60,  # Pause in seconds after the helper agent could not start.
+    "subagent_lite_safety_margin_mib": 256,  # Free VRAM in MiB that must remain when the helper agent's model loads.
 
     # ════════════════════════════════════════════════════════════════════════
     # O) SOUL & LEARNING
@@ -711,13 +703,13 @@ DEFAULT_SETTINGS = {
     # useful, but a fresh install should not grow background model work
     # nobody asked for - switch it on in the SOUL tab.
     "soul_skill_distillation": False,
-    "soul_skill_writing":      False,
-    "learning_preset_mode":    False,
+    "soul_skill_writing":      False,  # Write recurring patterns from your projects as skill files after a run.
+    "learning_preset_mode":    False,  # Use the learned SOUL text instead of the normal one.
 
     # ════════════════════════════════════════════════════════════════════════
     # P) ASK-USER (Pause + Resume)
     # ════════════════════════════════════════════════════════════════════════
-    "ask_user_timeout_until_finished_seconds": 300,
+    "ask_user_timeout_until_finished_seconds": 300,  # Until Finished: seconds to wait for your answer to a question before the run goes on alone.
     # ASK-USER-AUTO-PROCEED (W2-3, 2026-11-07): real engine setting. When on,
     # the ENGINE auto-answers an open ask_user question after 30 s
     # (AUTO_PROCEED_TIMEOUT_S, infra/ask_user_governor.py) - the safety net
@@ -726,8 +718,8 @@ DEFAULT_SETTINGS = {
     # wins over the fixed 30 s). Read at question time, so toggling applies
     # mid-run without a restart.
     "ask_user_auto_proceed":     False,
-    "ask_user_max_per_10min":  5,
-    "ask_user_auto_answer":    "Use best judgment, document decision in commit message.",
+    "ask_user_max_per_10min":  5,  # Most questions the model may ask in 10 minutes.
+    "ask_user_auto_answer":    "Use best judgment, document decision in commit message.",  # Answer given for you when you do not reply in time.
     "ask_user_throttle_pause_message": "Agent is asking too many questions \u2014 manual help required. Check the agent status and Resume with clarification.",
 
     # ════════════════════════════════════════════════════════════════════════
@@ -773,8 +765,8 @@ DEFAULT_SETTINGS = {
     # derivation is deterministic, so a preset load resets an explicit mode
     # to "derived" (documented, tested).
     "duo_image_mode": None,
-    "duo_image_to_planner": False,
-    "duo_image_to_coder": False,
+    "duo_image_to_planner": False,  # Give attached images directly to the planner.
+    "duo_image_to_coder": False,  # Give attached images directly to the coder.
     # Explicit toggle (2026-10-07): hard "the coder takes NO images" — plan
     # says none for the coder, the coder slot never loads the projector,
     # and image-carrying steers to the coder are dropped. Saves the mmproj
@@ -799,8 +791,8 @@ DEFAULT_SETTINGS = {
     # and "key present and false" as a veto. A shipped False would shut down
     # every toml-only gateway on the next start.
     "telegram_mirror_enabled":    False,
-    "telegram_approval_mode":     "deny",
-    "telegram_phone_restricted":  True,
+    "telegram_approval_mode":     "deny",  # Actions that need your OK in phone runs: deny, ask on the phone, or off (allow).
+    "telegram_phone_restricted":  True,  # Limit phone runs to web search and text.
 
     # ════════════════════════════════════════════════════════════════════════
     # Q) MCP & AGENT-SUB-KONFIGURATIONEN
@@ -815,8 +807,8 @@ DEFAULT_SETTINGS = {
     # MCP client (beta): connect external MCP servers over stdio or HTTP.
     # Off by default; phone runs stay gated by telegram_phone_restricted.
     "mcp_client_enabled":      False,
-    "mcp_client_timeout_s":    30,
-    "mcp_client_max_calls_per_run": 40,
+    "mcp_client_timeout_s":    30,  # Time limit in seconds for one MCP tool call.
+    "mcp_client_max_calls_per_run": 40,  # Most MCP tool calls per run.
 
     # ════════════════════════════════════════════════════════════════════════
     # Q2) LANGUAGE SERVERS (LSP, 2026-10-31)
@@ -849,7 +841,7 @@ DEFAULT_SETTINGS = {
     # (lsp_auto_warm_on_write) and the write waits at most 3 s for it.
     # Failures are silent - a broken/missing server never fails a write.
     "lsp_auto_diagnostics":    True,
-    "lsp_auto_warm_on_write":  True,
+    "lsp_auto_warm_on_write":  True,  # Start the language server in the background on the first edit, so diagnostics are ready sooner.
     # Output caps for the lsp_* tools (results per call).
     "lsp_max_diagnostics":     50,
     "lsp_max_results":         50,   # cap for locations/symbols/actions lists
@@ -863,19 +855,19 @@ DEFAULT_SETTINGS = {
     # [MEM] commit-charge snapshots at startup/load/evict/run-end.
     "mem_watch_enabled":       True,
 
-    "soul_evolve_agent": {
+    "soul_evolve_agent": {  # Model that rewrites the SOUL text from what was learned.
         "enabled":     False,
         "model": "",
         "temperature": 0.65,
         "max_tokens":  800,
     },
-    "intent_agent": {
+    "intent_agent": {  # Small model that detects what a message wants (tool, memory, SOUL) before the run.
         "enabled":     False,
         "model": "",
         "temperature": 0.1,
         "max_tokens":  400,
     },
-    "exploration_agent": {
+    "exploration_agent": {  # Models that read the project before planning, one entry per explorer.
         "enabled": True,
         "model": "",
         "workers": [
@@ -883,7 +875,7 @@ DEFAULT_SETTINGS = {
             {"model": "", "ctx": 8192},
         ],
     },
-    "ctx_overrides": {
+    "ctx_overrides": {  # Context size in tokens per role or model. The agent cards write the role values.
         "default": None,
         "roles": {},
         "models": {},
@@ -935,7 +927,6 @@ SETTINGS_UI_META = {
     "llama_cache_reuse": {"group": "engine", "apply_mode": "next_load", "min": 0, "max": 4096, "step": 64},
     "llama_cache_ram_mib": {"group": "engine", "apply_mode": "next_load", "min": 0, "max": 32768, "step": 256},
     "llama_ctx_checkpoints": {"group": "engine", "apply_mode": "next_load", "min": 0, "max": 64, "step": 1},
-    "llama_ubatch_size": {"group": "engine", "apply_mode": "next_load", "min": 64, "max": 4096, "step": 32},
     "duo_ubatch": {"group": "engine", "apply_mode": "next_load", "min": 64, "max": 4096, "step": 32},
     "duo_ubatch_moe": {"group": "engine", "apply_mode": "next_load", "min": -1, "max": 4096, "step": 32},
     "moe_cache_mib": {"group": "engine", "apply_mode": "next_load", "min": 0, "max": 16384, "step": 128},
@@ -948,11 +939,6 @@ SETTINGS_UI_META = {
     "vram_budget_gb": {"group": "vram", "apply_mode": "live", "min": 1.0, "max": 256.0, "step": 0.5},
     "vram_preflight_gate": {"group": "vram", "apply_mode": "live"},
     "vram_refresh_interval_s": {"group": "vram", "apply_mode": "live", "min": 1, "max": 300, "step": 1},
-    "max_concurrent_models": {"group": "vram", "apply_mode": "live", "min": 1, "max": 8, "step": 1},
-    "max_model_size_gb": {"group": "vram", "apply_mode": "live", "min": 0.5, "max": 256.0, "step": 0.5},
-    "allow_cpu_offload": {"group": "vram", "apply_mode": "live"},
-    "warn_on_cpu_offload": {"group": "vram", "apply_mode": "live"},
-    "prefer_smaller_models": {"group": "vram", "apply_mode": "live"},
     "duo_compress_mode": {"group": "compression", "apply_mode": "live", "choices": ["auto", "mask_only", "partial", "full"]},
     "duo_compress_threshold": {"group": "compression", "apply_mode": "live", "min": 0, "max": 262144, "step": 512},
     "duo_compress_overflow_reserve": {"group": "compression", "apply_mode": "live", "min": 0, "max": 16384, "step": 256},

@@ -37,16 +37,12 @@ _DUO_ROLE_SETTINGS = {
 # num_ctx_*). duo_runtime_profile stays: it caps rounds/timeout, not models.
 _SCALAR_SETTINGS = {
     "vram_budget_gb", "duo_runtime_profile",
-    "default_keep_alive", "smart_preload_keep_alive", "max_concurrent_models",
+    "default_keep_alive", "smart_preload_keep_alive",
 }
 
-# guardrail block -> flat settings keys (no consumer yet, for the future).
-_GUARDRAIL_SETTINGS = {
-    "allow_cpu_offload": "allow_cpu_offload",
-    "warn_on_cpu_offload": "warn_on_cpu_offload",
-    "max_model_size_gb": "max_model_size_gb",
-    "prefer_smaller_models": "prefer_smaller_models",
-}
+# Dead guardrail keys were removed from DEFAULT_SETTINGS; keep the map empty
+# so safe-profile refreshes do not re-introduce keys with no reader.
+_GUARDRAIL_SETTINGS: dict[str, str] = {}
 
 # User preferences the safe-profile policy must NEVER force-overwrite: they
 # are runtime choices (e.g. the user's saved VRAM budget), not hard safety
