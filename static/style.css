@@ -2484,3 +2484,40 @@ textarea.fld-input{resize:vertical;line-height:1.5}
   padding-top: 0;
   border-top: none;
 }
+
+/* SOUL sub-tabs: each has its own colour; the open one is framed in it */
+#soul-sub-tabs .ghost{height:28px}
+#soul-sub-tabs .ghost.on{border-color:currentColor;background:rgba(255,255,255,.05)}
+
+/* Skills list (Agents card and SOUL tab) */
+.skill-head{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
+.skill-setting .cfl-row{margin-bottom:2px;padding:6px 10px}
+.skill-setting .cfl-label{font-size:10px}
+.skill-hint,.skill-empty{font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2);line-height:1.5;margin-bottom:6px}
+.skill-tools{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.skill-tools .ghost{height:24px;font-size:10px;padding:0 8px}
+.skill-seg{display:inline-flex}
+.skill-seg .ghost:first-child{border-radius:5px 0 0 5px}
+.skill-seg .ghost:last-child{border-radius:0 5px 5px 0;border-left:none}
+.skill-write-form{width:100%;flex-direction:column;gap:4px;margin-top:2px}
+.skill-write-form textarea{height:auto;font-size:11px;resize:vertical;cursor:text}
+.skill-write-form .ghost{align-self:flex-start}
+.skill-item{background:var(--bg3);border:1px solid var(--b);border-radius:6px;padding:0 10px}
+.skill-item[open]{border-color:var(--b2)}
+.skill-item.off .skill-name{color:var(--tx2)}
+.skill-item summary{display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;padding:7px 0;
+  font-family:'IBM Plex Mono',monospace}
+.skill-item summary::-webkit-details-marker{display:none}
+.skill-item summary:before{content:'\25B8';color:var(--tx2);font-size:9px;transition:transform .15s}
+.skill-item[open] summary:before{transform:rotate(90deg)}
+.skill-name{font-size:11px;color:var(--txh);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.skill-badge{font-size:8px;padding:1px 5px;border-radius:3px;border:1px solid;white-space:nowrap}
+.skill-badge.scope{color:var(--blue);border-color:rgba(72,120,192,.4)}
+.skill-badge.src{color:var(--purple);border-color:rgba(136,88,192,.4)}
+.skill-sw{display:inline-flex;align-items:center;gap:4px;font-size:8px;color:var(--tx2);text-transform:uppercase;letter-spacing:.07em}
+.skill-sw.skill-auto{margin-left:auto}
+.skill-detail{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx);line-height:1.5;padding:0 0 8px 15px}
+.skill-meta{font-size:9px;color:var(--tx2)}
+.skill-meta.path{word-break:break-all;opacity:.75}
+.skill-body{white-space:pre-wrap;max-height:220px;overflow:auto;margin:6px 0 0;padding:6px 8px;background:var(--bg);
+  border:1px solid var(--b);border-radius:5px;color:var(--tx);font-size:10px}

@@ -100,9 +100,6 @@ async function loadSpecialAgentsConfig(cachedSettings) {
     const dpratog = document.getElementById('duo-peer-ratings-agentic-toggle');
     if (dpratog) dpratog.checked = s.duo_peer_ratings_agentic === true;
 
-    const smstog = document.getElementById('skills-model-select-toggle');
-    if (smstog) smstog.checked = s.skills_model_select === true;
-
     // Skills (C-6) — load list + toggle
     loadSkillsUI();
 

@@ -1807,6 +1807,7 @@ def main() -> int:
                              trigger_paths: [], enabled: false, source: 'user', scope: 'global',
                              derived_triggers: true, path: 'C:/h/.hivemind/skills/pdf-tools/SKILL.md', body: '# PDF\\nUse pypdf.'}]}));
                         if (String(u) === '/skills/toggle') { posted.push(JSON.parse(o.body)); return new Response('{"ok":true}'); }
+                        if (String(u) === '/settings' && !(o && o.method)) return new Response('{"skills_model_select": false}');
                         return keep(u, o);
                     };
                     const backTo = document.querySelector('.tab.on');
@@ -1816,12 +1817,21 @@ def main() -> int:
                     sab.style.display = 'block';
                     await loadSkillsUI();
                     const item = document.querySelector('#skills-list details.skill-item');
-                    item.querySelector('label.skill-on').click();
-                    item.querySelector('label.skill-auto').click();
+                    item.querySelector('.skill-on label').click();
+                    item.querySelector('.skill-auto label').click();
                     await new Promise(r => setTimeout(r, 50));
                     const openAfterSwitch = item.open;
                     item.querySelector('summary').click();
+                    await loadSkillsUI('skills-list-soul');
+                    const soulSw = document.querySelector('#skills-list-soul input[data-setting="skills_model_select"]');
+                    const was = soulSw.checked;
+                    soulSw.click();
+                    const synced = document.querySelector('#skills-list input[data-setting="skills_model_select"]').checked === !was;
+                    soulSw.click();
                     const res = {tools: !!document.querySelector('#skills-list .skill-tools .skill-import'),
+                                 soulSettings: [...document.querySelectorAll('#skills-list-soul .skill-setting input')].map(i => i.dataset.setting),
+                                 agentsSettings: [...document.querySelectorAll('#skills-list .skill-setting input')].map(i => i.dataset.setting),
+                                 synced,
                                  openAfterSwitch, open: item.open, posted,
                                  body: item.querySelector('.skill-body').textContent,
                                  bodyVisible: item.querySelector('.skill-body').getBoundingClientRect().height > 0,
@@ -1836,7 +1846,9 @@ def main() -> int:
                       and skill_rows["posted"] == [{"name": "pdf-tools", "enabled": True},
                                                    {"name": "pdf-tools", "auto": False}]
                       and skill_rows["body"] == "# PDF\nUse pypdf." and skill_rows["bodyVisible"]
-                      and "pdf-tools" in skill_rows["head"] and "all projects" in skill_rows["head"],
+                      and "pdf-tools" in skill_rows["head"] and "all projects" in skill_rows["head"]
+                      and skill_rows["soulSettings"] == ["skills_model_select", "soul_skill_writing"]
+                      and skill_rows["agentsSettings"] == ["skills_model_select"] and skill_rows["synced"],
                       repr(skill_rows))
                 _layout_js = """() => {
                     const r = (s) => document.querySelector(s).getBoundingClientRect();

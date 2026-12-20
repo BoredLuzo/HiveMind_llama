@@ -1161,104 +1161,138 @@ async function triggerSoulEvolution(force) {
 
 
 // ── Skills (C-6, Phase 1) ────────────────────────────────────────────────
-// listId: the Agents card list (default) or the SOUL tab list.
-// Each skill: a row with name and switch that opens to show what it does.
+// listId: the Agents card list (default) or the SOUL tab list. Both get the
+// same head (settings, import, write) so the skill settings live in either place.
 async function loadSkillsUI(listId) {
   const listEl = document.getElementById(listId || 'skills-list');
   if (!listEl) return;
-  const mono = 'font-family:\'IBM Plex Mono\',monospace;';
   try {
-    const r = await fetch('/skills');
-    const data = await r.json();
+    const [data, settings] = await Promise.all([
+      fetch('/skills').then(function(r) { return r.json(); }),
+      fetch('/settings').then(function(r) { return r.json(); }).catch(function() { return {}; }),
+    ]);
     const skills = (data && data.skills) || [];
     listEl.innerHTML = '';
-    listEl.appendChild(_skillTools(listEl.id));
+    listEl.appendChild(_skillHead(listEl.id, settings || {}));
     if (!skills.length) {
       const none = document.createElement('div');
-      none.style.cssText = mono + 'font-size:9px;color:#7a8fa8';
+      none.className = 'skill-empty';
       none.textContent = 'No skills yet. Import one, let a model write one, or put a .md file into .hivemind/skills/.';
       listEl.appendChild(none);
       return;
     }
-    skills.forEach(function(sk) {
-      const item = document.createElement('details');
-      item.className = 'skill-item';
-      item.style.cssText = 'border-bottom:1px solid #1e2a38;padding:3px 2px';
-      const badge = function(txt, col) {
-        return '<span style="font-size:7px;padding:0 4px;border-radius:2px;margin-left:4px;background:' + col + '33;color:' + col + '">' + txt + '</span>';
-      };
-      const trig = sk.derived_triggers
-        ? 'picked when the prompt says "' + esc((sk.trigger_keywords || [])[0] || sk.name) + '"'
-        : [(sk.trigger_keywords || []).join(', '), (sk.trigger_paths || []).join(', ')].filter(Boolean).map(esc).join(' \u00b7 ');
-      item.innerHTML =
-        '<summary style="display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none">' +
-          '<span style="flex:1;min-width:0;' + mono + 'font-size:10px;color:#c8d6e8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
-            '\u25B8 ' + esc(sk.name) +
-            badge(sk.scope === 'global' ? 'all projects' : 'this project', '#3a7aba') +
-            (sk.source && sk.source !== 'user' ? badge(esc(sk.source), '#9060f0') : '') +
-          '</span>' +
-          '<span style="' + mono + 'font-size:8px;color:#7a8fa8">auto</span>' +
-          '<label class="cfl-sw skill-auto" title="Auto: added by itself when its trigger matches. Off: only when the model picks it">' +
-            '<input type="checkbox"' + (sk.auto !== false ? ' checked' : '') + '><span class="sl"></span></label>' +
-          '<label class="cfl-sw skill-on" title="On: the coder may use this skill"><input type="checkbox"' + (sk.enabled ? ' checked' : '') + '><span class="sl"></span></label>' +
-        '</summary>' +
-        '<div style="' + mono + 'font-size:9px;color:#9fb0c4;padding:4px 0 2px 12px;line-height:1.5">' +
-          '<div>' + esc(sk.description || '(no description)') + '</div>' +
-          '<div style="color:#5a7a9a">Trigger: ' + (trig || '-') + '</div>' +
-          '<div style="color:#5a6a7a;word-break:break-all">' + esc(sk.path || '') + '</div>' +
-          '<pre class="skill-body" style="white-space:pre-wrap;max-height:220px;overflow:auto;margin:4px 0 0;padding:6px;background:#0a0e14;border:1px solid #1e2a38;border-radius:3px;color:#c8d6e8"></pre>' +
-        '</div>';
-      item.querySelector('.skill-body').textContent = sk.body || '';
-      item.querySelector('.skill-on input').addEventListener('change', function() { toggleSkill(this, sk.name, 'enabled'); });
-      item.querySelector('.skill-auto input').addEventListener('change', function() { toggleSkill(this, sk.name, 'auto'); });
-      // the switches must not open or close the row
-      item.querySelectorAll('label.cfl-sw').forEach(function(l) { l.addEventListener('click', function(e) { e.stopPropagation(); }); });
-      listEl.appendChild(item);
-    });
+    skills.forEach(function(sk) { listEl.appendChild(_skillRow(sk)); });
   } catch (e) {
-    listEl.innerHTML = '<div style="' + mono + 'font-size:9px;color:#e08080">Failed to load skills: ' + esc(String(e)) + '</div>';
+    listEl.innerHTML = '<div class="skill-empty" style="color:#e08080">Failed to load skills: ' + esc(String(e)) + '</div>';
   }
 }
 
-// Import a skill from another tool, or let the model write one.
-function _skillTools(listId) {
-  const box = document.createElement('div');
-  box.className = 'skill-tools';
-  box.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:0 0 4px';
-  box.innerHTML =
-    '<select class="skill-scope" title="Where a new skill goes" style="font-size:9px;background:#0a0e14;color:#c8d6e8;border:1px solid #2a3a4a;border-radius:3px">' +
-      '<option value="project">this project</option><option value="global">all projects</option></select>' +
-    '<button type="button" class="skill-import" style="font-size:9px;padding:1px 6px">Import\u2026</button>' +
-    '<button type="button" class="skill-write" style="font-size:9px;padding:1px 6px">Write skill\u2026</button>' +
-    '<div class="skill-write-form" style="display:none;width:100%">' +
-      '<textarea rows="3" placeholder="What should the skill teach the coder? e.g. how we write API endpoints in this project" ' +
-        'style="width:100%;box-sizing:border-box;font-size:9px;background:#0a0e14;color:#c8d6e8;border:1px solid #2a3a4a;border-radius:3px"></textarea>' +
-      '<button type="button" class="skill-write-go" style="font-size:9px;padding:1px 6px">Write with the loaded model</button>' +
+function _skillRow(sk) {
+  const item = document.createElement('details');
+  item.className = 'skill-item' + (sk.enabled ? '' : ' off');
+  const trig = sk.derived_triggers
+    ? 'its name: "' + esc((sk.trigger_keywords || [])[0] || sk.name) + '"'
+    : [(sk.trigger_keywords || []).join(', '), (sk.trigger_paths || []).join(', ')].filter(Boolean).map(esc).join(' \u00b7 ');
+  const sw = function(cls, on, label, title) {
+    return '<span class="skill-sw ' + cls + '" title="' + title + '"><span>' + label + '</span>' +
+      '<label class="cfl-sw"><input type="checkbox"' + (on ? ' checked' : '') + '><span class="sl"></span></label></span>';
+  };
+  item.innerHTML =
+    '<summary>' +
+      '<span class="skill-name">' + esc(sk.name) + '</span>' +
+      '<span class="skill-badge scope">' + (sk.scope === 'global' ? 'all projects' : 'project') + '</span>' +
+      (sk.source && sk.source !== 'user' ? '<span class="skill-badge src">' + esc(sk.source) + '</span>' : '') +
+      sw('skill-auto', sk.auto !== false, 'auto', 'Auto: added by itself when its trigger matches. Off: only when the model picks it') +
+      sw('skill-on', sk.enabled, 'on', 'On: the coder may use this skill') +
+    '</summary>' +
+    '<div class="skill-detail">' +
+      '<div>' + esc(sk.description || '(no description)') + '</div>' +
+      '<div class="skill-meta">Trigger: ' + (trig || '-') + '</div>' +
+      '<div class="skill-meta path">' + esc(sk.path || '') + '</div>' +
+      '<pre class="skill-body"></pre>' +
     '</div>';
-  const scope = function() { return box.querySelector('.skill-scope').value; };
+  item.querySelector('.skill-body').textContent = sk.body || '';
+  item.querySelector('.skill-on input').addEventListener('change', function() {
+    item.classList.toggle('off', !this.checked);
+    toggleSkill(this, sk.name, 'enabled');
+  });
+  item.querySelector('.skill-auto input').addEventListener('change', function() { toggleSkill(this, sk.name, 'auto'); });
+  // the switches must not open or close the row
+  item.querySelectorAll('.skill-sw').forEach(function(l) { l.addEventListener('click', function(e) { e.stopPropagation(); }); });
+  return item;
+}
+
+// A setting switch shown in more than one place: every copy follows.
+function _skillSetting(key, label, hint, settings) {
+  const row = document.createElement('div');
+  row.className = 'skill-setting';
+  row.innerHTML = '<div class="cfl-row"><span class="cfl-label">' + label + '</span>' +
+    '<label class="cfl-sw"><input type="checkbox" data-setting="' + key + '"' + (settings[key] === true ? ' checked' : '') + '>' +
+    '<span class="sl"></span></label></div><div class="skill-hint">' + hint + '</div>';
+  row.querySelector('input').addEventListener('change', function() {
+    const on = this.checked;
+    document.querySelectorAll('input[data-setting="' + key + '"]').forEach(function(i) { i.checked = on; });
+    const patch = {}; patch[key] = on;
+    postSettings(patch);
+  });
+  return row;
+}
+
+// Settings, then where a new skill goes, Import and Write skill.
+function _skillHead(listId, settings) {
+  const box = document.createElement('div');
+  box.className = 'skill-head';
+  box.appendChild(_skillSetting('skills_model_select', 'Model picks skills',
+    'Like Claude: the coder sees name and description of every switched-on skill and reads the one it needs. About 40 tokens per skill each run.', settings));
+  if (listId === 'skills-list-soul') {
+    box.appendChild(_skillSetting('soul_skill_writing', 'Skill writing',
+      'A note that keeps coming back becomes a skill of the project, switched off until you turn it on.', settings));
+  }
+  const tools = document.createElement('div');
+  tools.className = 'skill-tools';
+  tools.innerHTML =
+    '<span class="skill-seg" title="Where a new skill goes">' +
+      '<button type="button" class="ghost on" data-scope="project">This project</button>' +
+      '<button type="button" class="ghost" data-scope="global">All projects</button></span>' +
+    '<button type="button" class="ghost skill-import">Import\u2026</button>' +
+    '<button type="button" class="ghost skill-write">Write skill\u2026</button>' +
+    '<div class="skill-write-form" style="display:none">' +
+      '<textarea class="sinput" rows="3" placeholder="What should the skill teach the coder? e.g. how we write API endpoints in this project"></textarea>' +
+      '<button type="button" class="ghost skill-write-go">Write with the loaded model</button>' +
+    '</div>';
+  box.appendChild(tools);
+  let scope = 'project';
+  tools.querySelectorAll('.skill-seg .ghost').forEach(function(b) {
+    b.addEventListener('click', function() {
+      scope = b.dataset.scope;
+      tools.querySelectorAll('.skill-seg .ghost').forEach(function(o) { o.classList.toggle('on', o === b); });
+    });
+  });
   const done = function(d, verb) {
     if (d && d.ok) { showInfo('Skill "' + d.name + '" ' + verb + ', switched off until you turn it on'); loadSkillsUI(listId); }
     else showInfo('\u26A0 ' + ((d && d.error) || 'failed'));
   };
-  box.querySelector('.skill-import').addEventListener('click', async function() {
+  tools.querySelector('.skill-import').addEventListener('click', async function() {
     const path = window.prompt('Path to a skill: a .md file or a folder with SKILL.md (e.g. from ~/.claude/skills)');
     if (!path) return;
     try {
       const r = await fetch('/skills/import', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({path: path, scope: scope()})});
+        body: JSON.stringify({path: path, scope: scope})});
       done(await r.json(), 'imported');
     } catch (e) { showInfo('\u26A0 Import failed: ' + e); }
   });
-  box.querySelector('.skill-write').addEventListener('click', function() {
-    const f = box.querySelector('.skill-write-form');
-    f.style.display = f.style.display === 'none' ? 'block' : 'none';
+  tools.querySelector('.skill-write').addEventListener('click', function() {
+    const f = tools.querySelector('.skill-write-form');
+    const open = f.style.display === 'none';
+    f.style.display = open ? 'flex' : 'none';
+    this.classList.toggle('on', open);
   });
-  box.querySelector('.skill-write-go').addEventListener('click', async function() {
-    const btn = this, ta = box.querySelector('textarea');
+  tools.querySelector('.skill-write-go').addEventListener('click', async function() {
+    const btn = this, ta = tools.querySelector('textarea');
     btn.disabled = true; btn.textContent = 'Writing\u2026';
     try {
       const r = await fetch('/skills/write', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({request: ta.value, scope: scope()})});
+        body: JSON.stringify({request: ta.value, scope: scope})});
       done(await r.json(), 'written');
     } catch (e) { showInfo('\u26A0 Writing failed: ' + e); }
     btn.disabled = false; btn.textContent = 'Write with the loaded model';

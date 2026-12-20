@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261221-01">
+  <link rel="stylesheet" href="/static/style.css?v=20261221-02">
 </head>
 <body>
 <header>
@@ -1687,8 +1687,8 @@
             <label>Skill Writing</label>
             <span style="font-family:'IBM Plex Mono',monospace;font-size:8px;padding:1px 4px;border-radius:2px;background:rgba(224,144,48,.15);color:#e09030;border:1px solid rgba(224,144,48,.3);margin-left:4px">OPT-IN</span>
             <label class="cfl-sw">
-              <input type="checkbox" id="soul-skill-writing-toggle"
-                onchange="postSettings({soul_skill_writing:this.checked})">
+              <input type="checkbox" id="soul-skill-writing-toggle" data-setting="soul_skill_writing"
+                onchange="postSettings({soul_skill_writing:this.checked}); document.querySelectorAll('input[data-setting=soul_skill_writing]').forEach(i => i.checked = this.checked)">
               <span class="sl"></span>
             </label>
           </div>
@@ -1717,22 +1717,11 @@
             <div class="acard-role">Reusable how-tos for the coder: .hivemind/skills/</div>
             <button onclick="loadSkillsUI()" style="margin-left:auto;font-size:10px;padding:2px 8px;background:transparent;border:0.5px solid #3a7aba;color:#3a7aba;border-radius:4px;cursor:pointer">&#8635;</button>
           </div>
-          <div class="cfl-row" style="margin:6px 0 2px;padding:0 2px">
-            <label>Model picks skills</label>
-            <label class="cfl-sw">
-              <input type="checkbox" id="skills-model-select-toggle"
-                onchange="postSettings({skills_model_select:this.checked})">
-              <span class="sl"></span>
-            </label>
-          </div>
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;margin-bottom:4px">
-            Like Claude: the coder sees name and description of every switched-on skill and reads the one it needs. Costs about 40 tokens per skill each run.
-          </div>
           <div id="skills-list" style="display:flex;flex-direction:column;gap:4px;margin:6px 0">
             <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8">No skills loaded.</div>
           </div>
           <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;line-height:1.5">
-            First switch: the skill is on. Auto: it is added by itself when the prompt has its keywords or the run touches its files (skills from other tools: their name). Auto off = only when the model picks it.
+            On: the coder may use the skill. Auto: it is added by itself when the prompt has its keywords or the run touches its files (skills from other tools: their name). Auto off: only when the model picks it.
           </div>
         </div>
 
@@ -2850,7 +2839,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
     <!-- Skills -->
     <div id="soul-tab-skills" class="soul-tab-content" style="display:none">
       <!-- second list: own id, else getElementById always finds the first one -->
-      <div id="skills-list-soul" style="display:flex;flex-direction:column;gap:4px;padding:8px 0"></div>
+      <div id="skills-list-soul" style="display:flex;flex-direction:column;gap:4px;padding:4px 0"></div>
     </div>
 
     <!-- Insights -->
@@ -3532,10 +3521,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/planner_ui.js?v=20261214-03"></script>
         <script src="/static/js/code_panel.js?v=20261220-01"></script>
         <script src="/static/js/chats_history.js?v=20261221-01"></script>
-        <script src="/static/js/panels_learning.js?v=20261221-03"></script>
+        <script src="/static/js/panels_learning.js?v=20261221-04"></script>
         <script src="/static/js/panels_token_stats.js?v=20261220-01"></script>
         <script src="/static/js/panels_automations.js?v=20261126-01"></script>
-        <script src="/static/js/panels_special_agents.js?v=20261221-01"></script>
+        <script src="/static/js/panels_special_agents.js?v=20261221-02"></script>
         <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261214-09"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261220-01"></script>
