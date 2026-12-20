@@ -171,7 +171,12 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                         "budget_tool_result_cap", "judge_bias",
                         "duo_candidate_models",
                         "duo_planner_separate_effort",
-                        "git_branch"):
+                        "git_branch",
+                        "max_concurrent_models", "allow_cpu_offload",
+                        "warn_on_cpu_offload", "max_model_size_gb",
+                        "prefer_smaller_models",
+                        "duo_websearch_timeout_fast_seconds",
+                        "duo_websearch_timeout_critical_seconds"):
                     data.pop(_stale_key, None)
                 # MIGRATION: duo_test_feedback → new split toggles (chunk/final)
                 _legacy_tf = data.get("duo_test_feedback") if "duo_test_feedback" in data else None

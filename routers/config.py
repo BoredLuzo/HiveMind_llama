@@ -612,8 +612,7 @@ _NULLABLE_TYPE_OVERRIDES: dict[str, str] = {
 _SCHEMA_GROUP_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("llama_", "moe_", "gpu_"), "engine"),
     (("spec_decode_", "mtp_", "dflash_"), "spec_decode"),
-    (("vram_", "total_vram_", "allow_cpu_offload", "warn_on_cpu_offload",
-      "max_concurrent_models", "max_model_size_gb", "prefer_smaller_models",
+    (("vram_", "total_vram_",
       "pin_direct_after_response", "judge_keepalive_enabled",
       "default_keep_alive", "smart_preload_keep_alive"), "vram"),
     (("duo_compress_", "duo_partial_compression", "duo_mask_before_compress",

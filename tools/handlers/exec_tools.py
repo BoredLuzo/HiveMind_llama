@@ -463,8 +463,9 @@ _GIT_GLOBAL_VAL_OPTS = frozenset({
     "-c", "-C", "--git-dir", "--work-tree", "--namespace",
     "--super-prefix", "--exec-path", "--config-env",
 })
-_SUBSHELL_BINS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd", "cmd.exe"})
-_SUBSHELL_C_FLAGS = frozenset({"-c", "-lc", "-ic", "/c", "-command"})
+_SUBSHELL_BINS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd"})
+# Any flag that may carry a command: -c, -lc, -ec, -Command, /c, //c (Git Bash).
+_SUBSHELL_CMD_FLAG_RE = re.compile(r"-[a-z]*c[a-z]*|//?[ck]", re.IGNORECASE)
 # Words that can stand before the real command.
 _SHELL_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "$"})
 _WRAPPER_VAL_OPTS: dict[str, frozenset[str]] = {
@@ -488,7 +489,9 @@ _SHELL_TOKEN_RE = re.compile(
     re.DOTALL)
 _QUOTED_PART_RE = re.compile(r"\"((?:\\.|[^\"\\])*)\"|'([^']*)'", re.DOTALL)
 _DBLQUOTE_ESCAPE_RE = re.compile(r'\\(["\\`$])')
-_LINE_CONTINUATION_RE = re.compile(r"[\\`^]\r?\n")
+_LINE_CONTINUATION_RE = re.compile(r"\\\r?\n")
+# cmd and PowerShell continue a line this way; for bash the line just ends.
+_FOREIGN_CONTINUATION_RE = re.compile(r"[`^]\r?\n")
 
 
 def _tokenize_shell_segments(text: str) -> list[list[str]]:
@@ -514,7 +517,8 @@ def _tokenize_shell_segments(text: str) -> list[list[str]]:
 
 
 def _cmd_basename(tok: str) -> str:
-    return tok.strip("\"'`").rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+    name = tok.strip("\"'`").rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+    return name.removesuffix(".exe")
 
 
 def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
@@ -528,7 +532,10 @@ def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
         sp, sf = _detect_bash_git_push(m.group(1) or m.group(2) or "", _depth + 1)
         is_push, is_force = is_push or sp, is_force or sf
 
-    for seg in _tokenize_shell_segments(text):
+    segments = _tokenize_shell_segments(text)
+    if _FOREIGN_CONTINUATION_RE.search(text):
+        segments += _tokenize_shell_segments(_FOREIGN_CONTINUATION_RE.sub("", text))
+    for seg in segments:
         i, n = 0, len(seg)
         while i < n:
             if _ENV_ASSIGN_RE.match(seg[i]) or seg[i] in _SHELL_KEYWORDS:
@@ -547,16 +554,14 @@ def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
             continue
         bn = _cmd_basename(seg[i])
         if bn == "eval" or bn in _SUBSHELL_BINS:
-            j = i if bn == "eval" else next(
-                (k for k in range(i + 1, n)
-                 if seg[k].lower() in _SUBSHELL_C_FLAGS
-                 or bool(re.fullmatch(r"-[a-z]*c", seg[k].lower()))),
-                n,
-            )
-            sp, sf = _detect_bash_git_push(" ".join(seg[j + 1:]), _depth + 1)
-            is_push, is_force = is_push or sp, is_force or sf
+            # Every candidate counts: in `-exec bypass -c ...` the first is not it.
+            starts = [i] if bn == "eval" else [
+                k for k in range(i + 1, n) if _SUBSHELL_CMD_FLAG_RE.fullmatch(seg[k])]
+            for j in starts:
+                sp, sf = _detect_bash_git_push(" ".join(seg[j + 1:]), _depth + 1)
+                is_push, is_force = is_push or sp, is_force or sf
             continue
-        if bn not in ("git", "git.exe"):
+        if bn != "git":
             continue
         j = i + 1
         while j < n and seg[j].startswith("-"):

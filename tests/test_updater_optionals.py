@@ -66,7 +66,8 @@ def _git_bash() -> str | None:
     return str(cand) if cand.is_file() else None
 
 
-def _answer(stdin: str, shell: str = "bat", stt_bin: bool = False) -> tuple[list[str], str]:
+def _answer(stdin: str, shell: str = "bat", stt_bin: bool = False,
+            empty_decider: bool = False) -> tuple[list[str], str]:
     """Run check_optionals with every part missing; (installers started, output)."""
     with _tempfile.TemporaryDirectory(prefix="hvm_ans_") as td:
         root, home = Path(td) / "inst", Path(td) / "home"
@@ -78,6 +79,8 @@ def _answer(stdin: str, shell: str = "bat", stt_bin: bool = False) -> tuple[list
         if stt_bin:
             (root / "stt" / "bin").mkdir(parents=True)
             (root / "stt" / "bin" / "whisper.exe").write_bytes(b"MZ")
+        if empty_decider:
+            (root / "models" / "decider" / "gliner25-decide").mkdir(parents=True)
         env = dict(_os.environ, USERPROFILE=str(home), HOME=home.as_posix(), LOCALAPPDATA=str(home),
                    HF_HOME=str(home / "hf"), PLAYWRIGHT_BROWSERS_PATH=(home / "pw").as_posix())
         for name in ("HIVEMIND_STT_DIR", "HIVEMIND_WOOF_DIR", "HIVEMIND_MODELS_DIR", "VIRTUAL_ENV"):
@@ -131,6 +134,9 @@ for _sh, _nl in (("bat", ""), ("sh", "\n")):
           _got == _ALL_WOOF, f"({_got})")
     _got, _out = _answer(_nl.join("SNYNN" + _posix + "P") + _nl, _sh)
     check(f"4d {_sh}: select installs only the chosen part", _got == ["voice[--tts]"], f"({_got})")
+    _got, _out = _answer("N" + _nl, _sh, empty_decider=True)
+    check(f"4f {_sh}: an empty decider folder still counts as missing",
+          "[missing] routing decider" in _out)
     if _sh == "bat":  # "executable" has no meaning for a plain file in Git Bash
         _got, _out = _answer("N", _sh, stt_bin=True)
         check("4e bat: an incomplete earlier install is repaired even with none",

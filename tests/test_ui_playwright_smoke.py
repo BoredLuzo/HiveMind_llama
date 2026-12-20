@@ -1668,6 +1668,46 @@ def main() -> int:
                 check("8j. ask_user and destructive-gate cards render clean, normal-case, left-aligned without regex/clutter",
                       all(ask_cards_ui["dest"].values()) and all(ask_cards_ui["qst"].values()),
                       repr(ask_cards_ui))
+                ask_flow = page.evaluate("""async () => {
+                    const card = () => document.getElementById('ask-user-card');
+                    const ask = (over) => handleEvent({type: 'agent_asking', run_id: 'run-ask-3',
+                        decision_id: 'd1', question: 'Q1', ...over});
+                    const danger = {destructive: true, destructive_cmd: 'rm -rf build', decision_id: 'd2'};
+                    const keep = [window.fetch, S.duoUntilFinished, S.askUserTimeoutSeconds];
+                    const sent = [];
+                    window.fetch = async (url, opt) => { sent.push(JSON.parse(opt.body)); return new Response('{}'); };
+                    S.duoUntilFinished = true; S.askUserTimeoutSeconds = 60;
+                    const out = {};
+                    ask({});
+                    out.questionCounts = !!document.getElementById('ask-user-countdown');
+                    const first = card();
+                    ask({question: 'Q1 again'});
+                    out.sameDecisionKeepsCard = card() === first;
+                    stopAskUserCountdown();
+                    ask(danger);
+                    out.newDecisionNewCard = card() !== first && card().classList.contains('ask-card-destructive');
+                    out.dangerDoesNotCount = !document.getElementById('ask-user-countdown');
+                    const type = (text) => { card().querySelector('input.ask-card-input').value = text; };
+                    type('ok');
+                    card().querySelector('.ask-btn-deny').click();
+                    await new Promise(r => setTimeout(r, 30));
+                    ask({...danger, decision_id: 'd3'});
+                    type('yes');
+                    card().querySelector('input.ask-card-input').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+                    await new Promise(r => setTimeout(r, 30));
+                    ask({...danger, decision_id: 'd4'});
+                    card().querySelector('.ask-btn-allow').click();
+                    await new Promise(r => setTimeout(r, 30));
+                    out.sent = sent.map(x => x.decision_id + '=' + x.answer);
+                    [window.fetch, S.duoUntilFinished, S.askUserTimeoutSeconds] = keep;
+                    handleEvent({type: 'agent_resumed'});
+                    if (card()) card().remove();
+                    return out;
+                }""")
+                check("8j2. a decline note never confirms, a new decision gets a new card, no countdown on danger",
+                      ask_flow == {"questionCounts": True, "sameDecisionKeepsCard": True,
+                                   "newDecisionNewCard": True, "dangerDoesNotCount": True,
+                                   "sent": ["d2=no: ok", "d3=no: yes", "d4=yes"]}, repr(ask_flow))
                 mask_cut_ui = page.evaluate("""() => {
                     handleEvent({type: 'agent', content: 'direct', role: 'Direct'});
                     handleEvent({type: 'tool_call', name: 'edit_file', args: {path: 'src/a.js'}});

@@ -36,8 +36,7 @@ async def websearch_config(req: Request):
     allowed = {"searxng_host", "pipeline_websearch_enabled",
                "duo_websearch_enabled", "websearch_auto_trigger",
                "searxng_engines", "searxng_language",
-               "duo_websearch_timeout_seconds", "duo_websearch_timeout_fast_seconds",
-               "duo_websearch_timeout_critical_seconds"}
+               "duo_websearch_timeout_seconds"}
     # RMW under the settings lock: another writer between the read above and
     # this save would otherwise be lost. `settings` is the core.state singleton,
     # so the lock-protected dict is copied back into it instead of rebinding.

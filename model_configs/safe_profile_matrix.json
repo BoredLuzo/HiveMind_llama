@@ -2,7 +2,6 @@
   "default_8gb_v1": {
     "description": "8 GB VRAM — conservative limits for stable operation",
     "vram_budget_gb": 7.5,
-    "max_concurrent_models": 2,
     "duo_runtime_profile": "balanced",
     "default_keep_alive": "10m",
     "smart_preload_keep_alive": "10m",
@@ -15,12 +14,6 @@
       "judge":   {"model": "lfm3:1.7b-qad",    "max_tokens": 256},
       "duo_coder":  {"model": "lfm3:1.7b-qad"},
       "duo_critic": {"model": "qwen3.5:4b-mtp", "max_tokens": 2048}
-    },
-    "guardrails": {
-      "allow_cpu_offload": true,
-      "warn_on_cpu_offload": true,
-      "max_model_size_gb": 6.0,
-      "prefer_smaller_models": true
     }
   }
 }

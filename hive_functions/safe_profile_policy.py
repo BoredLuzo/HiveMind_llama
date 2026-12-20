@@ -4,8 +4,7 @@ Supports two matrix formats (2026-08-31):
   - NEW (preferred, installer-oriented): flat
         { "<policy_name>": { vram_budget_gb, duo_runtime_profile,
                              duo_coder_ctx_*, default_keep_alive,
-                             model_overrides: { role: {model, max_tokens, ...} },
-                             guardrails: {...}, max_concurrent_models } }
+                             model_overrides: { role: {model, max_tokens, ...} } } }
   - OLD (compatibility):
         { "default_policy": "<name>", "policies": { "<name>": {...profiles...} } }
 
@@ -39,10 +38,6 @@ _SCALAR_SETTINGS = {
     "vram_budget_gb", "duo_runtime_profile",
     "default_keep_alive", "smart_preload_keep_alive",
 }
-
-# Dead guardrail keys were removed from DEFAULT_SETTINGS; keep the map empty
-# so safe-profile refreshes do not re-introduce keys with no reader.
-_GUARDRAIL_SETTINGS: dict[str, str] = {}
 
 # User preferences the safe-profile policy must NEVER force-overwrite: they
 # are runtime choices (e.g. the user's saved VRAM budget), not hard safety
@@ -189,12 +184,6 @@ def _policy_patch(policy: dict) -> dict:
             _put_if_not_none(patch, _DUO_ROLE_SETTINGS[role], _as_str(cfg.get("model"), None))
     if agent_patch:
         patch["agents"] = agent_patch
-
-    # guardrails -> flat keys (intended for later use)
-    for src_key, dst_key in _GUARDRAIL_SETTINGS.items():
-        _guard = _dict_or_empty(policy.get("guardrails"))
-        if src_key in _guard and _guard[src_key] is not None:
-            patch[dst_key] = _guard[src_key]
 
     return patch
 

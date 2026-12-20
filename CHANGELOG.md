@@ -5,14 +5,22 @@
 - **Tools that cannot work are not offered:** with "Model may push" set to Never, `git_push` is no longer in the tool list, and the read-only Direct toolsets no longer list `get_background_output`, which needs a process they cannot start.
 - **Answers leave room for the tool list:** Direct and the tool agent now count the tool descriptions when they set the answer length and when they shrink old tool results. Before, a long chat with tools could run past the end of a small context.
 - **The system prompt follows the toggles:** Direct and the tool agent now name exactly the tools that are sent, and the web search and file delivery hints only appear when the model has those tools.
-- **"Model may push" covers every way to write a push:** a `git push` on its own line, in brackets, behind `if`, `for`, `eval` or `cmd /c` was not recognized, so "Never", the approval question and the force-push ban did not apply to it.
+- **"Model may push" covers every way to write a push:** a `git push` on its own line, in brackets, behind `if`, `for`, `eval`, a redirection or `cmd /c`, or inside `bash -ec` and `powershell -exec bypass -c` was not recognized, so "Never", the approval question and the force-push ban did not apply to it.
 - **The routing decider is found after an update:** the updater stores its model in the install folder, but "auto" looked only in the Hugging Face cache, so the decider stayed off.
 - **Optional parts can be picked one by one:** after an update you choose all, single parts or none. Windows now offers Underdog Woof (no login) for voice output like Linux does, and incomplete earlier installs are repaired either way.
 - **Model recommendations match the hardware:** after a speed test the advisor proposed a 1.7B model for the main chat; it now keeps the tested defaults. Qwen3.6 and Qwen4 are no longer labelled as fitting on GPUs that are too small for them.
 - **Model setup:** a failed download is reported as an error instead of a success, Enter keeps your configured models folder on Windows, and leaving the menu after a download still assigns the models to the roles.
 - **Switching the llama.cpp backend works:** `update_llama` saves the backend you pick. Before, HiveMind kept starting the old build.
 - **Updater:** the backup folder carries the version it contains, a second install in a folder with a similar name no longer blocks an update, and a stuck package download no longer reports the whole update as failed.
-- **Installers:** an invalid port is refused right away, single steps find `uv` in an older terminal, Arch gets the AMD and Intel Vulkan drivers, and moving a systemd install also moves the home folder of the service user.
+- **Declining stays declining:** a note such as "ok" on a declined destructive command counted as a yes. A new question always gets its own card, and the auto-answer countdown no longer shows on destructive commands.
+- **Context counting in Code mode:** after a compression the same messages were counted twice, so the next compression came too early. The measured token ratio is kept.
+- **Read-only Code tasks:** the system prompt no longer names tools that a read-only run does not have.
+- **Downloads:** a dropped connection is retried, the disk check only asks for the missing part of a file, and a failed CUDA runtime download on Linux is an error instead of a build that cannot start.
+- **Qwen4 n-gram tables:** they are found behind linked folders, are not offered as models of their own, and are not passed twice when `--ple` is already set.
+- **Gateway start:** two starts at the same moment no longer damage each other's lock file, and `stop` says so when the lock cannot be removed.
+- **Loading a preset** that turns off "keep the Chat model loaded" releases the model.
+- **Settings without any effect are gone:** `max_concurrent_models`, `max_model_size_gb`, `prefer_smaller_models`, `allow_cpu_offload`, `warn_on_cpu_offload`, `llama_ubatch_size` (use `duo_ubatch`) and two old web search timeouts. Almost all other settings now have a description in `docs/settings.md`.
+- **Installers:** pure CPU can be chosen as the backend on Windows too, paths starting with `~` work for the log and models folder of a systemd install, an empty decider folder no longer counts as installed, an invalid port is refused right away, single steps find `uv` in an older terminal, Arch gets the AMD and Intel Vulkan drivers, and moving a systemd install also moves the home folder of the service user.
 
 ## [1.8.4] - 2026-12-17
 

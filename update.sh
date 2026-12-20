@@ -129,7 +129,7 @@ else
       exit 1
     fi
     echo "  [..] The install directory or its update files are not writable - re-running the update with sudo."
-    exec sudo env HIVEMIND_CALL_CWD="$HIVEMIND_CALL_CWD" HIVEMIND_ORIG_HOME="$HOME" HIVEMIND_ORIG_PATH="$PATH" bash "$SCRIPT_DIR/update.sh" "$@"
+    exec sudo env HIVEMIND_CALL_CWD="$HIVEMIND_CALL_CWD" HIVEMIND_ORIG_HOME="$HOME" bash "$SCRIPT_DIR/update.sh" "$@"
   fi
   "$PY" "$SCRIPT_DIR/deploy/updater.py" "$@"
   UPD_RC=$?

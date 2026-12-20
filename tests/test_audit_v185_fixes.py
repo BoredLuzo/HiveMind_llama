@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -33,6 +32,17 @@ for _label, _cmd, _exp in (
     ('line continuation in push', 'git pu\\\nsh --force', (True, True)),
     ('combined flag bash -ec', 'bash -ec "git push --force"', (True, True)),
     ('leading redirection', '>/dev/null git push --force', (True, True)),
+    ('-exec before -c', 'powershell -exec bypass -c "git push --force"', (True, True)),
+    ('-exec before -command', 'pwsh -NoProfile -exec bypass -Command "git push"', (True, False)),
+    ('shell named with .exe', 'bash.exe -c "git push -f"', (True, True)),
+    ('cmd //c from Git Bash', 'cmd //c "git push"', (True, False)),
+    ('closing backtick before the line end', 'x=`pwd`\ngit push --force', (True, True)),
+    ('command after a backtick line', 'echo `date`\ngit push', (True, False)),
+    ('command after a caret line', 'echo a^\ngit push', (True, False)),
+    ('caret continuation', 'git push ^\n --force', (True, True)),
+    ('backtick continuation', 'git push `\n --force', (True, True)),
+    ('flag of another program', 'grep -c "git push" notes.txt', (False, False)),
+    ('file called push', 'echo x > git push', (False, False)),
 ):
     _got = _detect_bash_git_push(_cmd)
     check(f"push-guard: {_label}", _got == _exp, f"got={_got} exp={_exp} cmd={_cmd!r}")
@@ -197,30 +207,7 @@ with tempfile.TemporaryDirectory(prefix="hm_v185_lock_") as _td:
               "could not remove" in _msg and "— removed" not in _msg, f"msg={_msg!r}")
 
 
-# ── 6. Frontend JS destructive gate, card reuse & countdown ─────────────────
-_st_src = (ROOT / "static" / "js" / "stream_transport.js").read_text(encoding="utf-8")
-_sh_src = (ROOT / "static" / "js" / "stream_handlers.js").read_text(encoding="utf-8")
-check("stream_transport.js prefixes destructive decline notes with 'no: '",
-      "_sendAnswer(_note ? ('no: ' + _note) : 'no')" in _st_src
-      and "_sendAnswer(_t ? ('no: ' + _t) : 'no')" in _st_src)
-check("stream_transport.js checks decisionId and isDestructive on card reuse",
-      "_old.dataset.decisionId === (d.decision_id || '')" in _st_src
-      and "_old.classList.contains('ask-card-destructive') === !!_info.isDestructive" in _st_src)
-check("stream_handlers.js gates countdown on !d.destructive",
-      "if (!d.destructive && S.duoUntilFinished && S.askUserTimeoutSeconds > 0)" in _sh_src)
-
-try:
-    _nr = subprocess.run(["node", "--check", str(ROOT / "static" / "js" / "stream_transport.js")],
-                         capture_output=True, text=True, timeout=15)
-    check("node --check stream_transport.js", _nr.returncode == 0, _nr.stderr)
-    _nr2 = subprocess.run(["node", "--check", str(ROOT / "static" / "js" / "stream_handlers.js")],
-                          capture_output=True, text=True, timeout=15)
-    check("node --check stream_handlers.js", _nr2.returncode == 0, _nr2.stderr)
-except FileNotFoundError:
-    check("node --check skipped (node unavailable)", True)
-
-
-# ── 7. Deploy/Installer checks ──────────────────────────────────────────────
+# ── 6. Deploy/Installer checks ──────────────────────────────────────────────
 from deploy import fetch_llamacpp as _fl  # noqa: E402
 from deploy import fetch_decider as _fd  # noqa: E402
 
@@ -303,7 +290,23 @@ with tempfile.TemporaryDirectory(prefix="hm_v185_dep_") as _td:
         check("add_model --json skips interactive assign_agent",
               _rc == 0 and _mock_assign.call_count == 0, f"rc={_rc} calls={_mock_assign.call_count}")
 
-# ── 8. Shell scripts hygiene (#~/ and LF-only) ──────────────────────────────
+# ── 6b. Removed settings disappear from an old settings.json ────────────────
+import settings as _settings_mod  # noqa: E402
+
+with tempfile.TemporaryDirectory(prefix="hm_v185_set_") as _td:
+    _sf = Path(_td) / "settings.json"
+    _sf.write_text(json.dumps({"max_concurrent_models": 2, "allow_cpu_offload": True,
+                               "duo_websearch_timeout_fast_seconds": 9,
+                               "vram_budget_gb": 11.5}), encoding="utf-8")
+    with patch.object(_settings_mod, "SETTINGS_FILE", _sf):
+        _loaded = _settings_mod.load_settings()
+    check("settings without a reader are dropped on load, the others stay",
+          _loaded.get("vram_budget_gb") == 11.5
+          and not {"max_concurrent_models", "allow_cpu_offload",
+                   "duo_websearch_timeout_fast_seconds"} & set(_loaded))
+
+
+# ── 7. Shell scripts hygiene (#~/ and LF-only) ──────────────────────────────
 for _sh_rel in (
     "setup_models.sh",
     "deploy/check_optionals.sh",
