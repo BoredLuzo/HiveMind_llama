@@ -322,32 +322,30 @@ check("tapping ask:auto delivers best-judgment answer & strips buttons",
       and len(ms2.edits) == 1 and ms2.edits[0][2] == {"inline_keyboard": []})
 
 # ── 4. Command highlighting & /mode inline buttons ──────────────────────────
+import re  # noqa: E402
 from hivemind_gateway import render as GW_RENDER  # noqa: E402
 from hivemind_gateway import main as GW_MAIN  # noqa: E402
 
 _hl = GW_RENDER.mark_commands_html(
     "• /mode agentic - thorough\n"
-    "• /mode chat (simple) - web only\n"
-    "Set with /mode <name>; /mode off resets.\n"
+    "• /mode chat - web only\n"
+    "/ctx <number> asks, /restrict on|off, /cron add every 10m\n"
     "Bare /mode and /help stay clickable. Ignore /usr/bin/git and /gate off!"
 )
-check("mark_commands_html wraps /mode args, escapes <name>, keeps bare /mode & /help, ignores /usr/bin/git",
-      "<code>/mode agentic</code>" in _hl
-      and "<code>/mode chat</code> (simple)" in _hl
-      and "<code>/mode &lt;name&gt;</code>" in _hl
-      and "<code>/mode off</code>" in _hl
-      and "<code>/gate off</code>" in _hl
-      and "Bare /mode and /help" in _hl
-      and "<code>/usr" not in _hl,
-      repr(_hl))
+check("only complete commands become copyable; placeholders and bare commands stay tappable",
+      re.findall("<code>(.*?)</code>", _hl) == ["/mode agentic", "/mode chat", "/gate off"]
+      and "/ctx &lt;number&gt;" in _hl, repr(_hl))
+_help = GW_RENDER.mark_commands_html(GW_CMD.HELP_TEXT)
+check("/help keeps every command tappable",
+      all(f"\n{s['usage'].split(' ')[0]}" in _help for s in GW_CMD.COMMAND_SPEC.values()) and "<code>/mode chat</code>" in _help)
 
-_kb_simple = GW_CMD.mode_keyboard("simple")
-_kb_off = GW_CMD.mode_keyboard("")
+_kb_simple = GW_CMD.mode_keyboard("chat")
+_kb_off = GW_CMD.mode_keyboard("browser")
 _kb_ag = GW_CMD.mode_keyboard("agentic")
 check("mode_keyboard marks active mode and uses mode:* callbacks",
       any(b["text"] == "✓ /mode chat" and b["callback_data"] == "mode:chat"
           for r in _kb_simple["inline_keyboard"] for b in r)
-      and any(b["text"] == "✓ /mode off" and b["callback_data"] == "mode:off"
+      and any(b["text"] == "✓ Same as in the browser" and b["callback_data"] == "mode:browser"
               for r in _kb_off["inline_keyboard"] for b in r)
       and any(b["text"] == "✓ /mode agentic" and b["callback_data"] == "mode:agentic"
               for r in _kb_ag["inline_keyboard"] for b in r))

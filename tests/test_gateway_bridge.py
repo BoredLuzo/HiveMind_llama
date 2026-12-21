@@ -421,7 +421,7 @@ async def t_mode():
           br.hive.stream_bodies[-1]["mode"] == "")
     # set via alias
     out = await br.mode_text("chat")
-    check("alias chat -> simple", "simple" in out)
+    check("alias chat -> simple", st.data.get("mode") == "simple" and "chat" in out)
     await br.start_text_run("q2")
     check("set mode travels in stream BODY",
           br.hive.stream_bodies[-1]["mode"] == "simple")
@@ -457,7 +457,7 @@ async def t_mode():
     # off -> follow settings again
     out = await br.mode_text("off")
     await br.start_text_run("q3")
-    check("off clears mode", "follow the engine settings again" in out
+    check("off clears mode", "use the mode set in the browser" in out
           and br.hive.stream_bodies[-1]["mode"] == "")
 
     # CHAT-RUNCONF (2026-10-28): a chat keeps the phone parameters it
@@ -509,8 +509,21 @@ async def t_mode():
     _mode, _src = br.effective_phone_mode({"mode": "code_duo"})
     check("a UI mode change drops the phone override", _src == "frontend"
           and _mode == "code_duo")
+    await br.mode_text("chat")
+    br.hive.settings_body = {"mode": "simple"}
+    _card, _kb = await br.mode_card()
+    _marked = [b["callback_data"] for r in _kb["inline_keyboard"] for b in r if b["text"].startswith("✓")]
+    check("/mode shows what the next run uses: the browser changed, so its mode",
+          "same as in the browser (now Chat)" in _card and _marked == ["mode:browser"], f"({_card[:80]!r}, {_marked})")
+    check("/status names the same mode", "same as in the browser (now Chat)" in await br.status_text())
+    await br.mode_text("chat")
+    _card, _kb = await br.mode_card("nonsense")
+    check("an unknown mode changes nothing and offers the buttons",
+          "Unknown mode" in _card and st.data.get("mode") == "simple"
+          and any(b["text"] == "✓ /mode chat" for r in _kb["inline_keyboard"] for b in r))
+    await br.mode_text("browser")
+    check("/mode browser drops the phone's own mode", st.data.get("mode") == "")
     br.hive.settings_body = {}
-    await br.mode_text("off")
 
 # ── 7. /stop behavior ───────────────────────────────────────────────────
 async def t_stop():

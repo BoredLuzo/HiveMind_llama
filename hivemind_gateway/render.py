@@ -12,6 +12,8 @@ from __future__ import annotations
 import html
 import re
 
+from .commands import READY_COMMAND_RE
+
 TELEGRAM_HARD_LIMIT = 4096
 
 # Things that must never travel to Telegram even inside "harmless" output.
@@ -68,32 +70,11 @@ def escape_html(text: str) -> str:
     return html.escape(text, quote=False)
 
 
-_CMD_ARG_WORDS = (
-    r"auto|agentic|chat|simple|pipeline|automap|off|on|shadow|ask|deny|default|"
-    r"websearch|python|full|list|add|del|run|cancel|planner|coder|"
-    r"low|medium|high|max|none|aus|an|true|false|\d+(?:\.\d+)?"
-)
-_CMD_WITH_ARG_RE = re.compile(
-    rf"(?<![A-Za-z0-9_/])(/([A-Za-z]+)[ \t]+(?:&lt;[^&\n]+&gt;|\[[^\]\n]+\]|(?:{_CMD_ARG_WORDS})(?![A-Za-z0-9_])))",
-    re.IGNORECASE,
-)
-
-
 def mark_commands_html(text: str) -> str:
-    """Escape *text* for Telegram HTML and wrap whitelisted '/cmd arg...'
-    invocations in <code>...</code> (one-tap copyable). Bare '/cmd' stays
-    plain so Telegram keeps it as a direct tap-to-run link."""
-    from .commands import COMMAND_WHITELIST
-    escaped = html.escape(text, quote=False)
-
-    def _wrap(m: re.Match[str]) -> str:
-        full = m.group(1)
-        cmd = m.group(2).lower()
-        if cmd not in COMMAND_WHITELIST:
-            return full
-        return f"<code>{full}</code>"
-
-    return _CMD_WITH_ARG_RE.sub(_wrap, escaped)
+    """Escape *text* for Telegram HTML and make complete commands with a value
+    ("/mode chat") copyable with one tap. A bare "/mode" stays plain: Telegram
+    turns that into a link that runs it."""
+    return READY_COMMAND_RE.sub(lambda m: f"<code>{m.group()}</code>", escape_html(text))
 
 
 def md_to_telegram_html(text: str) -> str:

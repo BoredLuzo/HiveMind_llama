@@ -13,6 +13,8 @@ with an empty value.
 """
 from __future__ import annotations
 
+import re
+
 # group -> title shown in /help
 GROUPS = (
     ("run", "RUN MODES"),
@@ -29,11 +31,12 @@ COMMAND_SPEC: dict[str, dict] = {
                  "desc": "welcome + state"},
     "help":     {"usage": "/help", "group": "run",
                  "desc": "this list (tap a command to use it)"},
-    "mode":     {"usage": "/mode <auto|agentic|chat|pipeline|automap|off>", "group": "run",
+    "mode":     {"usage": "/mode <auto|agentic|chat|pipeline|automap|browser>", "group": "run",
                  "desc": "run mode for phone runs (bare = buttons)",
                  "extra": ("/mode auto - duo agent, CAN create/edit files",
                            "/mode agentic - duo + agentic loop (thorough, slower)",
-                           "/mode chat - quick talk + web only, NO file tools")},
+                           "/mode chat - quick talk + web only, NO file tools",
+                           "/mode browser - no own mode, use the one set in the browser")},
     "new":      {"usage": "/new", "group": "steer",
                  "desc": "start a fresh HiveMind chat (clears default_workspace)"},
     "chat":     {"usage": "/chat [number|id|auto]", "group": "steer",
@@ -82,7 +85,7 @@ COMMAND_SPEC: dict[str, dict] = {
     "send":     {"usage": "/send <path>", "group": "env",
                  "desc": "send a workspace file to this chat",
                  "requires_arg": True},
-    "tools":    {"usage": "/tools <off|websearch|python|full>", "group": "env",
+    "tools":    {"usage": "/tools <off|websearch|mcp|python|full>", "group": "env",
                  "desc": "direct-chat tools and file access for phone runs",
                  "extra": ("off = plain chat; websearch = web only;",
                            "python = read + python; full = read/write/shell")},
@@ -95,7 +98,7 @@ COMMAND_SPEC: dict[str, dict] = {
                            "/gate ask|deny - only phone runs: ask, or refuse at once")},
     "git":      {"usage": "/git [ask|auto|off]", "group": "env",
                  "desc": "show workspace git remote & model push policy, or set it"},
-    "cron":     {"usage": "/cron <add|list|del|run> ...", "group": "sched",
+    "cron":     {"usage": "/cron <list|add …|del …|run …> ...", "group": "sched",
                  "desc": "scheduled agent runs"},
     "purge":    {"usage": "/purge", "group": "power",
                  "desc": "evict ALL models from VRAM (free the GPU)"},
@@ -110,6 +113,21 @@ COMMAND_SPEC: dict[str, dict] = {
 
 # name -> description (kept for backwards compatibility with callers/tests)
 COMMAND_WHITELIST: dict[str, str] = {k: v["desc"] for k, v in COMMAND_SPEC.items()}
+
+
+def _ready_command_re() -> re.Pattern[str]:
+    """Commands that can be sent as they stand ("/mode chat"), from the choices
+    in the usage strings. No placeholders ("/ctx <number>") and no choice lists
+    ("/gate on|off"): copied, those would do nothing."""
+    parts = []
+    for name, spec in COMMAND_SPEC.items():
+        choices = re.search(r"[<\[](.+)[>\]]", spec["usage"])
+        if choices:
+            parts.append(f"{name} +(?:{'|'.join(map(re.escape, choices.group(1).split('|')))})")
+    return re.compile(rf"(?<![\w/])/(?:{'|'.join(parts)})(?![\w|])", re.IGNORECASE)
+
+
+READY_COMMAND_RE = _ready_command_re()
 
 # Words that cancel a pending command prompt.
 CANCEL_WORDS = frozenset({"stop", "cancel", "abort", "abbrechen", "abbruch"})
@@ -186,20 +204,15 @@ def effort_keyboard(target: str, current: str) -> dict:
         {"text": other[1], "callback_data": f"effort:{other[0]}:"}]]}
 
 
-MODE_BUTTONS = ("auto", "agentic", "chat", "pipeline", "automap", "off")
-
-
 def mode_keyboard(current: str) -> dict:
-    """Inline buttons for /mode. Marks the active phone override (or 'off')."""
-    cur = {"simple": "chat", "": "off"}.get(
-        str(current or "").strip().lower(),
-        str(current or "").strip().lower(),
-    )
-    buttons = [
-        {"text": ("✓ " if m == cur else "") + f"/mode {m}", "callback_data": f"mode:{m}"}
-        for m in MODE_BUTTONS
-    ]
-    return {"inline_keyboard": [buttons[:3], buttons[3:]]}
+    """Buttons for /mode. current: the phone's own mode, "browser" for none."""
+    def button(mode: str, label: str) -> dict:
+        return {"text": ("✓ " if mode == current else "") + label, "callback_data": f"mode:{mode}"}
+
+    return {"inline_keyboard": [
+        [button(m, f"/mode {m}") for m in ("auto", "agentic", "chat")],
+        [button(m, f"/mode {m}") for m in ("pipeline", "automap")],
+        [button("browser", "Same as in the browser")]]}
 
 
 def param_hint(name: str) -> str:

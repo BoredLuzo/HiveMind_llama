@@ -525,18 +525,7 @@ class Gateway:
     async def reply(self, chat_id: str | int | None, text: str,
                     reply_to_message_id: int | None = None,
                     reply_markup: dict | None = None) -> None:
-        await gw_send.send(self.api, self.owner_id, chat_id, text=text,
-                           reply_to_message_id=reply_to_message_id,
-                           reply_markup=reply_markup)
-
-    async def reply_html(self, chat_id: str | int | None, text: str,
-                         reply_to_message_id: int | None = None,
-                         reply_markup: dict | None = None) -> None:
-        # Preserve test stubs that monkeypatch gw.reply with a 4-arg callable.
-        if getattr(self.reply, "__func__", None) is not Gateway.reply:
-            await self.reply(chat_id, text, reply_to_message_id=reply_to_message_id,
-                             reply_markup=reply_markup)
-            return
+        """Answer to a command; the commands named in it can be tapped."""
         await gw_send.send(self.api, self.owner_id, chat_id,
                            text=gw_render.mark_commands_html(text),
                            parse_mode="HTML",
@@ -626,8 +615,8 @@ class Gateway:
             except TelegramApiError as exc:
                 log.warning("[HELP] toast failed: %s", exc)
         if name == "help":
-            await self.reply_html(p.chat_id, gw_commands.HELP_TEXT,
-                                  reply_markup=gw_commands.help_keyboard())
+            await self.reply(p.chat_id, gw_commands.HELP_TEXT,
+                             reply_markup=gw_commands.help_keyboard())
             return
         await self._dispatch_named(p, name, "")
 
@@ -718,9 +707,9 @@ class Gateway:
                              "to start a run. /help for commands.",
                              reply_to_message_id=p.message_id)
         elif name == "help":
-            await self.reply_html(p.chat_id, gw_commands.HELP_TEXT,
-                                  reply_to_message_id=p.message_id,
-                                  reply_markup=gw_commands.help_keyboard())
+            await self.reply(p.chat_id, gw_commands.HELP_TEXT,
+                             reply_to_message_id=p.message_id,
+                             reply_markup=gw_commands.help_keyboard())
         elif name == "new":
             await self.cmd_new(p, arg)
         elif name == "chat":
@@ -793,9 +782,9 @@ class Gateway:
             arg_l = (arg or "").strip().lower()
             if arg_l not in ("on", "off"):
                 cur = "on" if getattr(self, "phone_restricted", True) else "off"
-                await self.reply_html(p.chat_id,
-                                      f"Phone restriction: {cur}. Use /restrict on|off.",
-                                      reply_to_message_id=p.message_id)
+                await self.reply(p.chat_id,
+                                 f"Phone restriction: {cur}. Use /restrict on|off.",
+                                 reply_to_message_id=p.message_id)
                 return
             _ron = arg_l == "on"
             try:
@@ -905,16 +894,16 @@ class Gateway:
         elif name == "send":
             await self.cmd_send_file(p, arg)
         elif name == "tools":
-            await self.reply_html(p.chat_id, self.bridge.tools_text(arg),
-                                  reply_to_message_id=p.message_id)
+            await self.reply(p.chat_id, self.bridge.tools_text(arg),
+                             reply_to_message_id=p.message_id)
         elif name == "gate":
-            await self.reply_html(p.chat_id,
-                                  await self.bridge.gate_text(arg),
-                                  reply_to_message_id=p.message_id)
+            await self.reply(p.chat_id,
+                             await self.bridge.gate_text(arg),
+                             reply_to_message_id=p.message_id)
         elif name == "git":
-            await self.reply_html(p.chat_id,
-                                  await self.bridge.git_text(arg),
-                                  reply_to_message_id=p.message_id)
+            await self.reply(p.chat_id,
+                             await self.bridge.git_text(arg),
+                             reply_to_message_id=p.message_id)
         elif name == "ctx":
             await self.reply(p.chat_id,
                              await self.bridge.ctx_text(arg),
@@ -936,25 +925,18 @@ class Gateway:
             else:
                 await self._owner_bridge_call(p, self.bridge.effort_text(arg))
         elif name == "status":
-            await self.reply_html(p.chat_id, await self.bridge.status_text(),
-                                  reply_to_message_id=p.message_id)
+            await self.reply(p.chat_id, await self.bridge.status_text(),
+                             reply_to_message_id=p.message_id)
         elif name == "decider":
-            await self.reply_html(p.chat_id, await self.bridge.decider_text(arg),
-                                  reply_to_message_id=p.message_id)
+            await self.reply(p.chat_id, await self.bridge.decider_text(arg),
+                             reply_to_message_id=p.message_id)
         elif name == "verbose":
             await self.reply(p.chat_id, self.bridge.toggle_verbose(),
                              reply_to_message_id=p.message_id)
         elif name == "mode":
-            if not arg.strip():
-                _txt, _kb = await self.bridge.mode_card()
-                await self.reply_html(p.chat_id, _txt, reply_to_message_id=p.message_id,
-                                      reply_markup=_kb)
-            else:
-                _out = await self.bridge.mode_text(arg)
-                _kb = (gw_commands.mode_keyboard(self.state.data.get("mode") or "")
-                       if "Unknown mode" in _out else None)
-                await self.reply_html(p.chat_id, _out, reply_to_message_id=p.message_id,
-                                      reply_markup=_kb)
+            text, keyboard = await self.bridge.mode_card(arg)
+            await self.reply(p.chat_id, text, reply_to_message_id=p.message_id,
+                             reply_markup=keyboard)
         elif name == "follow":
             a = (arg or "").strip().lower()
             if a in ("on", "an", "1", "true"):
@@ -1081,10 +1063,9 @@ class Gateway:
             log.debug("[EFFORT] card edit failed: %s", exc)
 
     async def handle_mode_callback(self, p: gw_auth.ParsedUpdate) -> None:
-        """A tap on a /mode button updates the phone mode override and the card."""
-        choice = str(p.text or "").split(":", 1)[1].strip().lower()
-        done = await self.bridge.mode_text(choice)
-        await self._toast(p, (done.splitlines() or ["Mode updated"])[0])
+        """A tap on a /mode button sets the mode and updates the card."""
+        done = await self.bridge.mode_text(str(p.text or "").split(":", 1)[1])
+        await self._toast(p, done.splitlines()[0])
         text, keyboard = await self.bridge.mode_card()
         try:
             await self.edit_message(int(p.message_id or 0),

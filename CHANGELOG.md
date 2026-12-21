@@ -1,3 +1,12 @@
+## [Unreleased]
+
+### Changed
+- **Telegram `/mode` with buttons:** a bare `/mode` shows one button per mode and marks the one phone runs use now. "Same as in the browser" (`/mode browser`) replaces the unclear `/mode off`, which still works; the card and `/status` name the browser's current mode.
+- **Telegram commands in answers:** complete commands such as `/mode chat` are copied with one tap; bare commands still run on a tap.
+
+### Fixed
+- Notes from a Code run that was stopped while it was learning are saved right away.
+
 ## [1.8.5] - 2026-12-21
 
 ### Fixed

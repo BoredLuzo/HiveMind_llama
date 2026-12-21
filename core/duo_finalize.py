@@ -350,7 +350,7 @@ async def _duo_run_finalize(ctx, ps):
             spawn(ps.carry["_warm_workers_fn"](list(_wk_slots_run),
                                                ps.carry["exec_mdl"], pin=True))
     spawn(_refresh_judge_keepalive())
-    if (not _distill_on and ctx.pipeline.memory
+    if (ctx.pipeline.memory
             and hasattr(ctx.pipeline.memory, "flush_insights_if_dirty")):
         spawn(asyncio.to_thread(ctx.pipeline.memory.flush_insights_if_dirty))
     # Keep the vision slot warm

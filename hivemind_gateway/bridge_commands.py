@@ -22,6 +22,7 @@ STALE_JOURNAL_S = 180.0
 # reads that key straight from the /stream body).
 MODE_CHOICES = ("auto", "agentic", "simple", "pipeline", "automap")
 MODE_ALIASES = {"chat": "simple", "direct": "simple"}
+_MODE_COMMANDS = {"simple": "chat"}  # engine name -> what is typed after /mode
 _MODE_DESCRIPTIONS = {
     "auto": "duo agent with full tools (files/shell/git) - use for tasks",
     "agentic": "duo + agentic loop (thorough, slower)",
@@ -251,7 +252,6 @@ class _BridgeCommandsMixin:
     async def status_text(self) -> str:
         run = self.state.data.get("active_run") or {}
         mapping = self._tg_chat() or {}
-        mode = self.state.data.get("mode") or "engine default"
         ov = self.state.data.get("run_overrides") or {}
         tools = self.state.data.get("tools")
         tools_txt = ("on" if tools is True else "off" if tools is False
@@ -298,11 +298,11 @@ class _BridgeCommandsMixin:
         except (HiveUnreachable, OSError, AttributeError):
             _rs = {}  # fakes/old engines without a settings endpoint
         _rd = str((_rs or {}).get("routing_decider") or "").strip()
-        _mode_now = str(mode or "").lower()
-        if _mode_now in ("chat", "simple", "direct"):
+        mode = self._mode_label(_rs or {})
+        if self.effective_phone_mode(_rs or {})[0] in ("chat", "simple", "direct"):
             # ROUTING-N/A: a conversational mode answers directly; the decider
             # is never consulted, so naming it here only caused confusion.
-            _routing = f"routing: not used in {_mode_now} mode"
+            _routing = "routing: not used in chat mode"
         elif _rd:
             _routing = (f"routing: decider {_rd}"
                         + (f" · planner {(_rs or {}).get('routing_planner') or 'auto'}"
@@ -354,7 +354,7 @@ class _BridgeCommandsMixin:
             "\n"
             f"chat: {_chat_line}\n"
             f"workspace: {_ws_txt}\n"
-            f"mode: {mode}  (phone runs only)\n"
+            f"mode (phone runs): {mode}\n"
             f"effort: {_eff_txt}\n"
             f"model: {ov.get('model') or 'engine default'}\n"
             f"ctx: planner {ov.get('planner_ctx') or '-'} · coder "
@@ -458,36 +458,43 @@ class _BridgeCommandsMixin:
             return (override, "phone")
         return (engine_mode or "auto", "frontend")
 
+    def _mode_label(self, engine_settings: dict) -> str:
+        """The mode phone runs use now, in the words of /mode and the browser."""
+        mode, source = self.effective_phone_mode(engine_settings)
+        if source == "phone":
+            return _MODE_COMMANDS.get(mode, mode)
+        browser = {"simple": "Chat", "code_duo": "Code"}.get(mode, mode.capitalize())
+        return "same as in the browser" + (f" (now {browser})" if (engine_settings or {}).get("mode") else "")
+
     async def mode_text(self, arg: str) -> str:
         """/mode            -> current mode + per-mode explanations
         /mode <name>      -> set for TELEGRAM runs only
-        /mode off         -> follow the engine settings again
+        /mode browser     -> no own mode, follow the browser (also: off)
         Aliases: chat|direct -> simple."""
         from . import bridge as _b
         arg = (arg or "").strip().lower()
-        _cmd_label = {"simple": "/mode chat (simple)"}
         listing = "\n".join(
-            f"  • {_cmd_label.get(name, f'/mode {name}')} - {_b._MODE_DESCRIPTIONS[name]}"
-            for name in _b.MODE_CHOICES)
+            [f"  • /mode {_MODE_COMMANDS.get(name, name)} - {_b._MODE_DESCRIPTIONS[name]}"
+             for name in _b.MODE_CHOICES]
+            + ["  • /mode browser - no own mode, use the one set in the browser"])
         if not arg:
-            current = self.state.data.get("mode") or ""
-            head = (f"Mode (Telegram): {current}" if current
-                    else "Mode (Telegram): engine default")
-            return (head + "\n\n" + listing +
-                    "\n\nSet with /mode <name>; /mode off follows the "
-                    "engine settings again. Phone-only - the browser UI "
-                    "keeps its own mode.")
-        if arg in ("off", "aus", "default"):
+            try:
+                _s = await self.hive.settings() or {}
+            except (HiveUnreachable, OSError, ValueError):
+                _s = {}
+            return (f"Mode (Telegram): {self._mode_label(_s)}\n\n{listing}\n\n"
+                    "Only for phone runs; the browser keeps its own mode. "
+                    "Changing the mode in the browser resets this one.")
+        if arg in ("browser", "off", "aus", "default"):
             self.state.data["mode"] = ""
             self.state.data["mode_engine_seen"] = ""
             self._invalidate_chat_runconf()
             self.state.save()
-            return ("Mode (Telegram): engine default\n\n"
-                    "Runs now follow the engine settings again.")
+            return ("Mode (Telegram): same as in the browser\n\n"
+                    "Phone runs now use the mode set in the browser.")
         name = _b.MODE_ALIASES.get(arg, arg)
         if name not in _b.MODE_CHOICES:
-            return ("❌ Unknown mode.\n\n" + listing +
-                    "\n\nSet with /mode <name> or /mode off.")
+            return "❌ Unknown mode.\n\n" + listing
         self.state.data["mode"] = name
         # MODE-BASELINE: remember the engine mode AT THE MOMENT of the
         # override. Filling it lazily on the next run meant a UI change made
@@ -503,17 +510,17 @@ class _BridgeCommandsMixin:
         why = ("File-capable - use this for tasks."
                if name != "simple" else
                "NO file tools here - talk + web only!")
-        return (f"Mode (Telegram): {name}\n\n"
+        return (f"Mode (Telegram): {_MODE_COMMANDS.get(name, name)}\n\n"
                 f"  • {_b._MODE_DESCRIPTIONS[name]}\n"
                 f"{why}\n\n"
                 "Phone-only - the browser UI keeps its own mode.")
 
-    async def mode_card(self) -> tuple[str, dict]:
-        """Text and inline buttons for /mode."""
-        from . import commands as gw_commands
-        text = await self.mode_text("")
-        current = str(self.state.data.get("mode") or "")
-        return text, gw_commands.mode_keyboard(current)
+    async def mode_card(self, arg: str = "") -> tuple[str, dict]:
+        """Answer to /mode and the buttons to change it."""
+        from .commands import mode_keyboard
+        text = await self.mode_text(arg)
+        own = str(self.state.data.get("mode") or "")
+        return text, mode_keyboard(_MODE_COMMANDS.get(own, own) or "browser")
 
     # -- /models, /setModel, /cancel: model + ctx/preset selection -------
 
