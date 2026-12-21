@@ -68,6 +68,34 @@ def escape_html(text: str) -> str:
     return html.escape(text, quote=False)
 
 
+_CMD_ARG_WORDS = (
+    r"auto|agentic|chat|simple|pipeline|automap|off|on|shadow|ask|deny|default|"
+    r"websearch|python|full|list|add|del|run|cancel|planner|coder|"
+    r"low|medium|high|max|none|aus|an|true|false|\d+(?:\.\d+)?"
+)
+_CMD_WITH_ARG_RE = re.compile(
+    rf"(?<![A-Za-z0-9_/])(/([A-Za-z]+)[ \t]+(?:&lt;[^&\n]+&gt;|\[[^\]\n]+\]|(?:{_CMD_ARG_WORDS})(?![A-Za-z0-9_])))",
+    re.IGNORECASE,
+)
+
+
+def mark_commands_html(text: str) -> str:
+    """Escape *text* for Telegram HTML and wrap whitelisted '/cmd arg...'
+    invocations in <code>...</code> (one-tap copyable). Bare '/cmd' stays
+    plain so Telegram keeps it as a direct tap-to-run link."""
+    from .commands import COMMAND_WHITELIST
+    escaped = html.escape(text, quote=False)
+
+    def _wrap(m: re.Match[str]) -> str:
+        full = m.group(1)
+        cmd = m.group(2).lower()
+        if cmd not in COMMAND_WHITELIST:
+            return full
+        return f"<code>{full}</code>"
+
+    return _CMD_WITH_ARG_RE.sub(_wrap, escaped)
+
+
 def md_to_telegram_html(text: str) -> str:
     """Markdown-ish run output -> Telegram HTML (2026-10-05 UX round).
 

@@ -321,4 +321,87 @@ check("tapping ask:auto delivers best-judgment answer & strips buttons",
       and len(hive2.decided) == 1 and "best judgment" in hive2.decided[0][0][1].lower()
       and len(ms2.edits) == 1 and ms2.edits[0][2] == {"inline_keyboard": []})
 
+# ── 4. Command highlighting & /mode inline buttons ──────────────────────────
+from hivemind_gateway import render as GW_RENDER  # noqa: E402
+from hivemind_gateway import main as GW_MAIN  # noqa: E402
+
+_hl = GW_RENDER.mark_commands_html(
+    "• /mode agentic - thorough\n"
+    "• /mode chat (simple) - web only\n"
+    "Set with /mode <name>; /mode off resets.\n"
+    "Bare /mode and /help stay clickable. Ignore /usr/bin/git and /gate off!"
+)
+check("mark_commands_html wraps /mode args, escapes <name>, keeps bare /mode & /help, ignores /usr/bin/git",
+      "<code>/mode agentic</code>" in _hl
+      and "<code>/mode chat</code> (simple)" in _hl
+      and "<code>/mode &lt;name&gt;</code>" in _hl
+      and "<code>/mode off</code>" in _hl
+      and "<code>/gate off</code>" in _hl
+      and "Bare /mode and /help" in _hl
+      and "<code>/usr" not in _hl,
+      repr(_hl))
+
+_kb_simple = GW_CMD.mode_keyboard("simple")
+_kb_off = GW_CMD.mode_keyboard("")
+_kb_ag = GW_CMD.mode_keyboard("agentic")
+check("mode_keyboard marks active mode and uses mode:* callbacks",
+      any(b["text"] == "✓ /mode chat" and b["callback_data"] == "mode:chat"
+          for r in _kb_simple["inline_keyboard"] for b in r)
+      and any(b["text"] == "✓ /mode off" and b["callback_data"] == "mode:off"
+              for r in _kb_off["inline_keyboard"] for b in r)
+      and any(b["text"] == "✓ /mode agentic" and b["callback_data"] == "mode:agentic"
+              for r in _kb_ag["inline_keyboard"] for b in r))
+
+
+class _FakeApiMode:
+    def __init__(self):
+        self.sent: list[dict] = []
+        self.edited: list[dict] = []
+        self.toasts: list[str] = []
+
+    async def send_message(self, chat_id, text, **kw):
+        self.sent.append({"chat_id": chat_id, "text": text, **kw})
+        return {"ok": True, "result": {"message_id": 77}}
+
+    async def edit_message_text(self, chat_id, message_id, text, **kw):
+        self.edited.append({"chat_id": chat_id, "message_id": message_id, "text": text, **kw})
+        return {"ok": True}
+
+    async def answer_callback_query(self, cb_id, text=""):
+        self.toasts.append(text)
+
+
+_gw_mode = object.__new__(GW_MAIN.Gateway)
+_gw_mode.api = _FakeApiMode()
+_gw_mode.owner_id = "42"
+_gw_mode.state = _FakeState()
+_gw_mode.bridge = RunBridge(_FakeHive(), _gw_mode.state, _FakeCfg(), mock.Mock())
+
+_mt = asyncio.run(_gw_mode.bridge.mode_text(""))
+check("mode_text('') explicitly lists /mode auto, /mode agentic, /mode chat",
+      "/mode auto" in _mt and "/mode agentic" in _mt and "/mode chat" in _mt, repr(_mt))
+
+_p_mode = GW_MAIN.gw_auth.ParsedUpdate(
+    update_id=1, kind="message", from_id=42, chat_id="42", chat_type="private",
+    text="/mode", date=None, is_forwarded=False, message_id=10, callback_id=None,
+)
+asyncio.run(_gw_mode._dispatch_named(_p_mode, "mode", ""))
+check("Gateway bare /mode sends HTML with <code>/mode agentic</code> and inline buttons",
+      len(_gw_mode.api.sent) == 1
+      and _gw_mode.api.sent[0].get("parse_mode") == "HTML"
+      and "<code>/mode agentic</code>" in _gw_mode.api.sent[0]["text"]
+      and bool(_gw_mode.api.sent[0].get("reply_markup", {}).get("inline_keyboard")))
+
+_p_cb = GW_MAIN.gw_auth.ParsedUpdate(
+    update_id=2, kind="callback_query", from_id=42, chat_id="42", chat_type="private",
+    text="mode:agentic", date=None, is_forwarded=False, message_id=77, callback_id="cb-mode",
+)
+asyncio.run(_gw_mode.handle_mode_callback(_p_cb))
+check("handle_mode_callback switches state to agentic and updates card",
+      _gw_mode.state.data.get("mode") == "agentic"
+      and len(_gw_mode.api.edited) == 1
+      and _gw_mode.api.edited[0].get("parse_mode") == "HTML"
+      and any(b["text"] == "✓ /mode agentic"
+              for r in _gw_mode.api.edited[0]["reply_markup"]["inline_keyboard"] for b in r))
+
 done()

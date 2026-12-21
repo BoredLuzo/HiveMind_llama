@@ -30,7 +30,7 @@ COMMAND_SPEC: dict[str, dict] = {
     "help":     {"usage": "/help", "group": "run",
                  "desc": "this list (tap a command to use it)"},
     "mode":     {"usage": "/mode <auto|agentic|chat|pipeline|automap|off>", "group": "run",
-                 "desc": "run mode for phone runs (bare = list modes)",
+                 "desc": "run mode for phone runs (bare = buttons)",
                  "extra": ("/mode auto - duo agent, CAN create/edit files",
                            "/mode agentic - duo + agentic loop (thorough, slower)",
                            "/mode chat - quick talk + web only, NO file tools")},
@@ -184,6 +184,22 @@ def effort_keyboard(target: str, current: str) -> dict:
     other = ("planner", "Planner effort …") if target == "coder" else ("coder", "Coder effort …")
     return {"inline_keyboard": [buttons[:3], buttons[3:], [
         {"text": other[1], "callback_data": f"effort:{other[0]}:"}]]}
+
+
+MODE_BUTTONS = ("auto", "agentic", "chat", "pipeline", "automap", "off")
+
+
+def mode_keyboard(current: str) -> dict:
+    """Inline buttons for /mode. Marks the active phone override (or 'off')."""
+    cur = {"simple": "chat", "": "off"}.get(
+        str(current or "").strip().lower(),
+        str(current or "").strip().lower(),
+    )
+    buttons = [
+        {"text": ("✓ " if m == cur else "") + f"/mode {m}", "callback_data": f"mode:{m}"}
+        for m in MODE_BUTTONS
+    ]
+    return {"inline_keyboard": [buttons[:3], buttons[3:]]}
 
 
 def param_hint(name: str) -> str:

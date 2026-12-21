@@ -465,8 +465,9 @@ class _BridgeCommandsMixin:
         Aliases: chat|direct -> simple."""
         from . import bridge as _b
         arg = (arg or "").strip().lower()
+        _cmd_label = {"simple": "/mode chat (simple)"}
         listing = "\n".join(
-            f"  • {name} - {_b._MODE_DESCRIPTIONS[name]}"
+            f"  • {_cmd_label.get(name, f'/mode {name}')} - {_b._MODE_DESCRIPTIONS[name]}"
             for name in _b.MODE_CHOICES)
         if not arg:
             current = self.state.data.get("mode") or ""
@@ -506,6 +507,13 @@ class _BridgeCommandsMixin:
                 f"  • {_b._MODE_DESCRIPTIONS[name]}\n"
                 f"{why}\n\n"
                 "Phone-only - the browser UI keeps its own mode.")
+
+    async def mode_card(self) -> tuple[str, dict]:
+        """Text and inline buttons for /mode."""
+        from . import commands as gw_commands
+        text = await self.mode_text("")
+        current = str(self.state.data.get("mode") or "")
+        return text, gw_commands.mode_keyboard(current)
 
     # -- /models, /setModel, /cancel: model + ctx/preset selection -------
 
