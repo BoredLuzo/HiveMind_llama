@@ -25,6 +25,8 @@ import os
 import sys
 import time
 from collections import defaultdict, deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from httpx import HTTPError
@@ -45,6 +47,9 @@ from .telegram_api import TelegramApi, TelegramApiError
 log = logging.getLogger("hivemind_gateway")
 
 TOKEN_ENV_VAR = "HIVEMIND_TG_TOKEN"
+
+
+STOP_WAIT_S = 10.0
 
 
 class StartupError(RuntimeError):
@@ -234,29 +239,70 @@ def _retire_stale_lock(p: Path) -> None:
                       _stale, cexc)
 
 
+def _set_file_lock(fd: int, on: bool) -> None:
+    """Exclusive OS lock on an open file; OSError when another process has it."""
+    if sys.platform == "win32":
+        import msvcrt
+        msvcrt.locking(fd, msvcrt.LK_NBLCK if on else msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB if on else fcntl.LOCK_UN)
+
+
+@contextmanager
+def _lock_guard(p: Path) -> Iterator[None]:
+    """Only one process at a time checks, replaces or removes the instance
+    lock. Without it two starts could both see a stale lock, and the second
+    one threw away the lock the first had just taken. The OS frees the guard
+    when its process ends; the empty file stays."""
+    guard = p.with_name(p.name + ".guard")
+    try:
+        fd = os.open(guard, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise StartupError(f"gateway lock guard cannot be opened ({guard}: {exc})") from None
+    try:
+        deadline = time.monotonic() + 3.0
+        while True:
+            try:
+                _set_file_lock(fd, True)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise StartupError("another gateway start or stop is running right now - "
+                                       "retry in a few seconds") from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _set_file_lock(fd, False)
+    finally:
+        os.close(fd)
+
+
 def _read_lock_record_waiting(p: Path) -> dict:
-    """Read lock JSON, briefly waiting if another starter just created a 0-byte file."""
+    """Read lock JSON, waiting briefly while it is being written or in use.
+    {} means there is no usable record; a file that stays unreadable is an
+    error, since a live gateway may hold it."""
     import json
+    denied: OSError | None = None
     for _attempt in range(5):
         try:
-            raw = p.read_text(encoding="utf-8")
+            denied = None
+            rec = json.loads(p.read_text(encoding="utf-8"))
+            return rec if isinstance(rec, dict) else {}
         except FileNotFoundError:
             return {}
-        except OSError:
-            return {}
-        if raw.strip():
+        except OSError as exc:
+            denied = exc
+        except ValueError:  # empty or half written
             try:
-                rec = json.loads(raw)
-                return rec if isinstance(rec, dict) else {}
-            except ValueError:
+                if time.time() - p.stat().st_mtime >= 1.0:
+                    return {}
+            except OSError:
                 return {}
-        try:
-            age = time.time() - p.stat().st_mtime
-        except OSError:
-            return {}
-        if age >= 1.0:
-            return {}
         time.sleep(0.05)
+    if denied is not None:
+        raise StartupError(f"gateway lock file cannot be read ({p}: {denied}). Retry in a few seconds.")
     return {}
 
 
@@ -288,9 +334,14 @@ def acquire_instance_lock() -> None:
     """One gateway process per bot token. A stale lock (dead pid, or a
     recycled pid belonging to someone else) is replaced, a live one is
     fatal."""
-    import json
     p = gw_state.lock_path()
     p.parent.mkdir(parents=True, exist_ok=True)
+    with _lock_guard(p):
+        _take_instance_lock(p)
+
+
+def _take_instance_lock(p: Path) -> None:
+    import json
     if p.exists():
         record = _read_lock_record_waiting(p)
         if not record:
@@ -346,7 +397,6 @@ def stop_instance(killer=None) -> str:
     """CLI 'stop': stop the recorded instance and clear the lock. The
     birth-stamp check makes sure a recycled pid is never killed (same
     guard as acquire_instance_lock). `killer` is injectable for tests."""
-    import json
     if killer is None:
         def _killer(pid: int) -> None:
             if os.name == "nt":
@@ -367,10 +417,15 @@ def stop_instance(killer=None) -> str:
         return ("No gateway lock found — no instance is recorded as "
                 "running. Nothing to stop.")
     try:
-        rec = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(rec, dict):
-            raise ValueError
-    except (OSError, ValueError):
+        with _lock_guard(p):
+            return _stop_recorded_instance(p, killer)
+    except StartupError as exc:
+        return f"Not stopped: {exc}"
+
+
+def _stop_recorded_instance(p: Path, killer) -> str:
+    rec = _read_lock_record_waiting(p)
+    if not rec:
         if _remove_lock_best_effort(p):
             return "Lock file was unreadable — removed. You can start now."
         return f"Lock file was unreadable — could not remove {p}. Remove it manually."
@@ -388,6 +443,14 @@ def stop_instance(killer=None) -> str:
                     "process) — removed. You can start now.")
         return f"Stale lock (pid {pid} was recycled) — could not remove {p}. Remove it manually."
     killer(pid)
+    # Two instances on one bot token lose messages: the lock goes only after
+    # the process has.
+    deadline = time.monotonic() + STOP_WAIT_S
+    while _lock_holder_is_live(rec):
+        if time.monotonic() > deadline:
+            return (f"Gateway instance (pid {pid}) was told to stop but is still running after "
+                    f"{STOP_WAIT_S:.0f} s. Wait a moment and run stop again.")
+        time.sleep(0.1)
     if _remove_lock_best_effort(p):
         return (f"Gateway instance stopped (pid {pid}, from "
                 f"{rec.get('cwd') or 'unknown folder'}).")

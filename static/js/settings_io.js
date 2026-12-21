@@ -1014,7 +1014,7 @@ function refreshAllSelects() {
   // Keep every Skills model dropdown (Agents/SOUL/Models/Quick Start) in sync.
   if (typeof _skillModelOptions === 'function') {
     document.querySelectorAll('select[data-setting="skills_model"]').forEach(function(sel) {
-      _skillModelOptions(sel, sel.value || String((S._lastSettings || {}).skills_model || ''));
+      _skillModelOptions(sel, sel.options.length ? sel.value : String((S._lastSettings || {}).skills_model || ''));
     });
   }
 }
@@ -1623,6 +1623,27 @@ let _settingsPostWaiters = [];
 let _settingsFlushPromise = null;
 let _settingsFlushPending = false;
 
+// Take a saved patch over into S._lastSettings the way the server stores it:
+// agents and the special agents are merged, everything else is replaced. The
+// git token itself is never kept in the page, only that there is one.
+function _rememberSavedSettings(patch, skipped) {
+  const s = S._lastSettings = S._lastSettings || {};
+  Object.keys(patch).forEach(function(k) {
+    const v = patch[k];
+    if (k === 'ui_rev' || skipped.indexOf(k) >= 0) return;
+    if (k === 'git_token') {
+      if (v) s.git_token_saved = true;
+    } else if (k === 'agents') {
+      s.agents = Object.assign({}, s.agents);
+      Object.keys(v || {}).forEach(function(role) { s.agents[role] = Object.assign({}, s.agents[role], v[role]); });
+    } else if (['soul_evolve_agent', 'intent_agent', 'exploration_agent'].indexOf(k) >= 0) {
+      s[k] = Object.assign({}, s[k], v);
+    } else {
+      s[k] = v;
+    }
+  });
+}
+
 async function _doFlushQueuedSettings() {
   try {
     while (true) {
@@ -1679,13 +1700,7 @@ async function _doFlushQueuedSettings() {
                 else alert(_msg);
               }
               // Keep S._lastSettings in sync so Quick Start never reads stale values.
-              if (_result.ok) {
-                S._lastSettings = S._lastSettings || {};
-                Object.keys(_payload).forEach(function(_pk) {
-                  if (_pk === 'ui_rev' || _strippedArr.indexOf(_pk) >= 0) return;
-                  S._lastSettings[_pk] = _payload[_pk];
-                });
-              }
+              _rememberSavedSettings(_payload, _strippedArr);
             } catch (_je) {}
           }
         } catch(e) {

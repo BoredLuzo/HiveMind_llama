@@ -26,6 +26,24 @@ if TYPE_CHECKING:
 logger = logging.getLogger("hivemind.duo")
 
 
+async def _learn_from_run(ctx, *, workspace: str, files: list[str], verdict, issues: list[str],
+                          focus: list[str], tx) -> None:
+    """New notes, then merge and save them, then at most one skill from the
+    repeated ones: each step works on what the last one stored."""
+    from learning.insights import changes_excerpt
+    if files:
+        changes = await asyncio.to_thread(changes_excerpt, files, workspace, tx)
+        await ctx.run_insight_extractor(
+            task=ctx.user_input, written_files=files, critic_verdict=verdict,
+            critic_issues=issues, workspace=workspace, changes=changes)
+    if not ctx.pipeline.memory:
+        return
+    await asyncio.to_thread(
+        ctx.run_soul_cycle, ctx.pipeline.memory, ctx.settings, focus, workspace=workspace)
+    if ctx.settings.get("soul_skill_writing", False):
+        await ctx.run_skill_distillation(workspace)
+
+
 async def _duo_run_finalize(ctx, ps):
     """Yield the closing sequence. Reads/writes everything through `ps`
     (the runner syncs all fields back in its finally).
@@ -227,41 +245,16 @@ async def _duo_run_finalize(ctx, ps):
         ctx.settings.get("soul_skill_distillation", False)
         or ctx.settings.get("soul_skill_writing", False)
     )
-    if _distill_on and ps._written_files and ctx.duo_stop_reason == "completed" and not is_ctx_aborted(ctx):
-        from learning.insights import changes_excerpt
+    if _distill_on and ctx.duo_stop_reason == "completed" and not is_ctx_aborted(ctx):
         from tools.workspace import get_transaction
-        _tx_snap = get_transaction()
-        _wf_copy = list(ps._written_files)
-        _ci_copy = list(ps.carry.get("critic_issues") or [])
-        _fv_copy = ps.carry.get("final_verdict")
-        _ws_copy = ps._ws_str
-
-        async def _extract_with_diff() -> None:
-            _chg = await asyncio.to_thread(changes_excerpt, _wf_copy, _ws_copy, _tx_snap)
-            await ctx.run_insight_extractor(
-                task=ctx.user_input,
-                written_files=_wf_copy,
-                critic_verdict=_fv_copy,
-                critic_issues=_ci_copy,
-                workspace=_ws_copy,
-                changes=_chg,
-            )
-
-        spawn(_extract_with_diff())
-    if _distill_on and ctx.pipeline.memory and ctx.duo_stop_reason == "completed":
-        spawn(asyncio.to_thread(
-            ctx.run_soul_cycle, ctx.pipeline.memory, ctx.settings,
-            list(ps.carry.get("_recent_focus_paths") or []),
-            workspace=ps._ws_str,
-        ))
-    elif (not _distill_on and ctx.pipeline.memory
+        spawn(_learn_from_run(
+            ctx, workspace=ps._ws_str, files=list(ps._written_files),
+            verdict=ps.carry.get("final_verdict"),
+            issues=list(ps.carry.get("critic_issues") or []),
+            focus=list(ps.carry.get("_recent_focus_paths") or []), tx=get_transaction()))
+    elif (ctx.pipeline.memory
           and hasattr(ctx.pipeline.memory, "flush_insights_if_dirty")):
         spawn(asyncio.to_thread(ctx.pipeline.memory.flush_insights_if_dirty))
-    # ── Skill distillation (phase 2): recurring patterns → real skills ──
-    # Gated by soul_skill_writing. At most one new skill per run.
-    if (ctx.pipeline.memory and ctx.duo_stop_reason == "completed"
-            and not is_ctx_aborted(ctx) and ctx.settings.get("soul_skill_writing", False)):
-        spawn(ctx.run_skill_distillation(ps._ws_str))
     # Keep the vision slot warm
     _vis_mdl = ctx.vision_cfg.get("model", "") if ctx.vision_cfg.get("enabled") else ""
     if _vis_mdl:

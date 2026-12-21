@@ -1,6 +1,7 @@
 
 
 
+import copy
 import json
 import time
 import logging
@@ -44,11 +45,11 @@ def load_soul(base_path: Path) -> dict:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
             for k, v in _SEED_SOUL.items():
-                data.setdefault(k, v)
+                data.setdefault(k, copy.deepcopy(v))
             return data
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             _logger.debug("soul file not loaded from %s: %s", p, exc)
-    return dict(_SEED_SOUL)
+    return copy.deepcopy(_SEED_SOUL)
 
 
 def save_soul(base_path: Path, soul: dict):
@@ -56,7 +57,7 @@ def save_soul(base_path: Path, soul: dict):
 
 
 def reset_soul(base_path: Path):
-    save_soul(base_path, dict(_SEED_SOUL))
+    save_soul(base_path, copy.deepcopy(_SEED_SOUL))
 
 
 def get_soul_summary(base_path: Path) -> dict:
@@ -233,9 +234,10 @@ def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None,
 
     Args:
         memory: Memory instance (has ._insights, ._persist_insights(), ._insight_lock).
-        settings: Settings dict (soul_skill_distillation switches the pass on).
+        settings: Settings dict (soul_skill_distillation or soul_skill_writing
+            switches the pass on: only merged notes count as repeated).
         focus_paths: Files the run worked on; their insights gain weight.
-        workspace: Project folder; when set, decay only affects this project.
+        workspace: Project folder of the run; notes of other projects do not decay.
     """
     _focus_paths = list(focus_paths or [])
     # Distillation: Decay, Merge, Evict
@@ -243,7 +245,7 @@ def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None,
     _distilled = False
     _raw_lock = getattr(memory, '_insight_lock', None)
     lock = _raw_lock if _raw_lock is not None else nullcontext()
-    if settings.get('soul_skill_distillation', False):
+    if settings.get('soul_skill_distillation', False) or settings.get('soul_skill_writing', False):
         try:
             from .skill_distiller import SkillDistiller
             distiller = SkillDistiller()

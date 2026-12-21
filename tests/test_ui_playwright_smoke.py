@@ -1874,7 +1874,40 @@ def main() -> int:
                     document.querySelector('#auto-skills-pick input[value="pdf-tools"]').click();
                     await automationSave();
                     res.autoSkills = saved && saved.skills;
+                    // a picked skill the new workspace lacks stays visible and can be unticked
+                    automationNew();
+                    _autoSetSkills(['gone', 'other']);
+                    await automationSkillsChanged();
+                    const gone = document.querySelector('#auto-skills-pick input[value="gone"]');
+                    res.goneShown = !!gone && gone.checked;
+                    if (gone) gone.click();
+                    res.afterUntick = _autoSkillsPicked.slice();
                     automationCancel();
+                    // a refused request is an error, and the settings above stay usable
+                    window.fetch = async (u, o) => String(u).startsWith('/skills')
+                        ? new Response('{"error":"workspace does not exist"}', {status: 400})
+                        : String(u) === '/settings' && !(o && o.method) ? new Response('{}') : keep(u, o);
+                    await loadSkillsUI();
+                    const listEl = document.getElementById('skills-list');
+                    res.refused = listEl.textContent.includes('workspace does not exist')
+                        && !listEl.textContent.includes('No skills yet') && !!listEl.querySelector('.skill-head');
+                    // the page's copy of the settings follows the server's merge
+                    const keepLast = S._lastSettings;
+                    S._lastSettings = {agents: {direct: {model: 'a', temperature: 1}, judge: {model: 'j'}}, x: 1};
+                    _rememberSavedSettings({agents: {direct: {model: 'b'}}, git_token: 'secret', x: 2, y: 3}, ['y']);
+                    res.merged = JSON.stringify(S._lastSettings);
+                    S._lastSettings = keepLast;
+                    // New Chat leaves the old chat's project: the skills follow
+                    let asked = 0;
+                    window.fetch = async (u, o) => {
+                        if (String(u).startsWith('/skills')) { asked++; return new Response('{"skills":[]}'); }
+                        if (String(u).startsWith('/memory/clear_session')) return new Response('{"ok":true}');
+                        if (String(u).startsWith('/workspace/placeholder')) return new Response('{"count":0}');
+                        return keep(u, o);
+                    };
+                    await newChat();
+                    await new Promise(r => setTimeout(r, 50));
+                    res.newChatAsked = asked > 0;
                     window.fetch = keep;
                     sab.style.display = sabWas;
                     if (backTo) backTo.click();
@@ -1894,6 +1927,13 @@ def main() -> int:
                       and skill_rows["modelSel"] == [True, True]
                       and skill_rows["autoSkills"] == ["pdf-tools"],
                       repr(skill_rows))
+                check("8j9. skills: missing picks stay visible, errors show, saved settings merge, New Chat refreshes",
+                      skill_rows["goneShown"] and skill_rows["afterUntick"] == ["other"] and skill_rows["refused"]
+                      and json.loads(skill_rows["merged"]) == {
+                          "agents": {"direct": {"model": "b", "temperature": 1}, "judge": {"model": "j"}},
+                          "x": 2, "git_token_saved": True}
+                      and skill_rows["newChatAsked"],
+                      repr({k: skill_rows[k] for k in ("goneShown", "afterUntick", "refused", "merged", "newChatAsked")}))
                 _layout_js = """() => {
                     const r = (s) => document.querySelector(s).getBoundingClientRect();
                     return {chatH: Math.round(r('.chat-col').height), sbLeft: Math.round(r('#sidebar').left),

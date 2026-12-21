@@ -188,8 +188,9 @@ def decider_installed(model: str = "") -> bool:
                 ok = any(local.iterdir())
             elif "/" in model:
                 hub = Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub"
-                ok = (hub / ("models--" + model.replace("/", "--"))).is_dir()
-    except (ImportError, ValueError, OSError) as exc:
+                # an aborted download leaves the folder without a file in it
+                ok = any((hub / ("models--" + model.replace("/", "--")) / "snapshots").glob("*/*"))
+    except (ImportError, ValueError, OSError, RuntimeError) as exc:
         logger.debug("[DECIDER] install check failed: %s", exc)
     _INSTALLED[model] = ok
     return ok

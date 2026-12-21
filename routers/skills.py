@@ -4,7 +4,8 @@ import logging
 from fastapi import APIRouter, Request
 
 from hive_functions.skills import (
-    _safe_skill_slug, import_skill, load_skills, set_skill_flag, skills_root, write_skill_md,
+    SKILLS_ROOT_ERROR, _safe_skill_slug, import_skill, load_skills, set_skill_flag, skill_name_taken,
+    skills_root, write_skill_md,
 )
 
 logger = logging.getLogger("hivemind.server")
@@ -59,21 +60,12 @@ async def list_skills(workspace: str = ""):
             "source": s["source"],
             "version": s["version"],
             "path": s.get("_path", ""),
-            "scope": "global" if _in_dir(s.get("_path", ""), skills_root("global", ws)) else "project",
+            "scope": s["scope"],
             "derived_triggers": bool(s.get("derived_triggers")),
             "body": s.get("body", "")[:4000],
         }
         for s in skills
     ]}
-
-
-def _in_dir(path: str, root) -> bool:
-    from pathlib import Path as _P
-    try:
-        _P(path).resolve().relative_to(root.resolve())
-        return True
-    except (OSError, ValueError):
-        return False
 
 
 def _scope(body: dict) -> str:
@@ -126,7 +118,9 @@ async def write_skill_ep(req: Request):
     if not slug:
         return {"ok": False, "error": "the skill name is not usable as a file name"}
     target_skills_dir = skills_root(_scope(body), ws or _workspace())
-    if (target_skills_dir / f"{slug}.md").exists() or (target_skills_dir / slug).exists():
+    if target_skills_dir is None:
+        return {"ok": False, "error": SKILLS_ROOT_ERROR}
+    if skill_name_taken(target_skills_dir, slug):
         return {"ok": False, "error": f"a skill called {slug} already exists in {target_skills_dir}"}
     skill.update({"name": slug, "enabled": False, "source": "written", "version": "1.0.0"})
     root_base = target_skills_dir.parent.parent

@@ -341,6 +341,10 @@ async function automationSkillsChanged() {
       return;
     }
     const skills = (d && d.skills) || [];
+    // Picked skills this workspace does not have stay visible, so they can be unticked.
+    _autoSkillsPicked.forEach(function(n) {
+      if (!skills.some(function(sk) { return sk.name === n; })) skills.push({name: n, description: 'not in this workspace'});
+    });
     box.innerHTML = '';
     if (!skills.length) { box.textContent = 'No skills in this workspace or in ~/.hivemind/skills.'; return; }
     skills.forEach(function(sk) {
@@ -357,7 +361,9 @@ async function automationSkillsChanged() {
       row.appendChild(cb); row.appendChild(txt);
       box.appendChild(row);
     });
-  } catch (e) { box.textContent = 'Could not load skills: ' + e; }
+  } catch (e) {
+    if (reqId === _autoSkillsReqId) box.textContent = 'Could not load skills: ' + e;
+  }
 }
 
 function _autoSetSkills(choice) {

@@ -155,7 +155,7 @@ async function qsRescanModels() {
   _qsPopulateModelSelect(_qsEl('qs-coder-model'), S.models, _qsInitial.coder_model, true);
   var _qsSkSel = _qsEl('qs-skills-model');
   if (_qsSkSel && typeof _skillModelOptions === 'function') {
-    _skillModelOptions(_qsSkSel, _qsSkSel.value || String((S._lastSettings || {}).skills_model || ''));
+    _skillModelOptions(_qsSkSel, _qsSkSel.options.length ? _qsSkSel.value : String((S._lastSettings || {}).skills_model || ''));
   }
   _qsRenderEnvSummary();
   _qsCheckModels();
@@ -570,6 +570,13 @@ async function saveQuickStartSettings() {
       if (_qsPostData && _qsPostData.settings_rev !== undefined && _qsPostData.settings_rev !== null) {
         var _qsRev = parseInt(_qsPostData.settings_rev, 10);
         if (!isNaN(_qsRev) && _qsRev >= 0) S.settingsRev = _qsRev;
+      }
+      var _qsStripped = (_qsPostData && _qsPostData.stripped) || [];
+      if (_qsStripped.length) {
+        var _qsMsg = 'Not saved, a newer value was set in another tab: ' + _qsStripped.join(', ')
+          + '. Reload the page (F5) and set it again.';
+        if (window._showErrorToast) window._showErrorToast(_qsMsg);
+        else alert(_qsMsg);
       }
     } catch (_qje) {}
 

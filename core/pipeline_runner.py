@@ -309,6 +309,10 @@ async def run_pipeline(ctx):
         # after the loop; an abort before round 1 left it unbound and raised
         # UnboundLocalError instead of ending the run cleanly.
         _pipeline_ws_ctx = ""
+        # skills an automation names: for the first look and the final answer
+        from hive_functions.skills import chosen_skills_block
+        _skills_ctx = await asyncio.to_thread(
+            chosen_skills_block, str(getattr(ctx, "workspace", "") or ""), ctx.settings.get("skills_run"))
         for i in range(ctx.iterations):
             if ctx.aborted():
                 yield await ctx.emit({"type": "status", "content": "Aborted."})
@@ -322,6 +326,8 @@ async def run_pipeline(ctx):
                 ctx.user_input
                 + (f"\n\nPrevious analysis:\n{previous}\n\nImprove it now." if previous else "")
             )
+            if _skills_ctx:
+                analyst_input += "\n\n" + _skills_ctx
             # Vision agent output (sequential) → the analyst gets a structured image analysis
             if _vision_agent_out and i == 0:
                 analyst_input += f"\n\n[Vision-Agent image analysis]:\n{_vision_agent_out}"
@@ -675,7 +681,8 @@ async def run_pipeline(ctx):
                     f"[INTERNAL INTERMEDIATE ANALYSES — not visible to user]\n"
                     f"{full_analysis}\n"
                     f"[END INTERNAL ANALYSES]\n\n"
-                    f"User question: {ctx.user_input}\n\n"
+                    + (_skills_ctx + "\n\n" if _skills_ctx else "")
+                    + f"User question: {ctx.user_input}\n\n"
                     f"Write the final answer directly for the user. "
                     f"Start immediately with the answer — no internal labels or analysis scores."
                 ),

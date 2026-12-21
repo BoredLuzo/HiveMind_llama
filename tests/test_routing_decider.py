@@ -116,6 +116,21 @@ import tempfile as _tf  # noqa: E402
 _empty = _tf.mkdtemp()
 check("auto + no model files = off", D.decider_installed(_empty) is False)
 check("auto + an unknown hub id = off", D.decider_installed("nobody/not-downloaded-model") is False)
+import os  # noqa: E402
+import tempfile  # noqa: E402
+from unittest import mock as _mock  # noqa: E402
+
+with tempfile.TemporaryDirectory(prefix="hm_hf_") as _hf:
+    _snap = Path(_hf) / "hub" / "models--some--decider" / "snapshots" / "abc"
+    _snap.mkdir(parents=True)
+    with _mock.patch.dict(os.environ, {"HF_HOME": _hf}), \
+            _mock.patch("importlib.util.find_spec", return_value=object()):
+        _aborted = D.decider_installed("some/decider")
+        (_snap / "model.safetensors").write_bytes(b"x")
+        D._INSTALLED.clear()
+        _done = D.decider_installed("some/decider")
+    D._INSTALLED.clear()
+    check("auto + an aborted download = off, a finished one = on", (_aborted, _done) == (False, True))
 D._INSTALLED.clear()
 # check_optionals stores the default model in the install folder, not in the HF cache.
 from unittest import mock as _mock  # noqa: E402

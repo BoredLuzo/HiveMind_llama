@@ -67,7 +67,7 @@ def _git_bash() -> str | None:
 
 
 def _answer(stdin: str, shell: str = "bat", stt_bin: bool = False,
-            empty_decider: bool = False) -> tuple[list[str], str]:
+            empty_decider: bool = False, pw_package: bool = False) -> tuple[list[str], str]:
     """Run check_optionals with every part missing; (installers started, output)."""
     with _tempfile.TemporaryDirectory(prefix="hvm_ans_") as td:
         root, home = Path(td) / "inst", Path(td) / "home"
@@ -92,6 +92,10 @@ def _answer(stdin: str, shell: str = "bat", stt_bin: bool = False,
             (lib / "playwright.py").write_text(
                 "if __name__ != '__main__':\n    raise ImportError('missing')\n"
                 f"open({str(log)!r}, 'a').write('browser\\n')\n", encoding="utf-8")
+            if pw_package:  # installed with HiveMind, but no Chromium was ever loaded
+                (lib / "playwright").mkdir()
+                (lib / "playwright" / "__init__.py").write_text("", encoding="utf-8")
+                (lib / "playwright.py").rename(lib / "playwright" / "__main__.py")
             (deploy / "setup_voice.bat").write_text(
                 f'@echo off\r\n>>"{log}" echo voice[%*]\r\n', encoding="ascii")
             _shutil.copy2(SCRIPT_PATH, deploy / "check_optionals.bat")
@@ -104,7 +108,9 @@ def _answer(stdin: str, shell: str = "bat", stt_bin: bool = False,
         else:
             py = root / ".venv" / "bin" / "python"
             py.parent.mkdir(parents=True)
-            py.write_text('#!/usr/bin/env bash\ncase "$*" in\n  -c*) exit 1 ;;\n'
+            py.write_text('#!/usr/bin/env bash\ncase "$*" in\n'
+                          + ('  "-c import playwright") exit 0 ;;\n' if pw_package else "")
+                          + '  -c*) exit 1 ;;\n'
                           f'  *fetch_decider*) echo decider >> "{log.as_posix()}" ;;\n'
                           f'  *playwright*) echo browser >> "{log.as_posix()}" ;;\nesac\n',
                           encoding="utf-8", newline="\n")
@@ -137,6 +143,8 @@ for _sh, _nl in (("bat", ""), ("sh", "\n")):
     _got, _out = _answer("N" + _nl, _sh, empty_decider=True)
     check(f"4f {_sh}: an empty decider folder still counts as missing",
           "[missing] routing decider" in _out)
+    _got, _out = _answer("N" + _nl, _sh, pw_package=True)
+    check(f"4g {_sh}: none also skips a browser that was never downloaded", _got == [], f"({_got})")
     if _sh == "bat":  # "executable" has no meaning for a plain file in Git Bash
         _got, _out = _answer("N", _sh, stt_bin=True)
         check("4e bat: an incomplete earlier install is repaired even with none",

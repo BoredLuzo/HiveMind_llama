@@ -504,6 +504,10 @@ async def _shutdown():
     except (ImportError, RuntimeError, OSError, ValueError, AttributeError,
             TypeError) as _auto_stop_exc:
         _logger.debug("[AUTOMATION] scheduler stop failed: %s", _auto_stop_exc)
+    # notes are written at most every few seconds: save the last ones
+    _notes_mem = getattr(_state.pipeline, "memory", None)
+    if _notes_mem is not None:
+        await asyncio.to_thread(_notes_mem.flush_insights_if_dirty)
     if _force_kill_all:
         try:
             _fk = _force_kill_all()

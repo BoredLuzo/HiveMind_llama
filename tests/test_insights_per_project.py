@@ -181,5 +181,114 @@ _decayed = SkillDistiller()._decay([_d_a, _d_b], ["app.py"], workspace="C:/proj/
 check("7d SkillDistiller._decay leaves other projects untouched",
       _decayed[0]["relevance_score"] > 0.8 and _decayed[1]["relevance_score"] == 0.8, repr(_decayed))
 
+# 8. which notes fade, and what the merge keeps
+_old = "2020-01-01T00:00:00"
+_pathless, _ownerless, _kept = SkillDistiller()._decay([
+    {"insight": "a", "workspace": "C:/proj/a", "trigger_path": "", "saved_at": _old, "relevance_score": 0.8},
+    {"insight": "b", "workspace": "", "trigger_path": "x.py", "saved_at": _old, "relevance_score": 0.8},
+    {"insight": "c", "workspace": "C:/proj/c", "trigger_path": "x.py", "saved_at": _old, "relevance_score": 0.8},
+], ["app.py"], workspace="C:/proj/a")
+check("8a a note without a file fades like the others, so does one without a project",
+      _pathless["relevance_score"] < 0.8 and _ownerless["relevance_score"] < 0.8 and _kept["relevance_score"] == 0.8)
+_merged = SkillDistiller()._merge_cluster([{"insight": "short", "distilled_skill": "my-skill"},
+                                           {"insight": "a longer text"}])
+check("8b a merged note remembers the skill already written from it", _merged.get("distilled_skill") == "my-skill")
+
+# 9. the notes in the answer may contain brackets
+_raw_notes = 'Here you go [2 notes]:\n```json\n[{"insight": "use items[0] and list[str]", "type": "pattern"},' \
+             ' {"insight": "second"}]\n```'
+check("9 brackets inside a note do not end the list",
+      [n["insight"] for n in LI._parse_insight_list(_raw_notes)] == ["use items[0] and list[str]", "second"]
+      and LI._parse_insight_list("no notes [none]") == [])
+
+# 10. a run in chunks: the diff covers the whole run
+from tools.workspace import new_transaction  # noqa: E402
+with tempfile.TemporaryDirectory(prefix="hm_ins_chunk_") as _ctd:
+    _c1, _c2 = Path(_ctd) / "one.py", Path(_ctd) / "two.py"
+    _c1.write_text("one = 1\n", encoding="utf-8")
+    _c2.write_text("two = 1\n", encoding="utf-8")
+    new_transaction().begin()
+    from tools.workspace import get_transaction
+    get_transaction().capture_before(_c1)
+    _c1.write_text("one = 2\n", encoding="utf-8")
+    new_transaction(same_run=True).begin()
+    get_transaction().capture_before(_c2)
+    _c2.write_text("two = 2\n", encoding="utf-8")
+    _ex = LI.changes_excerpt(["one.py", "two.py"], _ctd, get_transaction())
+    check("10a the first chunk's change is still in the excerpt", "-one = 1" in _ex and "-two = 1" in _ex, _ex)
+    _tx_new = new_transaction()
+    check("10b a new run starts without it", not _tx_new.has_initial_snapshot(_c1))
+
+# 11. the learning steps of a run follow each other; a skill is written once
+from types import SimpleNamespace  # noqa: E402
+from core.duo_finalize import _learn_from_run  # noqa: E402
+from hive_functions import skills as SK  # noqa: E402
+
+with tempfile.TemporaryDirectory(prefix="hm_ins_learn_") as _ltd:
+    _ws = Path(_ltd) / "proj"
+    _ws.mkdir()
+    (_ws / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _db = Path(_ltd) / "notes.json"
+    m3 = M.Memory()
+    m3._insights = []
+    m3._insight_path = _db
+    _note = "Run the database migrations before the tests in this project"
+    m3.remember_repo_insight(_note, source="critic", workspace=str(_ws), relevance_score=0.9)
+    _asked = []
+
+    class _Ollama3:
+        async def chat(self, **kw):
+            _asked.append(kw["messages"][1]["content"])
+            if "Insight:" in _asked[-1]:
+                return '{"name": "db-migrations", "description": "d", "instructions": ["migrate first"]}'
+            return '[{"insight": "%s", "type": "gotcha", "confidence": 0.9}]' % _note
+
+    _pipe3 = SimpleNamespace(ollama=_Ollama3(), memory=m3)
+    _keep3 = (LI._bg_insight_sem, LI._pipeline, LI._memory, LI._registry_get, LI._low_ram_skip, LI._loaded_model_name)
+    _ctx3 = SimpleNamespace(user_input="make the tests run", pipeline=_pipe3, run_soul_cycle=run_soul_cycle,
+                            settings={"soul_skill_writing": True},  # writing alone merges too
+                            run_insight_extractor=LI._run_insight_extractor,
+                            run_skill_distillation=LI._run_skill_distillation)
+
+    async def _learn():
+        LI.init_insights(insight_sem=asyncio.Semaphore(1), registry_get_fn=lambda r: "small:1b",
+                         pipeline_obj=_pipe3, memory_obj=m3)
+        await _learn_from_run(_ctx3, workspace=str(_ws), files=["app.py"], verdict="ok", issues=[], focus=[], tx=None)
+
+    try:
+        LI._low_ram_skip = lambda: False
+        LI._loaded_model_name = lambda: None
+        asyncio.run(_learn())
+        import json as _json
+        _saved = _json.loads(_db.read_text(encoding="utf-8"))
+        _skill_md = _ws / ".hivemind" / "skills" / "db-migrations.md"
+        check("11a the repeated note is merged, saved and became a skill in one pass",
+              len(_saved) == 1 and _saved[0]["merge_count"] == 2
+              and _saved[0].get("distilled_skill") == "db-migrations" and _skill_md.is_file(),
+              repr([(n["insight"][:20], n["merge_count"], n.get("distilled_skill")) for n in _saved]))
+        _skill_md.write_text("---\nname: db-migrations\n---\nedited by the user\n", encoding="utf-8")
+        _n = len([a for a in _asked if "Insight:" in a])
+        asyncio.run(_learn())
+        check("11b the next run does not write it again", len([a for a in _asked if "Insight:" in a]) == _n)
+        m3._insights[0].pop("distilled_skill")  # another note, same skill name from the model
+        asyncio.run(LI._run_skill_distillation(str(_ws)))
+        check("11c a skill of that name is kept as the user left it",
+              "edited by the user" in _skill_md.read_text(encoding="utf-8")
+              and m3._insights[0].get("distilled_skill") == "db-migrations")
+    finally:
+        (LI._bg_insight_sem, LI._pipeline, LI._memory, LI._registry_get, LI._low_ram_skip,
+         LI._loaded_model_name) = _keep3
+    check("11d a folder skill counts as existing", not SK.skill_file_exists(_ws, "folder-one")
+          and (_ws / ".hivemind" / "skills" / "folder-one").mkdir() is None
+          and SK.skill_file_exists(_ws, "folder-one"))
+
+# 12. a full store stays fast: the project folder is looked up once per project, not per pair
+import time as _time  # noqa: E402
+_many = [{"insight": f"note {i} on topic {i * 7}", "trigger_path": f"src/f{i}.py", "workspace": f"C:/work/p{i % 3}",
+          "relevance_score": 0.8, "saved_at": _old, "embedding": M._hash_embedding(f"x{i}")} for i in range(400)]
+_t0 = _time.monotonic()
+SkillDistiller().run(_many, ["src/f1.py"], workspace="C:/work/p1")
+check("12 a learning pass over 400 notes takes seconds at most", _time.monotonic() - _t0 < 5.0)
+
 print(f"\nSUMMARY insights_per_project: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

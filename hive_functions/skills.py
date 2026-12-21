@@ -9,11 +9,9 @@ import os
 import re
 from pathlib import Path
 
-from utils.file import _is_junction, is_secret_path, project_key
+from utils.file import _is_junction, is_link, is_secret_path, project_key, safe_skills_dir
 
 logger = logging.getLogger("hivemind.skills")
-
-SKILLS_DIR_NAME = ".hivemind/skills"
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n(.*)|$)", re.DOTALL)
 _WIN_RESERVED_NAMES = frozenset(
@@ -40,7 +38,7 @@ def _default_skill() -> dict:
     return {
         "name": "", "description": "", "trigger_keywords": [],
         "trigger_paths": [], "priority": 5, "enabled": True, "auto": True,
-        "source": "user", "version": "1.0.0", "body": "", "_path": "",
+        "source": "user", "version": "1.0.0", "body": "", "scope": "project", "_path": "",
     }
 
 
@@ -87,29 +85,18 @@ def parse_skill(text: str, path: str = "") -> dict | None:
     return skill
 
 
-def _skill_dirs(workspace_root: str | Path) -> list[Path]:
-    dirs: list[Path] = []
-    if str(workspace_root or "").strip():
-        try:
-            dirs.append(Path(workspace_root) / SKILLS_DIR_NAME)
-        except (TypeError, ValueError, RuntimeError, OSError):
-            pass
-    try:
-        dirs.append(Path.home() / SKILLS_DIR_NAME)
-    except (TypeError, ValueError, RuntimeError, OSError):
-        pass
-    return dirs
-
-
-def _is_link_or_junction(p: Path) -> bool:
-    return p.is_symlink() or _is_junction(p)
+def _skill_dirs(workspace_root: str | Path) -> list[tuple[str, Path]]:
+    """(scope, folder) of the skills a run may use, the project's first."""
+    dirs = [("project", safe_skills_dir(workspace_root) if str(workspace_root or "").strip() else None),
+            ("global", safe_skills_dir(None))]
+    return [(scope, d) for scope, d in dirs if d is not None]
 
 
 def load_skills(workspace_root: str | Path, include_disabled: bool = False) -> list[dict]:
 
     skills: dict[str, dict] = {}
-    for _d in _skill_dirs(workspace_root):
-        if not _d.exists() or _is_link_or_junction(_d):
+    for _scope, _d in _skill_dirs(workspace_root):
+        if not _d.exists():
             continue
         try:
             _d_resolved = _d.resolve()
@@ -117,7 +104,7 @@ def load_skills(workspace_root: str | Path, include_disabled: bool = False) -> l
             continue
         # flat HiveMind skills and folder skills (<name>/SKILL.md, Claude format)
         for _f in sorted(_d.glob("*.md")) + sorted(_d.glob("*/SKILL.md")):
-            if _is_link_or_junction(_f) or _is_link_or_junction(_f.parent):
+            if is_link(_f) or is_link(_f.parent):
                 continue
             try:
                 _f.resolve().relative_to(_d_resolved)
@@ -127,6 +114,7 @@ def load_skills(workspace_root: str | Path, include_disabled: bool = False) -> l
             _skill = parse_skill(_text, str(_f))
             if _skill is None:
                 continue
+            _skill["scope"] = _scope
             if _skill["name"] not in skills:
                 skills[_skill["name"]] = _skill
     if include_disabled:
@@ -137,7 +125,8 @@ def load_skills(workspace_root: str | Path, include_disabled: bool = False) -> l
 def _glob_match(pattern: str, path: str) -> bool:
     norm = path.replace("\\", "/").lower()
     pat = pattern.replace("\\", "/").lower().strip()
-    if fnmatch.fnmatch(norm, pat):
+    # "**/x" also means x in the project root
+    if fnmatch.fnmatch(norm, pat) or fnmatch.fnmatch(norm, pat.removeprefix("**/")):
         return True
     return fnmatch.fnmatch(norm, "**/" + pat.lstrip("/"))
 
@@ -201,6 +190,7 @@ def match_skills(skills: list[dict], user_input: str, accessed_paths: list[str] 
 
 
 SKILL_BODY_MAX_CHARS = 6000
+SKILLS_BY_TRIGGER_MAX = 3
 
 
 def format_skill_coder(skill: dict) -> str:
@@ -231,7 +221,18 @@ def skills_for_run(workspace_root: str | Path, choice, user_input: str,
         every = load_skills(workspace_root, include_disabled=True)
         return [s for s in every if s["name"] in choice], []
     on = load_skills(workspace_root)
-    return match_skills(on, user_input, accessed_paths), on
+    return match_skills(on, user_input, accessed_paths)[:SKILLS_BY_TRIGGER_MAX], on
+
+
+def chosen_skills_block(workspace_root: str | Path, choice) -> str:
+    """The skills an automation names, in full, for the modes without triggers
+    (Direct, Pipeline); '' for every other choice."""
+    if not isinstance(choice, list):
+        return ""
+    chosen, _ = skills_for_run(workspace_root, choice, "")
+    if not chosen:
+        return ""
+    return "[Skills]\n" + "\n\n".join(format_skill_coder(s) for s in chosen) + "\n[End skills]"
 
 
 SKILL_MENU_MAX = 20
@@ -249,7 +250,7 @@ def format_skill_menu(skills: list[dict], workspace_root: str | Path) -> str:
         except (OSError, ValueError):
             try:
                 where = "~/" + p.resolve().relative_to(Path.home().resolve()).as_posix()
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):
                 where = p.as_posix()
         desc = str(s.get("description", "")).replace("\n", " ").strip()[:200]
         lines.append(f"- {s['name']}: {desc} (read_file {where})")
@@ -270,7 +271,7 @@ def set_skill_flag(skill_path: str, key: str, value: bool) -> bool:
         if key not in ("enabled", "auto"):
             return False
         p = Path(skill_path)
-        if not p.exists() or _is_link_or_junction(p) or _is_link_or_junction(p.parent):
+        if not p.exists() or is_link(p) or is_link(p.parent):
             return False
         text = p.read_text(encoding="utf-8")
         m = _FRONTMATTER_RE.match(text)
@@ -296,10 +297,20 @@ def set_skill_flag(skill_path: str, key: str, value: bool) -> bool:
         return False
 
 
-def skills_root(scope: str, workspace_root: str | Path) -> Path:
-    """The skills folder of a scope: 'global' (all projects) or the project."""
-    base = Path.home() if scope == "global" else Path(workspace_root)
-    return base / SKILLS_DIR_NAME
+def skills_root(scope: str, workspace_root: str | Path) -> Path | None:
+    """The skills folder of a scope: 'global' (all projects) or the project;
+    None when nothing may be written there (see safe_skills_dir)."""
+    return safe_skills_dir(None if scope == "global" else workspace_root)
+
+
+SKILLS_ROOT_ERROR = ("the skills folder cannot be used: .hivemind or .hivemind/skills is a link, "
+                     "or there is no home folder")
+
+
+def skill_name_taken(root: Path, slug: str) -> bool:
+    """A file or folder skill of that name is there. A dangling link counts
+    too: writing to it would create its target."""
+    return any(os.path.lexists(p) for p in (root / f"{slug}.md", root / slug))
 
 
 SKILL_IMPORT_MAX_BYTES = 20 * 1024 * 1024
@@ -312,12 +323,15 @@ def import_skill(source: str | Path, scope: str, workspace_root: str | Path) -> 
     raw_src = str(source or "").strip().strip('"')
     if not raw_src:
         return "", "path is required"
-    src = Path(raw_src).expanduser()
-    if _is_link_or_junction(src):
+    try:
+        src = Path(raw_src).expanduser()
+    except RuntimeError as e:
+        return "", f"cannot read {raw_src}: {e}"
+    if is_link(src):
         return "", "the source path is a link; copy it without links"
     is_dir = src.is_dir()
     entry = src / "SKILL.md" if is_dir else src
-    if _is_link_or_junction(entry):
+    if is_link(entry):
         return "", "the skill file is a link; copy it without links"
     if not entry.is_file() or entry.suffix.lower() != ".md":
         return "", f"no skill found at {src} (a .md file or a folder with SKILL.md)"
@@ -333,8 +347,10 @@ def import_skill(source: str | Path, scope: str, workspace_root: str | Path) -> 
     if not slug:
         return "", "the skill name is not usable as a file name"
     root = skills_root(scope, workspace_root)
+    if root is None:
+        return "", SKILLS_ROOT_ERROR
     target = root / slug if is_dir else root / f"{slug}.md"
-    if target.exists() or (root / f"{slug}.md").exists() or (root / slug).exists():
+    if skill_name_taken(root, slug):
         return "", f"a skill called {slug} already exists in {root}"
     if is_dir:
         try:
@@ -344,7 +360,7 @@ def import_skill(source: str | Path, scope: str, workspace_root: str | Path) -> 
                 return "", "cannot import a folder into itself"
             total_bytes = 0
             for item in src.rglob("*"):
-                if _is_link_or_junction(item):
+                if is_link(item):
                     return "", "the folder contains links; copy it without them"
                 if item.name == ".git" or ".git" in item.relative_to(src).parts:
                     return "", "the folder contains a .git directory; copy it without .git"
@@ -426,27 +442,16 @@ def _safe_skill_slug(name: str) -> str:
 
 
 def skill_file_exists(workspace_root: str | Path, name: str) -> bool:
-    try:
-        _slug = _safe_skill_slug(name)
-        if not _slug:
-            return False
-        for _d in _skill_dirs(workspace_root):
-            _candidate = _d / f"{_slug}.md"
-            try:
-                _candidate.resolve().relative_to(_d.resolve())
-            except (OSError, ValueError):
-                continue
-            if _candidate.exists():
-                return True
-        return False
-    except Exception:
-        return False
+    slug = _safe_skill_slug(name)
+    return bool(slug) and any(skill_name_taken(d, slug) for _, d in _skill_dirs(workspace_root))
 
 
 def write_skill_md(workspace_root: str | Path, skill: dict) -> bool:
     try:
-        ws = Path(workspace_root)
-        skills_dir = ws / SKILLS_DIR_NAME
+        skills_dir = safe_skills_dir(workspace_root)
+        if skills_dir is None:
+            logger.warning("[SKILLS] Skill not written: %s", SKILLS_ROOT_ERROR)
+            return False
         skills_dir.mkdir(parents=True, exist_ok=True)
 
         _name = _safe_skill_slug(skill.get("name", ""))

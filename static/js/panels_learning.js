@@ -1183,19 +1183,36 @@ function refreshAllSkillsUIs(skipListId) {
   refreshSkillsChip();
 }
 
+// The skills of the active project; a refused request is an error, not "no skills".
+async function _fetchSkills() {
+  const r = await fetch(_skillsUrl('/skills'));
+  const d = await r.json().catch(function() { return {}; });
+  if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+  return d.skills || [];
+}
+
+function _skillsError(e) {
+  const el = document.createElement('div');
+  el.className = 'skill-empty';
+  el.style.color = '#e08080';
+  el.textContent = 'Failed to load skills: ' + ((e && e.message) || e);
+  return el;
+}
+
 // same head (settings, import, write) so the skill settings live in either place.
 async function loadSkillsUI(listId) {
   const listEl = document.getElementById(listId || 'skills-list');
   if (!listEl) return;
   try {
-    const [data, settings] = await Promise.all([
-      fetch(_skillsUrl('/skills')).then(function(r) { return r.json(); }),
+    let failed = null;
+    const [skills, settings] = await Promise.all([
+      _fetchSkills().catch(function(e) { failed = e; return []; }),
       fetch('/settings').then(function(r) { return r.json(); }).catch(function() { return {}; }),
     ]);
-    const skills = (data && data.skills) || [];
-    _updateSkillsChip(skills, settings || {});
+    if (!failed) _updateSkillsChip(skills, settings || {});
     listEl.innerHTML = '';
     listEl.appendChild(_skillHead(listEl.id, settings || {}));
+    if (failed) { listEl.appendChild(_skillsError(failed)); return; }
     if (!skills.length) {
       const none = document.createElement('div');
       none.className = 'skill-empty';
@@ -1205,7 +1222,8 @@ async function loadSkillsUI(listId) {
     }
     skills.forEach(function(sk) { listEl.appendChild(_skillRow(sk)); });
   } catch (e) {
-    listEl.innerHTML = '<div class="skill-empty" style="color:#e08080">Failed to load skills: ' + esc(String(e)) + '</div>';
+    listEl.innerHTML = '';
+    listEl.appendChild(_skillsError(e));
   }
 }
 
@@ -1289,18 +1307,16 @@ function _skillModelSetting(settings) {
     '<div class="skill-hint">Writes the notes and skills. Automatic uses the model that is still loaded, so nothing new loads; the coder or another model may load after the run.</div>';
   const sel = row.querySelector('select');
   _skillModelOptions(sel, String(settings.skills_model || ''));
-  let prev = String(settings.skills_model || '');
   sel.addEventListener('change', async function() {
     const v = sel.value;
-    document.querySelectorAll('select[data-setting="skills_model"]').forEach(function(o) {
-      if (o !== sel) { if (![...o.options].some(function(op) { return op.value === v; })) _skillModelOptions(o, v); o.value = v; }
-    });
+    const showAll = function(value) {
+      document.querySelectorAll('select[data-setting="skills_model"]').forEach(function(o) { _skillModelOptions(o, value); });
+    };
+    showAll(v);
     const res = await postSettings({skills_model: v});
     if (res && (res.ok === false || (res.stripped || []).indexOf('skills_model') >= 0)) {
-      document.querySelectorAll('select[data-setting="skills_model"]').forEach(function(o) { o.value = prev; });
-      return;
+      showAll(String((S._lastSettings || {}).skills_model || ''));  // still the last saved one
     }
-    prev = v;
   });
   return row;
 }
@@ -1393,11 +1409,11 @@ function _updateSkillsChip(skills, settings) {
 
 async function refreshSkillsChip() {
   try {
-    const [data, settings] = await Promise.all([
-      fetch(_skillsUrl('/skills')).then(function(r) { return r.json(); }),
+    const [skills, settings] = await Promise.all([
+      _fetchSkills(),
       fetch('/settings').then(function(r) { return r.json(); }),
     ]);
-    _updateSkillsChip((data && data.skills) || [], settings || {});
+    _updateSkillsChip(skills, settings || {});
   } catch (e) { /* the chip keeps its last value */ }
 }
 

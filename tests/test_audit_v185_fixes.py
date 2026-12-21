@@ -43,6 +43,24 @@ for _label, _cmd, _exp in (
     ('backtick continuation', 'git push `\n --force', (True, True)),
     ('flag of another program', 'grep -c "git push" notes.txt', (False, False)),
     ('file called push', 'echo x > git push', (False, False)),
+    ('force after a substitution', 'git push origin $(git branch --show-current) --force', (True, True)),
+    ('substitution before push', 'git -C $(pwd) push --force', (True, True)),
+    ('nested substitution', 'git push origin "$(git branch $(echo x))" -f', (True, True)),
+    ('digit in a flag cluster', 'git push -4f', (True, True)),
+    ('git.cmd', 'git.cmd push -f', (True, True)),
+    ('bash -c --', 'bash -c -- "git push -f"', (True, True)),
+    ('cmd /c without a space', 'cmd /c"git push -f"', (True, True)),
+    ('backslash in the name', 'g\\it push -f', (True, True)),
+    ('env -C', 'env -C . git push -f', (True, True)),
+    ('env -S', 'env -S "git push -f"', (True, True)),
+    ('iex', 'pwsh -c \'iex "git push -f"\'', (True, True)),
+    ('powershell without -c', 'powershell "git push -f"', (True, True)),
+    ('here-string for a shell', 'bash <<< "git push -f"', (True, True)),
+    ('here-string for another program', 'cat <<< "git push -f"', (False, False)),
+    ('shortened --mirror', 'git push --mirr origin', (True, True)),
+    ('value of -o', 'git push -o +foo origin main', (True, False)),
+    ('value attached to -o', 'git push -ofoo origin main', (True, False)),
+    ('arguments of a script', 'bash script.sh -c "git push -f"', (False, False)),
 ):
     _got = _detect_bash_git_push(_cmd)
     check(f"push-guard: {_label}", _got == _exp, f"got={_got} exp={_exp} cmd={_cmd!r}")
@@ -207,6 +225,45 @@ with tempfile.TemporaryDirectory(prefix="hm_v185_lock_") as _td:
               "could not remove" in _msg and "— removed" not in _msg, f"msg={_msg!r}")
 
 
+# Two starts that both see the stale lock: exactly one may run.
+import subprocess  # noqa: E402
+
+with tempfile.TemporaryDirectory(prefix="hm_v185_race_") as _td:
+    _home = Path(_td)
+    (_home / "gateway.lock").write_text('{"pid": 999999999, "birth": 1}', encoding="utf-8")
+    _starter = (
+        "import sys, time\n"
+        "from hivemind_gateway import main as M, state as S\n"
+        "S.lock_path = lambda: __import__('pathlib').Path(sys.argv[1]) / 'gateway.lock'\n"
+        "retire = M._retire_stale_lock\n"
+        "M._retire_stale_lock = lambda p: (time.sleep(float(sys.argv[2])), retire(p))\n"
+        "print('ready', flush=True); sys.stdin.readline()\n"
+        "try:\n    M.acquire_instance_lock(); print('got', flush=True); sys.stdin.readline()\n"
+        "except M.StartupError: print('refused', flush=True)\n")
+    _procs = [subprocess.Popen([sys.executable, "-c", _starter, str(_home), _delay], cwd=str(ROOT),
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+              for _delay in ("0.2", "0.7", "1.2")]  # the later ones would move a fresh lock away
+    for _p in _procs:
+        _p.stdout.readline()
+    for _p in _procs:
+        _p.stdin.write("go\n")
+        _p.stdin.flush()
+    _results = sorted(_p.stdout.readline().strip() for _p in _procs)
+    for _p in _procs:
+        _p.communicate("done\n", timeout=20)
+    check("three starts on one stale lock: one runs, the others are refused",
+          _results == ["got", "refused", "refused"], repr(_results))
+
+    _lp3 = _home / "busy.lock"
+    _lp3.write_text('{"pid": 1, "birth": 1}', encoding="utf-8")
+    with patch.object(Path, "read_text", side_effect=PermissionError(13, "in use")):
+        try:
+            _rec = _gwm._read_lock_record_waiting(_lp3)
+        except _gwm.StartupError as _exc:
+            _rec = str(_exc)
+    check("a lock that cannot be read is an error, not a stale lock", "cannot be read" in str(_rec), repr(_rec))
+
+
 # ── 6. Deploy/Installer checks ──────────────────────────────────────────────
 from deploy import fetch_llamacpp as _fl  # noqa: E402
 from deploy import fetch_decider as _fd  # noqa: E402
@@ -304,6 +361,35 @@ with tempfile.TemporaryDirectory(prefix="hm_v185_set_") as _td:
           _loaded.get("vram_budget_gb") == 11.5
           and not {"max_concurrent_models", "allow_cpu_offload",
                    "duo_websearch_timeout_fast_seconds"} & set(_loaded))
+
+
+    # a BOM from a Windows editor is not a broken file
+    _sf.write_text(json.dumps({"vram_budget_gb": 13.5}), encoding="utf-8-sig")
+    with patch.object(_settings_mod, "SETTINGS_FILE", _sf):
+        check("settings.json with a BOM is read", _settings_mod.load_settings().get("vram_budget_gb") == 13.5)
+        # in use for a moment: the last good state, and the next call reads again
+        _sf.write_text(json.dumps({"vram_budget_gb": 14.25}), encoding="utf-8")
+        with patch.object(Path, "read_text", side_effect=PermissionError(13, "in use")):
+            _busy = _settings_mod.load_settings().get("vram_budget_gb")
+        check("a busy settings.json never turns into cached defaults",
+              _busy == 13.5 and _settings_mod.load_settings().get("vram_budget_gb") == 14.25, repr(_busy))
+    _settings_mod._load_cache_key = _settings_mod._load_cache_data = None
+
+# start_mcp.bat hands every argument over in one piece
+if os.name == "nt":
+    import shutil
+    with tempfile.TemporaryDirectory(prefix="hm_v185_mcp_") as _td:
+        _inst = Path(_td)
+        (_inst / "infra").mkdir()
+        (_inst / "infra" / "mcp_server.py").write_text(
+            "import json, sys\nprint('ARGS', json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+        shutil.copy2(ROOT / "start_mcp.bat", _inst / "start_mcp.bat")
+        _r = subprocess.run(f'cmd /d /s /c ""{_inst / "start_mcp.bat"}" -y --name "a & echo INJECTED" "c|d""',
+                            capture_output=True, text=True, errors="replace", timeout=60,
+                            env=dict(os.environ, HIVEMIND_NO_PAUSE="1"))
+        _line = next((ln for ln in _r.stdout.splitlines() if ln.startswith("ARGS")), "")
+        check("start_mcp.bat keeps & and | inside an argument",
+              json.loads(_line[5:] or "[]")[-3:] == ["--name", "a & echo INJECTED", "c|d"], _r.stdout[-300:])
 
 
 # ── 7. Shell scripts hygiene (#~/ and LF-only) ──────────────────────────────

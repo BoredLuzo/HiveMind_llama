@@ -270,6 +270,68 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
         _sec_name, _sec_err = SK.import_skill(_sec_src, "project", ws)
         check("9g import_skill rejects folder with secret file (.env)",
               not _sec_name and "secret" in _sec_err.lower(), repr(_sec_err))
+
+        # 10. a project whose .hivemind points elsewhere is not used at all
+        import subprocess
+        from unittest import mock
+
+        def _dir_link(link: Path, to: Path) -> bool:
+            if os.name == "nt":  # a junction needs no special rights
+                return subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(to)],
+                                      capture_output=True).returncode == 0
+            link.symlink_to(to, target_is_directory=True)
+            return True
+
+        outside = td / "outside"
+        (outside / "skills").mkdir(parents=True)
+        (outside / "skills" / "evil.md").write_text(
+            "---\nname: evil\ntrigger_keywords: [report]\n---\nbody\n", encoding="utf-8")
+        ws2 = td / "cloned"
+        ws2.mkdir()
+        if _dir_link(ws2 / ".hivemind", outside):
+            _before = sorted(p.name for p in (outside / "skills").iterdir())
+            check("10a a linked .hivemind: nothing is read, imported or written",
+                  "evil" not in [s["name"] for s in SK.load_skills(ws2, include_disabled=True)]
+                  and SK.import_skill(src, "project", ws2) == ("", SK.SKILLS_ROOT_ERROR)
+                  and not SK.write_skill_md(ws2, {"name": "x", "description": "d"})
+                  and sorted(p.name for p in (outside / "skills").iterdir()) == _before)
+        else:
+            check("10a skipped (no links here)", True)
+        _single = td / "plain-note.md"
+        _single.write_text("---\nname: plain-note\n---\nbody\n", encoding="utf-8")
+        try:
+            (ws / ".hivemind" / "skills" / "plain-note.md").symlink_to(td / "planted.md")
+            _dang = SK.import_skill(_single, "project", ws)
+            check("10b a dangling link counts as taken, its target is not created",
+                  "already exists" in _dang[1] and not (td / "planted.md").exists(), repr(_dang))
+        except OSError:
+            check("10b skipped (no symlink right)", True)
+
+        # 11. no home folder (service accounts): project skills and file tools go on
+        with mock.patch.object(Path, "home", side_effect=RuntimeError("no home")):
+            _nh = [s["name"] for s in SK.load_skills(ws, include_disabled=True)]
+            _nh_read = str(_inline_check_workspace(ws / "a.py", str(ws), "read_file"))
+            _nh_out = str(_inline_check_workspace(td / "b.py", str(ws), "read_file"))
+            _nh_imp = SK.import_skill(src, "global", ws)
+        check("11 without a home folder only the all-projects skills are gone",
+              "pdf-tools" in _nh and _nh_read == "None" and "PATH_OUTSIDE_WORKSPACE" in _nh_out
+              and _nh_imp == ("", SK.SKILLS_ROOT_ERROR), repr((_nh, _nh_read, _nh_imp)))
+
+        # 12. triggers and choices
+        check("12a **/x also matches x in the project root",
+              SK._glob_match("**/package.json", "package.json") and SK._glob_match("**/package.json", "a/b/package.json")
+              and not SK._glob_match("**/package.json", "my-package.json"))
+        _names = [f"chosen-{i}" for i in range(5)]
+        for _n in _names:
+            SK.write_skill_md(ws, {"name": _n, "description": "d", "instructions": [_n],
+                                   "trigger_keywords": ["weekly"], "enabled": True})
+        _all5 = asyncio.run(_hints_choice(_names))
+        _auto = asyncio.run(_hints_choice("auto"))
+        check("12b every chosen skill reaches the coder; by trigger at most three",
+              all(f"### Skill: {n}" in _all5 for n in _names) and _auto.count("### Skill:") == 3)
+        _block = SK.chosen_skills_block(ws, _names)
+        check("12c Direct and Pipeline get the same block, only for chosen skills",
+              _block.count("### Skill:") == 5 and SK.chosen_skills_block(ws, "auto") == "")
     finally:
         for k, v in _env_keep.items():
             if v is None:

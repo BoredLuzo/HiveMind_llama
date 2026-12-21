@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """File utilities (extracted from server.py)."""
 from __future__ import annotations
+import functools
 import hashlib as _hashlib
 import json
 import os
@@ -96,9 +97,14 @@ def norm_rel_path(path: str) -> str:
 
 def project_key(workspace: str | Path | None) -> str:
     """Comparable key of a project folder ('' for none): absolute, slashes, NT-lower."""
-    if not workspace:
-        return ""
-    raw = _strip_win_extended_prefix(str(workspace))
+    return _project_key_cached(str(workspace)) if workspace else ""
+
+
+# Cached: merging the notes compares hundreds of them in pairs, and
+# resolve() touches the disk each time.
+@functools.lru_cache(maxsize=256)
+def _project_key_cached(workspace: str) -> str:
+    raw = _strip_win_extended_prefix(workspace)
     if not raw.strip():
         return ""
     if raw.strip() == "/":
@@ -387,6 +393,21 @@ def _inside(p: Path, root: Path) -> bool:
         return False
 
 
+def is_link(p: Path) -> bool:
+    return p.is_symlink() or _is_junction(p)
+
+
+def safe_skills_dir(base: str | Path | None) -> Path | None:
+    """<base>/.hivemind/skills (base None: the home folder, for all projects),
+    or None when there is no home folder or one of the two folders is a link:
+    a cloned project must not point HiveMind at files elsewhere."""
+    try:
+        parent = (Path(base) if base is not None else Path.home()) / ".hivemind"
+        return None if is_link(parent) or is_link(parent / "skills") else parent / "skills"
+    except (TypeError, ValueError, RuntimeError, OSError):
+        return None
+
+
 def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
     _raw_str = _strip_win_extended_prefix(str(p))
     if str(p).startswith(("\\\\?\\", "//?/", "\\\\.\\", "//./")):
@@ -448,13 +469,10 @@ def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
         _check_p = _parent
     if workspace_lock is None:
         return None
+    if _inside(p, Path(workspace_lock)):
+        return None
     # skills for all projects (~/.hivemind/skills): read, never write
-    _global_skills = Path.home() / ".hivemind" / "skills"
-    if _inside(p, Path(workspace_lock)) or (
-            tool_name == "read_file"
-            and not _global_skills.is_symlink()
-            and not _is_junction(_global_skills)
-            and _inside(p, _global_skills)):
+    if tool_name == "read_file" and (_global_skills := safe_skills_dir(None)) and _inside(p, _global_skills):
         return None
     from tools.errors import tool_error_response as _tool_error_response
     return _tool_error_response(

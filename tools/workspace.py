@@ -25,7 +25,9 @@ class WorkspaceTransaction:
     """
 
 
-    def __init__(self):
+    def __init__(self, run_start: dict[str, bytes | None] | None = None):
+        # what the run found, shared by the transactions of all its chunks
+        self._run_start: dict[str, bytes | None] = {} if run_start is None else run_start
         self._snapshots: dict[str, bytes | None] = {}
         self._initial_snapshots: dict[str, bytes | None] = {}
         self._active = False
@@ -49,6 +51,7 @@ class WorkspaceTransaction:
             return
         if p_str not in self._initial_snapshots:
             self._initial_snapshots[p_str] = _cur
+        self._run_start.setdefault(p_str, _cur)
         if p_str in self._snapshots and self._snapshots[p_str] == _cur:
             return
         # RE-CAPTURE (2026-09-19): a second write/edit to the same file in a
@@ -154,22 +157,27 @@ class WorkspaceTransaction:
                 added += j2 - j1
         return (added, removed, "edited")
 
-    def has_initial_snapshot(self, filepath: str | Path) -> bool:
+    def _run_start_key(self, filepath: str | Path) -> str:
+        """Key of *filepath* in the run's start state, '' when it is not there."""
         try:
-            p = Path(filepath).resolve()
+            key = str(Path(filepath).resolve())
         except (OSError, RuntimeError, ValueError):
-            return False
-        return str(p) in self._initial_snapshots
+            return ""
+        return key if key in self._run_start else ""
+
+    def has_initial_snapshot(self, filepath: str | Path) -> bool:
+        return bool(self._run_start_key(filepath))
 
     def run_diff(self, filepath: str | Path, max_chars: int = 3000) -> str:
-        """Unified diff of *filepath* against its first snapshot in this
-        transaction ('' when unseen, unchanged, binary, or too large)."""
+        """Unified diff of *filepath* against what the run found, over all its
+        chunks ('' when unseen, unchanged, binary, or too large)."""
         import difflib
         _MAX_RUN_DIFF_BYTES = 256 * 1024
-        p = Path(filepath).resolve()
-        if str(p) not in self._initial_snapshots:
+        key = self._run_start_key(filepath)
+        if not key:
             return ""
-        raw_before = self._initial_snapshots[str(p)] or b""
+        p = Path(key)
+        raw_before = self._run_start[key] or b""
         if len(raw_before) > _MAX_RUN_DIFF_BYTES or b"\x00" in raw_before:
             return ""
         try:
@@ -261,8 +269,9 @@ def get_transaction() -> WorkspaceTransaction:
         return tx
 
 
-def new_transaction() -> WorkspaceTransaction:
-    """Create a fresh WorkspaceTransaction and set it as the current context's tx."""
-    tx = WorkspaceTransaction()
+def new_transaction(same_run: bool = False) -> WorkspaceTransaction:
+    """Create a fresh WorkspaceTransaction and set it as the current context's
+    tx. same_run: a further chunk; the state the run found carries over."""
+    tx = WorkspaceTransaction(get_transaction()._run_start if same_run else None)
     _tx_context.set(tx)
     return tx

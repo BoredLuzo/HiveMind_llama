@@ -869,7 +869,7 @@ async def _duo_planner_phase(
         if _matched_skills:
             try:
                 from hive_functions.skills import format_skill_planner
-                _skills_plan = "\n".join(format_skill_planner(_sk) for _sk in _matched_skills[:5])
+                _skills_plan = "\n".join(format_skill_planner(_sk) for _sk in _matched_skills)
                 _planner_ctx = (
                     "[Relevant skills (use these patterns when planning)]\n"
                     + _skills_plan + "\n\n---\n\n" + (_planner_ctx or "")
@@ -2430,16 +2430,16 @@ async def _duo_build_preloop_hints(
         if _matched_skills or _skills_loaded:
             if _matched_skills:
                 _skills_lines = ["[Skills: relevant reusable patterns]"]
-                for _sk in _matched_skills[:3]:
+                for _sk in _matched_skills:
                     _skills_lines.append(format_skill_coder(_sk))
                 _coder_dyn_hints += "\n\n" + "\n\n".join(_skills_lines) + "\n[End skills]\n"
                 yield await ctx.emit({
                     "type": "status",
-                    "content": f"🧩 Loaded {min(len(_matched_skills), 3)} matched skill(s).",
+                    "content": f"🧩 Loaded {len(_matched_skills)} skill(s).",
                 })
             if ctx.settings.get("skills_model_select", False):
                 from hive_functions.skills import format_skill_menu
-                _menu = format_skill_menu([s for s in _skills_loaded if s not in _matched_skills[:3]], _ws_str)
+                _menu = format_skill_menu([s for s in _skills_loaded if s not in _matched_skills], _ws_str)
                 if _menu:
                     _coder_dyn_hints += "\n\n" + _menu + "\n"
     except Exception as _sk_err:
@@ -4309,7 +4309,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             ctx.exec_ctrl.reset_stuck_detection()  # BUG-NO-RESET FIX
             if _di > 0:
                 _reset_read_and_recovery_state(state)
-            new_transaction().begin()
+            new_transaction(same_run=_di > 0).begin()
             # details/semantics see _git_checkpoint_at_chunk_start).
             _ck_out = await _git_checkpoint_at_chunk_start(
                 ctx, _ws_str, _di, _n_items, _subtask,

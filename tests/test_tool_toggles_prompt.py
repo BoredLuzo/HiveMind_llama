@@ -45,7 +45,10 @@ def note(tool_mode: str, **cfg) -> tuple[set[str], str]:
     return set(sent), DR._direct_tools_note(sent)
 
 
-def streamed_run(**cfg) -> tuple[set[str], str]:
+USER_SENT: list[str] = []
+
+
+def streamed_run(workspace: str = "", **cfg) -> tuple[set[str], str]:
     """One real run_direct; returns (tools sent, system prompt sent)."""
     import backend.llama_client as LC
     import core.tool_loop as TL
@@ -65,6 +68,7 @@ def streamed_run(**cfg) -> tuple[set[str], str]:
 
         async def run(self, msgs):
             seen["sys"] = "\n".join(str(m["content"]) for m in msgs if m["role"] == "system")
+            USER_SENT.append(str(msgs[-1]["content"]))
             self.state.content_parts = ["ok"]
             yield {"type": "token", "content": "ok"}
 
@@ -83,6 +87,7 @@ def streamed_run(**cfg) -> tuple[set[str], str]:
     ctx.user_input = "hi"
     ctx.settings = {"direct_tools_enabled": True, "direct_tools_tier": "full", **cfg}
     ctx.websearch_available = True
+    ctx.workspace = workspace
     ctx.get_num_ctx = lambda _m, _r=None: 8192
     ctx.aborted = lambda: False
     ctx.emit = emit
@@ -177,6 +182,16 @@ try:
     check("coder: no send_file order for a tier without send_file",
           "FILE DELIVERY" in coder_sys(source="telegram")
           and "FILE DELIVERY" not in coder_sys(source="telegram", duo_coder_tool_tier="lean"))
+    # An automation's chosen project skills arrive although Direct works in the temp folder
+    import tempfile
+    from hive_functions.skills import write_skill_md
+    with tempfile.TemporaryDirectory(prefix="hm_dsk_") as td:
+        write_skill_md(td, {"name": "weekly-report", "description": "d", "instructions": ["three bullets"]})
+        streamed_run(workspace=td, skills_run=["weekly-report"], direct_workspace_mode="temp")
+        check("direct: chosen project skills reach the model",
+              "### Skill: weekly-report" in USER_SENT[-1] and "three bullets" in USER_SENT[-1], USER_SENT[-1][:200])
+        streamed_run(workspace=td, skills_run="auto")
+        check("direct: no skills without a choice", "### Skill:" not in USER_SENT[-1])
 finally:
     D.init_websearch(False, None)
 

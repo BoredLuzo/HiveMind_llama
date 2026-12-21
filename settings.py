@@ -69,7 +69,15 @@ def load_settings(*, strict: bool = False) -> dict:
         _last_sync_stat = _key
         if not strict and _key is not None and _key == _load_cache_key and _load_cache_data is not None:
             return copy.deepcopy(_load_cache_data)
-        data = _load_settings_from_disk(strict=strict)
+        try:
+            data = _load_settings_from_disk(strict=strict)
+        except OSError as _io_err:
+            if strict:
+                raise
+            # In use right now: go on with the last good state (or the
+            # defaults) and do not cache it, the next call reads again.
+            _logger.warning("[settings] settings.json is not readable right now: %s", _io_err)
+            return copy.deepcopy(_load_cache_data if _load_cache_data is not None else DEFAULT_SETTINGS)
         if _key is not None:
             _load_cache_key = _key
             _load_cache_data = copy.deepcopy(data)
@@ -103,10 +111,11 @@ def normalize_chunk_dependents(s: dict) -> bool:
 
 def _load_settings_from_disk(*, strict: bool = False) -> dict:
     if SETTINGS_FILE.exists():
-        _max_attempts = 4 if strict else 1
+        _max_attempts = 4
         for _attempt in range(_max_attempts):
             try:
-                data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+                # utf-8-sig: Windows editors may add a BOM
+                data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8-sig"))
                 if not isinstance(data, dict):
                     raise ValueError(
                         f"settings.json must contain a JSON object, got {type(data).__name__}"
@@ -243,13 +252,10 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                     )
                 return data
             except (PermissionError, OSError) as _io_err:
-                if strict and _attempt + 1 < _max_attempts:
-                    time.sleep(0.02 * (_attempt + 1))
-                    continue
-                if strict:
+                if _attempt + 1 == _max_attempts:
                     raise
-                _logger.warning("[settings] failed to read settings.json: %s", _io_err)
-                break
+                _logger.debug("[settings] settings.json busy, retrying: %s", _io_err)
+                time.sleep(0.02 * (_attempt + 1))
             except Exception as _parse_err:
                 if strict:
                     raise

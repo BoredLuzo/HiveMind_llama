@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio, ctypes, json, logging, re, sys
+from contextlib import nullcontext
 from typing import Any, Awaitable, Callable, Protocol
+
+from utils.file import project_key
 
 logger = logging.getLogger("hivemind.insights")
 
@@ -123,7 +126,7 @@ def _loaded_model_name() -> str | None:
         from backend.llama_server_manager import manager as _lsm
         for _s in (getattr(_lsm, "_slots", None) or []):
             _m = str(getattr(_s, "model", "") or "").strip()
-            if _m:
+            if _m and _s.is_running:
                 return _m
     except Exception:
         pass
@@ -242,20 +245,8 @@ async def _run_insight_extractor(
             if not _raw:
                 return
 
-            # Parse JSON array from response
-            # Try direct parse first, then extract from markdown
-            _insights_data = None
-            try:
-                _insights_data = json.loads(_raw)
-            except json.JSONDecodeError:
-                _jm = re.search(r'\[[\s\S]*?\]', _raw)
-                if _jm:
-                    try:
-                        _insights_data = json.loads(_jm.group())
-                    except json.JSONDecodeError:
-                        pass
-
-            if not isinstance(_insights_data, list) or not _insights_data:
+            _insights_data = _parse_insight_list(_raw)
+            if not _insights_data:
                 return
 
             # Save each valid insight
@@ -302,6 +293,19 @@ async def _run_insight_extractor(
             logger.debug("[InsightExtractor] Timeout (30s) — skipping")
         except Exception as _ie_err:
             logger.warning("[InsightExtractor] Failed: %s", _ie_err)
+
+
+def _parse_insight_list(raw: str) -> list:
+    """The first JSON array with an object in it, also inside prose or a code
+    fence; brackets in the notes' own text do not end it."""
+    for m in re.finditer(r"\[", raw):
+        try:
+            data, _ = json.JSONDecoder().raw_decode(raw, m.start())
+        except json.JSONDecodeError:
+            continue
+        if any(isinstance(d, dict) for d in data):
+            return data
+    return []
 
 
 def changes_excerpt(files: list[str], workspace: str, tx=None, max_chars: int = 4000) -> str:
@@ -460,6 +464,10 @@ async def _run_skill_distillation(workspace: str):
             continue
         if not str(_skill.get("name", "")).strip():
             _skill["name"] = _slug
+        if skill_file_exists(workspace, str(_skill["name"])):
+            # the project has that skill, maybe edited by the user: keep it
+            _mark_insight_distilled(_cand, str(_skill["name"]))
+            continue
         _skill["source"] = "distilled"
         _skill["enabled"] = False
         _skill["version"] = "1.0.0"
@@ -473,24 +481,18 @@ async def _run_skill_distillation(workspace: str):
 
 
 def _mark_insight_distilled(insight: dict, skill_name: str) -> None:
-    """Mark the insight as distilled (no second distillation)."""
-    try:
-        if not _memory:
-            return
-        _lock = getattr(_memory, "_insight_lock", None)
-        if _lock is not None:
-            with _lock:
-                insight["distilled_skill"] = skill_name
-                _persist = getattr(_memory, "_persist_insights", None)
-                if _persist:
-                    _persist()
-        else:
-            insight["distilled_skill"] = skill_name
-            _persist = getattr(_memory, "_persist_insights", None)
-            if _persist:
-                _persist()
-    except Exception:
-        pass
+    """Mark the note as distilled (no second distillation). By its text: the
+    stored notes are replaced by copies whenever a learning pass runs."""
+    if not _memory:
+        return
+    _key = (insight.get("insight"), project_key(insight.get("workspace")))
+    with getattr(_memory, "_insight_lock", None) or nullcontext():
+        for _note in getattr(_memory, "_insights", []):
+            if (_note.get("insight"), project_key(_note.get("workspace"))) == _key:
+                _note["distilled_skill"] = skill_name
+        _persist = getattr(_memory, "_persist_insights", None)
+        if _persist:
+            _persist()
 
 # ── Runtime VRAM Planner Override ─────────────────────────────
 

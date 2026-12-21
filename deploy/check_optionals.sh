@@ -173,7 +173,9 @@ REP_DEC=0
 REP_BROWSER=0
 [ "$MISS_STT" -eq 1 ] && { [ "$HAVE_STT_BIN" -eq 1 ] || [ "$HAVE_STT_MODEL" -eq 1 ]; } && REP_STT=1
 [ "$MISS_DEC" -eq 1 ] && { [ "$HAVE_DEC" -eq 1 ] || [ "$HAVE_DEC_PKG" -eq 1 ]; } && REP_DEC=1
-[ "$MISS_BROWSER" -eq 1 ] && [ "$HAVE_PW_PKG" -eq 1 ] && REP_BROWSER=1
+# The playwright package comes with HiveMind itself, so only a Chromium that
+# is still there shows that the browser tool was installed before.
+[ "$MISS_BROWSER" -eq 1 ] && [ "$HAVE_BROWSER" -eq 1 ] && REP_BROWSER=1
 [ "$REP_STT" -eq 1 ]     && echo "   [repair] speech to text was installed before and is incomplete."
 [ "$REP_DEC" -eq 1 ]     && echo "   [repair] routing decider was installed before and is incomplete."
 [ "$REP_BROWSER" -eq 1 ] && echo "   [repair] browser tool was installed before and is incomplete."

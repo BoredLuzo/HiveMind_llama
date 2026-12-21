@@ -107,6 +107,29 @@ def main() -> int:
         check("corrupt store recovers to empty",
               recovered.jobs() == [] and bad.with_suffix(".corrupt.json").exists())
 
+        # what a run is started with: the job's own workspace, also in Direct
+        import asyncio as _aio
+        run_mgr = SchedulerManager(Path(tempfile.mkdtemp()) / "a.json", "http://127.0.0.1:1")
+        bodies: list[dict] = []
+
+        async def _body_only(body, _limit):
+            bodies.append(body)
+            return "ok", "completed", "r1"
+
+        async def _chat(_job):
+            return "c1"
+
+        async def _no_turn(*_a, **_kw):
+            return None
+
+        run_mgr._run_stream, run_mgr._ensure_chat, run_mgr._append_turn = _body_only, _chat, _no_turn
+        run_mgr.lane_busy = lambda: False
+        for _ws in ("C:/work/p", ""):
+            _aio.run(run_mgr._fire_locked({"id": "", "prompt": "p", "mode": "simple", "workspace": _ws}, time.time(), "manual"))
+        check("a job with a workspace works in it, one without keeps the setting",
+              bodies[0].get("workspace") == "C:/work/p" and bodies[0].get("direct_workspace_mode") == "workspace"
+              and "workspace" not in bodies[1] and "direct_workspace_mode" not in bodies[1], repr(bodies))
+
         # lane policies (no HTTP fire)
         import asyncio
         now = time.time()

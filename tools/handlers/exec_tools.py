@@ -455,21 +455,23 @@ async def _inline_tool_run_python(args: dict, workspace: Path, _workspace_lock: 
 
 
 # Best effort: also inside `bash -c '...'`, `$(...)` and with a path to git.
-# Force means -f (also in a cluster like -fu), --force*, --mirror or a
-# "+ref" refspec.
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _CMD_SUBST_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
 _GIT_GLOBAL_VAL_OPTS = frozenset({
     "-c", "-C", "--git-dir", "--work-tree", "--namespace",
     "--super-prefix", "--exec-path", "--config-env",
 })
-_SUBSHELL_BINS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd"})
+# git push options whose value is the next word
+_GIT_PUSH_VAL_OPTS = frozenset({"--push-option", "--repo", "--receive-pack", "--exec"})
+_POWERSHELL_BINS = frozenset({"pwsh", "powershell"})
+_SUBSHELL_BINS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "cmd"}) | _POWERSHELL_BINS
+_EVAL_BINS = frozenset({"eval", "iex", "invoke-expression"})
 # Any flag that may carry a command: -c, -lc, -ec, -Command, /c, //c (Git Bash).
 _SUBSHELL_CMD_FLAG_RE = re.compile(r"-[a-z]*c[a-z]*|//?[ck]", re.IGNORECASE)
 # Words that can stand before the real command.
 _SHELL_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "$"})
 _WRAPPER_VAL_OPTS: dict[str, frozenset[str]] = {
-    "env": frozenset({"-u", "--unset"}),
+    "env": frozenset({"-u", "--unset", "-C", "--chdir"}),
     "command": frozenset(), "exec": frozenset({"-a"}), "nohup": frozenset(),
     "time": frozenset(), "winpty": frozenset(),
     "sudo": frozenset({"-u", "-g", "-C", "-h", "-p", "-r", "-t"}),
@@ -487,6 +489,9 @@ _SHELL_TOKEN_RE = re.compile(
     r"|(?P<skip>[ \t\r]+|(?<![^\s;&|()])#[^\n]*)"
     r"|(?P<word>(?:\\.|\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;&|()<>\"'\\]|[\"'\\])+)",
     re.DOTALL)
+_HERE_STRING = "<<<"
+_BIN_SUFFIX_RE = re.compile(r"\.(?:exe|cmd|bat|com)$")
+_CMD_ATTACHED_RE = re.compile(r"//?[ck](.+)", re.IGNORECASE | re.DOTALL)
 _QUOTED_PART_RE = re.compile(r"\"((?:\\.|[^\"\\])*)\"|'([^']*)'", re.DOTALL)
 _DBLQUOTE_ESCAPE_RE = re.compile(r'\\(["\\`$])')
 _LINE_CONTINUATION_RE = re.compile(r"\\\r?\n")
@@ -505,6 +510,9 @@ def _tokenize_shell_segments(text: str) -> list[list[str]]:
             skip_redir_target = False
         elif grp == "redir":
             tok = m.group()
+            if tok == _HERE_STRING:  # its word is input, for a shell a command
+                segs[-1].append(tok)
+                continue
             skip_redir_target = not (tok.endswith("&-") or re.search(r"&\d+$", tok) is not None)
         elif grp == "word":
             if skip_redir_target:
@@ -517,8 +525,65 @@ def _tokenize_shell_segments(text: str) -> list[list[str]]:
 
 
 def _cmd_basename(tok: str) -> str:
+    if tok.replace("\\", "").lower() == "git":  # g\it is git in a POSIX shell
+        return "git"
     name = tok.strip("\"'`").rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
-    return name.removesuffix(".exe")
+    return _BIN_SUFFIX_RE.sub("", name)
+
+
+def _is_force_push(args: list[str]) -> bool:
+    """The words after `git push`: -f (also in a cluster like -4fu), --force*,
+    --mirror (git accepts it shortened) or a +refspec."""
+    skip_value = after_ddash = False
+    for raw in args:
+        arg = raw.replace("\\", "")
+        if skip_value:
+            skip_value = False
+        elif arg == "--":
+            after_ddash = True
+        elif arg.startswith("+") and len(arg) > 1:
+            return True
+        elif after_ddash or not arg.startswith("-"):
+            continue
+        elif arg.startswith("--"):
+            low = arg.lower()
+            if low.startswith("--force") or "--mirror".startswith(low):
+                return True
+            skip_value = low in _GIT_PUSH_VAL_OPTS
+        else:
+            flags, push_option, value = arg[1:].partition("o")  # -o takes the rest or the next word
+            if "f" in flags:
+                return True
+            skip_value = bool(push_option) and not value
+    return False
+
+
+def _after_options(words: list[str]) -> list[str]:
+    """Without leading options: bash -c -- "...", eval -- "..."."""
+    while words and words[0].startswith("-"):
+        words = words[1:]
+    return words
+
+
+def _subshell_commands(bn: str, args: list[str]) -> list[list[str]]:
+    """Word lists that the shell *bn* called with *args* would run. Every
+    candidate counts: in `-exec bypass -c ...` the first flag is not it."""
+    found = []
+    for k, word in enumerate(args):
+        rest = args[k + 1:]
+        attached = _CMD_ATTACHED_RE.fullmatch(word) if bn == "cmd" else None
+        if word == _HERE_STRING:
+            found.append(rest[:1])
+        elif attached:  # cmd /c"git push"
+            found.append([attached.group(1), *rest])
+        elif _SUBSHELL_CMD_FLAG_RE.fullmatch(word):
+            found.append(_after_options(rest))
+        elif k == 0 and not word.startswith(("-", "+", "/") if bn == "cmd" else ("-", "+")):
+            # powershell "git push"; for the others a script with its own arguments
+            if bn in _POWERSHELL_BINS:
+                found.append(args)
+            break
+    return found
 
 
 def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
@@ -528,11 +593,21 @@ def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
         return False, False
     is_push = is_force = False
 
-    for m in _CMD_SUBST_RE.finditer(text):
-        sp, sf = _detect_bash_git_push(m.group(1) or m.group(2) or "", _depth + 1)
+    def _inner(command: str) -> None:
+        nonlocal is_push, is_force
+        sp, sf = _detect_bash_git_push(command, _depth + 1)
         is_push, is_force = is_push or sp, is_force or sf
 
+    # A substitution runs its own command and is one word of the outer one:
+    # `git push origin $(git branch --show-current) --force`.
+    flat = text
+    while m := _CMD_SUBST_RE.search(flat):
+        _inner(m.group(1) or m.group(2))
+        flat = flat[:m.start()] + "_" + flat[m.end():]
+
     segments = _tokenize_shell_segments(text)
+    if flat != text:
+        segments += _tokenize_shell_segments(flat)
     if _FOREIGN_CONTINUATION_RE.search(text):
         segments += _tokenize_shell_segments(_FOREIGN_CONTINUATION_RE.sub("", text))
     for seg in segments:
@@ -540,6 +615,9 @@ def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
         while i < n:
             if _ENV_ASSIGN_RE.match(seg[i]) or seg[i] in _SHELL_KEYWORDS:
                 i += 1
+                continue
+            if seg[i] == _HERE_STRING:
+                i += 2
                 continue
             bn = _cmd_basename(seg[i])
             if bn not in _WRAPPER_VAL_OPTS:
@@ -553,34 +631,21 @@ def _detect_bash_git_push(cmd: str, _depth: int = 0) -> tuple[bool, bool]:
         if i >= n:
             continue
         bn = _cmd_basename(seg[i])
-        if bn == "eval" or bn in _SUBSHELL_BINS:
-            # Every candidate counts: in `-exec bypass -c ...` the first is not it.
-            starts = [i] if bn == "eval" else [
-                k for k in range(i + 1, n) if _SUBSHELL_CMD_FLAG_RE.fullmatch(seg[k])]
-            for j in starts:
-                sp, sf = _detect_bash_git_push(" ".join(seg[j + 1:]), _depth + 1)
-                is_push, is_force = is_push or sp, is_force or sf
+        if bn in _EVAL_BINS or bn in _SUBSHELL_BINS:
+            args = seg[i + 1:]
+            for words in [_after_options(args)] if bn in _EVAL_BINS else _subshell_commands(bn, args):
+                _inner(" ".join(words))
             continue
         if bn != "git":
+            if re.search(r"\s", seg[i]):  # env -S "git push"
+                _inner(" ".join(seg[i:]))
             continue
         j = i + 1
         while j < n and seg[j].startswith("-"):
             j += 2 if seg[j] in _GIT_GLOBAL_VAL_OPTS else 1
-        if j < n and seg[j].lower() == "push":
+        if j < n and seg[j].replace("\\", "").lower() == "push":
             is_push = True
-            after_ddash = False
-            for arg in seg[j + 1:]:
-                if arg == "--":
-                    after_ddash = True
-                elif arg.startswith("+") and len(arg) > 1:
-                    is_force = True
-                elif not after_ddash:
-                    al = arg.lower()
-                    if (al in ("--force", "--force-with-lease", "--force-if-includes", "--mirror")
-                            or al.startswith(("--force=", "--force-with-lease="))
-                            or (arg.startswith("-") and not arg.startswith("--") and len(arg) >= 2
-                                and arg[1:].isalpha() and "f" in arg[1:])):
-                        is_force = True
+            is_force = is_force or _is_force_push(seg[j + 1:])
     return is_push, is_force
 
 

@@ -25,7 +25,9 @@ if /i "%~1"=="--yes" (
     shift
     goto parse_args
 )
-set "EXTRA_ARGS=%EXTRA_ARGS% "%~1""
+REM no quotes around the whole assignment: they would end inside the argument
+REM and leave an ^& or ^| in it unprotected
+set EXTRA_ARGS=%EXTRA_ARGS% "%~1"
 shift
 goto parse_args
 :args_done

@@ -295,9 +295,10 @@ def test_learning_safe_parse_and_locks() -> None:
     persisted = [0]
     orig_mem = LI._memory
     try:
-        LI._memory = SimpleNamespace(_insight_lock=lt, _persist_insights=lambda: persisted.__setitem__(0, persisted[0] + 1))
         ins = {"insight": "check tests"}
-        LI._mark_insight_distilled(ins, "test-skill")
+        LI._memory = SimpleNamespace(_insight_lock=lt, _insights=[ins],
+                                     _persist_insights=lambda: persisted.__setitem__(0, persisted[0] + 1))
+        LI._mark_insight_distilled(dict(ins), "test-skill")  # a copy, as after a learning pass
         check("_mark_insight_distilled acquires _insight_lock around mutation & persist",
               lt.entered == 1 and lt.exited == 1 and persisted[0] == 1 and ins["distilled_skill"] == "test-skill")
     finally:

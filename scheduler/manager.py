@@ -365,6 +365,8 @@ class SchedulerManager:
             ws = str(job.get("workspace") or "")
             if ws:
                 body["workspace"] = ws
+                # the project named in the job, not the chat's temp folder
+                body["direct_workspace_mode"] = "workspace"
             body["skills"] = job.get("skills", "auto")
             answer, stop_reason, run_id = await self._run_stream(
                 body, int(float(job.get("max_runtime_s") or DEFAULT_RUNTIME_S)))

@@ -559,13 +559,23 @@ def t_stop_verb():
         check("stop: recycled pid NOT killed, cleared",
               killed == [] and not lock.exists())
 
+        import subprocess
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         lock.write_text(json.dumps(
-            {"pid": live_pid, "birth": real_birth, "cwd": "somewhere"}),
+            {"pid": child.pid, "birth": M._process_birth(child.pid), "cwd": "somewhere"}),
             encoding="utf-8")
-        out = M.stop_instance(killer=lambda p: killed.append(p))
+        with mock.patch.object(M, "STOP_WAIT_S", 0.3):
+            out = M.stop_instance(killer=lambda p: killed.append(p))
+        check("stop: the lock stays while the process is still running",
+              killed == [child.pid] and lock.exists() and "still running" in out, repr(out))
+
+        def _end(pid):
+            child.kill()
+            child.wait()
+
+        out = M.stop_instance(killer=_end)
         check("stop: live match killed + lock removed",
-              killed == [live_pid] and not lock.exists()
-              and "somewhere" in out)
+              not lock.exists() and "somewhere" in out, repr(out))
     finally:
         S.lock_path = orig  # type: ignore[assignment]
 

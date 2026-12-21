@@ -305,4 +305,19 @@ check("synthesizer off: registry fallback answer lands in the session",
       and ("user", "explain the bug") in ctx_ns.memory.session,
       f" ({agents_ns}/{tok_ns}/{ctx_ns.memory.session})")
 
+# ── 6. skills an automation names reach the first look and the answer ──────
+import tempfile  # noqa: E402
+from hive_functions.skills import write_skill_md  # noqa: E402
+
+with tempfile.TemporaryDirectory(prefix="hm_psk_") as td:
+    write_skill_md(td, {"name": "weekly-report", "description": "d", "instructions": ["three bullets"]})
+    ctx_sk = _StreamCtx()
+    ctx_sk.workspace = td
+    ctx_sk.settings["skills_run"] = ["weekly-report"]
+    asyncio.run(_run(ctx_sk))
+with_skill = [sys_p for sys_p, user in ctx_sk.msgs if "three bullets" in user]
+check("chosen skills go to the analyst and the synthesizer only",
+      with_skill == ["sys-analyst", "sys-synthesizer"], repr(with_skill))
+check("no choice, no skills", not any("### Skill:" in user for _s, user in ctx.msgs))
+
 sys.exit(h.finish("pipeline_runner_behavior"))

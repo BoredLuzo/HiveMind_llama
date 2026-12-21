@@ -33,7 +33,7 @@ class SkillDistiller:
 
     def _decay(self, insights, focus_paths, workspace: str = ""):
         fps = [p.replace('\\', '/').strip().lower() for p in (focus_paths or [])]
-        _proj = project_key(workspace) if workspace else ""
+        _proj = project_key(workspace)
         # PERF-5 FIX: Compute current time ONCE instead of calling
         # strftime+strptime for every insight. strptime is expensive (~5us/call)
         # and with 400 insights = 2ms of pure string parsing per cycle.
@@ -42,7 +42,9 @@ class SkillDistiller:
         result = []
         for ins in insights:
             ins = dict(ins)
-            if _proj and project_key(ins.get('workspace')) != _proj:
+            # Notes of other projects rest. Old notes without a project are
+            # never shown again, so they fade with every run.
+            if project_key(ins.get('workspace')) not in ('', _proj):
                 result.append(ins)
                 continue
             score = float(ins.get('relevance_score', 1.0))
@@ -53,7 +55,7 @@ class SkillDistiller:
             if in_grace:
                 # Fresh + decent score → no decay, just keep it
                 pass
-            elif any(tp.startswith(fp) or fp.startswith(tp) for fp in fps if fp):
+            elif tp and any(tp.startswith(fp) or fp.startswith(tp) for fp in fps if fp):
                 score = min(1.0, score + 0.05)
             else:
                 score = max(0.0, score - self.DECAY_PER_CYCLE)
@@ -106,6 +108,10 @@ class SkillDistiller:
     def _merge_cluster(self, cluster):
         base = max(cluster, key=lambda x: len(x.get('insight', '')))
         merged = dict(base)
+        # a skill already written from one of them counts for the merged note
+        _skill = next((c['distilled_skill'] for c in cluster if c.get('distilled_skill')), '')
+        if _skill:
+            merged['distilled_skill'] = _skill
         merged['merge_count'] = sum(c.get('merge_count', 1) for c in cluster)
         # Use the highest relevance_score in the cluster (not the base's score).
         # The base is picked by longest text, which may have a low score.

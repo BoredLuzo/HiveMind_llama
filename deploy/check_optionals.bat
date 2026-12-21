@@ -119,7 +119,9 @@ if defined MISS_STT if defined HAVE_STT_BIN set "REP_STT=1"
 if defined MISS_STT if defined HAVE_STT_MODEL set "REP_STT=1"
 if defined MISS_DEC if defined HAVE_DEC set "REP_DEC=1"
 if defined MISS_DEC if defined HAVE_DEC_PKG set "REP_DEC=1"
-if defined MISS_BROWSER if defined HAVE_PW_PKG set "REP_BROWSER=1"
+REM The playwright package comes with HiveMind itself, so only a Chromium
+REM that is still there shows that the browser tool was installed before.
+if defined MISS_BROWSER if defined HAVE_BROWSER set "REP_BROWSER=1"
 for %%V in (REP_STT REP_DEC REP_BROWSER) do if defined %%V set /a REPAIR_COUNT+=1
 for %%V in (MISS_STT MISS_TTS MISS_DEC MISS_BROWSER MISS_POSIX) do (
     if defined %%V set /a MISS_COUNT+=1

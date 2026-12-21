@@ -1101,15 +1101,12 @@ async def _run_direct_inner(ctx):
         _dir_skill_choice = (ctx.settings or {}).get("skills_run")
         if isinstance(_dir_skill_choice, list) and _dir_skill_choice:
             try:
-                from hive_functions.skills import format_skill_coder, skills_for_run
-                _dsk_ws, _, _dsk_mode = _resolve_direct_workspace(ctx)
-                _dsk_root = str(_dsk_ws or "") if _dsk_mode == "workspace" else ""
-                _dir_skills, _ = await asyncio.to_thread(
-                    skills_for_run, _dsk_root, _dir_skill_choice, direct_input,
-                )
+                from hive_functions.skills import chosen_skills_block
+                # the project's skills, also when the file tools use the temp folder
+                _dir_skills = await asyncio.to_thread(
+                    chosen_skills_block, str(getattr(ctx, "workspace", "") or ""), _dir_skill_choice)
                 if _dir_skills:
-                    direct_input = ("[Skills]\n" + "\n\n".join(format_skill_coder(s) for s in _dir_skills)
-                                    + "\n[End skills]\n\n" + direct_input)
+                    direct_input = _dir_skills + "\n\n" + direct_input
             except (ImportError, OSError, ValueError, RuntimeError) as _dsk_err:
                 _direct_log.debug("[SKILLS] Direct load failed: %s", _dsk_err)
         # DATE-FIX (2026-10-06): LAST position + explicit tomorrow anchor +

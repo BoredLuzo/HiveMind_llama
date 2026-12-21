@@ -61,7 +61,8 @@ async function _advSaveEntry(entry, newVal, rowStatusEl, modBadgeEl, resetBtnEl)
       if (el.type === 'checkbox') el.checked = !!newVal;
     });
     document.querySelectorAll('select[data-setting="' + entry.key + '"]').forEach(function(el) {
-      el.value = String(newVal || '');
+      if (entry.key === 'skills_model') _skillModelOptions(el, String(newVal || ''));  // adds a missing model
+      else el.value = String(newVal || '');
     });
     if (['skills_model_select', 'soul_skill_distillation', 'soul_skill_writing', 'skills_model'].indexOf(entry.key) >= 0) {
       if (typeof refreshSkillsChip === 'function') refreshSkillsChip();

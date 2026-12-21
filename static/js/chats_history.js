@@ -55,6 +55,7 @@ async function newChat() {
   var _wsInpNew = document.getElementById('workspace-input');
   if (_wsInpNew) _wsInpNew.value = S.workspace || '';
   if (typeof _refreshGitWsRemote === 'function') _refreshGitWsRemote();
+  if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
   S.currentChatMessages = [];
   S._lastDirectRunModel = '';
   if (typeof updateModelsChip === 'function') updateModelsChip();
