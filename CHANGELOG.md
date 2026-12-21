@@ -1,11 +1,23 @@
 ## [Unreleased]
 
+## [1.8.6] - 2026-12-21
+
 ### Changed
 - **Telegram settings without typing:** `/models` shows one button per model, and just its number as the next message works too. `/planner`, `/preset`, `/ctx` and `/chat` do the same; `/tools`, `/gate`, `/restrict`, `/decider`, `/git`, `/follow` and the `/shutdown` confirmation have buttons. Any other message after such a list starts a run as usual.
 - **Telegram runs without web search when it cannot work:** if web search is on but SearXNG does not answer (Docker not running), the run gets no web tools and the start note says so. Messages with a link keep them.
 - `/tools` in Telegram also knows `research` and `browser` (the level set in the browser). `/mode automap` is gone.
+- **Web search status in the header:** while Websearch is on, the header says "Web: on" or "Web: offline" (SearXNG does not answer). It is checked on page load and with every message; a click checks again.
+- **Compression shows its time:** when the model summarizes the older context, the status names the model, the expected time and its speed, and afterwards what it took.
+- **`HIVEMIND.md` in follow-up messages:** its full text goes in with the first message of a chat; later messages now tell the model that the file exists and still applies.
+- **Up to 80 compressions per run** (`duo_max_compressions`, was 40), so the limit no longer ends a long run on a medium context before the 24-hour limit does. A saved 40 moves up once; other values stay.
+- **Quieter log:** the health checks while a model loads and three empty step messages are gone from `hivemind.log`; a run that was stopped or left by the browser is no longer logged as a warning.
 
 ### Fixed
+- **Whole answers in a slow browser:** when a tab fell far behind a long run, parts of the answer were left out and the chat was saved with the hole. The missing parts now come from the run journal; only what the journal no longer has is reported as lost.
+- **Long runs survive single connection errors:** only four failed reconnects in a row end a run. Before, they were counted over the whole run, so the fourth one within hours ended it.
+- **Stop ends a running compression at once** instead of after the summary, which can take minutes.
+- **Broken requests get a clear answer:** a body that is not a JSON object is refused with 400 on every route instead of an internal error. A settings value of the wrong type is refused by name, and one in a hand-edited `settings.json` falls back to its default while all other settings stay.
+- **Package updates:** `lxml-html-clean` (CVE-2026-141555) and `opentelemetry-api` (CVE-2026-126360) have a lowest safe version, so every install and update brings the fixed ones.
 - `/cancel` in Telegram also resets the model of the chat you are in.
 - `/chat <id>` in Telegram works for ids made of digits only, and presets with special characters in the name load.
 

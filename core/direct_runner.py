@@ -1097,6 +1097,10 @@ async def _run_direct_inner(ctx):
                         direct_input = _direct_rules + "\n\n" + direct_input
                 except (ImportError, OSError, ValueError, RuntimeError) as _dpr_err:
                     _direct_log.debug("[PROJECT-RULES] Direct load failed: %s", _dpr_err)
+            elif _direct_ws_mode == "workspace" and _direct_ws:
+                from hive_functions.project_rules import hivemind_md_hint
+                if _rules_hint := hivemind_md_hint(_direct_ws):
+                    direct_input = _rules_hint + "\n\n" + direct_input
         # Skills in Direct: only the ones an automation names (Code runs match by trigger)
         _dir_skill_choice = (ctx.settings or {}).get("skills_run")
         if isinstance(_dir_skill_choice, list) and _dir_skill_choice:

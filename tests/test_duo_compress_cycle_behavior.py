@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -289,5 +290,49 @@ check("5 round-0 incompressible resets fail streak and does NOT stop the run",
       and _ps_r0._loop_detected is False
       and _ps_r0._compress_fail_streak == 0
       and _ps_r0._force_compress_next is False)
+
+
+
+# ── 6. The summary call: how long it takes, and Stop ends it ────────────────
+def _status(events: list) -> str:
+    return "\n".join(str(e.get("content")) for e in events if e.get("type") == "status")
+
+
+async def _fake_summary(messages, **_kw):
+    msgs = [messages[0], {"role": "user", "content": "SUMMARY " * 40}, *messages[-2:]]
+    return msgs, set(), {"completion_tokens": 600, "e2e_ms": 42000, "decode_tps": 20.0}
+
+
+async def _slow_summary(messages, **_kw):
+    await asyncio.sleep(20)
+    return await _fake_summary(messages)
+
+
+def _run_summary(fake, tps: float, timeout_s: int = 180, aborted=lambda: False):
+    ctx = _make_ctx()
+    ctx.settings["duo_compress_mode"] = "full"
+    ctx.aborted = aborted
+    ps = _make_state(_big_msgs(), _compress_local_only=False, _comp_llm_timeout_s=timeout_s, decode_tps=tps)
+    with mock.patch.object(_CC, "_compress_tool_context", side_effect=fake), \
+         mock.patch.object(_CC, "prefill_tps_for", return_value=1000.0), \
+         mock.patch("context.compression._validate_compression_summary", return_value=True):
+        return ps, _status(asyncio.run(_drain(_duo_compress_cycle(ctx, ps))))
+
+
+_, _said = _run_summary(_fake_summary, 20.0)
+check("6a the status names model, expected time and speed, then what it took",
+      "qwen3.5:4b summarizes the older context, about 33 s at 20 tokens/s" in _said
+      and "42 s at 20 tokens/s)" in _said, _said)
+_, _said = _run_summary(_fake_summary, 2.0)
+check("6b a model too slow for the time limit is announced as such",
+      "at 2 tokens/s; if it takes over 180 s, a simple summary is used instead" in _said, _said)
+_, _said = _run_summary(_fake_summary, 0.0)
+check("6c no invented time while the speed is unknown",
+      "summarizes the older context\n" in _said and "about" not in _said, _said)
+_t0 = time.monotonic()
+_ps_stop, _said = _run_summary(_slow_summary, 20.0, aborted=lambda: time.monotonic() - _t0 > 0.5)
+check("6d Stop ends a running summary at once and keeps the context",
+      time.monotonic() - _t0 < 5 and _ps_stop.stop is True
+      and len(_ps_stop._dtool_msgs) == len(_big_msgs()) and "Context compressed" not in _said, _said)
 
 sys.exit(h.finish("duo_compress_cycle_behavior"))

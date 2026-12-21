@@ -204,7 +204,6 @@ async def _chat_route_pre(ps):
     _judge_verdict: dict = {}     # Complete judge verdict (route, task_type, tool_model)
     _effective_task_type = _task_type
 
-    logger.info("[RUN-TRACE] before mode-decision")
     logger.info("[AGENTIC-RULE] mode=%s agentic=%s use_pipeline=%s force=%s",
                    mode, duo_config.agentic_mode, duo_config.use_pipeline, force_complexity)
 

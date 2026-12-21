@@ -60,6 +60,11 @@ check("a budget the user set stays", mine["agents"]["direct"]["max_tokens"] == 1
 again = _load({"_agent_budgets_v2_raised": True, "agents": {"direct": {"max_tokens": 600}}})
 check("after the one-time raise, 600 set by the user stays", again["agents"]["direct"]["max_tokens"] == 600)
 
+_caps = [_load(d)["duo_max_compressions"] for d in (
+    {"duo_max_compressions": 40}, {"duo_max_compressions": 25},
+    {"duo_max_compressions": 40, "_max_compressions_raised": True})]
+check("a saved old compression limit moves up once, a limit the user set stays", _caps == [80, 25, 40], repr(_caps))
+
 # Safe-profile matrix must match the raised defaults and never clobber existing max_tokens
 from hive_functions.safe_profile_policy import apply_safe_profile_policy  # noqa: E402
 

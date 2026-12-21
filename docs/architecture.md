@@ -281,7 +281,7 @@ and recovers over the next rounds.
 
 Changing history in place is the exception, not the normal path.
 `[CTX-EVICT-EMERGENCY]` fires only when the compression cap
-(`duo_max_compressions`, default 40) is exhausted and the ctx guard reports
+(`duo_max_compressions`, default 80) is exhausted and the ctx guard reports
 over 90 percent. It replaces stale tool outputs with recall markers and
 respects `cache_horizon`: messages already sent to llama.cpp are never changed
 in place, only the tail is rewritten.

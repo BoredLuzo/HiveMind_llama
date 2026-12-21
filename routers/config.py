@@ -17,7 +17,7 @@ from settings import (
     normalize_chunk_dependents,
     get_custom_prompt, save_custom_prompt,
     delete_custom_prompts_for_preset, copy_prompts_to_preset,
-    PRESET_PROMPT_ROLES,
+    PRESET_PROMPT_ROLES, wrong_type,
     DEFAULT_AGENT_CFG, DEFAULT_SETTINGS,
     _now_iso,
     _validate_preset_name,
@@ -860,8 +860,9 @@ async def post_settings(req: Request):
                 for _k in _touched:
                     data.pop(_k)
                 _stripped_keys = sorted(_touched)
-    if "ctx_overrides" in data and not isinstance(data.get("ctx_overrides"), dict):
-        return JSONResponse({"error": "ctx_overrides must be an object"}, status_code=400)
+    for _k, _v in data.items():
+        if _bad := wrong_type(_k, _v):
+            return JSONResponse({"error": _bad}, status_code=400)
     # the whole workspace chain was crippled (follow-up ran on repo root).
     if "workspace" in data:
         _ws_raw = str(data.get("workspace") or "").strip()

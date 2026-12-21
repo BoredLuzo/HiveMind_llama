@@ -391,6 +391,7 @@ SUITES = [
     ("fit_flags",               "tests/test_fit_flags.py",                   20),
     ("loader_audit",            "tests/test_loader_audit_2026_11_03.py",     30),
     ("agentic_audit",           "tests/test_agentic_audit_2026_11_03.py",    30),
+    ("slow_client_bad_input",   "tests/test_slow_client_and_bad_input.py",   60),
     ("audit_fixes_p0",          "tests/test_audit_fixes_2026_11_03.py",       30),
     ("audit_v181_paket_a",      "tests/test_audit_v181_paket_a.py",           60),
     ("audit_v181_paket_b",      "tests/test_audit_v181_paket_b.py",           60),

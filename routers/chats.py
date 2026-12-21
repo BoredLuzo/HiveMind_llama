@@ -789,10 +789,19 @@ async def list_chats():
     return {"chats": result}
 
 
+def _messages_ok(msgs) -> bool:
+    return isinstance(msgs, list) and all(isinstance(m, dict) for m in msgs)
+
+
+_BAD_MESSAGES = "messages must be a list of objects"
+
+
 @router.post("")
 async def create_chat(req: Request):
     await asyncio.to_thread(_ensure_cache)
     data = await req.json()
+    if not _messages_ok(data.get("messages", [])):
+        return JSONResponse({"error": _BAD_MESSAGES}, status_code=400)
     cid = str(uuid.uuid4())[:8]
     now = datetime.now().isoformat(timespec="seconds")
     chat = {
@@ -836,8 +845,8 @@ async def persist_chat(req: Request):
     await _aio.to_thread(_ensure_cache)  # H-audit: first-call scan off the loop
     data = await req.json()
     msgs = data.get("messages", []) or []
-    if not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs):
-        return {"ok": False, "error": "messages must be a list of objects"}
+    if not _messages_ok(msgs):
+        return {"ok": False, "error": _BAD_MESSAGES}
     # H-audit: a garbage chat_id fed the adoption glob (*_*.json) and could
     # overwrite a foreign chat - pin the shape the cache regex already means.
     _cid = str(data.get("chat_id") or "")
@@ -1012,6 +1021,8 @@ async def get_chat(chat_id: str):
 async def update_chat(chat_id: str, req: Request):
     await asyncio.to_thread(_ensure_cache)
     data = await req.json()
+    if not _messages_ok(data.get("messages", [])):
+        return JSONResponse({"error": _BAD_MESSAGES}, status_code=400)
     # WORKSPACE-GUARD (2026-10-15, audit N9): PUT /chats/{id} applied any
     # string as workspace unvalidated - in contrast to POST /settings
     # (routers/config.py), which rejects dead paths. A silent cross-project

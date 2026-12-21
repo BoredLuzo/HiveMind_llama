@@ -87,7 +87,7 @@ its comment) in either file, then re-run the generator.
 | `duo_install_max_calls` | int | `3` | yes | Most package installs per run. |
 | `duo_llm_slow_timeout_s` | int | `300` | yes | Longest wait in seconds for model output in Chat, critic and vision calls. |
 | `duo_mask_before_compress` | bool | `True` | yes | Deterministic observation masking (stale tool outputs -> recall markers) runs before the LLM summary and can resolve the threshold crossing without it — no LLM call, no slot evict. |
-| `duo_max_compressions` | int | `40` | yes | Most compressions per run. |
+| `duo_max_compressions` | int | `80` | yes | Most compressions per run. |
 | `duo_max_tool_errors` | int | `12` | yes | Tool-error hard-stop cap for agentic runs. Successful non-write calls decay the counter by 1, successful writes reset it to 0 — only a no-progress run (this many fails with nothing succeeded in between) is stopped. |
 | `duo_max_tool_rounds` | int | `64` | yes | Tool rounds of a run when Until Finished is off (the balanced profile uses 70 % of it). |
 | `duo_max_tool_rounds_runtime_cap` | int | `300` | yes | Upper limit for tool rounds of a run when Until Finished is off. |

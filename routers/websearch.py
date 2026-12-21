@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from settings import mutate_settings
+from settings import mutate_settings, wrong_type
 from core.state import (
     settings,
     _ws_configure,
@@ -38,6 +38,9 @@ async def websearch_config(req: Request):
                "duo_websearch_enabled", "websearch_auto_trigger",
                "searxng_engines", "searxng_language",
                "duo_websearch_timeout_seconds"}
+    for _k in allowed & data.keys():
+        if _bad := wrong_type(_k, data[_k]):
+            return JSONResponse({"error": _bad}, status_code=400)
     # RMW under the settings lock: another writer between the read above and
     # this save would otherwise be lost. `settings` is the core.state singleton,
     # so the lock-protected dict is copied back into it instead of rebinding.

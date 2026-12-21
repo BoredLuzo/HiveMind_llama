@@ -105,6 +105,10 @@ header{grid-column:1/-1;background:var(--bg2);border-bottom:1px solid #222a38;
 #h-tools{font-family:'IBM Plex Mono',monospace;font-size:10px;padding:2px 8px;border-radius:3px;
   background:var(--bg3);border:1px solid rgba(58,153,96,.35);color:var(--green);display:none}
 #h-tools.off{color:var(--tx3);border-color:var(--b2)}
+/* WEB CHIP: only while Websearch is on - does SearXNG answer? A click checks again */
+#h-web{font-family:'IBM Plex Mono',monospace;font-size:10px;padding:2px 8px;border-radius:3px;cursor:pointer;
+  background:var(--bg3);border:1px solid rgba(58,153,96,.35);color:var(--green);white-space:nowrap}
+#h-web.err{color:#e05555;border-color:rgba(224,85,85,.45)}
 /* MODELS CHIP: which model(s) the selected mode calls — muted, details on hover */
 #h-models{font-family:'IBM Plex Mono',monospace;font-size:10px;padding:2px 8px;border-radius:3px;
   background:var(--bg3);border:1px solid var(--b2);color:var(--tx2);max-width:340px;

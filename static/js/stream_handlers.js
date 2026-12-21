@@ -1997,10 +1997,10 @@ var EVENT_HANDLERS = {
   },
 
   'stream_gap': function(d) {
-    // STREAM-GAP (audit 2026-11-03): the server dropped frames because the
-    // consumer fell behind. Say so instead of showing a silently truncated
-    // answer; the run journal still has the full text.
-    _journalNote((d.dropped || 'Some') + ' stream frame(s) were dropped - the answer may be incomplete. The run journal has the full text.');
+    // This tab fell so far behind that even the journal no longer has the
+    // frames. The event stands for all of them in the frame count.
+    S._sseFrameSeq += (d.dropped || 1) - 1;
+    _journalGapNote(d.dropped);
   },
 
   'done': function(d) {

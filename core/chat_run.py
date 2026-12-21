@@ -957,7 +957,6 @@ async def _run_stream_locked(
 
         spawn(_do_prefetch())
 
-    logger.info("[RUN-TRACE] before run_id-yield")
     yield await emit({"type": "run_id", "run_id": run_id})
 
     if use_learned:
@@ -1327,7 +1326,6 @@ async def _run_stream_locked(
 
     # --- Route to extracted runner ---
     _ctx = _build_run_context()
-    logger.info("[RUN-TRACE] before runner dispatch complexity=%s", _ctx.complexity)
     async with contextlib.aclosing(run_stream_orchestrated(_ctx)) as _orch_stream:
         async for event in _orch_stream:
             if isinstance(event, dict) and event.get("type") == "ctx_meter":

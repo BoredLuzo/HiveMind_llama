@@ -19,6 +19,10 @@ trafilatura>=1.12          # websearch: full-text extraction
 tree-sitter-language-pack>=0.2   # static repo-map (tree-sitter parser)
 pyyaml>=6.0                # skills frontmatter
 
+# Lowest safe versions of packages others pull in (same list: pyproject.toml, tool.uv)
+lxml-html-clean>=0.4.7     # CVE-2026-141555
+opentelemetry-api>=1.45.2  # CVE-2026-126360
+
 # Optional (only for browser_tool; afterwards: playwright install chromium)
 playwright>=1.45
 

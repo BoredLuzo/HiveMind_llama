@@ -1,6 +1,6 @@
 [project]
 name = "hivemind-llama"
-version = "1.8.5"
+version = "1.8.6"
 description = "HiveMind is a local, privacy-first AI assistant and multi-agent coding platform powered by llama.cpp."
 readme = "README.md"
 authors = [
@@ -36,6 +36,13 @@ dev = [
     "numpy>=2.0",
     "pytest>=8.0",
     "ruff>=0.6",
+]
+
+[tool.uv]
+# lowest safe versions of packages others pull in (same list: requirements.txt)
+constraint-dependencies = [
+    "lxml-html-clean>=0.4.7",    # CVE-2026-141555
+    "opentelemetry-api>=1.45.2", # CVE-2026-126360
 ]
 
 [project.optional-dependencies]

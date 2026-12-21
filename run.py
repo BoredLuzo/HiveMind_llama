@@ -195,7 +195,8 @@ class _GatewayPollFilter(logging.Filter):
     seconds; httpx logged every poll as INFO and reached ~30% of the
     engine log. LLM POST lines stay visible."""
     _QUIET = ("/gateway/heartbeat", "/gateway/poll", "/gateway/status",
-              "/run/journal", "/approval/pending", "/settings")
+              "/run/journal", "/approval/pending", "/settings",
+              "/health")  # asked twice a second while a model loads
 
     def filter(self, record):
         try:

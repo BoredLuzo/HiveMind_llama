@@ -2419,6 +2419,10 @@ async def _duo_build_preloop_hints(
                 })
         except (ImportError, OSError, ValueError, RuntimeError) as _pr_err:
             logger.debug("[PROJECT-RULES] Load failed: %s", _pr_err)
+    elif _ws_str:
+        from hive_functions.project_rules import hivemind_md_hint
+        if _rules_hint := hivemind_md_hint(_ws_str):
+            _coder_dyn_hints = "\n\n" + _rules_hint + "\n" + _coder_dyn_hints
 
     _matched_skills: list = []
     try:
@@ -4752,7 +4756,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     # CACHE-FRIENDLY (2026-09-04): Cap from settings, much
                     # higher than the old 6, so long 32k+ runs don't tip into
                     # the no-reset mode (which now only knows in-place churn).
-                    _MAX_COMPRESSIONS = max(1, int(ctx.settings.get("duo_max_compressions", 40) or 40))
+                    _MAX_COMPRESSIONS = max(1, int(ctx.settings.get("duo_max_compressions", 80) or 80))
                     # Compression counters for telemetry + rule-based
                     # fallback (LLM fail -> 2x -> rule-based).
                     _llm_compress_fails = 0
@@ -5092,6 +5096,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _rule_compress_used=_rule_compress_used,
                                 _total_tool_rounds=_total_tool_rounds,
                                 carry={"exec_mdl": exec_mdl},
+                                decode_tps=float((_duo_state.decode_hist or [0.0])[-1]),
                             )
                             _prev_ctx_comp = _ctx_compressions
                             async for _ev in _duo_compress_cycle(ctx, _cc_ps):
@@ -5121,8 +5126,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _rule_compress_used = _cc_ps._rule_compress_used
                             _total_tool_rounds = _cc_ps._total_tool_rounds
                             if _cc_ps.stop:
-                                _tool_round_runtime_error = True
-                                _tool_round_error_text = "[Run stopped: the context could not be compressed any further]"
+                                if not is_ctx_aborted(ctx):
+                                    _tool_round_runtime_error = True
+                                    _tool_round_error_text = "[Run stopped: the context could not be compressed any further]"
                                 break
                         _prep_out: dict = {}
                         async for _prep_ev in _duo_prepare_coder_round_payload(
@@ -5268,6 +5274,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 (_wait_ps.result or {}).get("force_compress"))
                             _dr -= 1
                             continue
+                        _connect_error_retries = 0  # only errors in a row end the run
                         _dr_tcs = _wait_ps.dr_tcs
                         (
                             _validated_tcs,

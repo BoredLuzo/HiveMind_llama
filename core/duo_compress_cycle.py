@@ -36,6 +36,7 @@ from context.ctx_guard import (
     rebase_shrink_calibration as _rebase_shrink_calibration,
     should_use_partial as _ctx_should_use_partial,
 )
+from core.budgets import prefill_tps_for
 from core.duo.preflight import (
     _build_plan_anchor_text, _build_plan_pin_msg,
     _strip_stale_ctx_notices,
@@ -43,6 +44,7 @@ from core.duo.preflight import (
 from core.duo_helpers import (
     _RE_UNIX_PATH, _RE_WIN_PATH, _compress_fail_streak_update,
 )
+from core.duo_finalize import _await_with_abort
 from core.run_context import is_ctx_aborted
 from utils.file import is_secret_path as _is_secret_path, normalize_tool_path as _normalize_tool_path
 from utils.token import estimate_ctx_tokens as _estimate_ctx_tokens
@@ -252,6 +254,19 @@ def _merge_compress_usage(u1: dict | None, u2: dict | None) -> dict | None:
         "prompt_ms": round(_pms, 1),
         "decode_tps": _dtps,
     }
+
+
+def _summary_eta(messages: list, model: str, decode_tps: float, timeout_s: float) -> str:
+    """How long the summary takes at the coder's measured speed ("" = not known)."""
+    if decode_tps <= 0:
+        return ""
+    # the summary prompt holds at most 1500 chars per message; an answer is ~600 tokens
+    prompt = sum(min(len(str(m.get("content") or "")), 1500) for m in messages) // 4
+    secs = prompt / prefill_tps_for(model) + 600 / decode_tps
+    speed = f"at {decode_tps:.0f} tokens/s"
+    if secs >= timeout_s:
+        return f" {speed}; if it takes over {timeout_s:.0f} s, a simple summary is used instead"
+    return f", about {secs:.0f} s {speed}"
 
 
 def _compress_usage_event(usage: dict | None) -> dict | None:
@@ -651,7 +666,24 @@ async def _duo_compress_cycle(ctx, ps):
                 _rule_compress_used = True
         _cs_valid = True
     else:
-        _dtool_msgs, _condensed_files, _compress_usage = await _compress_tool_context(messages=_dtool_msgs, **_comp_kwargs)
+        if not _effective_local_only:
+            _eta = _summary_eta(_dtool_msgs, exec_mdl, ps.decode_tps if _comp_mdl == exec_mdl else 0.0,
+                                _comp_kwargs["read_timeout"])
+            yield await ctx.emit({"type": "status",
+                "content": f"🗜 {_comp_mdl} summarizes the older context{_eta}"})
+
+        async def _summarize(**kw) -> tuple | None:
+            """The summary can take minutes; Stop ends it (None)."""
+            res = await _await_with_abort(
+                _compress_tool_context(**_comp_kwargs, **kw), lambda: is_ctx_aborted(ctx))
+            return res if isinstance(res, tuple) else None
+
+        _res = await _summarize(messages=_dtool_msgs)
+        if _res is None:
+            _sync_state()
+            ps.stop = True
+            return
+        _dtool_msgs, _condensed_files, _compress_usage = _res
         # MINI-SHRINK-RETRY (2026-09-07): if the full compression
         # barely shrank (<15% of the before value), an early
         # next 2-minute compress follows (cost cascade). Then
@@ -677,7 +709,12 @@ async def _duo_compress_cycle(ctx, ps):
                 )
                 yield await ctx.emit({"type": "status",
                     "content": "🗜 Mini-shrink detected — second (escalated) compression attempt …"})
-                _dtool_msgs2, _condensed_files2, _compress_usage2 = await _compress_tool_context(messages=_msgs_before_compress, **_comp_kwargs, aggressive_retry=True)
+                _res = await _summarize(messages=_msgs_before_compress, aggressive_retry=True)
+                if _res is None:
+                    _sync_state()
+                    ps.stop = True
+                    return
+                _dtool_msgs2, _condensed_files2, _compress_usage2 = _res
                 _after2_est = int(_estimate_ctx_tokens(_dtool_msgs2))
                 _retry_helped = bool(
                     (_after2_est < int(_after1_est * 0.85))
@@ -961,9 +998,12 @@ async def _duo_compress_cycle(ctx, ps):
     # rounds with a compression id (core/telemetry).
     from core import telemetry as _tel
     _tel.bump_compression()
+    _took = ""
+    if _u_ev1 and _u_ev1.get("e2e_ms"):
+        _took = f", {_u_ev1['e2e_ms'] / 1000:.0f} s at {_u_ev1.get('decode_tps', 0):.0f} tokens/s"
     yield await ctx.emit({
         "type": "status",
-        "content": f"✅ Context compressed ({int(_est_tokens_before_compress)} → {int(_est_tokens_after_compress)} est. tokens, real {int((_est_tokens_before_compress - _est_tokens_after_compress) / max(1, _est_tokens_before_compress) * 100)}%)",
+        "content": f"✅ Context compressed ({int(_est_tokens_before_compress)} → {int(_est_tokens_after_compress)} est. tokens, real {int((_est_tokens_before_compress - _est_tokens_after_compress) / max(1, _est_tokens_before_compress) * 100)}%{_took})",
     })
     yield await ctx.emit({
         "type": "ctx_meter",
@@ -1141,5 +1181,6 @@ class _DuoCompressCycleState:
     _rule_compress_fails: int = 0
     _rule_compress_used: bool = False
     _total_tool_rounds: int = 0
+    decode_tps: float = 0.0  # the coder's speed in the last round
     stop: bool = False
     carry: dict = dataclasses.field(default_factory=dict)

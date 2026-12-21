@@ -882,7 +882,7 @@ async def web_fetch(url: str, max_chars: int = 4000) -> str:
         except _httpx.HTTPStatusError as e:
             _code = e.response.status_code
             if _code == 403 and _attempt < len(_ua_rounds) - 1:
-                logger.warning(
+                logger.info(
                     "web_fetch: HTTP 403 (%s) - retry with fallback UA: %s",
                     url, _ua_rounds[_attempt + 1],
                 )

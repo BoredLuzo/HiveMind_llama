@@ -267,12 +267,12 @@ def test_hivemind_md_full_by_context() -> None:
         async def _emit(ev):
             return ev
 
-        async def _hints(coder_ctx: int) -> tuple[dict, list]:
+        async def _hints(coder_ctx: int, first: bool = True) -> tuple[dict, list]:
             out: dict = {}
             ctx = SimpleNamespace(
                 settings={"duo_repo_memory_enabled": False, "duo_symbol_ref_enabled": False},
                 user_input="fix the bug", emit=_emit)
-            gen = _duo_build_preloop_hints(ctx, str(ws), True, out, coder_ctx=coder_ctx)
+            gen = _duo_build_preloop_hints(ctx, str(ws), first, out, coder_ctx=coder_ctx)
             async with contextlib.aclosing(gen):
                 evs = [ev async for ev in gen]
             return out, evs
@@ -281,6 +281,12 @@ def test_hivemind_md_full_by_context() -> None:
         out_s, _ = asyncio.run(_hints(8192))
         check("4f duo: coder prompt gets HIVEMIND.md complete at 32k, cut at 8k",
               hive in out_l["coder_dyn_hints"] and "HIVE_LAST" not in out_s["coder_dyn_hints"])
+        out_f, _ = asyncio.run(_hints(32768, first=False))
+        (ws / "HIVEMIND.md").unlink()
+        out_n, _ = asyncio.run(_hints(32768, first=False))
+        check("4f2 duo: a follow-up message names HIVEMIND.md without its text, only if there is one",
+              "has a HIVEMIND.md" in out_f["coder_dyn_hints"] and "Hive rule 0" not in out_f["coder_dyn_hints"]
+              and "Project Rules" not in out_n["coder_dyn_hints"])
         check("4g duo: planner copy stays short",
               len(out_l["project_rules_planner"]) < 3400)
         check("4h duo: status names what was cut",

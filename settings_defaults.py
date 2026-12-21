@@ -276,7 +276,7 @@ DEFAULT_SETTINGS = {
     # Chars kept from tool output when a compression tail-caps it (read by
     # duo_runner with an 8000 fallback).
     "duo_compress_tail_tool_max_chars": 8000,
-    "duo_max_compressions":      40,  # Most compressions per run.
+    "duo_max_compressions":      80,  # Most compressions per run.
     "duo_compress_model":        "auto",  # Model that writes the summary. auto = a light model when it fits, else the coder's model.
     "duo_compress_llm_timeout_s": 180,  # Longest wait in seconds for the summary before a simple built-in one is used.
     "duo_compress_local_only":   False,  # Skip the model summary and always use the fast built-in one.

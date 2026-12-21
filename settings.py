@@ -87,6 +87,29 @@ def load_settings(*, strict: bool = False) -> dict:
         return data
 
 
+def wrong_type(key: str, value) -> str:
+    """What is wrong with the type of a settings value, or "".
+
+    None means "not set" for every key. Numbers may arrive as text, and a
+    key that ships as "auto" may also hold a number or a switch."""
+    default = DEFAULT_SETTINGS.get(key)
+    if value is None or default is None:
+        return ""
+    scalar = isinstance(value, (bool, int, float, str))
+    if default in ("auto", "on", "off"):
+        ok = scalar
+    elif isinstance(default, (str, list, dict)):
+        ok = isinstance(value, type(default))
+    else:
+        ok = scalar
+        if ok and value and isinstance(value, str) and not isinstance(default, bool):
+            try:
+                float(value)
+            except ValueError:
+                ok = False
+    return "" if ok else f"{key} must be of type {type(default).__name__}"
+
+
 def normalize_chunk_dependents(s: dict) -> bool:
     """Clear chunk-dependent flags when their prerequisite is off (in place).
 
@@ -203,6 +226,9 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                 if not isinstance(data.get("moe_cpu_experts"), dict):
                     data["moe_cpu_experts"] = {}
                 for k, v in DEFAULT_SETTINGS.items():
+                    if k in data and (_bad := wrong_type(k, data[k])):
+                        _logger.warning("[settings] %s - the default is used", _bad)
+                        del data[k]
                     if k not in data:
                         data[k] = copy.deepcopy(v)
                 # Fix: merge individual agent keys from DEFAULT_AGENT_CFG.
@@ -224,6 +250,11 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                             _acfg["max_tokens"] = _target_mt
                     data["_agent_budgets_raised"] = True
                     data["_agent_budgets_v2_raised"] = True
+                # MIGRATION (2026-12-21): the old default 40 ended long runs, move up once
+                if not data.get("_max_compressions_raised"):
+                    if data.get("duo_max_compressions") == 40:
+                        data["duo_max_compressions"] = DEFAULT_SETTINGS["duo_max_compressions"]
+                    data["_max_compressions_raised"] = True
                 for _ak, _av in DEFAULT_AGENT_CFG.items():
                     if _ak in _sa and isinstance(_sa[_ak], dict):
                         _sa[_ak].setdefault("model", _av.get("model", ""))

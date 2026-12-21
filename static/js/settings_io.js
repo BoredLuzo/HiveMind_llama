@@ -190,6 +190,7 @@ function updateWebsearchHint() {
   var led = document.getElementById('ws-status-led');
   var dot = document.getElementById('ws-status-dot');
   if (!_wsActive) {
+    _setWebChip('');
     if (led) led.className = 'tools-led is-off';
     if (dot && (!dot.textContent || dot.textContent === 'OK' || dot.textContent === 'SearXNG' || dot.textContent === 'OFF')) {
       dot.textContent = 'OFF';
@@ -627,7 +628,21 @@ function updateCriticToolsHint() {
   var h = document.getElementById('duo-critic-tools-hint');
   if (h) h.style.display = S.duoCriticTools ? 'block' : 'none';
 }
-function checkWebsearchStatus() {
+// The header says it while Websearch is on: without SearXNG the model has the
+// web tools but every search fails. '' = not known yet or switched off.
+function _setWebChip(state) {
+  var c = document.getElementById('h-web');
+  if (!c) return;
+  c.style.display = S.duoWebsearch && state ? '' : 'none';
+  c.className = state === 'ok' ? '' : 'err';
+  c.textContent = state === 'ok' ? 'Web: on' : 'Web: offline';
+  c.title = state === 'ok' ? 'SearXNG answers. Click to check again.'
+    : 'Websearch is on, but SearXNG does not answer at ' + (S.searxngHost || 'localhost:8888')
+      + '. Start Docker and the SearXNG container, then click to check again.';
+}
+
+// quiet = the automatic check: asks only whether SearXNG answers, no test search
+function checkWebsearchStatus(quiet) {
   var dot = document.getElementById('ws-status-dot');
   var ad = document.getElementById('automap-ws-status-dot');
   var led = document.getElementById('ws-status-led');
@@ -640,10 +655,13 @@ function checkWebsearchStatus() {
   var _setLed = function(cls) {
     if (led) led.className = 'tools-led ' + (cls || 'is-off');
   };
-  _set(dot, 'Checking...', '');
-  _set(ad, 'Checking...', '');
-  _setLed('is-off');
-  fetch('/websearch/status').then(r=>r.json()).then(d=>{
+  if (!quiet) {
+    _set(dot, 'Checking...', '');
+    _set(ad, 'Checking...', '');
+    _setLed('is-off');
+  }
+  fetch('/websearch/status' + (quiet ? '?search=false' : '')).then(r=>r.json()).then(d=>{
+    _setWebChip(d.ok ? 'ok' : 'offline');
     // STATUS-FIX (2026-08-12): the real search-engine config is checked too —
     // the display now distinguishes disabled/unreachable/HTTP-error/ok.
     if (d.ok) {
@@ -1451,6 +1469,7 @@ async function loadSettings() {
   updateAutomapAdvancedVisibility();
 
     updateWebsearchHint();
+    if (S.duoWebsearch) checkWebsearchStatus(true);
     S.subagentLite = !!s.subagent_lite_enabled;  // default off
     S.duoToolSandbox = s.duo_tool_sandbox !== false;  // default an
     [

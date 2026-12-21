@@ -33,7 +33,8 @@ PORT = 1  # never a real one: 8101 may be the engine of a running HiveMind
 
 # ── the scripted llama-server ────────────────────────────────────────────
 _post_bodies: list[dict] = []
-_script: list[tuple[str, bool]] = []   # (text, with task_complete) per round, empty: only task_complete
+# (text, with task_complete) per round, None: connection lost, empty: only task_complete
+_script: list[tuple[str, bool] | None] = []
 
 
 def _sse(*chunks: dict) -> bytes:
@@ -52,7 +53,10 @@ _TASK_COMPLETE = {
 def _handler(request: httpx.Request) -> httpx.Response:  # noqa: F821 (import below)
     _post_bodies.append(json.loads(request.read().decode("utf-8", "replace")))
     if request.url.path.endswith("/chat/completions"):
-        text, finish = _script.pop(0) if _script else ("", True)
+        step = _script.pop(0) if _script else ("", True)
+        if step is None:
+            raise httpx.ReadError("connection lost")
+        text, finish = step
         return httpx.Response(200, content=_sse(
             {"choices": [{"delta": {"content": text}}]},
             {"choices": [{"delta": {"tool_calls": [_TASK_COMPLETE]} if finish else {}}]},
@@ -112,7 +116,7 @@ def _build(monkey_events: list):
         def unpin_all(self):
             return 0
 
-        def evict(self, *a, **k):
+        async def evict(self, *a, **k):
             return None
 
         def can_fit(self, *a, **k):
@@ -266,6 +270,11 @@ try:
     _events = asyncio.run(_drive())
     _noted, _noted_asks = _scripted(("", True), (_NOTE, True), ("SUMMARY for the user", False))
     _told, _told_asks = _scripted((_REAL, False), ("", True))
+    # an outage is as many lost posts as the loop tries itself before it asks for a reload
+    _sleep, _out = asyncio.sleep, [None] * 3
+    with mock.patch("asyncio.sleep", lambda s, *a: _sleep(min(s, 0.01), *a)):
+        _shaky, _ = _scripted(*_out, *_out, ("one", False), *_out, *_out, ("two", False), *_out, ("", True))
+        _dead, _dead_asks = _scripted(*_out * 9)
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
     _verdict = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'},
@@ -316,6 +325,11 @@ check("an answer before task_complete stays the answer, without a second summary
       and len(_told_asks) == 2, f"({[t['content'][:40] for t in _tokens]}, {len(_told_asks)} requests)")
 check("the model sees the answer it gave",
       any(m["role"] == "assistant" and m["content"] == _REAL.strip() for m in _told_asks[-1]["messages"]))
+
+_ends = [[e.get("stop_reason") for e in evs if e.get("type") == "done"] for evs in (_shaky, _dead)]
+check("five outages with working rounds in between do not end a run, four in a row do",
+      _ends[0] == ["completed"] and _ends[1] != ["completed"] and len(_dead_asks) == 12,
+      f"({_ends}, {len(_dead_asks)} posts)")
 
 _done = [e for e in _refused if isinstance(e, dict) and e.get("type") == "done"]
 check("a model that cannot start ends the run at once, with the reason",

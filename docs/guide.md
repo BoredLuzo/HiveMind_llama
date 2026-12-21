@@ -358,7 +358,7 @@ are therefore better than many small ones.
 | `duo_compress_model` | `auto` | Model that writes the summary. |
 | `duo_compress_tail_tool_max_chars` | `8000` | Longest tool output that is kept. 3000–4000 helps in runs with many tool calls. |
 | `duo_partial_compression` | `false` | Summarizes only the older part. Little gain on hybrid models such as qwen3.6. |
-| `duo_max_compressions` | `40` | Limit per run. |
+| `duo_max_compressions` | `80` | Limit per run. |
 | `llama_cache_ram_mib` | `1024` | Prompt cache in system RAM. A 100k context needs about 1.8 GB. |
 | `llama_ctx_checkpoints` | `4` | Restore points per model. Hybrid models can only resume from these. |
 | `llama_cache_reuse` | `256` | Reuses matching parts of the prompt. Has no effect on hybrid models. |

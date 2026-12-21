@@ -88,7 +88,7 @@ from core.version import HIVEMIND_VERSION
 # version from THIS file (Select-String, first match) before applying a zip.
 # The literal below is text only — core/version.py stays the executable
 # source. Keep it in sync; test_split_audit_fixes (h2) pins the match.
-# HIVEMIND_VERSION = "1.8.5"
+# HIVEMIND_VERSION = "1.8.6"
 
 # ─── Early logger definition ───
 logger = logging.getLogger("hivemind.server")
@@ -142,7 +142,7 @@ async def _bk_ps() -> list[dict]:
     return await _api_ps()
 
 
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import Depends, FastAPI, Request, HTTPException
 from fastapi.staticfiles import StaticFiles
 
 # ─── API-Router (endpoint organisation) ───
@@ -166,6 +166,7 @@ from fastapi.responses import (HTMLResponse, StreamingResponse, JSONResponse,
 
 # ─── Uvicorn Access-Log Filter ──────────────────────────────────────────────────
 from infra.log_noise import _install_uvicorn_noise_filter
+from infra.request_body import empty_body_answer, require_json_object
 
 _install_uvicorn_noise_filter()
 
@@ -226,7 +227,8 @@ except ImportError:
 # -- Bootstrap -------------------------------------------------
 
 THIS_FILE = Path(__file__)
-app      = FastAPI()
+app      = FastAPI(dependencies=[Depends(require_json_object)])
+app.add_exception_handler(json.JSONDecodeError, empty_body_answer)
 
 # ── CSRF/origin protection ────────────────────────────────────────────────────
 # State-changing requests with an Origin header are only allowed from the same
@@ -1150,6 +1152,18 @@ def _run_journal_touch(run_id: str) -> dict:
     return reg
 
 
+def _journal_gap_frames(reg: dict | None, start: int, count: int):
+    """The frames a slow client missed, taken from the journal. What the
+    journal no longer has is reported as one stream_gap event."""
+    frames = list(reg["frames"]) if reg else []
+    base = int(reg.get("n_total") or 0) - len(frames) if reg else 0
+    kept = frames[max(0, start - base):max(0, start + count - base)]
+    if lost := count - len(kept):
+        logger.warning("[SSE] client too slow: %d frame(s) lost for it", lost)
+        yield f"data: {json.dumps({'type': 'stream_gap', 'dropped': lost})}\n\n"
+    yield from kept
+
+
 # VRAM PURGE (R4 + FIX 2026-10-07): /purge (phone) and the UI purge hit
 # this route. It was MISSING entirely on the engine side - every /purge
 # silently 404'd while llama-servers kept running and holding VRAM.
@@ -1528,7 +1542,7 @@ async def stream(req: Request):
         # working detached, the journal keeps filling, and a page reload
         # reattaches to a still-running run instead of finding it parked.
         _q: asyncio.Queue = asyncio.Queue()
-        _state = {"events": 0, "saw_done": False, "jr_id": "", "jr_reg": None, "jr_pending": [], "aborted": False, "error": None, "detached": False}
+        _state = {"events": 0, "saw_done": False, "jr_id": "", "jr_reg": None, "jr_pending": [], "aborted": False, "error": None, "detached": False, "gap_from": 0, "dropped": 0}
 
         def _jr_record(_chunk):
             try:
@@ -1580,6 +1594,11 @@ async def stream(req: Request):
             except Exception as _jr_err:
                 _logger.debug("Run journal record skipped: %s", _jr_err)
 
+        async def _flush_gap():
+            if _state["dropped"]:
+                await _q.put(("gap", (_state["gap_from"], _state["dropped"])))
+                _state["dropped"] = 0
+
         async def _produce():
             # Keep system awake for the full lifetime of the producer (even when
             # the SSE client disconnects and the run continues detached).
@@ -1602,24 +1621,17 @@ async def stream(req: Request):
                     # journal only — do not pile up frames in the orphaned queue.
                     if _state.get("detached"):
                         continue
-                    # backpressure cap for a slow consumer (done always flushes with gap marker)
+                    # A client that falls behind gets no more frames queued until
+                    # it has caught up; the bridge reads the rest from the journal.
                     _is_done_frame = isinstance(_chunk, str) and '"type": "done"' in _chunk
-                    if _q.qsize() < 5000 or _is_done_frame:
-                        if _state.get("dropped"):
-                            _gap = json.dumps(
-                                {"type": "stream_gap",
-                                 "dropped": int(_state["dropped"])})
-                            await _q.put(("chunk", f"data: {_gap}\n\n"))
-                            _state["dropped"] = 0
+                    if _q.qsize() < (1000 if _state["dropped"] else 5000) or _is_done_frame:
+                        await _flush_gap()
                         await _q.put(("chunk", _chunk))
                     else:
-                        # C7 (audit 2026-11-03): frames vanished without any
-                        # trace. Journal has them; say so in the log.
-                        _state["dropped"] = int(_state.get("dropped", 0)) + 1
-                        if _state["dropped"] == 1 or _state["dropped"] % 100 == 0:
-                            logger.warning(
-                                "[SSE] queue full (5000) - %d frame(s) dropped "
-                                "(journal keeps them)", _state["dropped"])
+                        if not _state["dropped"]:
+                            _state["gap_from"] = int((_state["jr_reg"] or {}).get("n_total") or 1) - 1
+                            logger.info("[SSE] client is behind, the journal holds its frames")
+                        _state["dropped"] += 1
             except BaseException as _se:
                 if isinstance(_se, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                     _state["aborted"] = True
@@ -1628,6 +1640,7 @@ async def stream(req: Request):
                         _state["jr_reg"]["done"] = True
                         _state["jr_reg"]["ts"] = time.time()
                     if not _state.get("detached"):
+                        await _flush_gap()
                         await _q.put(("aborted", None))
                 else:
                     _state["error"] = _se
@@ -1640,6 +1653,7 @@ async def stream(req: Request):
                         _state["jr_reg"]["done"] = True
                         _state["jr_reg"]["ts"] = time.time()
                     if not _state.get("detached"):
+                        await _flush_gap()
                         await _q.put(("error", _se))
                     else:
                         logger.error("/stream detached producer error: mode=%s chat_id=%s\n%s",
@@ -1649,6 +1663,7 @@ async def stream(req: Request):
                     _state["jr_reg"]["done"] = True
                     _state["jr_reg"]["ts"] = time.time()
                 if not _state.get("detached"):
+                    await _flush_gap()
                     await _q.put(("done", None))
             finally:
                 if _ka_release:
@@ -1679,6 +1694,9 @@ async def stream(req: Request):
                     continue
                 if _kind == "chunk":
                     yield _payload
+                elif _kind == "gap":
+                    for _frame in _journal_gap_frames(_state["jr_reg"], *_payload):
+                        yield _frame
                 elif _kind == "aborted":
                     logger.warning(
                         "/stream producer cancelled mid-run: mode=%s chat_id=%s events=%d",
@@ -1722,9 +1740,9 @@ async def stream(req: Request):
                     _mem_snap("run_end")
                 except Exception as _ms_err:
                     _logger.debug("Run-end mem snapshot skipped: %s", _ms_err)
-            else:
+            elif _producer.done():  # else: only the client left, logged above
                 logger.warning(
-                    "[RUN-TRACE] /stream generator ended without done — %d events (runner early exit or detached)",
+                    "[RUN-TRACE] /stream generator ended without done — %d events",
                     _state["events"],
                 )
 

@@ -1730,6 +1730,7 @@ async function sendMsg() {
       } catch (e) { _flushOk = false; showStatus('⚠ Chat could not be saved before this run - sending the current state with the request.'); }
     }
 
+    if (S.duoWebsearch) checkWebsearchStatus(true);
     const res = await fetch('/stream', {
       method:'POST', headers:{'Content-Type':'application/json'},
       signal: S._runAbortCtrl ? S._runAbortCtrl.signal : undefined,
@@ -2030,6 +2031,10 @@ function _journalNote(txt, opts) {
   } catch (e) { return null; }
 }
 
+function _journalGapNote(n) {
+  _journalNote('This tab fell too far behind: ' + (n || 'some') + ' parts of the stream are lost, so the answer above may be incomplete.');
+}
+
 function _journalClearReattachBanner(reattached) {
   var el = S._reattachBannerEl;
   if (!el) return;
@@ -2075,6 +2080,7 @@ function _journalStartTail(runId) {
         if (!j || j.active === false) { _journalStopTail(); return; }
         if (j.frames && j.frames.length) {
           _journalClearReattachBanner(true);
+          if (j.base > _reqAfter) _journalGapNote(j.base - _reqAfter);
           var _alreadySkip = Math.max(0, (S._sseFrameSeq || 0) - _reqAfter);
           for (var i = _alreadySkip; i < j.frames.length; i++) _sseFeedLines(j.frames[i]);
           if (typeof j.n === 'number') S._sseFrameSeq = Math.max(S._sseFrameSeq || 0, j.n);

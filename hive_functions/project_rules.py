@@ -155,6 +155,15 @@ def load_project_rules(
     return "\n\n".join(sections), loaded
 
 
+def hivemind_md_hint(workspace_root: str | Path) -> str:
+    """One line for follow-up messages: the full text goes in with the first one only."""
+    for rel in PRIMARY_RULE_FILES[:2]:
+        if _resolve_inside_workspace(Path(workspace_root), rel):
+            return (f"[Project Rules: this workspace has a {rel} and its rules still apply. "
+                    "read_file it before you change files, unless its text is already above.]")
+    return ""
+
+
 def describe_loaded(block: str, loaded: list[str]) -> str:
     """Status text: which files went in complete and which were cut."""
     return ", ".join(
