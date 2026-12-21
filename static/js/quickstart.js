@@ -336,6 +336,8 @@ function openQuickStartModal(isFirstRun) {
     var el = _qsEl(p[0]);
     if (el) el.checked = (s[p[1]] === true);
   });
+  var skModelEl = _qsEl('qs-skills-model');
+  if (skModelEl && typeof _skillModelOptions === 'function') _skillModelOptions(skModelEl, String(s.skills_model || ''));
   var autosaveEl = _qsEl('qs-chat-autosave');
   if (autosaveEl) autosaveEl.checked = curAutosave;
   var notifyEl = _qsEl('qs-desktop-notify');
@@ -487,6 +489,7 @@ async function saveQuickStartSettings() {
       soul_skill_distillation: !!(_qsEl('qs-learn-notes') && _qsEl('qs-learn-notes').checked),
       soul_skill_writing: !!(_qsEl('qs-skill-writing') && _qsEl('qs-skill-writing').checked),
       skills_model_select: !!(_qsEl('qs-skills-model-select') && _qsEl('qs-skills-model-select').checked),
+      skills_model: (_qsEl('qs-skills-model') && _qsEl('qs-skills-model').value) || '',
       ui_quickstart_done: true
     };
     if (gitPushPol !== (_qsInitial.git_model_push_policy || 'ask')) {

@@ -53,4 +53,26 @@ check("analyst beats the judge", _pick({"analyst": "A", "judge": "J"}) == "A")
 check("judge is the last resort", _pick({"judge": "J"}) == "J")
 check("no roles at all yields empty", _pick({}) == "")
 
+# ── 3. The user's choice (skills_model) wins ───────────────────────────
+import core.state as _state  # noqa: E402
+
+_orig_settings = _state.settings
+
+
+def _choose(value: str) -> str:
+    _state.settings = {"skills_model": value, "agents": {"duo_coder": {"model": "coder:14b"}}}
+    I._loaded_model_name = lambda: "warm:7b"
+    I._registry_get = lambda role: {"refiner": "R"}.get(role, "")
+    try:
+        return I._post_run_worker_model()
+    finally:
+        _state.settings = _orig_settings
+        I._loaded_model_name = _orig_loaded
+        I._registry_get = _orig_reg
+
+
+check("skills_model empty keeps the warm model", _choose("") == "warm:7b")
+check("skills_model coder takes the coder model", _choose("coder") == "coder:14b")
+check("skills_model with a name takes that model", _choose("small:1b") == "small:1b")
+
 sys.exit(h.finish("post_run_model"))

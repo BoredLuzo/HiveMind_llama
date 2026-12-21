@@ -2501,6 +2501,7 @@ textarea.fld-input{resize:vertical;line-height:1.5}
 .skill-head{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
 .skill-setting .cfl-row{margin-bottom:2px;padding:6px 10px}
 .skill-setting .cfl-label{font-size:10px}
+.skill-model-sel{width:auto;max-width:60%;height:24px;padding:2px 8px;font-size:10px}
 .skill-hint,.skill-empty{font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2);line-height:1.5;margin-bottom:6px}
 .skill-tools{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .skill-tools .ghost{height:24px;font-size:10px;padding:0 8px}

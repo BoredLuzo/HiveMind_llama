@@ -82,7 +82,22 @@ def _post_run_worker_model() -> str:
     take `agents.judge.model` unconditionally, so after every run the judge was
     loaded at ctx 4096 and the still-warm coder got evicted - the next run then
     paid a full coder load. Role ladder now ends with the judge.
+
+    settings skills_model: '' = this order, 'coder' = the coder model,
+    anything else = that model (both may need a load after the run).
     """
+    try:
+        from core.state import settings as _st_settings
+    except ImportError:
+        _st_settings = {}
+    _choice = str((_st_settings or {}).get("skills_model", "") or "").strip()
+    if _choice == "coder":
+        from core.duo_helpers import resolve_duo_role_models
+        _coder = resolve_duo_role_models(_st_settings)[1]
+        if _coder:
+            return _coder
+    elif _choice:
+        return _choice
     warm = _loaded_model_name()
     if warm:
         return warm

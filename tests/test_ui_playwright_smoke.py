@@ -1184,6 +1184,8 @@ def main() -> int:
                 qs_learn_loaded = page.evaluate("""() => ['qs-learn-notes', 'qs-skill-writing', 'qs-skills-model-select']
                     .map(id => document.getElementById(id).checked)""")
                 page.check("#qs-skills-model-select")
+                qs_skmodel_opts = page.eval_on_selector("#qs-skills-model", "el => [el.value, [...el.options].slice(0, 2).map(o => o.value)]")
+                page.select_option("#qs-skills-model", "coder")
                 page.select_option("#qs-direct-tools-tier", "off")
                 git_det_closed_default = page.eval_on_selector("#qs-git-details", "el => !el.open")
                 page.evaluate("qsSetStep(2); document.getElementById('qs-git-details').open = true;")
@@ -1200,7 +1202,8 @@ def main() -> int:
                 saved_qs = payloads.get("saved", {})
                 check("8f. quickstart: Learning & Skills loads the saved switches and saves the choice",
                       qs_learn_loaded == [False, False, False] and saved_qs.get("skills_model_select") is True
-                      and saved_qs.get("soul_skill_distillation") is False and saved_qs.get("soul_skill_writing") is False,
+                      and saved_qs.get("soul_skill_distillation") is False and saved_qs.get("soul_skill_writing") is False
+                      and qs_skmodel_opts == ["", ["", "coder"]] and saved_qs.get("skills_model") == "coder",
                       repr((qs_learn_loaded, {k: saved_qs.get(k) for k in ("soul_skill_distillation", "soul_skill_writing", "skills_model_select")})))
                 check("8f. quickstart: starts in the recommended mode and saves the approval choice",
                       saved_qs.get("mode") == "simple" and saved_qs.get("duo_action_approval_enabled") is True
@@ -1839,6 +1842,8 @@ def main() -> int:
                                  soulSettings: [...document.querySelectorAll('#skills-list-soul .skill-setting input')].map(i => i.dataset.setting),
                                  agentsSettings: [...document.querySelectorAll('#skills-list .skill-setting input')].map(i => i.dataset.setting),
                                  synced,
+                                 modelSel: ['#skills-list', '#skills-list-soul'].map(id =>
+                                     !!document.querySelector(id + ' select[data-setting="skills_model"]')),
                                  openAfterSwitch, open: item.open, posted,
                                  body: item.querySelector('.skill-body').textContent,
                                  bodyVisible: item.querySelector('.skill-body').getBoundingClientRect().height > 0,
@@ -1878,6 +1883,7 @@ def main() -> int:
                       and skill_rows["soulSettings"] == ["skills_model_select", "soul_skill_writing"]
                       and skill_rows["agentsSettings"] == ["skills_model_select"] and skill_rows["synced"]
                       and skill_rows["chip"] == ["skills: 1", "skills: auto", "skills: off"]
+                      and skill_rows["modelSel"] == [True, True]
                       and skill_rows["autoSkills"] == ["pdf-tools"],
                       repr(skill_rows))
                 _layout_js = """() => {

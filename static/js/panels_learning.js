@@ -1240,6 +1240,40 @@ function _skillSetting(key, label, hint, settings) {
   return row;
 }
 
+// Model choices for notes and skills: automatic, the coder, or one model.
+function _skillModelOptions(sel, current) {
+  sel.innerHTML = '';
+  const add = function(v, t) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+  add('', 'Automatic (the loaded model)');
+  add('coder', 'The coder model');
+  const seen = {'': 1, coder: 1};
+  (S.models || []).forEach(function(m) {
+    const n = (typeof m === 'string') ? m : (m && (m.name || m.id || m.model)) || '';
+    if (n && !seen[n]) { seen[n] = 1; add(n, n); }
+  });
+  if (current && !seen[current]) add(current, current + ' (configured)');
+  sel.value = current || '';
+}
+
+// Every copy of the skills-model choice (Skills lists, Quick Start) follows.
+function _skillModelSetting(settings) {
+  const row = document.createElement('div');
+  row.className = 'skill-setting';
+  row.innerHTML = '<div class="cfl-row"><span class="cfl-label">Skills model</span>' +
+    '<select class="skill-model-sel" data-setting="skills_model"></select></div>' +
+    '<div class="skill-hint">Writes the notes and skills. Automatic uses the model that is still loaded, so nothing new loads; the coder or another model may load after the run.</div>';
+  const sel = row.querySelector('select');
+  _skillModelOptions(sel, String(settings.skills_model || ''));
+  sel.addEventListener('change', function() {
+    const v = sel.value;
+    document.querySelectorAll('select[data-setting="skills_model"]').forEach(function(o) {
+      if (o !== sel) { if (![...o.options].some(function(op) { return op.value === v; })) _skillModelOptions(o, v); o.value = v; }
+    });
+    postSettings({skills_model: v});
+  });
+  return row;
+}
+
 // Settings, then where a new skill goes, Import and Write skill.
 function _skillHead(listId, settings) {
   const box = document.createElement('div');
@@ -1250,6 +1284,7 @@ function _skillHead(listId, settings) {
     box.appendChild(_skillSetting('soul_skill_writing', 'Skill writing',
       'A note that keeps coming back becomes a skill of the project, switched off until you turn it on.', settings));
   }
+  box.appendChild(_skillModelSetting(settings));
   const tools = document.createElement('div');
   tools.className = 'skill-tools';
   tools.innerHTML =
@@ -1260,7 +1295,7 @@ function _skillHead(listId, settings) {
     '<button type="button" class="ghost skill-write">Write skill\u2026</button>' +
     '<div class="skill-write-form" style="display:none">' +
       '<textarea class="sinput" rows="3" placeholder="What should the skill teach the coder? e.g. how we write API endpoints in this project"></textarea>' +
-      '<button type="button" class="ghost skill-write-go">Write with the loaded model</button>' +
+      '<button type="button" class="ghost skill-write-go">Write with the skills model</button>' +
     '</div>';
   box.appendChild(tools);
   let scope = 'project';
@@ -1297,7 +1332,7 @@ function _skillHead(listId, settings) {
         body: JSON.stringify({request: ta.value, scope: scope})});
       done(await r.json(), 'written');
     } catch (e) { showInfo('\u26A0 Writing failed: ' + e); }
-    btn.disabled = false; btn.textContent = 'Write with the loaded model';
+    btn.disabled = false; btn.textContent = 'Write with the skills model';
   });
   return box;
 }
