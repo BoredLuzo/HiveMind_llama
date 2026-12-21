@@ -3484,6 +3484,23 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           </div>
         </div>
         <div class="fld" style="margin-bottom:10px">
+          <div class="fld-label">Learning &amp; Skills (Code runs)</div>
+          <div class="qs-check-stack">
+            <label class="qs-check-row">
+              <input id="qs-learn-notes" type="checkbox">
+              <span><b>Learn from Code runs:</b> after each finished run a small model notes what it learned about the project; the coder sees matching notes later. One extra model call per run.</span>
+            </label>
+            <label class="qs-check-row">
+              <input id="qs-skill-writing" type="checkbox">
+              <span><b>Write skills from repeated notes:</b> a note that keeps coming back becomes a skill of the project, switched off until you turn it on.</span>
+            </label>
+            <label class="qs-check-row">
+              <input id="qs-skills-model-select" type="checkbox">
+              <span><b>Model picks skills:</b> like Claude, the coder sees all switched-on skills and reads the one it needs. About 40 tokens per skill each run.</span>
+            </label>
+          </div>
+        </div>
+        <div class="fld" style="margin-bottom:10px">
           <div class="fld-label">Thinking Blocks</div>
           <select id="qs-thinking-blocks" class="fld-input">
             <option value="auto">Open while the model thinks (Recommended)</option>
@@ -3513,6 +3530,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div class="qs-tip-item"><b>&#9889; Switch modes anytime:</b> Change between Auto, Chat, and Code in the right panel (under Agents).</div>
           <div class="qs-tip-item"><b>&#129504; Reasoning effort:</b> Adjust how deeply the model thinks right next to the send button.</div>
           <div class="qs-tip-item"><b>&#9208; Pause &amp; steer mid-run:</b> Pause an active run or send a follow-up note to redirect it without starting over.</div>
+          <div class="qs-tip-item"><b>&#129513; Skills:</b> click <b>skills</b> in the top bar to see, import or write skills and switch them on.</div>
           <div class="qs-tip-item"><b>&#128269; Find any setting fast:</b> Click <b>Search</b> in the top bar (or press <b>Ctrl+K</b>). Reopen this guide anytime via <b>?</b>.</div>
         </div>
       </div>
@@ -3544,7 +3562,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261214-09"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261220-01"></script>
-        <script src="/static/js/quickstart.js?v=20261220-03"></script>
+        <script src="/static/js/quickstart.js?v=20261221-01"></script>
         <script src="/static/js/stream_transport.js?v=20261220-01"></script>
         <script src="/static/js/stream_handlers.js?v=20261220-01"></script>
         <script src="/static/app.js?v=20261220-01"></script>

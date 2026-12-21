@@ -1181,6 +1181,9 @@ def main() -> int:
                 qs_think_loaded = page.eval_on_selector("#qs-thinking-blocks", "el => el.value")
                 page.select_option("#qs-thinking-blocks", "open")
                 page.uncheck("#qs-desktop-notify")
+                qs_learn_loaded = page.evaluate("""() => ['qs-learn-notes', 'qs-skill-writing', 'qs-skills-model-select']
+                    .map(id => document.getElementById(id).checked)""")
+                page.check("#qs-skills-model-select")
                 page.select_option("#qs-direct-tools-tier", "off")
                 git_det_closed_default = page.eval_on_selector("#qs-git-details", "el => !el.open")
                 page.evaluate("qsSetStep(2); document.getElementById('qs-git-details').open = true;")
@@ -1195,6 +1198,10 @@ def main() -> int:
                 page.evaluate("saveQuickStartSettings()")
                 page.wait_for_function("document.getElementById('quickstart-modal').style.display === 'none'", timeout=5000)
                 saved_qs = payloads.get("saved", {})
+                check("8f. quickstart: Learning & Skills loads the saved switches and saves the choice",
+                      qs_learn_loaded == [False, False, False] and saved_qs.get("skills_model_select") is True
+                      and saved_qs.get("soul_skill_distillation") is False and saved_qs.get("soul_skill_writing") is False,
+                      repr((qs_learn_loaded, {k: saved_qs.get(k) for k in ("soul_skill_distillation", "soul_skill_writing", "skills_model_select")})))
                 check("8f. quickstart: starts in the recommended mode and saves the approval choice",
                       saved_qs.get("mode") == "simple" and saved_qs.get("duo_action_approval_enabled") is True
                       and saved_qs.get("duo_coder_model") == "demo:7b" and git_det_closed_default,

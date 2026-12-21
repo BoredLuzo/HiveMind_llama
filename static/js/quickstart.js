@@ -331,6 +331,11 @@ function openQuickStartModal(isFirstRun) {
   if (ttsEl) ttsEl.checked = curTts;
   var awakeEl = _qsEl('qs-keep-awake');
   if (awakeEl) awakeEl.checked = curKeepAwake;
+  [['qs-learn-notes', 'soul_skill_distillation'], ['qs-skill-writing', 'soul_skill_writing'],
+   ['qs-skills-model-select', 'skills_model_select']].forEach(function(p) {
+    var el = _qsEl(p[0]);
+    if (el) el.checked = (s[p[1]] === true);
+  });
   var autosaveEl = _qsEl('qs-chat-autosave');
   if (autosaveEl) autosaveEl.checked = curAutosave;
   var notifyEl = _qsEl('qs-desktop-notify');
@@ -479,6 +484,9 @@ async function saveQuickStartSettings() {
       pin_direct_after_response: afterRun === 'keep',
       duo_git_checkpoints: !!(_qsEl('qs-git-checkpoints') && _qsEl('qs-git-checkpoints').checked),
       desktop_notifications: !!(_qsEl('qs-desktop-notify') && _qsEl('qs-desktop-notify').checked),
+      soul_skill_distillation: !!(_qsEl('qs-learn-notes') && _qsEl('qs-learn-notes').checked),
+      soul_skill_writing: !!(_qsEl('qs-skill-writing') && _qsEl('qs-skill-writing').checked),
+      skills_model_select: !!(_qsEl('qs-skills-model-select') && _qsEl('qs-skills-model-select').checked),
       ui_quickstart_done: true
     };
     if (gitPushPol !== (_qsInitial.git_model_push_policy || 'ask')) {
