@@ -78,13 +78,26 @@ def _available_ram_gb() -> float | None:
         return None
 
 
-def _post_run_worker_timeout() -> float:
-    """Allow cold-load time when skills_model points to an explicit/coder model."""
+_SKILLS_THINKING_TIMEOUTS: dict[str, float] = {
+    "off": 30.0,
+    "low": 75.0,
+    "medium": 120.0,
+    "high": 240.0,
+}
+
+
+def _post_run_worker_timeout(mode: str | None = None) -> float:
+    """Scale timeout with skills_thinking and add cold-load allowance for explicit models."""
     try:
         from core.state import settings as _st_settings
     except ImportError:
         _st_settings = {}
-    return 90.0 if str((_st_settings or {}).get("skills_model") or "").strip() else 30.0
+    _cfg = _st_settings or {}
+    raw = mode if (mode is not None and str(mode).strip()) else _cfg.get("skills_thinking", "off")
+    key = str(raw or "off").strip().lower()
+    base = _SKILLS_THINKING_TIMEOUTS.get(key, _SKILLS_THINKING_TIMEOUTS["off"])
+    cold_extra = 60.0 if str(_cfg.get("skills_model") or "").strip() else 0.0
+    return base + cold_extra
 
 
 # Low-temperature sampler for strict JSON side calls (insight extraction,
@@ -231,25 +244,25 @@ async def _run_insight_extractor(
     workspace: str,
     changes: str = "",
     preferred_model: str = "",
-) -> tuple[int, str]:
+) -> tuple[int, str, str]:
     """Extract structured insights from a completed agentic loop and save them.
 
-    Returns (saved_count, model_used).
+    Returns (saved_count, model_used, issue). issue is '' on normal completion.
     """
     if not written_files or not task:
-        return 0, ""
+        return 0, "", ""
     # Use own semaphore — independent from peer ratings
     _sem = _bg_insight_sem
     if _sem is None or _sem.locked():
-        return 0, ""
+        return 0, "", "busy"
     # POST-RUN-GUARD: no new model load into scarce RAM (240 s stall otherwise)
     if _low_ram_skip():
-        return 0, ""
+        return 0, "", "low RAM"
 
     try:
         from hive_functions.prompts import INSIGHT_EXTRACTOR
     except ImportError:
-        return 0, ""
+        return 0, "", "missing prompt"
 
     # Build context for the insight extractor
     _files_str = "\n".join(f"  - {f}" for f in written_files[:20])
@@ -267,7 +280,7 @@ async def _run_insight_extractor(
     # POST-RUN-WORKER: same/warm model first, judge only as last resort
     _extractor_model = _post_run_worker_model(preferred_model) if preferred_model else _post_run_worker_model()
     if not _extractor_model:
-        return 0, ""
+        return 0, "", "no model available"
     # POST-RUN-GUARD: with scarce RAM keep using the loaded (warm) model
     # instead of loading a new one (avoids the 240 s stall).
     _avail_gb = _available_ram_gb()
@@ -279,7 +292,7 @@ async def _run_insight_extractor(
 
     _pipe = _pipeline
     if _pipe is None:
-        return 0, ""  # deps not injected (init_insights)
+        return 0, "", "no model available"  # deps not injected (init_insights)
     _timeout_s = _post_run_worker_timeout()
     _think, _tbudget, _max_toks = resolve_skills_thinking(base_max_tokens=1000)
     async with _sem:
@@ -298,16 +311,17 @@ async def _run_insight_extractor(
                     think=_think,
                     thinking_budget=_tbudget,
                     sampler=_JSON_SIDE_SAMPLING,
+                    read_timeout=max(180.0, _timeout_s + 10.0),
                 ),
                 timeout=_timeout_s,
             )
             _raw = _raw.strip()
             if not _raw:
-                return 0, _extractor_model
+                return 0, _extractor_model, "empty answer"
 
             _insights_data = _parse_insight_list(_raw)
             if not _insights_data:
-                return 0, _extractor_model
+                return 0, _extractor_model, ""
 
             # Save each valid insight
             _saved_count = 0
@@ -334,7 +348,7 @@ async def _run_insight_extractor(
                 # instead of always 1.0 — low-confidence insights decay faster.
                 _mem = _memory
                 if _mem is None:
-                    return 0, _extractor_model  # deps not injected (init_insights)
+                    return 0, _extractor_model, "memory unavailable"
                 _saved = _mem.remember_repo_insight(
                     _insight_text[:400],
                     trigger_path=_trigger_path,
@@ -348,14 +362,14 @@ async def _run_insight_extractor(
             if _saved_count:
                 logger.info("[InsightExtractor] Saved %d structured insights from agentic loop (model=%s)",
                             _saved_count, _extractor_model)
-            return _saved_count, _extractor_model
+            return _saved_count, _extractor_model, ""
 
         except asyncio.TimeoutError:
-            logger.debug("[InsightExtractor] Timeout (%.0fs) — skipping", _timeout_s)
-            return 0, _extractor_model
+            logger.warning("[InsightExtractor] Timeout (%.0fs) — skipping", _timeout_s)
+            return 0, _extractor_model, f"timed out after {int(_timeout_s)}s"
         except Exception as _ie_err:
             logger.warning("[InsightExtractor] Failed: %s", _ie_err)
-            return 0, _extractor_model
+            return 0, _extractor_model, f"error: {type(_ie_err).__name__}"
 
 
 def _parse_insight_list(raw: str) -> list:
@@ -445,7 +459,12 @@ def _parse_skill_json(raw: str) -> dict | None:
     return data
 
 
-async def _run_skill_distillation(workspace: str, *, preferred_model: str = "") -> str:
+async def _run_skill_distillation(
+    workspace: str,
+    *,
+    preferred_model: str = "",
+    errors_out: list[str] | None = None,
+) -> str:
     """Turn at most one recurring note of *workspace* into a disabled skill.
 
     Returns the created skill name, or '' if none was created.
@@ -454,12 +473,16 @@ async def _run_skill_distillation(workspace: str, *, preferred_model: str = "") 
         return ""
     _sem = _bg_insight_sem
     if _sem is not None and _sem.locked():
+        if errors_out is not None:
+            errors_out.append("busy")
         return ""
     # Locals: pyright cannot narrow the module-level injectables, and the
     # guard above is the single init check for this task.
     _pipe = _pipeline
     # POST-RUN-GUARD: no new model load into scarce RAM (240 s stall otherwise)
     if _low_ram_skip():
+        if errors_out is not None:
+            errors_out.append("low RAM")
         return ""
     from hive_functions.skills import select_skill_candidates, skill_file_exists, write_skill_md
     try:
@@ -512,6 +535,7 @@ async def _run_skill_distillation(workspace: str, *, preferred_model: str = "") 
                 f"Insight: {_cand.get('insight', '')}\n"
                 f"Trigger paths: {', '.join(_paths) if _paths else '(none)'}\n"
             )
+            import httpx as _httpx
             try:
                 _raw = await asyncio.wait_for(
                     _pipe.ollama.chat(
@@ -526,11 +550,29 @@ async def _run_skill_distillation(workspace: str, *, preferred_model: str = "") 
                         think=_think,
                         thinking_budget=_tbudget,
                         sampler=_JSON_SIDE_SAMPLING,
+                        read_timeout=max(180.0, _timeout_s + 10.0),
                     ),
                     timeout=_timeout_s,
                 )
+            except asyncio.TimeoutError:
+                logger.warning("[SkillDistillation] Timeout (%.0fs) on %s — stopping", _timeout_s, _distiller_model)
+                if errors_out is not None:
+                    errors_out.append(f"timed out after {int(_timeout_s)}s ({_distiller_model})")
+                break
+            except (OSError, RuntimeError, _httpx.HTTPError) as _sd_err:
+                logger.warning("[SkillDistillation] Model error on %s: %s", _distiller_model, _sd_err)
+                if errors_out is not None:
+                    errors_out.append(f"model error ({_distiller_model}): {type(_sd_err).__name__}")
+                break
             except Exception as _sd_err:
                 logger.debug("[SkillDistillation] LLM failed: %s", _sd_err)
+                if errors_out is not None:
+                    errors_out.append(f"error ({_distiller_model}): {type(_sd_err).__name__}")
+                continue
+
+            if not (_raw or "").strip():
+                if errors_out is not None:
+                    errors_out.append(f"empty answer ({_distiller_model})")
                 continue
 
             _skill = _parse_skill_json(_raw)

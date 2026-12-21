@@ -381,5 +381,119 @@ with tempfile.TemporaryDirectory(prefix="hm_ins_stream_") as _std:
     check("13i _run_skill_distillation skips when semaphore is locked", _skip13 == "")
     check("13j _mark_insight_distilled survives OSError", _oserr13)
 
+# 14. scaling timeout, honest error/timeout messages, break on timeout, prompt abort
+_st14_keep = _st13.settings
+try:
+    _st13.settings = {"skills_thinking": "off", "skills_model": ""}
+    check("14a timeout warm off=30s", LI._post_run_worker_timeout() == 30.0)
+    _st13.settings = {"skills_thinking": "low", "skills_model": ""}
+    check("14b timeout warm low=75s", LI._post_run_worker_timeout() == 75.0)
+    _st13.settings = {"skills_thinking": "medium", "skills_model": ""}
+    check("14c timeout warm medium=120s", LI._post_run_worker_timeout() == 120.0)
+    _st13.settings = {"skills_thinking": "high", "skills_model": ""}
+    check("14d timeout warm high=240s", LI._post_run_worker_timeout() == 240.0)
+    _st13.settings = {"skills_thinking": "off", "skills_model": "small:1b"}
+    check("14e timeout explicit model off=90s", LI._post_run_worker_timeout() == 90.0)
+    _st13.settings = {"skills_thinking": "high", "skills_model": "small:1b"}
+    check("14f timeout explicit model high=300s", LI._post_run_worker_timeout() == 300.0)
+finally:
+    _st13.settings = _st14_keep
+
+with tempfile.TemporaryDirectory(prefix="hm_ins_err_") as _etd:
+    _ws14 = Path(_etd) / "proj"
+    _ws14.mkdir()
+    (_ws14 / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _m14 = M.Memory()
+    _m14._insights = [
+        {"insight": f"Recurring pattern number {i} in this project", "source": "insight_extractor:pattern",
+         "relevance_score": 0.9, "merge_count": 2, "workspace": str(_ws14), "trigger_path": "app.py"}
+        for i in range(3)
+    ]
+    _m14._insight_path = Path(_etd) / "notes.json"
+    _keep14 = (LI._bg_insight_sem, LI._pipeline, LI._memory, LI._registry_get,
+               LI._low_ram_skip, LI._loaded_model_name, _st13.settings)
+
+    async def _run14():
+        _st13.settings = {"skills_thinking": "off", "skills_model": ""}
+        _sd_calls = 0
+
+        class _TimeoutOllama:
+            async def chat(self, **kw):
+                nonlocal _sd_calls
+                if "Insight:" in kw["messages"][1]["content"]:
+                    _sd_calls += 1
+                raise asyncio.TimeoutError()
+
+        _p_to = SimpleNamespace(ollama=_TimeoutOllama(), memory=_m14)
+        LI.init_insights(insight_sem=asyncio.Semaphore(1), registry_get_fn=lambda r: "warm:7b",
+                         pipeline_obj=_p_to, memory_obj=_m14)
+        _c_to = SimpleNamespace(
+            user_input="do work", pipeline=_p_to, run_soul_cycle=lambda *a, **kw: None,
+            settings={"soul_skill_writing": True, "skills_thinking": "off"},
+            run_insight_extractor=LI._run_insight_extractor,
+            run_skill_distillation=LI._run_skill_distillation,
+        )
+        _evs_to = [ev async for ev in _learn_from_run_stream(
+            _c_to, workspace=str(_ws14), files=["app.py"], verdict="ok", issues=[], focus=[], tx=None)]
+
+        class _EmptyOllama:
+            async def chat(self, **kw):
+                return ""
+
+        _p_em = SimpleNamespace(ollama=_EmptyOllama(), memory=_m14)
+        LI._pipeline = _p_em
+        _ie_empty = await LI._run_insight_extractor("t", ["app.py"], "ok", [], str(_ws14))
+
+        class _SlowOllama:
+            async def chat(self, **kw):
+                await asyncio.sleep(10.0)
+                return "[]"
+
+        _p_sl = SimpleNamespace(ollama=_SlowOllama(), memory=_m14)
+        LI._pipeline = _p_sl
+        _abort_flag = [False]
+        _c_ab = SimpleNamespace(
+            run_id="r-abort-14", aborted=lambda: _abort_flag[0],
+            user_input="do work", pipeline=_p_sl, run_soul_cycle=lambda *a, **kw: None,
+            settings={"soul_skill_distillation": True, "skills_thinking": "off"},
+            run_insight_extractor=LI._run_insight_extractor,
+            run_skill_distillation=LI._run_skill_distillation,
+        )
+
+        async def _trigger_abort():
+            await asyncio.sleep(0.15)
+            _abort_flag[0] = True
+
+        _t0_ab = _time.monotonic()
+        _ab_task = asyncio.create_task(_trigger_abort())
+        _evs_ab = [ev async for ev in _learn_from_run_stream(
+            _c_ab, workspace=str(_ws14), files=["app.py"], verdict="ok", issues=[], focus=[], tx=None)]
+        await _ab_task
+        _ab_dt = _time.monotonic() - _t0_ab
+        return _evs_to, _sd_calls, _ie_empty, _evs_ab, _ab_dt
+
+    try:
+        LI._low_ram_skip = lambda: False
+        LI._loaded_model_name = lambda: "warm:7b"
+        _evs_to, _sd_calls, _ie_empty, _evs_ab, _ab_dt = asyncio.run(_run14())
+    finally:
+        (LI._bg_insight_sem, LI._pipeline, LI._memory, LI._registry_get,
+         LI._low_ram_skip, LI._loaded_model_name, _st13.settings) = _keep14
+
+    _to_msgs = [e.get("content", "") for e in _evs_to]
+    check("14g timeout reports failure instead of 'No new project insights'",
+          any("Insight extraction failed" in m and "timed out" in m for m in _to_msgs)
+          and not any("No new project insights" in m for m in _to_msgs),
+          repr(_to_msgs))
+    check("14h skill distillation breaks on first timeout (1 call, not 3) and reports it",
+          _sd_calls == 1 and any("Skill writing skipped" in m and "timed out" in m for m in _to_msgs),
+          repr((_sd_calls, _to_msgs)))
+    check("14i empty extractor reply reports issue instead of silent empty",
+          _ie_empty == (0, "warm:7b", "empty answer"), repr(_ie_empty))
+    _ab_msgs = [e.get("content", "") for e in _evs_ab]
+    check("14j abort cancels learning promptly (<1.5s) and emits Stopped",
+          _ab_dt < 1.5 and any("[Learning] Stopped." in m for m in _ab_msgs),
+          repr((_ab_dt, _ab_msgs)))
+
 print(f"\nSUMMARY insights_per_project: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

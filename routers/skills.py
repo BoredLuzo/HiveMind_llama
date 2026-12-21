@@ -101,6 +101,7 @@ async def write_skill_ep(req: Request):
         _JSON_SIDE_SAMPLING,
         _parse_skill_json,
         _post_run_worker_model,
+        _post_run_worker_timeout,
         resolve_skills_thinking,
     )
     model = _post_run_worker_model()
@@ -109,6 +110,7 @@ async def write_skill_ep(req: Request):
         return {"ok": False, "error": "no model available; load a model first"}
     import httpx
     _think, _tbudget, _max_toks = resolve_skills_thinking(body.get("thinking"), base_max_tokens=2000)
+    _write_timeout = max(240.0, _post_run_worker_timeout(body.get("thinking")) + 60.0)
     try:
         raw = await asyncio.wait_for(pipe.ollama.chat(
             model=model,
@@ -116,7 +118,8 @@ async def write_skill_ep(req: Request):
                       {"role": "user", "content": request[:6000]}],
             temperature=0.2, max_tokens=_max_toks, ctx=8192,
             think=_think, thinking_budget=_tbudget,
-            sampler=_JSON_SIDE_SAMPLING), timeout=240.0)
+            sampler=_JSON_SIDE_SAMPLING,
+            read_timeout=_write_timeout + 10.0), timeout=_write_timeout)
     except (asyncio.TimeoutError, OSError, RuntimeError, ValueError, httpx.HTTPError) as e:
         return {"ok": False, "error": f"the model did not answer: {e}"}
     skill = _parse_skill_json(raw)

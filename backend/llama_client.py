@@ -320,7 +320,8 @@ class LlamaClient:
                    max_tokens: int = 600, ctx: int = CONTEXT_SIZE_DEFAULT,
                    think: bool | None = None,
                    thinking_budget: int | None = None,
-                   sampler: dict | None = None) -> str:
+                   sampler: dict | None = None,
+                   read_timeout: float = 180.0) -> str:
         """Non-streaming chat. Equivalent to OllamaClient.chat()."""
         req_id = self._req_id("chat")
         t0 = time.perf_counter()
@@ -363,7 +364,12 @@ class LlamaClient:
                         r = await self._client.post(
                             f"http://127.0.0.1:{port}/v1/chat/completions",
                             json=payload,
-                            timeout=httpx.Timeout(connect=5.0, read=180.0, write=10.0, pool=5.0),
+                            timeout=httpx.Timeout(
+                                connect=5.0,
+                                read=max(10.0, float(read_timeout)),
+                                write=10.0,
+                                pool=5.0,
+                            ),
                         )
                     if r.status_code >= 400:
                         self._log.error(

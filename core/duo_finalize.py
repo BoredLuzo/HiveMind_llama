@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
 import asyncio
@@ -36,6 +37,28 @@ def _accepts_kwarg(fn, name: str) -> bool:
     if name in sig.parameters:
         return True
     return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
+_ABORTED_LEARNING = object()
+
+
+async def _await_with_abort(coro, abort_check: Callable[[], bool], poll_s: float = 0.25):
+    """Await *coro*, cancelling it promptly when *abort_check()* turns True."""
+    task = asyncio.ensure_future(coro)
+    try:
+        while not task.done():
+            if abort_check():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+                return _ABORTED_LEARNING
+            await asyncio.wait({task}, timeout=poll_s)
+        return task.result()
+    except asyncio.CancelledError:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        raise
 
 
 async def _learn_from_run_stream(
@@ -63,12 +86,21 @@ async def _learn_from_run_stream(
         )
         if preferred_model and _accepts_kwarg(ctx.run_insight_extractor, "preferred_model"):
             _ie_kwargs["preferred_model"] = preferred_model
-        _ie_res = await ctx.run_insight_extractor(**_ie_kwargs)
-        if isinstance(_ie_res, tuple) and len(_ie_res) == 2:
-            _saved_n, _used_mdl = _ie_res
+        _ie_res = await _await_with_abort(ctx.run_insight_extractor(**_ie_kwargs), _aborted)
+        if _ie_res is _ABORTED_LEARNING:
+            yield {"type": "status", "content": "[Learning] Stopped."}
+            return
+        if isinstance(_ie_res, tuple) and len(_ie_res) in (2, 3):
+            _saved_n = _ie_res[0]
+            _used_mdl = _ie_res[1]
+            _issue = _ie_res[2] if len(_ie_res) == 3 else ""
+            _mdl_sfx = f" ({_used_mdl})" if _used_mdl else ""
             if _saved_n > 0:
-                _mdl_sfx = f" ({_used_mdl})" if _used_mdl else ""
                 yield {"type": "status", "content": f"[Learning] Saved {_saved_n} project insight(s){_mdl_sfx}."}
+            elif _issue in ("low RAM", "busy", "no model available"):
+                yield {"type": "status", "content": f"[Learning] Insight extraction skipped ({_issue})."}
+            elif _issue:
+                yield {"type": "status", "content": f"[Learning] Insight extraction failed — {_issue}{_mdl_sfx}."}
             else:
                 yield {"type": "status", "content": "[Learning] No new project insights."}
     if not ctx.pipeline.memory or _aborted():
@@ -80,12 +112,20 @@ async def _learn_from_run_stream(
         _sd_kwargs: dict = {}
         if preferred_model and _accepts_kwarg(ctx.run_skill_distillation, "preferred_model"):
             _sd_kwargs["preferred_model"] = preferred_model
-        _created = await ctx.run_skill_distillation(workspace, **_sd_kwargs)
+        _sd_errors: list[str] = []
+        if _accepts_kwarg(ctx.run_skill_distillation, "errors_out"):
+            _sd_kwargs["errors_out"] = _sd_errors
+        _created = await _await_with_abort(ctx.run_skill_distillation(workspace, **_sd_kwargs), _aborted)
+        if _created is _ABORTED_LEARNING:
+            yield {"type": "status", "content": "[Learning] Stopped."}
+            return
         if isinstance(_created, str) and _created:
             yield {
                 "type": "status",
                 "content": f"[Learning] Created skill '{_created}' (disabled — turn on in Skills).",
             }
+        elif _sd_errors:
+            yield {"type": "status", "content": f"[Learning] Skill writing skipped — {_sd_errors[-1]}."}
 
 
 async def _learn_from_run(ctx, *, workspace: str, files: list[str], verdict, issues: list[str],
