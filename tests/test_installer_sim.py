@@ -314,8 +314,11 @@ def case_install_optionals_garbage_voice_pick():
         r = run_cmd(sim, "install.bat", stdin="ONN9\nNX\n")
         check(f"{label}: optionals path entered",
               "Optional parts only" in r.stdout)
-        check(f"{label}: docker absent handled",
-              "Docker not found" in r.stdout)
+        # GitHub's Windows runner has docker.exe in System32, which the stripped
+        # PATH keeps: the installer must report what is really there
+        has_docker = shutil.which("docker", path=build_env()["PATH"]) is not None
+        check(f"{label}: docker presence reported correctly",
+              ("Docker not found" in r.stdout) is not has_docker, f"(docker={has_docker})")
         check(f"{label}: garbage voice pick shows the skip hint",
               "Skipped - add it later with no reinstall" in r.stdout)
         check(f"{label}: summary reached with default port",
