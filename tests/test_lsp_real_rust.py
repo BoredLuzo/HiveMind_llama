@@ -32,7 +32,17 @@ def check(name, cond, extra=""):
         print(f"  FAIL {name} {extra}")
 
 
-if shutil.which("rust-analyzer") is None:
+def _installed() -> bool:
+    """rustup puts a rust-analyzer on PATH that only prints an error until the
+    component is installed, so finding the file is not enough."""
+    exe = shutil.which("rust-analyzer")
+    try:
+        return bool(exe) and subprocess.run([exe, "--version"], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+if not _installed():
     print("  SKIP  rust-analyzer is not installed")
     print()
     print("SUMMARY lsp_real_rust: 0 passed, 0 failed (skipped)")

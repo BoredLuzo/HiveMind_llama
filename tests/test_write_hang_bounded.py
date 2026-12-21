@@ -5,6 +5,7 @@ os.access(dir, W_OK) reports writable - that is an endless loop, not a missing
 permission. This test pins the bounded helper and the WRITE_FILE_PERMISSION path.
 """
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -31,10 +32,12 @@ def check(name, cond, extra=""):
 
 def _deny_dir():
     if os.name == "nt":
-        cands = [Path(r"C:\Windows\System32"), Path(r"C:\Program Files")]
-    else:
-        cands = [Path("/proc"), Path("/sys")]
-    for c in cands:
+        # an own folder with a deny rule for everyone (S-1-1-0): the system
+        # folders are writable for an admin, e.g. on GitHub's Windows runner
+        own = Path(tempfile.mkdtemp(prefix="hm_denied_"))
+        rule = subprocess.run(["icacls", str(own), "/deny", "*S-1-1-0:(WD,AD)"], capture_output=True)
+        return own if rule.returncode == 0 else None
+    for c in (Path("/proc"), Path("/sys")):
         if c.is_dir():
             return c
     return None
@@ -66,6 +69,9 @@ else:
     check("denied folder raises instead of looping", err is not None,
           f"({type(err).__name__})")
     check("denied folder fails in under a second", dt < 1.0, f"({dt:.3f}s)")
+    if os.name == "nt":
+        subprocess.run(["icacls", str(d), "/remove:d", "*S-1-1-0"], capture_output=True)
+        d.rmdir()
 
 # ── error mapping: the Linux cases must not surface as a tool crash ──────
 import errno as _errno  # noqa: E402

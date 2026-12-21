@@ -164,6 +164,8 @@ import routers.git as RG                        # noqa: E402
 
 _ws_def = Path(tempfile.mkdtemp(prefix="hvm_gitdef_"))
 git(_ws_def, "init", "-q", "-b", "main")
+git(_ws_def, "config", "user.email", "test@example.invalid")
+git(_ws_def, "config", "user.name", "Test")
 (_ws_def / "seed.txt").write_text("s\n", encoding="utf-8")
 git(_ws_def, "add", "seed.txt")
 git(_ws_def, "commit", "-q", "-m", "seed")   # unborn HEAD reports no branch

@@ -64,6 +64,11 @@ def build_env(fakebin=None, extra=None):
         "PATH": os.pathsep.join(parts),
         "USERPROFILE": str(_EMPTY_HOME),
         "LOCALAPPDATA": str(_EMPTY_HOME),
+        # install_lsp_packs.bat looks for npm here: with a real one the sim
+        # would install packages for real (GitHub's Windows runner has it).
+        "APPDATA": str(_EMPTY_HOME),
+        "PROGRAMFILES": str(_EMPTY_HOME),
+        "PROGRAMW6432": str(_EMPTY_HOME),  # Windows resets ProgramFiles from this one
     }
     # The sandbox must see the machine the way a fresh install does: a leaked
     # HIVEMIND_MODELS_DIR would make setup_models.bat skip its folder prompt.

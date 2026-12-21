@@ -145,6 +145,8 @@ def _run_moe(moe_cache: bool, cmd: list | None = None, moe_map: dict | None = No
          mock.patch.object(_LC, "_try_registry_moe", return_value=0), \
          mock.patch.object(_LC, "MOE_CACHE_MIB", 512), \
          mock.patch.object(_P, "GPU_BACKEND", "vulkan"), \
+         mock.patch("os.cpu_count", return_value=16), \
+         mock.patch("os.sched_getaffinity", lambda _pid: set(range(16)), create=True), \
          mock.patch.object(_P, "moe_kv_cache_types", return_value="q4_0"), \
          mock.patch("backend.llama_vram_table.moe_cfg_for", return_value={}), \
          mock.patch("backend.manager_load._help_supports",

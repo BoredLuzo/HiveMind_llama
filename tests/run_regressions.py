@@ -1034,7 +1034,9 @@ def main() -> int:
         results[pos] = (name, ok, dur, r)
         print(f"[{'PASS' if ok else 'FAIL'}] {name:<20} ({dur:.0f}s)")
         if not ok:
-            tail = ((r.stdout or "") if r else "").strip().splitlines()[-8:]
+            out = ((r.stdout or "") if r else "").strip().splitlines()
+            # the failed checks themselves, then how the suite ended
+            tail = [l for l in out[:-8] if l.lstrip().startswith(("FAIL", "[FAIL]"))][:20] + out[-8:]
             errtail = ((r.stderr or "") if r else "").strip().splitlines()[-5:]
             for l in tail:
                 print(f"    | {l}")
