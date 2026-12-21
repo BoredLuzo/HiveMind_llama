@@ -1880,8 +1880,8 @@ def main() -> int:
                                                    {"name": "pdf-tools", "auto": False}]
                       and skill_rows["body"] == "# PDF\nUse pypdf." and skill_rows["bodyVisible"]
                       and "pdf-tools" in skill_rows["head"] and "all projects" in skill_rows["head"]
-                      and skill_rows["soulSettings"] == ["skills_model_select", "soul_skill_writing"]
-                      and skill_rows["agentsSettings"] == ["skills_model_select"] and skill_rows["synced"]
+                      and skill_rows["soulSettings"] == skill_rows["agentsSettings"]
+                      == ["soul_skill_distillation", "soul_skill_writing", "skills_model_select"] and skill_rows["synced"]
                       and skill_rows["chip"] == ["skills: 1", "skills: auto", "skills: off"]
                       and skill_rows["modelSel"] == [True, True]
                       and skill_rows["autoSkills"] == ["pdf-tools"],

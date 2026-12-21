@@ -1278,12 +1278,13 @@ function _skillModelSetting(settings) {
 function _skillHead(listId, settings) {
   const box = document.createElement('div');
   box.className = 'skill-head';
+  // Same names as in Quick Start; every place shows all of them.
+  box.appendChild(_skillSetting('soul_skill_distillation', 'Learn from Code runs',
+    'After each finished Code run the skills model notes what it learned about the project (Insights). The coder sees up to two matching notes of the same project later.', settings));
+  box.appendChild(_skillSetting('soul_skill_writing', 'Write skills from repeated notes',
+    'A note that keeps coming back becomes a skill of the project, switched off until you turn it on. Also learns from runs, like the switch above.', settings));
   box.appendChild(_skillSetting('skills_model_select', 'Model picks skills',
     'Like Claude: the coder sees name and description of every switched-on skill and reads the one it needs. About 40 tokens per skill each run.', settings));
-  if (listId === 'skills-list-soul') {
-    box.appendChild(_skillSetting('soul_skill_writing', 'Skill writing',
-      'A note that keeps coming back becomes a skill of the project, switched off until you turn it on.', settings));
-  }
   box.appendChild(_skillModelSetting(settings));
   const tools = document.createElement('div');
   tools.className = 'skill-tools';

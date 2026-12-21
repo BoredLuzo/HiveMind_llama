@@ -1672,32 +1672,9 @@
           <button class="apply" onclick="applySpecialAgent('soul_evolve',this)">Apply</button>
         </div>
 
-        <!-- Soul Skill Distillation + Skill Writing Toggles -->
+        <!-- Peer-Ratings (learning switches live in the Skills block) -->
         <div style="margin-top:8px;padding:6px 8px;border:1px solid #2a1a3a;border-radius:6px;background:#0d0a14">
           <div class="cfl-row" style="margin:0 0 4px;padding:6px 10px">
-            <span class="cfl-label">Soul Skill Distillation</span>
-            <label class="cfl-sw">
-              <input type="checkbox" id="soul-distillation-toggle"
-                onchange="postSettings({soul_skill_distillation:this.checked})">
-              <span class="sl"></span>
-            </label>
-          </div>
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;margin-bottom:8px">
-            After each completed Code run a small model notes what it learned about the project. Old notes lose weight, similar ones are merged. The coder sees up to two matching notes of the same project.
-          </div>
-          <div class="cfl-row" style="margin-bottom:4px;padding:6px 10px">
-            <span class="cfl-label">Skill Writing</span>
-            <span style="font-family:'IBM Plex Mono',monospace;font-size:8px;padding:1px 4px;border-radius:2px;background:rgba(224,144,48,.15);color:#e09030;border:1px solid rgba(224,144,48,.3);margin-left:4px">OPT-IN</span>
-            <label class="cfl-sw">
-              <input type="checkbox" id="soul-skill-writing-toggle" data-setting="soul_skill_writing"
-                onchange="postSettings({soul_skill_writing:this.checked}); document.querySelectorAll('input[data-setting=soul_skill_writing]').forEach(i => i.checked = this.checked)">
-              <span class="sl"></span>
-            </label>
-          </div>
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;margin-bottom:4px">
-            A note that keeps coming back becomes a skill file in the project's <code>.hivemind/skills/</code> folder, switched off until you enable it under Skills. Add the folder to <code>.gitignore</code> if it should not be committed.
-          </div>
-          <div class="cfl-row" style="margin:6px 0 4px;padding:6px 10px">
             <span class="cfl-label">Peer-Ratings (Agentic)</span>
             <span style="font-family:'IBM Plex Mono',monospace;font-size:8px;padding:1px 4px;border-radius:2px;background:rgba(224,144,48,.15);color:#e09030;border:1px solid rgba(224,144,48,.3);margin-left:4px">OPT-IN</span>
             <label class="cfl-sw">
@@ -3557,10 +3534,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/planner_ui.js?v=20261214-03"></script>
         <script src="/static/js/code_panel.js?v=20261220-01"></script>
         <script src="/static/js/chats_history.js?v=20261221-01"></script>
-        <script src="/static/js/panels_learning.js?v=20261221-06"></script>
+        <script src="/static/js/panels_learning.js?v=20261221-07"></script>
         <script src="/static/js/panels_token_stats.js?v=20261220-01"></script>
         <script src="/static/js/panels_automations.js?v=20261221-01"></script>
-        <script src="/static/js/panels_special_agents.js?v=20261221-02"></script>
+        <script src="/static/js/panels_special_agents.js?v=20261221-03"></script>
         <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261214-09"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261220-01"></script>

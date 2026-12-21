@@ -92,11 +92,6 @@ async function loadSpecialAgentsConfig(cachedSettings) {
       if (tk) tk.textContent = secfg.max_tokens;
     }
 
-    // Soul Skill Distillation + Skill Writing toggles
-    const sdtog = document.getElementById('soul-distillation-toggle');
-    if (sdtog) sdtog.checked = s.soul_skill_distillation === true;
-    const sswtog = document.getElementById('soul-skill-writing-toggle');
-    if (sswtog) sswtog.checked = s.soul_skill_writing === true;
     const dpratog = document.getElementById('duo-peer-ratings-agentic-toggle');
     if (dpratog) dpratog.checked = s.duo_peer_ratings_agentic === true;
 
