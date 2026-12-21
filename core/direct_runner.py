@@ -1097,6 +1097,18 @@ async def _run_direct_inner(ctx):
                         direct_input = _direct_rules + "\n\n" + direct_input
                 except (ImportError, OSError, ValueError, RuntimeError) as _dpr_err:
                     _direct_log.debug("[PROJECT-RULES] Direct load failed: %s", _dpr_err)
+        # Skills in Direct: only the ones an automation names (Code runs match by trigger)
+        _dir_skill_choice = (ctx.settings or {}).get("skills_run")
+        if isinstance(_dir_skill_choice, list) and _dir_skill_choice:
+            try:
+                from hive_functions.skills import format_skill_coder, skills_for_run
+                _dir_skills, _ = skills_for_run(str(getattr(ctx, "workspace", "") or "."),
+                                                _dir_skill_choice, direct_input)
+                if _dir_skills:
+                    direct_input = ("[Skills]\n" + "\n\n".join(format_skill_coder(s) for s in _dir_skills)
+                                    + "\n[End skills]\n\n" + direct_input)
+            except (ImportError, OSError, ValueError, RuntimeError) as _dsk_err:
+                _direct_log.debug("[SKILLS] Direct load failed: %s", _dsk_err)
         # DATE-FIX (2026-10-06): LAST position + explicit tomorrow anchor +
         # a direct anti-hallucination instruction - small models weight the
         # prompt tail most and this is exactly the failure that produced

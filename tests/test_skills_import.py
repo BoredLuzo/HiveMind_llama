@@ -13,6 +13,8 @@ Pinned here:
   6. auto off: the trigger no longer adds the skill, the model can still pick it
   7. the skill menu (Model picks skills) lists name, description and a path
      read_file can open; read_file reads the all-projects folder, writes do not
+  8. an automation's skill choice (auto / off / named skills) is kept with the
+     job and decides what the run gets; named skills come even when switched off
 """
 import asyncio
 import os
@@ -126,6 +128,39 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
         check("7c Model picks skills: the coder sees the menu only when on",
               "[Skills you can use" in on_hints and "- pdf-tools:" in on_hints
               and "[Skills you can use" not in off_hints, on_hints[-300:])
+
+        # 8: a run's skill choice
+        check("8a the choice is auto, off or a list of names",
+              SK.normalise_skill_choice(None) == "auto" and SK.normalise_skill_choice("OFF") == "off"
+              and SK.normalise_skill_choice("junk") == "auto"
+              and SK.normalise_skill_choice(["pdf-tools", " ", "x"]) == ["pdf-tools", "x"])
+        SK.set_skill_flag(sk["_path"], "enabled", False)
+        named, _ = SK.skills_for_run(ws, ["pdf-tools"], "anything")
+        off, off_all = SK.skills_for_run(ws, "off", "fill the form with pdf tools")
+        check("8b named skills come even when switched off; off gives none",
+              [s["name"] for s in named] == ["pdf-tools"] and off == [] and off_all == [])
+        from routers.automations import _validate
+        from scheduler.store import _normalise_job
+        job, why = _validate({"prompt": "daily report", "schedule": {"kind": "every", "interval_s": 3600},
+                              "skills": ["pdf-tools"]})
+        check("8c an automation keeps its skills", job is not None and job["skills"] == ["pdf-tools"]
+              and _normalise_job({**job, "id": "a1"}, 0.0)["skills"] == ["pdf-tools"]
+              and _normalise_job({"prompt": "p", "schedule": {"kind": "every"}}, 0.0)["skills"] == "auto", why)
+
+        async def _hints_choice(choice) -> str:
+            out: dict = {}
+            ctx = SimpleNamespace(settings={"duo_repo_memory_enabled": False, "duo_symbol_ref_enabled": False,
+                                            "skills_run": choice},
+                                  user_input="write the weekly report", emit=_emit)
+            gen = _duo_build_preloop_hints(ctx, str(ws), False, out)
+            async with contextlib.aclosing(gen):
+                _ = [ev async for ev in gen]
+            return out["coder_dyn_hints"]
+
+        check("8d a Code automation with named skills gets them in full",
+              "### Skill: pdf-tools" in asyncio.run(_hints_choice(["pdf-tools"]))
+              and "### Skill:" not in asyncio.run(_hints_choice("off")))
+        SK.set_skill_flag(sk["_path"], "enabled", True)
 
         # 4: body cut
         long_sk = dict(sk, body="x" * (SK.SKILL_BODY_MAX_CHARS + 500))

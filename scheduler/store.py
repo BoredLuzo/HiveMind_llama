@@ -11,6 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
+from hive_functions.skills import normalise_skill_choice
 from utils.file import write_json_atomic
 
 SCHEMA_VERSION = 1
@@ -40,6 +41,7 @@ def _normalise_job(raw: dict, now: float) -> dict | None:
         "mode": str(raw.get("mode") or "auto"),
         "tools_tier": str(raw.get("tools_tier") or "readonly"),
         "notify_telegram": bool(raw.get("notify_telegram", False)),
+        "skills": normalise_skill_choice(raw.get("skills")),
         "workspace": str(raw.get("workspace") or ""),
         "chat_id": str(raw.get("chat_id") or ""),
         "enabled": bool(raw.get("enabled", True)),

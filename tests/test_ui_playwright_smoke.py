@@ -1836,6 +1836,27 @@ def main() -> int:
                                  body: item.querySelector('.skill-body').textContent,
                                  bodyVisible: item.querySelector('.skill-body').getBoundingClientRect().height > 0,
                                  head: item.querySelector('summary').textContent};
+                    const chipEl = document.getElementById('h-skills-label');
+                    res.chip = [
+                        [[{name: 'a', enabled: true}, {name: 'b', enabled: false}], {}],
+                        [[{name: 'a', enabled: true}], {skills_model_select: true}],
+                        [[], {skills_model_select: true}],
+                    ].map(c => { _updateSkillsChip(c[0], c[1]); return chipEl.textContent; });
+                    // an automation with chosen skills saves their names
+                    let saved = null;
+                    window.fetch = async (u, o) => {
+                        if (String(u).startsWith('/skills')) return new Response(JSON.stringify({skills: [{name: 'pdf-tools'}, {name: 'other'}]}));
+                        if (String(u).startsWith('/automations') && o && o.method) { saved = JSON.parse(o.body); return new Response('{"ok":true}'); }
+                        return keep(u, o);
+                    };
+                    automationNew();
+                    _autoField('auto-prompt', 'weekly report');
+                    _autoField('auto-skills', 'pick');
+                    await automationSkillsChanged();
+                    document.querySelector('#auto-skills-pick input[value="pdf-tools"]').click();
+                    await automationSave();
+                    res.autoSkills = saved && saved.skills;
+                    automationCancel();
                     window.fetch = keep;
                     sab.style.display = sabWas;
                     if (backTo) backTo.click();
@@ -1848,7 +1869,9 @@ def main() -> int:
                       and skill_rows["body"] == "# PDF\nUse pypdf." and skill_rows["bodyVisible"]
                       and "pdf-tools" in skill_rows["head"] and "all projects" in skill_rows["head"]
                       and skill_rows["soulSettings"] == ["skills_model_select", "soul_skill_writing"]
-                      and skill_rows["agentsSettings"] == ["skills_model_select"] and skill_rows["synced"],
+                      and skill_rows["agentsSettings"] == ["skills_model_select"] and skill_rows["synced"]
+                      and skill_rows["chip"] == ["skills: 1", "skills: auto", "skills: off"]
+                      and skill_rows["autoSkills"] == ["pdf-tools"],
                       repr(skill_rows))
                 _layout_js = """() => {
                     const r = (s) => document.querySelector(s).getBoundingClientRect();

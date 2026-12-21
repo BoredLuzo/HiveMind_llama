@@ -180,6 +180,28 @@ def format_skill_coder(skill: dict) -> str:
     return f"### Skill: {skill['name']}\n{body}"
 
 
+def normalise_skill_choice(raw) -> "str | list[str]":
+    """A run's skill choice: 'auto' (triggers, default), 'off', or a list of skill names."""
+    if isinstance(raw, (list, tuple)):
+        return [str(n).strip()[:80] for n in raw if str(n).strip()][:20]
+    s = str(raw or "auto").strip().lower()
+    return s if s in ("auto", "off") else "auto"
+
+
+def skills_for_run(workspace_root: str | Path, choice, user_input: str,
+                   accessed_paths: list[str] | None = None) -> tuple[list[dict], list[dict]]:
+    """(skills to add in full, all switched-on skills). A named list is the
+    run's own choice (an automation): those skills, whatever their switches."""
+    choice = normalise_skill_choice(choice)
+    if choice == "off":
+        return [], []
+    if isinstance(choice, list):
+        every = load_skills(workspace_root, include_disabled=True)
+        return [s for s in every if s["name"] in choice], []
+    on = load_skills(workspace_root)
+    return match_skills(on, user_input, accessed_paths), on
+
+
 SKILL_MENU_MAX = 20
 
 

@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261221-02">
+  <link rel="stylesheet" href="/static/style.css?v=20261221-03">
 </head>
 <body>
 <header>
@@ -25,6 +25,8 @@
   <div id="h-agentmap"></div>
   <div class="h-sep"></div>
   <span id="h-preset-label">no preset</span>
+  <div class="h-sep"></div>
+  <button id="h-skills-label" type="button" onclick="openSkillsPage()" title="Skills">skills: off</button>
   <div class="h-sep"></div>
   <button id="skip-btn" class="hbtn" onclick="skipCurrentStep()" title="Skip current phase (Planner/Coder/Critic/Test — does not abort the whole run)" style="display:none">⏭ Skip</button>
   <button id="h-sidebar-btn" class="hbtn active" onclick="toggleSidebar()" title="Toggle sidebar">&#9776; Panel</button>
@@ -1672,8 +1674,8 @@
 
         <!-- Soul Skill Distillation + Skill Writing Toggles -->
         <div style="margin-top:8px;padding:6px 8px;border:1px solid #2a1a3a;border-radius:6px;background:#0d0a14">
-          <div class="cfl-row" style="margin:0 0 4px;padding:0 2px">
-            <label>Soul Skill Distillation</label>
+          <div class="cfl-row" style="margin:0 0 4px;padding:6px 10px">
+            <span class="cfl-label">Soul Skill Distillation</span>
             <label class="cfl-sw">
               <input type="checkbox" id="soul-distillation-toggle"
                 onchange="postSettings({soul_skill_distillation:this.checked})">
@@ -1683,8 +1685,8 @@
           <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;margin-bottom:8px">
             After each completed Code run a small model notes what it learned about the project. Old notes lose weight, similar ones are merged. The coder sees up to two matching notes of the same project.
           </div>
-          <div class="cfl-row" style="margin-bottom:4px;padding:0 2px">
-            <label>Skill Writing</label>
+          <div class="cfl-row" style="margin-bottom:4px;padding:6px 10px">
+            <span class="cfl-label">Skill Writing</span>
             <span style="font-family:'IBM Plex Mono',monospace;font-size:8px;padding:1px 4px;border-radius:2px;background:rgba(224,144,48,.15);color:#e09030;border:1px solid rgba(224,144,48,.3);margin-left:4px">OPT-IN</span>
             <label class="cfl-sw">
               <input type="checkbox" id="soul-skill-writing-toggle" data-setting="soul_skill_writing"
@@ -1695,8 +1697,8 @@
           <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#7a8fa8;margin-bottom:4px">
             A note that keeps coming back becomes a skill file in the project's <code>.hivemind/skills/</code> folder, switched off until you enable it under Skills. Add the folder to <code>.gitignore</code> if it should not be committed.
           </div>
-          <div class="cfl-row" style="margin:6px 0 4px;padding:0 2px">
-            <label>Peer-Ratings (Agentic)</label>
+          <div class="cfl-row" style="margin:6px 0 4px;padding:6px 10px">
+            <span class="cfl-label">Peer-Ratings (Agentic)</span>
             <span style="font-family:'IBM Plex Mono',monospace;font-size:8px;padding:1px 4px;border-radius:2px;background:rgba(224,144,48,.15);color:#e09030;border:1px solid rgba(224,144,48,.3);margin-left:4px">OPT-IN</span>
             <label class="cfl-sw">
               <input type="checkbox" id="duo-peer-ratings-agentic-toggle"
@@ -3005,6 +3007,13 @@ document.getElementById('prefetch-lead-val').textContent=v;">
     </div>
 
   </div><!-- /vram-panel -->
+    <div class="vram-panel">
+      <div class="vram-header" style="cursor:default">
+        <span class="vram-title">&#129513; Skills</span>
+        <button onclick="loadSkillsUI('skills-list-models')" style="background:none;border:none;color:#7a8fa8;cursor:pointer;font-size:13px;padding:0 2px" title="Refresh">&#8635;</button>
+      </div>
+      <div id="skills-list-models" style="display:flex;flex-direction:column;gap:4px"></div>
+    </div>
   </div><!-- /p-models -->
   <div class="panel" id="p-chats">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
@@ -3105,6 +3114,13 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <input id="auto-notify-tg" type="checkbox">
         <span>&#x1F4F1; Push result (+ files) to Telegram</span>
       </label>
+      <label class="fld-label">Skills</label>
+      <select id="auto-skills" class="fld-input" style="width:100%;margin-bottom:6px" onchange="automationSkillsChanged()">
+        <option value="auto" selected>Auto (added by their trigger)</option>
+        <option value="pick">Chosen skills only</option>
+        <option value="off">Off</option>
+      </select>
+      <div id="auto-skills-pick" class="auto-skills-pick" style="display:none"></div>
       <label class="fld-label">Workspace (empty = current)</label>
       <input id="auto-workspace" class="fld-input" style="width:100%;margin-bottom:8px" placeholder="C:/path/to/project">
       <label class="fld-label">When a run is active</label>
@@ -3521,9 +3537,9 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/planner_ui.js?v=20261214-03"></script>
         <script src="/static/js/code_panel.js?v=20261220-01"></script>
         <script src="/static/js/chats_history.js?v=20261221-01"></script>
-        <script src="/static/js/panels_learning.js?v=20261221-04"></script>
+        <script src="/static/js/panels_learning.js?v=20261221-05"></script>
         <script src="/static/js/panels_token_stats.js?v=20261220-01"></script>
-        <script src="/static/js/panels_automations.js?v=20261126-01"></script>
+        <script src="/static/js/panels_automations.js?v=20261221-01"></script>
         <script src="/static/js/panels_special_agents.js?v=20261221-02"></script>
         <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261214-09"></script>

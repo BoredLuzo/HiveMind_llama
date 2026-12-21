@@ -365,6 +365,7 @@ class SchedulerManager:
             ws = str(job.get("workspace") or "")
             if ws:
                 body["workspace"] = ws
+            body["skills"] = job.get("skills", "auto")
             answer, stop_reason, run_id = await self._run_stream(
                 body, int(float(job.get("max_runtime_s") or DEFAULT_RUNTIME_S)))
             sent_files = list(self._last_sent_files)

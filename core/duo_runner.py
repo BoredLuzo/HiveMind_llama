@@ -2422,11 +2422,12 @@ async def _duo_build_preloop_hints(
 
     _matched_skills: list = []
     try:
-        from hive_functions.skills import load_skills, match_skills, format_skill_coder, workspace_file_paths
-        _skills_loaded = await asyncio.to_thread(load_skills, _ws_str) if _ws_str else []
-        if _skills_loaded:
-            _ws_files = await asyncio.to_thread(workspace_file_paths, _ws_str)
-            _matched_skills = match_skills(_skills_loaded, ctx.user_input, _ws_files)
+        from hive_functions.skills import format_skill_coder, skills_for_run, workspace_file_paths
+        _ws_files = await asyncio.to_thread(workspace_file_paths, _ws_str) if _ws_str else []
+        _matched_skills, _skills_loaded = (await asyncio.to_thread(
+            skills_for_run, _ws_str, ctx.settings.get("skills_run", "auto"), ctx.user_input, _ws_files)
+            if _ws_str else ([], []))
+        if _matched_skills or _skills_loaded:
             if _matched_skills:
                 _skills_lines = ["[Skills: relevant reusable patterns]"]
                 for _sk in _matched_skills[:3]:

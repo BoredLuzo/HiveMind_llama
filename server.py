@@ -1351,6 +1351,10 @@ async def stream(req: Request):
         if _dct_tier in ("core", "full", "lean", "mcp", "readonly"):
             _model_overrides["duo_coder_tool_tier"] = _dct_tier
 
+    if "skills" in body:  # automations: 'auto' | 'off' | [skill names]
+        from hive_functions.skills import normalise_skill_choice
+        _model_overrides["skills_run"] = normalise_skill_choice(body.get("skills"))
+
     if "git_tools_enabled" in body:
         _gt_raw = body.get("git_tools_enabled")
         if isinstance(_gt_raw, bool):

@@ -6,6 +6,7 @@ import time
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from hive_functions.skills import normalise_skill_choice
 from scheduler import spec
 from scheduler.manager import get_manager
 
@@ -20,7 +21,7 @@ _ALLOWED_POLICY = {"skip", "queue"}
 # bookkeeping (fires/next_ts/chat_id/pending_fire) - that was both a
 # correctness hole and a way to wedge the scheduler with junk values.
 _PATCHABLE = {"name", "prompt", "schedule", "timezone", "mode",
-              "tools_tier", "notify_telegram", "workspace", "policy",
+              "tools_tier", "notify_telegram", "skills", "workspace", "policy",
               "enabled", "max_runtime_s"}
 
 
@@ -96,6 +97,7 @@ def _validate(body: dict) -> tuple[dict | None, str]:
         "mode": mode,
         "tools_tier": tier,
         "notify_telegram": bool(body.get("notify_telegram", False)),
+        "skills": normalise_skill_choice(body.get("skills")),
         "workspace": str(body.get("workspace") or ""),
         "policy": policy,
         "enabled": bool(body.get("enabled", True)),

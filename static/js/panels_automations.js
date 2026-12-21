@@ -321,6 +321,43 @@ function _autoField(id, value) {
   return e ? e.value : '';
 }
 
+// Skills of an automation: 'auto', 'off' or the names ticked under "Chosen skills only".
+var _autoSkillsPicked = [];
+async function automationSkillsChanged() {
+  const box = document.getElementById('auto-skills-pick');
+  if (!box) return;
+  if (_autoField('auto-skills') !== 'pick') { box.style.display = 'none'; return; }
+  box.style.display = '';
+  box.textContent = 'Loading skills...';
+  try {
+    const ws = _autoField('auto-workspace');
+    const d = await (await fetch('/skills' + (ws ? '?workspace=' + encodeURIComponent(ws) : ''))).json();
+    const skills = (d && d.skills) || [];
+    box.innerHTML = '';
+    if (!skills.length) { box.textContent = 'No skills in this workspace or in ~/.hivemind/skills.'; return; }
+    skills.forEach(function(sk) {
+      const row = document.createElement('label');
+      row.className = 'auto-tg-row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.value = sk.name; cb.checked = _autoSkillsPicked.indexOf(sk.name) >= 0;
+      cb.addEventListener('change', function() {
+        _autoSkillsPicked = _autoSkillsPicked.filter(function(n) { return n !== sk.name; });
+        if (cb.checked) _autoSkillsPicked.push(sk.name);
+      });
+      const txt = document.createElement('span');
+      txt.textContent = sk.name + (sk.description ? ' \u2014 ' + sk.description : '');
+      row.appendChild(cb); row.appendChild(txt);
+      box.appendChild(row);
+    });
+  } catch (e) { box.textContent = 'Could not load skills: ' + e; }
+}
+
+function _autoSetSkills(choice) {
+  _autoSkillsPicked = Array.isArray(choice) ? choice.slice() : [];
+  _autoField('auto-skills', Array.isArray(choice) ? 'pick' : (choice === 'off' ? 'off' : 'auto'));
+  automationSkillsChanged();
+}
+
 function automationNew() {
   _autoEditingId = null;
   _autoField('auto-name', '');
@@ -333,6 +370,7 @@ function automationNew() {
   _autoField('auto-tier', 'mcp');
   var tg = document.getElementById('auto-notify-tg'); if (tg) tg.checked = false;
   _autoField('auto-workspace', '');
+  _autoSetSkills('auto');
   _autoField('auto-policy', 'skip');
   const en = document.getElementById('auto-enabled'); if (en) en.checked = true;
   const title = document.getElementById('automation-editor-title');
@@ -360,6 +398,7 @@ function automationEdit(jobId) {
   _autoField('auto-tier', job.tools_tier || 'readonly');
   var tg = document.getElementById('auto-notify-tg'); if (tg) tg.checked = !!job.notify_telegram;
   _autoField('auto-workspace', job.workspace || '');
+  _autoSetSkills(job.skills || 'auto');
   _autoField('auto-policy', job.policy || 'skip');
   const en = document.getElementById('auto-enabled'); if (en) en.checked = !!job.enabled;
   const title = document.getElementById('automation-editor-title');
@@ -385,6 +424,7 @@ async function automationSave() {
     mode: _autoField('auto-mode') || 'simple',
     tools_tier: _autoField('auto-tier') || 'mcp',
     notify_telegram: !!(document.getElementById('auto-notify-tg') || {}).checked,
+    skills: _autoField('auto-skills') === 'pick' ? _autoSkillsPicked.slice() : (_autoField('auto-skills') || 'auto'),
     workspace: _autoField('auto-workspace') || '',
     policy: _autoField('auto-policy') || 'skip',
     enabled: !!(document.getElementById('auto-enabled') || {}).checked,

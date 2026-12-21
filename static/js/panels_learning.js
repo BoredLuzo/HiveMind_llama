@@ -1172,6 +1172,7 @@ async function loadSkillsUI(listId) {
       fetch('/settings').then(function(r) { return r.json(); }).catch(function() { return {}; }),
     ]);
     const skills = (data && data.skills) || [];
+    _updateSkillsChip(skills, settings || {});
     listEl.innerHTML = '';
     listEl.appendChild(_skillHead(listEl.id, settings || {}));
     if (!skills.length) {
@@ -1234,6 +1235,7 @@ function _skillSetting(key, label, hint, settings) {
     document.querySelectorAll('input[data-setting="' + key + '"]').forEach(function(i) { i.checked = on; });
     const patch = {}; patch[key] = on;
     postSettings(patch);
+    refreshSkillsChip();
   });
   return row;
 }
@@ -1300,6 +1302,44 @@ function _skillHead(listId, settings) {
   return box;
 }
 
+// Header chip next to the preset: "skills: auto" when the model picks them,
+// else how many are switched on ("off" for none).
+function _updateSkillsChip(skills, settings) {
+  const el = document.getElementById('h-skills-label');
+  if (!el) return;
+  const on = (skills || []).filter(function(s) { return s.enabled; });
+  const pick = settings.skills_model_select === true && on.length > 0;
+  el.textContent = 'skills: ' + (pick ? 'auto' : (on.length ? String(on.length) : 'off'));
+  el.classList.toggle('on', on.length > 0);
+  el.title = on.length
+    ? on.length + ' skill(s) on' + (pick ? ', the model picks the one it needs' : ', added by their trigger')
+      + ':\n' + on.map(function(s) { return s.name; }).join('\n') + '\nClick to open Skills'
+    : 'No skill is on. Click to open Skills';
+}
+
+async function refreshSkillsChip() {
+  try {
+    const [data, settings] = await Promise.all([
+      fetch('/skills').then(function(r) { return r.json(); }),
+      fetch('/settings').then(function(r) { return r.json(); }),
+    ]);
+    _updateSkillsChip((data && data.skills) || [], settings || {});
+  } catch (e) { /* the chip keeps its last value */ }
+}
+
+function openSkillsPage() {
+  const tab = document.querySelector('.tab[data-p="soul"]');
+  if (tab) tab.click();
+  const btn = [...document.querySelectorAll('#soul-sub-tabs button')].find(function(b) { return b.textContent.trim() === 'Skills'; });
+  if (btn) setSoulTab('skills', btn);
+}
+
+// The Models tab has the same list; it loads when the tab opens.
+document.addEventListener('DOMContentLoaded', function() {
+  const mt = document.querySelector('.tab[data-p="models"]');
+  if (mt) mt.addEventListener('click', function() { loadSkillsUI('skills-list-models'); });
+});
+
 // key: 'enabled' (the skill is on) or 'auto' (added by its trigger)
 async function toggleSkill(el, name, key) {
   const body = {name: name};
@@ -1312,6 +1352,7 @@ async function toggleSkill(el, name, key) {
     });
     const data = await r.json();
     if (!data.ok) { el.checked = !el.checked; showInfo('⚠ Skill toggle failed'); }
+    else refreshSkillsChip();
   } catch (e) {
     el.checked = !el.checked;
     showInfo('⚠ Network error while toggling skill');

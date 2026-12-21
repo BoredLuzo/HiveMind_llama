@@ -2489,7 +2489,15 @@ textarea.fld-input{resize:vertical;line-height:1.5}
 #soul-sub-tabs .ghost{height:28px}
 #soul-sub-tabs .ghost.on{border-color:currentColor;background:rgba(255,255,255,.05)}
 
-/* Skills list (Agents card and SOUL tab) */
+/* Header: skills next to the preset */
+#h-mode{white-space:nowrap}
+#h-skills-label{flex-shrink:0;background:none;border:none;padding:0;cursor:pointer;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx2);white-space:nowrap}
+#h-skills-label.on{color:#20b0a0}
+#h-skills-label:hover{color:var(--amber)}
+.auto-skills-pick{display:flex;flex-direction:column;gap:2px;max-height:140px;overflow:auto;margin-bottom:8px;
+  font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2)}
+
+/* Skills list (Agents card, SOUL tab, Models tab) */
 .skill-head{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
 .skill-setting .cfl-row{margin-bottom:2px;padding:6px 10px}
 .skill-setting .cfl-label{font-size:10px}
