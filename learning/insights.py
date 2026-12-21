@@ -87,16 +87,65 @@ def _post_run_worker_timeout() -> float:
     return 90.0 if str((_st_settings or {}).get("skills_model") or "").strip() else 30.0
 
 
-def _post_run_worker_model() -> str:
+# Low-temperature sampler for strict JSON side calls (insight extraction,
+# skill distillation, Write skill). Deliberately omits repeat_penalty so
+# _build_payload()'s Qwen4HIP repeat_penalty=1.0 guard still fires.
+_JSON_SIDE_SAMPLING: dict[str, Any] = {
+    "temperature": 0.2,
+    "top_p": 0.85,
+    "top_k": 20,
+    "min_p": 0.0,
+    "presence_penalty": 0.2,
+}
+
+_SKILLS_THINKING_BUDGETS: dict[str, int] = {
+    "off": 0,
+    "low": 512,
+    "medium": 1536,
+    "high": 4096,
+}
+
+
+def resolve_skills_thinking(mode: str | None = None, *, base_max_tokens: int = 1000) -> tuple[bool, int, int]:
+    """Return (think, thinking_budget, max_tokens) for insight/skill generation."""
+    raw = mode
+    if raw is None or not str(raw).strip():
+        try:
+            from core.state import settings as _st_settings
+        except ImportError:
+            _st_settings = {}
+        raw = (_st_settings or {}).get("skills_thinking", "off")
+    key = str(raw or "off").strip().lower()
+    if key not in _SKILLS_THINKING_BUDGETS:
+        key = "off"
+    budget = _SKILLS_THINKING_BUDGETS[key]
+    if budget <= 0:
+        return False, 0, base_max_tokens
+    return True, budget, base_max_tokens + budget + 128
+
+
+def _is_model_loaded(model_name: str) -> bool:
+    target = str(model_name or "").strip()
+    if not target:
+        return False
+    try:
+        from backend.llama_server_manager import manager as _lsm
+        for _s in (getattr(_lsm, "_slots", None) or []):
+            if _s.is_running and str(getattr(_s, "model", "") or "").strip() == target:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _post_run_worker_model(preferred_model: str = "") -> str:
     """Model for the post-run hooks (insight extractor, skill distiller).
 
-    Priority (2026-10-21): an ALREADY LOADED model first. These hooks used to
-    take `agents.judge.model` unconditionally, so after every run the judge was
-    loaded at ctx 4096 and the still-warm coder got evicted - the next run then
-    paid a full coder load. Role ladder now ends with the judge.
-
-    settings skills_model: '' = this order, 'coder' = the coder model,
-    anything else = that model (both may need a load after the run).
+    settings skills_model:
+      - '' (default): same/loaded model first (preferred_model if warm -> any
+        running slot -> preferred_model -> refiner/analyst/judge fallback).
+      - 'coder': the configured coder model.
+      - anything else: that model name.
     """
     try:
         from core.state import settings as _st_settings
@@ -110,9 +159,14 @@ def _post_run_worker_model() -> str:
             return _coder
     elif _choice:
         return _choice
+    _pref = str(preferred_model or "").strip()
+    if _pref and _is_model_loaded(_pref):
+        return _pref
     warm = _loaded_model_name()
     if warm:
         return warm
+    if _pref:
+        return _pref
     for _role in ("refiner", "analyst", "judge"):
         _m = _registry_get(_role) if _registry_get else ""
         if _m:
@@ -176,26 +230,26 @@ async def _run_insight_extractor(
     critic_issues: list[str],
     workspace: str,
     changes: str = "",
-):
+    preferred_model: str = "",
+) -> tuple[int, str]:
     """Extract structured insights from a completed agentic loop and save them.
 
-    Called as asyncio.create_task() after the Duo loop completes.
-    Uses the smallest available model to minimize VRAM impact.
+    Returns (saved_count, model_used).
     """
     if not written_files or not task:
-        return
+        return 0, ""
     # Use own semaphore — independent from peer ratings
     _sem = _bg_insight_sem
     if _sem is None or _sem.locked():
-        return
+        return 0, ""
     # POST-RUN-GUARD: no new model load into scarce RAM (240 s stall otherwise)
     if _low_ram_skip():
-        return
+        return 0, ""
 
     try:
         from hive_functions.prompts import INSIGHT_EXTRACTOR
     except ImportError:
-        return
+        return 0, ""
 
     # Build context for the insight extractor
     _files_str = "\n".join(f"  - {f}" for f in written_files[:20])
@@ -210,10 +264,10 @@ async def _run_insight_extractor(
         + (f"\nChanges (diff excerpts):\n{changes[:4000]}\n" if changes else "")
     )
 
-    # POST-RUN-WORKER (2026-10-21): warm model first, judge only as last resort
-    _extractor_model = _post_run_worker_model()
+    # POST-RUN-WORKER: same/warm model first, judge only as last resort
+    _extractor_model = _post_run_worker_model(preferred_model) if preferred_model else _post_run_worker_model()
     if not _extractor_model:
-        return
+        return 0, ""
     # POST-RUN-GUARD: with scarce RAM keep using the loaded (warm) model
     # instead of loading a new one (avoids the 240 s stall).
     _avail_gb = _available_ram_gb()
@@ -225,7 +279,9 @@ async def _run_insight_extractor(
 
     _pipe = _pipeline
     if _pipe is None:
-        return  # deps not injected (init_insights)
+        return 0, ""  # deps not injected (init_insights)
+    _timeout_s = _post_run_worker_timeout()
+    _think, _tbudget, _max_toks = resolve_skills_thinking(base_max_tokens=1000)
     async with _sem:
         try:
             _messages = [
@@ -237,17 +293,21 @@ async def _run_insight_extractor(
                     model=_extractor_model,
                     messages=_messages,
                     temperature=0.2,
-                    max_tokens=800,
+                    max_tokens=_max_toks,
+                    ctx=8192,
+                    think=_think,
+                    thinking_budget=_tbudget,
+                    sampler=_JSON_SIDE_SAMPLING,
                 ),
-                timeout=_post_run_worker_timeout(),
+                timeout=_timeout_s,
             )
             _raw = _raw.strip()
             if not _raw:
-                return
+                return 0, _extractor_model
 
             _insights_data = _parse_insight_list(_raw)
             if not _insights_data:
-                return
+                return 0, _extractor_model
 
             # Save each valid insight
             _saved_count = 0
@@ -274,7 +334,7 @@ async def _run_insight_extractor(
                 # instead of always 1.0 — low-confidence insights decay faster.
                 _mem = _memory
                 if _mem is None:
-                    return  # deps not injected (init_insights)
+                    return 0, _extractor_model  # deps not injected (init_insights)
                 _saved = _mem.remember_repo_insight(
                     _insight_text[:400],
                     trigger_path=_trigger_path,
@@ -288,11 +348,14 @@ async def _run_insight_extractor(
             if _saved_count:
                 logger.info("[InsightExtractor] Saved %d structured insights from agentic loop (model=%s)",
                             _saved_count, _extractor_model)
+            return _saved_count, _extractor_model
 
         except asyncio.TimeoutError:
-            logger.debug("[InsightExtractor] Timeout (30s) — skipping")
+            logger.debug("[InsightExtractor] Timeout (%.0fs) — skipping", _timeout_s)
+            return 0, _extractor_model
         except Exception as _ie_err:
             logger.warning("[InsightExtractor] Failed: %s", _ie_err)
+            return 0, _extractor_model
 
 
 def _parse_insight_list(raw: str) -> list:
@@ -382,23 +445,27 @@ def _parse_skill_json(raw: str) -> dict | None:
     return data
 
 
-async def _run_skill_distillation(workspace: str):
+async def _run_skill_distillation(workspace: str, *, preferred_model: str = "") -> str:
+    """Turn at most one recurring note of *workspace* into a disabled skill.
 
-
+    Returns the created skill name, or '' if none was created.
+    """
     if not _memory or not _pipeline or not _registry_get:
-        return
+        return ""
+    _sem = _bg_insight_sem
+    if _sem is not None and _sem.locked():
+        return ""
     # Locals: pyright cannot narrow the module-level injectables, and the
     # guard above is the single init check for this task.
     _pipe = _pipeline
-    _mem = _memory
     # POST-RUN-GUARD: no new model load into scarce RAM (240 s stall otherwise)
     if _low_ram_skip():
-        return
+        return ""
     from hive_functions.skills import select_skill_candidates, skill_file_exists, write_skill_md
     try:
         from hive_functions.prompts import SKILL_DISTILLER
     except ImportError:
-        return
+        return ""
 
     try:
         _lock = getattr(_memory, "_insight_lock", None)
@@ -414,12 +481,12 @@ async def _run_skill_distillation(workspace: str):
 
     _candidates = select_skill_candidates(_insights, max_candidates=3, workspace=workspace)
     if not _candidates:
-        return
+        return ""
 
-    # POST-RUN-WORKER (2026-10-21): see _post_run_worker_model
-    _distiller_model = _post_run_worker_model()
+    # POST-RUN-WORKER: same/warm model first, judge only as last resort
+    _distiller_model = _post_run_worker_model(preferred_model) if preferred_model else _post_run_worker_model()
     if not _distiller_model:
-        return
+        return ""
     # POST-RUN-GUARD: with scarce RAM keep using the loaded (warm) model
     # instead of loading a new one (avoids the 240 s stall).
     _avail_gb = _available_ram_gb()
@@ -429,55 +496,63 @@ async def _run_skill_distillation(workspace: str):
             _distiller_model = _warm
             logger.debug("[SkillDistillation] Low RAM (%.1f GB) - reusing loaded model %s", _avail_gb, _warm)
 
-    for _cand in _candidates:
-        _slug = _slugify(str(_cand.get("insight", "")) or "")
-        if not _slug:
-            continue
-        if skill_file_exists(workspace, _slug):
-            _mark_insight_distilled(_cand, _slug)
-            continue
+    _think, _tbudget, _max_toks = resolve_skills_thinking(base_max_tokens=1200)
+    _timeout_s = _post_run_worker_timeout()
+    async with (_sem if _sem is not None else nullcontext()):
+        for _cand in _candidates:
+            _slug = _slugify(str(_cand.get("insight", "")) or "")
+            if not _slug:
+                continue
+            if skill_file_exists(workspace, _slug):
+                _mark_insight_distilled(_cand, _slug)
+                continue
 
-        _paths = [str(p) for p in (_cand.get("trigger_paths") or [_cand.get("trigger_path", "")]) if str(p).strip()]
-        _user_msg = (
-            f"Insight: {_cand.get('insight', '')}\n"
-            f"Trigger paths: {', '.join(_paths) if _paths else '(none)'}\n"
-        )
-        try:
-            _raw = await asyncio.wait_for(
-                _pipe.ollama.chat(
-                    model=_distiller_model,
-                    messages=[
-                        {"role": "system", "content": SKILL_DISTILLER},
-                        {"role": "user", "content": _user_msg},
-                    ],
-                    temperature=0.2,
-                    max_tokens=600,
-                ),
-                timeout=_post_run_worker_timeout(),
+            _paths = [str(p) for p in (_cand.get("trigger_paths") or [_cand.get("trigger_path", "")]) if str(p).strip()]
+            _user_msg = (
+                f"Insight: {_cand.get('insight', '')}\n"
+                f"Trigger paths: {', '.join(_paths) if _paths else '(none)'}\n"
             )
-        except Exception as _sd_err:
-            logger.debug("[SkillDistillation] LLM failed: %s", _sd_err)
-            continue
+            try:
+                _raw = await asyncio.wait_for(
+                    _pipe.ollama.chat(
+                        model=_distiller_model,
+                        messages=[
+                            {"role": "system", "content": SKILL_DISTILLER},
+                            {"role": "user", "content": _user_msg},
+                        ],
+                        temperature=0.2,
+                        max_tokens=_max_toks,
+                        ctx=8192,
+                        think=_think,
+                        thinking_budget=_tbudget,
+                        sampler=_JSON_SIDE_SAMPLING,
+                    ),
+                    timeout=_timeout_s,
+                )
+            except Exception as _sd_err:
+                logger.debug("[SkillDistillation] LLM failed: %s", _sd_err)
+                continue
 
-        _skill = _parse_skill_json(_raw)
-        if _skill is None:
-            continue
-        if not str(_skill.get("name", "")).strip():
-            _skill["name"] = _slug
-        if skill_file_exists(workspace, str(_skill["name"])):
-            # the project has that skill, maybe edited by the user: keep it
-            _mark_insight_distilled(_cand, str(_skill["name"]))
-            continue
-        _skill["source"] = "distilled"
-        _skill["enabled"] = False
-        _skill["version"] = "1.0.0"
+            _skill = _parse_skill_json(_raw)
+            if _skill is None:
+                continue
+            if not str(_skill.get("name", "")).strip():
+                _skill["name"] = _slug
+            if skill_file_exists(workspace, str(_skill["name"])):
+                # the project has that skill, maybe edited by the user: keep it
+                _mark_insight_distilled(_cand, str(_skill["name"]))
+                continue
+            _skill["source"] = "distilled"
+            _skill["enabled"] = False
+            _skill["version"] = "1.0.0"
 
-        _ok = write_skill_md(workspace, _skill)
-        if _ok:
-            _name = str(_skill["name"]).strip()
-            _mark_insight_distilled(_cand, _name)
-            logger.info("[SkillDistillation] Skill '%s' distilled from an insight (enabled=false)", _name)
-            return  # at most one skill per run
+            _ok = write_skill_md(workspace, _skill)
+            if _ok:
+                _name = str(_skill["name"]).strip()
+                _mark_insight_distilled(_cand, _name)
+                logger.info("[SkillDistillation] Skill '%s' distilled from an insight (enabled=false)", _name)
+                return _name  # at most one skill per run
+    return ""
 
 
 def _mark_insight_distilled(insight: dict, skill_name: str) -> None:
@@ -492,7 +567,10 @@ def _mark_insight_distilled(insight: dict, skill_name: str) -> None:
                 _note["distilled_skill"] = skill_name
         _persist = getattr(_memory, "_persist_insights", None)
         if _persist:
-            _persist()
+            try:
+                _persist()
+            except OSError as _e:
+                logger.warning("[SkillDistillation] Failed to persist distilled mark: %s", _e)
 
 # ── Runtime VRAM Planner Override ─────────────────────────────
 

@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**323 settings keys.**
+**324 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -259,8 +259,9 @@ its comment) in either file, then re-run the generator.
 | `server_port` | int | `8001` | - |  |
 | `session_compress_threshold` | int | `20` | yes | Number of chat messages after which older ones are summarized. |
 | `session_history_budget_tokens` | int | `0` | yes | Fixed token budget for the direct-mode chat history; 0 (default) uses history_reinject_pct_direct instead. |
-| `skills_model` | str | `` | yes | Model that writes notes and skills: empty = the loaded one (else Refiner/Analyst/Judge), "coder" = the coder, or a model name. |
+| `skills_model` | str | `` | yes | Model that writes notes and skills: empty = same/loaded model (default), "coder" = the coder model, or a model name. |
 | `skills_model_select` | bool | `False` | yes | List all skills (name, description, path) for the coder to read the one it needs, like Claude. |
+| `skills_thinking` | str | `off` | yes | Thinking for insight extraction, skill distillation and Write skill: off (default, fast JSON), low, medium, high. |
 | `smart_preload_enabled` | bool | `False` | yes | OFF by default: prefetch/keep-warm loads the NEXT agent's model while the current one works - great on a big card, but on a tight VRAM budget it can evict the model that is actually answering. Opt in when the card has room. |
 | `smart_preload_keep_alive` | str | `10m` | yes | How long models stay loaded after a Code or Pipeline run releases them. |
 | `soul_evolve_agent` | object | `{...}` | yes | Model that rewrites the SOUL text from what was learned. |

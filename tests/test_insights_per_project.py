@@ -290,5 +290,96 @@ _t0 = _time.monotonic()
 SkillDistiller().run(_many, ["src/f1.py"], workspace="C:/work/p1")
 check("12 a learning pass over 400 notes takes seconds at most", _time.monotonic() - _t0 < 5.0)
 
+# 13. skills_thinking resolver, JSON sampler, [Learning] stream events, sem & OSError guard
+from core.duo_finalize import _learn_from_run_stream  # noqa: E402
+import core.state as _st13  # noqa: E402
+
+_st13_keep = _st13.settings
+try:
+    _st13.settings = {"skills_thinking": "off"}
+    check("13a resolve_skills_thinking off", LI.resolve_skills_thinking(base_max_tokens=1000) == (False, 0, 1000))
+    check("13b resolve_skills_thinking low", LI.resolve_skills_thinking("low", base_max_tokens=1000) == (True, 512, 1640))
+    check("13c resolve_skills_thinking medium", LI.resolve_skills_thinking("medium", base_max_tokens=1000) == (True, 1536, 2664))
+    check("13d resolve_skills_thinking high", LI.resolve_skills_thinking("high", base_max_tokens=1000) == (True, 4096, 5224))
+    check("13e resolve_skills_thinking unknown falls back to off", LI.resolve_skills_thinking("bogus", base_max_tokens=1000) == (False, 0, 1000))
+    check("13f _JSON_SIDE_SAMPLING omits repeat_penalty", "repeat_penalty" not in LI._JSON_SIDE_SAMPLING and LI._JSON_SIDE_SAMPLING["temperature"] == 0.2)
+finally:
+    _st13.settings = _st13_keep
+
+with tempfile.TemporaryDirectory(prefix="hm_ins_stream_") as _std:
+    _ws13 = Path(_std) / "proj"
+    _ws13.mkdir()
+    (_ws13 / "app.py").write_text("a = 1\n", encoding="utf-8")
+    _m13 = M.Memory()
+    _m13._insights = []
+    _m13._insight_path = Path(_std) / "notes.json"
+    _seen_kw: list[dict] = []
+
+    class _Ollama13:
+        async def chat(self, **kw):
+            _seen_kw.append(dict(kw))
+            if "Insight:" in kw["messages"][1]["content"]:
+                return '{"name": "stream-skill", "description": "d", "instructions": ["step 1"]}'
+            return '[{"insight": "Always use stream events for visible learning", "type": "pattern", "confidence": 0.9}]'
+
+    _pipe13 = SimpleNamespace(ollama=_Ollama13(), memory=_m13)
+    _keep13 = (LI._bg_insight_sem, LI._pipeline, LI._memory, LI._registry_get, LI._low_ram_skip, LI._loaded_model_name, _st13.settings)
+    _ctx13 = SimpleNamespace(
+        user_input="wire stream events", pipeline=_pipe13, run_soul_cycle=run_soul_cycle,
+        settings={"soul_skill_writing": True, "skills_thinking": "off"},
+        run_insight_extractor=LI._run_insight_extractor,
+        run_skill_distillation=LI._run_skill_distillation,
+    )
+
+    async def _run13():
+        _st13.settings = {"skills_thinking": "off", "skills_model": ""}
+        LI.init_insights(insight_sem=asyncio.Semaphore(1), registry_get_fn=lambda r: "small:1b",
+                         pipeline_obj=_pipe13, memory_obj=_m13)
+        evs = []
+        async for ev in _learn_from_run_stream(
+            _ctx13, workspace=str(_ws13), files=["app.py"], verdict="ok", issues=[], focus=[],
+            tx=None, preferred_model="coder:warm",
+        ):
+            evs.append(ev)
+        # locked semaphore skips distillation
+        _locked_sem = asyncio.Semaphore(1)
+        await _locked_sem.acquire()
+        LI._bg_insight_sem = _locked_sem
+        _skipped = await LI._run_skill_distillation(str(_ws13))
+        # _mark_insight_distilled survives OSError on persist
+        _orig_persist = _m13._persist_insights
+        _m13._persist_insights = lambda: (_ for _ in ()).throw(OSError("disk busy"))
+        try:
+            LI._mark_insight_distilled(_m13._insights[0], "oserror-ok")
+            _oserr_ok = True
+        except OSError:
+            _oserr_ok = False
+        finally:
+            _m13._persist_insights = _orig_persist
+        return evs, _skipped, _oserr_ok
+
+    try:
+        LI._low_ram_skip = lambda: False
+        LI._loaded_model_name = lambda: None
+        _evs13, _skip13, _oserr13 = asyncio.run(_run13())
+    finally:
+        (LI._bg_insight_sem, LI._pipeline, LI._memory, LI._registry_get, LI._low_ram_skip,
+         LI._loaded_model_name, _st13.settings) = _keep13
+
+    _msgs13 = [e.get("content", "") for e in _evs13]
+    check("13g _learn_from_run_stream emits [Learning] status events",
+          any("Extracting project insights" in m for m in _msgs13)
+          and any("Saved 1 project insight(s) (coder:warm)" in m for m in _msgs13)
+          and any("Created skill 'stream-skill'" in m for m in _msgs13),
+          repr(_msgs13))
+    check("13h extractor and distiller pass think=False, ctx=8192, _JSON_SIDE_SAMPLING, preferred_model",
+          len(_seen_kw) == 2
+          and all(k.get("think") is False and k.get("thinking_budget") == 0 and k.get("ctx") == 8192
+                  and k.get("sampler") is LI._JSON_SIDE_SAMPLING and k.get("model") == "coder:warm"
+                  for k in _seen_kw),
+          repr([(k.get("model"), k.get("think"), k.get("ctx")) for k in _seen_kw]))
+    check("13i _run_skill_distillation skips when semaphore is locked", _skip13 == "")
+    check("13j _mark_insight_distilled survives OSError", _oserr13)
+
 print(f"\nSUMMARY insights_per_project: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

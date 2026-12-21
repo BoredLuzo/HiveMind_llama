@@ -97,18 +97,26 @@ async def write_skill_ep(req: Request):
     import asyncio
     import core.state as _st
     from hive_functions.prompts import SKILL_WRITER
-    from learning.insights import _parse_skill_json, _post_run_worker_model
+    from learning.insights import (
+        _JSON_SIDE_SAMPLING,
+        _parse_skill_json,
+        _post_run_worker_model,
+        resolve_skills_thinking,
+    )
     model = _post_run_worker_model()
     pipe = getattr(_st, "pipeline", None)
     if not model or pipe is None:
         return {"ok": False, "error": "no model available; load a model first"}
     import httpx
+    _think, _tbudget, _max_toks = resolve_skills_thinking(body.get("thinking"), base_max_tokens=2000)
     try:
         raw = await asyncio.wait_for(pipe.ollama.chat(
             model=model,
             messages=[{"role": "system", "content": SKILL_WRITER},
                       {"role": "user", "content": request[:6000]}],
-            temperature=0.3, max_tokens=1500), timeout=240.0)
+            temperature=0.2, max_tokens=_max_toks, ctx=8192,
+            think=_think, thinking_budget=_tbudget,
+            sampler=_JSON_SIDE_SAMPLING), timeout=240.0)
     except (asyncio.TimeoutError, OSError, RuntimeError, ValueError, httpx.HTTPError) as e:
         return {"ok": False, "error": f"the model did not answer: {e}"}
     skill = _parse_skill_json(raw)

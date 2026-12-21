@@ -638,7 +638,7 @@ _SCHEMA_GROUP_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
       "duo_install_max_calls"), "websearch"),
     (("subagent_lite_",), "subagent"),
     (("routing_", "intent_agent"), "routing"),
-    (("soul_", "learning_"), "soul"),
+    (("soul_", "learning_", "skills_"), "soul"),
     (("smart_preload_", "startup_preload_", "judge_prefetch_", "preload_", "prefetch_"), "preload"),
     (("ask_user_",), "ask_user"),
     (("debug_", "mem_watch_enabled"), "debug"),

@@ -237,6 +237,7 @@ var EVENT_HANDLERS = {
         'CRITICAL STALL':  { icon: '\u2716', color: '#c04040', border: 'rgba(200,64,64,.4)' },
         'GRACE ROUND':     { icon: '\u23F1', color: '#808080', border: 'rgba(128,128,128,.35)' },
         '[CTX':            { icon: '\uD83D\uDCE6', color: '#808080', border: 'rgba(128,128,128,.3)' },
+        '[Learning]':      { icon: '\uD83E\uDDE0', color: '#64a8d8', border: 'rgba(100,168,216,.35)' },
       };
       for (var _stKw in _stKeywords) {
         if (_sc.indexOf(_stKw) !== -1) {
@@ -247,6 +248,9 @@ var EVENT_HANDLERS = {
           _stDiv.textContent = _stCfg.icon + ' ' + _sc;
           document.getElementById('chat').appendChild(_stDiv);
           scrollBtmIfNearBottom(60);
+          if (_sc.indexOf('[Learning] Created skill') !== -1 && typeof refreshAllSkillsUIs === 'function') {
+            refreshAllSkillsUIs();
+          }
           return;
         }
       }

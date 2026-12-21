@@ -1845,6 +1845,8 @@ def main() -> int:
                                  synced,
                                  modelSel: ['#skills-list', '#skills-list-soul'].map(id =>
                                      !!document.querySelector(id + ' select[data-setting="skills_model"]')),
+                                 thinkSel: ['#skills-list', '#skills-list-soul'].map(id =>
+                                     !!document.querySelector(id + ' select[data-setting="skills_thinking"]')),
                                  openAfterSwitch, open: item.open, posted,
                                  body: item.querySelector('.skill-body').textContent,
                                  bodyVisible: item.querySelector('.skill-body').getBoundingClientRect().height > 0,
@@ -1908,6 +1910,20 @@ def main() -> int:
                     await newChat();
                     await new Promise(r => setTimeout(r, 50));
                     res.newChatAsked = asked > 0;
+                    // [Learning] status renders a persistent .msg.divider
+                    EVENT_HANDLERS['status']({content: '[Learning] Saved 2 project insight(s) (coder:warm).'});
+                    res.learningDivider = [...document.querySelectorAll('#chat .msg.divider')]
+                        .some(el => el.textContent.includes('[Learning] Saved 2 project insight(s)'));
+                    // skills_thinking stays in sync across panels
+                    const st1 = document.querySelector('#skills-list select[data-setting="skills_thinking"]');
+                    const st2 = document.querySelector('#skills-list-soul select[data-setting="skills_thinking"]');
+                    if (st1 && st2) {
+                        st1.value = 'medium';
+                        st1.dispatchEvent(new Event('change', {bubbles: true}));
+                        res.thinkSynced = st2.value === 'medium';
+                    } else {
+                        res.thinkSynced = false;
+                    }
                     window.fetch = keep;
                     sab.style.display = sabWas;
                     if (backTo) backTo.click();
@@ -1925,6 +1941,7 @@ def main() -> int:
                       and skill_rows["chip"] == ["skills: 1", "skills: auto", "skills: off", "skills: off"]
                       and skill_rows["chipExpandedSidebar"]
                       and skill_rows["modelSel"] == [True, True]
+                      and skill_rows["thinkSel"] == [True, True]
                       and skill_rows["autoSkills"] == ["pdf-tools"],
                       repr(skill_rows))
                 check("8j9. skills: missing picks stay visible, errors show, saved settings merge, New Chat refreshes",
@@ -1932,7 +1949,9 @@ def main() -> int:
                       and json.loads(skill_rows["merged"]) == {
                           "agents": {"direct": {"model": "b", "temperature": 1}, "judge": {"model": "j"}},
                           "x": 2, "git_token_saved": True}
-                      and skill_rows["newChatAsked"],
+                      and skill_rows["newChatAsked"]
+                      and skill_rows["learningDivider"]
+                      and skill_rows["thinkSynced"],
                       repr({k: skill_rows[k] for k in ("goneShown", "afterUntick", "refused", "merged", "newChatAsked")}))
                 _layout_js = """() => {
                     const r = (s) => document.querySelector(s).getBoundingClientRect();

@@ -75,4 +75,25 @@ check("skills_model empty keeps the warm model", _choose("") == "warm:7b")
 check("skills_model coder takes the coder model", _choose("coder") == "coder:14b")
 check("skills_model with a name takes that model", _choose("small:1b") == "small:1b")
 
+# ── 4. preferred_model wins when warm (and before role fallback) ───────
+_orig_is_loaded = I._is_model_loaded
+_state.settings = {"skills_model": "", "agents": {"duo_coder": {"model": "coder:14b"}}}
+I._loaded_model_name = lambda: "vision:3b"
+I._registry_get = lambda role: {"refiner": "R", "analyst": "A", "judge": "J"}.get(role, "")
+try:
+    I._is_model_loaded = lambda m: m == "coder:14b"
+    check("preferred_model wins over another warm slot when loaded",
+          I._post_run_worker_model("coder:14b") == "coder:14b")
+    I._is_model_loaded = lambda m: False
+    check("another warm slot beats an unloaded preferred_model",
+          I._post_run_worker_model("coder:14b") == "vision:3b")
+    I._loaded_model_name = lambda: None
+    check("preferred_model beats refiner/analyst/judge fallback when unloaded",
+          I._post_run_worker_model("coder:14b") == "coder:14b")
+finally:
+    _state.settings = _orig_settings
+    I._loaded_model_name = _orig_loaded
+    I._registry_get = _orig_reg
+    I._is_model_loaded = _orig_is_loaded
+
 sys.exit(h.finish("post_run_model"))

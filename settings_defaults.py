@@ -706,7 +706,8 @@ DEFAULT_SETTINGS = {
     # useful, but a fresh install should not grow background model work
     # nobody asked for - switch it on in the SOUL tab.
     "soul_skill_distillation": False,  # After a Code run, note what was learned about the project; old notes lose weight, similar ones merge.
-    "skills_model":            "",     # Model that writes notes and skills: empty = the loaded one (else Refiner/Analyst/Judge), "coder" = the coder, or a model name.
+    "skills_model":            "",     # Model that writes notes and skills: empty = same/loaded model (default), "coder" = the coder model, or a model name.
+    "skills_thinking":         "off",  # Thinking for insight extraction, skill distillation and Write skill: off (default, fast JSON), low, medium, high.
     "skills_model_select":     False,  # List all skills (name, description, path) for the coder to read the one it needs, like Claude.
     "soul_skill_writing":      False,  # Turn a recurring note into a skill file in the project's .hivemind/skills/ (off until enabled).
     "learning_preset_mode":    False,  # Use the learned SOUL text instead of the normal one.
@@ -998,5 +999,6 @@ SETTINGS_UI_META = {
     "debug_api_enabled": {"group": "debug", "apply_mode": "restart"},
     "debug_dump_request": {"group": "debug", "apply_mode": "live"},
     "mem_watch_enabled": {"group": "debug", "apply_mode": "live"},
+    "skills_thinking": {"group": "soul", "apply_mode": "live", "choices": ["off", "low", "medium", "high"]},
 }
 

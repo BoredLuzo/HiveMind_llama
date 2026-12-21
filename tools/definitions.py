@@ -829,7 +829,14 @@ def _filter_tools_for_mode(
     allowed = _tool_names_for_mode(
         mode, include_websearch=include_websearch, include_git=_eff_git,
         include_subagent=_eff_sub, include_view_image=include_view_image)
-    if str((settings or {}).get("git_model_push_policy") or "").strip().lower() == "off":
+    _policy_settings = settings
+    if _policy_settings is None:
+        try:
+            from settings import load_settings
+            _policy_settings = load_settings() or {}
+        except (ImportError, OSError, ValueError, RuntimeError):
+            _policy_settings = {}
+    if str(_policy_settings.get("git_model_push_policy") or "").strip().lower() == "off":
         allowed.discard("git_push")
     allow_mcp = (not mode or mcp_allowed_in_mode(mode))
     out = [

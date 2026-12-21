@@ -174,9 +174,11 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
         import routers.skills as RSK
 
         answers = []
+        seen_kw = []
 
         class _Ollama:
             async def chat(self, **kw):
+                seen_kw.append(dict(kw))
                 return answers.pop(0)
 
         class _Pipe:
@@ -201,6 +203,10 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
             written = next((s for s in SK.load_skills(ws, include_disabled=True) if s["name"] == "api-endpoints"), None)
             check("5a a written skill is stored switched off", res.get("ok") and written is not None
                   and written["enabled"] is False and "Register it in server.py" in written["body"], repr(res))
+            check("5a2 write_skill uses think=False, ctx=8192 and _JSON_SIDE_SAMPLING",
+                  bool(seen_kw) and seen_kw[0].get("think") is False and seen_kw[0].get("thinking_budget") == 0
+                  and seen_kw[0].get("ctx") == 8192 and seen_kw[0].get("sampler") is LI._JSON_SIDE_SAMPLING,
+                  repr(seen_kw[0] if seen_kw else {}))
             answers.append("Sure! Here are some tips about endpoints.")
             before = sorted(p.name for p in (ws / ".hivemind" / "skills").iterdir())
             res2 = asyncio.run(RSK.write_skill_ep(_Req({"request": "how we add API endpoints here",

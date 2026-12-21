@@ -157,6 +157,9 @@
     _push('soul', 'Skills model (notes & skills)', null, 'Skills',
       function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
       'skills_model model notes skills automatic coder');
+    _push('soul', 'Skills thinking (notes & skills)', null, 'Skills',
+      function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
+      'skills_thinking thinking reasoning denkbudget notes skills write skill');
     _push('soul', 'Soul — Insights (learned project notes)', null, 'Soul tab',
       function() {
         _switchPanel('soul');

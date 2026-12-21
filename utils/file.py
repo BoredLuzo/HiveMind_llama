@@ -113,10 +113,16 @@ def _project_key_cached(workspace: str) -> str:
         resolved = _strip_win_extended_prefix(str(Path(raw).expanduser().resolve()))
     except (OSError, RuntimeError, ValueError):
         resolved = raw
-    s = _RE_MULTI_SLASH.sub("/", resolved.replace("\\", "/").strip())
+    _norm_slashed = resolved.replace("\\", "/").strip()
+    _is_unc = _norm_slashed.startswith("//")
+    s = _RE_MULTI_SLASH.sub("/", _norm_slashed)
+    if _is_unc and s.startswith("/"):
+        s = "/" + s
     if s == "/":
         return "/"
     s = s.rstrip("/")
+    if len(s) == 2 and s[1] == ":" and s[0].isalpha():
+        s += "/"
     return s.lower() if os.name == "nt" else s
 
 

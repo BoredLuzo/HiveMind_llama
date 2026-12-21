@@ -1283,11 +1283,11 @@ function _skillSetting(key, label, hint, settings) {
   return row;
 }
 
-// Model choices for notes and skills: automatic, the coder, or one model.
+// Model choices for notes and skills: same/warm model (default), the coder, or one model.
 function _skillModelOptions(sel, current) {
   sel.innerHTML = '';
   const add = function(v, t) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
-  add('', 'Automatic (the loaded model)');
+  add('', 'Same model (loaded, default)');
   add('coder', 'The coder model');
   const seen = {'': 1, coder: 1};
   (S.models || []).forEach(function(m) {
@@ -1304,7 +1304,7 @@ function _skillModelSetting(settings) {
   row.className = 'skill-setting';
   row.innerHTML = '<div class="cfl-row"><span class="cfl-label">Skills model</span>' +
     '<select class="skill-model-sel" data-setting="skills_model"></select></div>' +
-    '<div class="skill-hint">Writes the notes and skills. Automatic uses the model that is still loaded, so nothing new loads; the coder or another model may load after the run.</div>';
+    '<div class="skill-hint">Default uses the warm model from the run (no extra load). Pick another model only if you want a separate one.</div>';
   const sel = row.querySelector('select');
   _skillModelOptions(sel, String(settings.skills_model || ''));
   sel.addEventListener('change', async function() {
@@ -1316,6 +1316,35 @@ function _skillModelSetting(settings) {
     const res = await postSettings({skills_model: v});
     if (res && (res.ok === false || (res.stripped || []).indexOf('skills_model') >= 0)) {
       showAll(String((S._lastSettings || {}).skills_model || ''));  // still the last saved one
+    }
+  });
+  return row;
+}
+
+// Thinking budget for insight extraction, skill distillation and Write skill.
+function _skillThinkingSetting(settings) {
+  const row = document.createElement('div');
+  row.className = 'skill-setting';
+  row.innerHTML = '<div class="cfl-row"><span class="cfl-label">Skills thinking</span>' +
+    '<select class="skill-model-sel" data-setting="skills_thinking">' +
+      '<option value="off">Off (fast, best for JSON)</option>' +
+      '<option value="low">Low (512 tok)</option>' +
+      '<option value="medium">Medium (1536 tok)</option>' +
+      '<option value="high">High (4096 tok)</option>' +
+    '</select></div>' +
+    '<div class="skill-hint">Thinking budget for notes, skill distillation and Write skill. Off avoids empty answers on thinking models.</div>';
+  const sel = row.querySelector('select');
+  sel.value = String(settings.skills_thinking || 'off').toLowerCase();
+  if (!sel.value) sel.value = 'off';
+  sel.addEventListener('change', async function() {
+    const v = sel.value || 'off';
+    const showAll = function(value) {
+      document.querySelectorAll('select[data-setting="skills_thinking"]').forEach(function(o) { o.value = value; });
+    };
+    showAll(v);
+    const res = await postSettings({skills_thinking: v});
+    if (res && (res.ok === false || (res.stripped || []).indexOf('skills_thinking') >= 0)) {
+      showAll(String((S._lastSettings || {}).skills_thinking || 'off'));
     }
   });
   return row;
@@ -1333,6 +1362,7 @@ function _skillHead(listId, settings) {
   box.appendChild(_skillSetting('skills_model_select', 'Model picks skills',
     'Like Claude: the coder sees name and description of every switched-on skill and reads the one it needs. About 40 tokens per skill each run.', settings));
   box.appendChild(_skillModelSetting(settings));
+  box.appendChild(_skillThinkingSetting(settings));
   const tools = document.createElement('div');
   tools.className = 'skill-tools';
   tools.innerHTML =

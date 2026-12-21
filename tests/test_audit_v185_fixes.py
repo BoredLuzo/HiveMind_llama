@@ -407,4 +407,27 @@ for _sh_rel in (
     check(f"{_sh_rel}: no broken #~/ expansion", b"#~/" not in _sh_bytes)
 
 
+# ── 8. project_key idempotency (UNC & drive root) + git_push schema filter ──
+from utils.file import project_key as _pk  # noqa: E402
+from tools import definitions as _tdefs  # noqa: E402
+
+if os.name == "nt":
+    _unc_k = _pk(r"\\wsl$\Ubuntu\home\user\proj")
+    check("project_key preserves UNC leading // and is idempotent",
+          _unc_k.startswith("//wsl$/ubuntu/") and _pk(_unc_k) == _unc_k, repr(_unc_k))
+    _root_k = _pk("C:\\")
+    check("project_key preserves Windows drive root / and is idempotent",
+          _root_k == "c:/" and _pk(_root_k) == _root_k, repr(_root_k))
+
+with patch("settings.load_settings", return_value={
+    "git_tools_enabled": "true",
+    "git_username": "bot",
+    "git_email": "bot@example.com",
+    "git_model_push_policy": "off",
+}):
+    _filtered = _tdefs._filter_tools_for_mode(_tdefs._INLINE_CODING_TOOLS, mode="duo_full", settings=None)
+    _fnames = {t.get("function", {}).get("name") for t in _filtered}
+    check("git_push filtered out when settings=None and push policy is off in settings.json",
+          "git_push" not in _fnames and "git_commit" in _fnames, repr(sorted(_fnames)))
+
 sys.exit(h.finish("audit_v185_fixes"))

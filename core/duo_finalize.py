@@ -10,6 +10,8 @@ of this path; the runner yields this generator last.
 from __future__ import annotations
 
 import dataclasses
+import inspect
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
 import asyncio
@@ -26,22 +28,74 @@ if TYPE_CHECKING:
 logger = logging.getLogger("hivemind.duo")
 
 
-async def _learn_from_run(ctx, *, workspace: str, files: list[str], verdict, issues: list[str],
-                          focus: list[str], tx) -> None:
+def _accepts_kwarg(fn, name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    if name in sig.parameters:
+        return True
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
+async def _learn_from_run_stream(
+    ctx, *, workspace: str, files: list[str], verdict, issues: list[str],
+    focus: list[str], tx, preferred_model: str = "",
+) -> AsyncIterator[dict]:
     """New notes, then merge and save them, then at most one skill from the
-    repeated ones: each step works on what the last one stored."""
+    repeated ones: each step works on what the last one stored and reports
+    visible [Learning] status events before the run ends."""
     from learning.insights import changes_excerpt
-    if files:
-        changes = await asyncio.to_thread(changes_excerpt, files, workspace, tx)
-        await ctx.run_insight_extractor(
+
+    def _aborted() -> bool:
+        return bool(getattr(ctx, "run_id", None) and is_ctx_aborted(ctx))
+
+    if files and not _aborted():
+        yield {"type": "status", "content": "[Learning] Extracting project insights…"}
+        try:
+            changes = await asyncio.to_thread(changes_excerpt, files, workspace, tx)
+        except (OSError, ValueError, RuntimeError) as _ce_err:
+            logger.warning("[Learning] changes_excerpt failed: %s", _ce_err)
+            changes = ""
+        _ie_kwargs: dict = dict(
             task=ctx.user_input, written_files=files, critic_verdict=verdict,
-            critic_issues=issues, workspace=workspace, changes=changes)
-    if not ctx.pipeline.memory:
+            critic_issues=issues, workspace=workspace, changes=changes,
+        )
+        if preferred_model and _accepts_kwarg(ctx.run_insight_extractor, "preferred_model"):
+            _ie_kwargs["preferred_model"] = preferred_model
+        _ie_res = await ctx.run_insight_extractor(**_ie_kwargs)
+        if isinstance(_ie_res, tuple) and len(_ie_res) == 2:
+            _saved_n, _used_mdl = _ie_res
+            if _saved_n > 0:
+                _mdl_sfx = f" ({_used_mdl})" if _used_mdl else ""
+                yield {"type": "status", "content": f"[Learning] Saved {_saved_n} project insight(s){_mdl_sfx}."}
+            else:
+                yield {"type": "status", "content": "[Learning] No new project insights."}
+    if not ctx.pipeline.memory or _aborted():
         return
     await asyncio.to_thread(
         ctx.run_soul_cycle, ctx.pipeline.memory, ctx.settings, focus, workspace=workspace)
-    if ctx.settings.get("soul_skill_writing", False):
-        await ctx.run_skill_distillation(workspace)
+    if ctx.settings.get("soul_skill_writing", False) and not _aborted():
+        yield {"type": "status", "content": "[Learning] Checking repeated notes for a new skill…"}
+        _sd_kwargs: dict = {}
+        if preferred_model and _accepts_kwarg(ctx.run_skill_distillation, "preferred_model"):
+            _sd_kwargs["preferred_model"] = preferred_model
+        _created = await ctx.run_skill_distillation(workspace, **_sd_kwargs)
+        if isinstance(_created, str) and _created:
+            yield {
+                "type": "status",
+                "content": f"[Learning] Created skill '{_created}' (disabled — turn on in Skills).",
+            }
+
+
+async def _learn_from_run(ctx, *, workspace: str, files: list[str], verdict, issues: list[str],
+                          focus: list[str], tx, preferred_model: str = "") -> None:
+    """Drain _learn_from_run_stream() for non-streaming callers/tests."""
+    async for _ev in _learn_from_run_stream(
+        ctx, workspace=workspace, files=files, verdict=verdict,
+        issues=issues, focus=focus, tx=tx, preferred_model=preferred_model,
+    ):
+        pass
 
 
 async def _duo_run_finalize(ctx, ps):
@@ -212,6 +266,24 @@ async def _duo_run_finalize(ctx, ps):
                 "path": _sfp,
                 "workspace": ps._ws_str,
             })
+    # ── Insight Extractor + Skill Distillation: part of the run ──────────
+    # Runs BEFORE done_event and BEFORE _duo_final_cleanup evicts the coder
+    # so the warm model stays loaded and the UI shows [Learning] progress.
+    _distill_on = bool(
+        ctx.settings.get("soul_skill_distillation", False)
+        or ctx.settings.get("soul_skill_writing", False)
+    )
+    if _distill_on and ctx.duo_stop_reason == "completed" and not is_ctx_aborted(ctx):
+        from tools.workspace import get_transaction
+        async for _lev in _learn_from_run_stream(
+            ctx, workspace=ps._ws_str, files=list(ps._written_files),
+            verdict=ps.carry.get("final_verdict"),
+            issues=list(ps.carry.get("critic_issues") or []),
+            focus=list(ps.carry.get("_recent_focus_paths") or []),
+            tx=get_transaction(),
+            preferred_model=str(ps.carry.get("exec_mdl") or ""),
+        ):
+            yield await ctx.emit(_lev)
     yield await ctx.emit(ctx.done_event(round(time.time() - ctx.t_total, 1), ctx.duo_stop_reason, **stop_detail_extra(ctx), **ctx.collect_done_metrics()))
     try:
         from tools.runner import _files_written_by_run as _fw_cleanup
@@ -238,22 +310,8 @@ async def _duo_run_finalize(ctx, ps):
             spawn(ps.carry["_warm_workers_fn"](list(_wk_slots_run),
                                                ps.carry["exec_mdl"], pin=True))
     spawn(_refresh_judge_keepalive())
-    # ── Insight Extractor + Skill Distillation: Post-loop learning ─────────
-    # Gated by soul_skill_distillation / soul_skill_writing so turning learning off
-    # avoids unexpected post-run LLM calls and model loads.
-    _distill_on = bool(
-        ctx.settings.get("soul_skill_distillation", False)
-        or ctx.settings.get("soul_skill_writing", False)
-    )
-    if _distill_on and ctx.duo_stop_reason == "completed" and not is_ctx_aborted(ctx):
-        from tools.workspace import get_transaction
-        spawn(_learn_from_run(
-            ctx, workspace=ps._ws_str, files=list(ps._written_files),
-            verdict=ps.carry.get("final_verdict"),
-            issues=list(ps.carry.get("critic_issues") or []),
-            focus=list(ps.carry.get("_recent_focus_paths") or []), tx=get_transaction()))
-    elif (ctx.pipeline.memory
-          and hasattr(ctx.pipeline.memory, "flush_insights_if_dirty")):
+    if (not _distill_on and ctx.pipeline.memory
+            and hasattr(ctx.pipeline.memory, "flush_insights_if_dirty")):
         spawn(asyncio.to_thread(ctx.pipeline.memory.flush_insights_if_dirty))
     # Keep the vision slot warm
     _vis_mdl = ctx.vision_cfg.get("model", "") if ctx.vision_cfg.get("enabled") else ""

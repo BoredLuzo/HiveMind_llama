@@ -319,7 +319,8 @@ class LlamaClient:
     async def chat(self, model: str, messages: list, temperature: float = 0.3,
                    max_tokens: int = 600, ctx: int = CONTEXT_SIZE_DEFAULT,
                    think: bool | None = None,
-                   thinking_budget: int | None = None) -> str:
+                   thinking_budget: int | None = None,
+                   sampler: dict | None = None) -> str:
         """Non-streaming chat. Equivalent to OllamaClient.chat()."""
         req_id = self._req_id("chat")
         t0 = time.perf_counter()
@@ -341,7 +342,8 @@ class LlamaClient:
         payload = _build_payload(messages, temperature, max_tokens, stream=False,
                                  cache_prompt=False,
                                  thinking=think, thinking_budget=thinking_budget,
-                                 sampler=SIDE_CALL_SAMPLING, model=model)
+                                 sampler=(SIDE_CALL_SAMPLING if sampler is None else sampler),
+                                 model=model)
         # SAMPLER-PROOF (2026-10-30): log what really goes on the wire - the
         # only way to show top_k/min_p/presence_penalty arrive at the server.
         self._log.info(
