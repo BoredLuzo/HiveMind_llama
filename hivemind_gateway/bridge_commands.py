@@ -20,7 +20,7 @@ STALE_JOURNAL_S = 180.0
 # the engine's names (index.html mode buttons). "agentic" is a phone-side
 # COMPOSITE: engine mode "auto" + duo_agentic_mode body flag (the engine
 # reads that key straight from the /stream body).
-MODE_CHOICES = ("auto", "agentic", "simple", "pipeline", "automap")
+MODE_CHOICES = ("auto", "agentic", "simple", "pipeline")
 MODE_ALIASES = {"chat": "simple", "direct": "simple"}
 _MODE_COMMANDS = {"simple": "chat"}  # engine name -> what is typed after /mode
 _MODE_DESCRIPTIONS = {
@@ -28,7 +28,6 @@ _MODE_DESCRIPTIONS = {
     "agentic": "duo + agentic loop (thorough, slower)",
     "simple": "quick chat: talking + web only, NO file tools",
     "pipeline": "pipeline run",
-    "automap": "auto-mapping run",
 }
 
 
@@ -447,6 +446,10 @@ class _BridgeCommandsMixin:
         browser therefore flips Telegram back to the frontend mode.
         """
         override = str(self.state.data.get("mode") or "").strip()
+        if override and override not in (*MODE_CHOICES, *MODE_ALIASES):  # saved by an older version
+            override = self.state.data["mode"] = ""
+            self._invalidate_chat_runconf()
+            self.state.save()
         engine_mode = str((engine_settings or {}).get("mode") or "").strip()
         seen = str(self.state.data.get("mode_engine_seen") or "")
         if override:
@@ -555,7 +558,7 @@ class _BridgeCommandsMixin:
             out["duo_coder_ctx_normal"] = min(int(cctx), 131072)
         tools = self.state.data.get("tools")
         tier = str(self.state.data.get("direct_tools_tier") or "").strip().lower()
-        if tier in ("off", "websearch", "readonly", "mcp", "python", "full"):
+        if tier in ("off", "websearch", "readonly", "research", "mcp", "python", "full"):
             tier = "readonly" if tier in ("websearch", "readonly") else tier
             out["direct_tools_tier"] = tier
             out["direct_tools_enabled"] = tier != "off"
@@ -576,6 +579,19 @@ class _BridgeCommandsMixin:
         if self.cfg.force_approval_gate:
             out["duo_action_approval_enabled"] = True
         return out
+
+    async def _web_search_down(self, prompt: str, engine_settings: dict) -> bool:
+        """True when web search is switched on but SearXNG does not answer. The
+        run then gets no web tools: small models went on to fetch search pages
+        by hand. A prompt with a link keeps them, reading a page needs no SearXNG."""
+        if not any((engine_settings or {}).get(k) for k in ("duo_websearch_enabled", "pipeline_websearch_enabled")):
+            return False
+        if re.search(r"https?://", prompt):
+            return False
+        try:
+            return not await self.hive.web_search_up()
+        except (HiveUnreachable, HTTPError, OSError, ValueError):
+            return False  # unknown: leave the run as it is
 
     def _chat_runconf(self, chat_id: str, engine_settings: dict) -> dict:
         """The phone-side parameters this chat started with.
@@ -615,34 +631,68 @@ class _BridgeCommandsMixin:
             return None
         return p
 
-    async def models_text(self) -> str:
-        try:
-            data = await self.hive.get_models()
-        except (HiveUnreachable, OSError) as exc:
-            return f"🔌 HiveMind unreachable: {exc}"
+    MODEL_BUTTONS_MAX = 60  # Telegram takes 100 buttons and ~10 KB per message
+
+    async def picker(self, name: str) -> tuple[str, dict]:
+        """What a bare /models, /planner, /preset, /ctx or /chat shows: the
+        current value and a button per choice, numbered like the command."""
+        from .commands import value_keyboard
+        ov = self.state.data.get("run_overrides") or {}
+        if name == "chat":
+            text = await self.chat_text("")
+            chats = self.state.data.get("last_chat_list") or []
+            return text, value_keyboard("chat", [
+                (f"{i}. {c['title'][:38]}", str(i)) for i, c in enumerate(chats, 1)
+            ] + [("Last PC chat", "auto")])
+        if name == "ctx":
+            return ((await self.ctx_text("")) + "\nTap a size or send a number (32k or 32768).",
+                    value_keyboard("ctx", [(f"{k}k", str(k * 1024)) for k in (8, 16, 32, 64, 128)]
+                                   + [("Engine default", "off")], per_row=3))
+        if name == "preset":
+            names = self._preset_names(await self.hive.get_presets())
+            return (("Load which preset? It applies to the phone and the browser.\n"
+                     "Tap it or send its number.") if names else "No presets saved yet.",
+                    value_keyboard("preset", [(f"{i}. {n}", str(i)) for i, n in enumerate(names, 1)]))
+        planner = name == "planner"
+        data = await self.hive.get_models()
         models = data.get("models") or []
-        profs = {p.get("name"): p for p in (data.get("profiles") or [])}
         if not models:
-            return "No models found (empty engine response)."
-        lines = ["Available models:"]
-        for i, m in enumerate(models, 1):
-            p = profs.get(m, {})
-            flags = [f for f, on in (("thinking", p.get("thinking")),
-                                     ("vision", p.get("vision")),
-                                     ("tools", p.get("tool_call"))) if on]
-            lines.append(f"{i}. {m}"
-                         + (f" [{'+'.join(flags)}]" if flags else ""))
-        lines.append("Choose with /setModel <number>")
-        return "\n".join(lines)
+            return "No models found (empty engine response).", value_keyboard("setmodel", [])
+        profs = {p.get("name"): p for p in (data.get("profiles") or [])}
+        current = ov.get("planner_model" if planner else "model") or ""
+        labels = [f"{'✓ ' if m == current else ''}{i}. {m}"
+                  + "".join(icon for key, icon in (("thinking", " 💭"), ("vision", " 👁"), ("tool_call", " 🔧"))
+                            if profs.get(m, {}).get(key))
+                  for i, m in enumerate(models, 1)]
+        reset = "Same as the coder" if planner else "Same as in the browser"
+        head = (f"{'Planner model' if planner else 'Model for phone runs'}: "
+                f"{current or reset[0].lower() + reset[1:]}\n"
+                "Tap a model or send its number. 💭 thinks · 👁 sees images · 🔧 uses tools")
+        shown = self.MODEL_BUTTONS_MAX
+        options = [(("" if current else "✓ ") + reset, "off")]
+        options += [(label, str(i)) for i, label in enumerate(labels[:shown], 1)]
+        return ("\n".join([head, *labels[shown:]]),
+                value_keyboard("planner" if planner else "setmodel", options))
+
+    @staticmethod
+    def _preset_names(raw) -> list[str]:
+        """Preset names in the order /preset <number> counts them."""
+        if isinstance(raw, dict):
+            return sorted(raw)
+        return [x if isinstance(x, str) else str(x.get("name", "?")) for x in (raw or [])]
 
     async def set_model(self, arg: str) -> str:
         """Pick a model by /models number - applies IMMEDIATELY to
         upcoming runs (no quiz). ctx via /ctx, preset via /preset."""
+        if (arg or "").strip().lower() in ("off", "browser", "default"):
+            self.state.data.setdefault("run_overrides", {}).pop("model", None)
+            self._invalidate_chat_runconf()
+            self.state.save()
+            return "✅ Model for phone runs: same as in the browser"
         try:
             idx = int((arg or "").strip())
         except ValueError:
-            return ("Usage: /setModel <number> - /models lists the "
-                    "numbers. ctx via /ctx <number>, preset via /preset.")
+            return "❌ That is not a number. /models shows the list."
         try:
             data = await self.hive.get_models()
         except (HiveUnreachable, OSError) as exc:
@@ -662,9 +712,7 @@ class _BridgeCommandsMixin:
         out = f"✅ Model set: {name}"
         if not can_think:
             out += " (cannot think)"
-        out += ("\nctx via /ctx <number> (0 = engine default), "
-                "preset via /preset <number>.\nApplies to upcoming "
-                "phone runs.")
+        out += "\nFrom the next phone run on. More: /mode · /effort · /ctx · /preset"
         return out
 
     async def ctx_text(self, arg: str) -> str:
@@ -675,16 +723,19 @@ class _BridgeCommandsMixin:
             cur = ov.get("coder_ctx") or ov.get("planner_ctx")
             return ("ctx override: "
                     + (f"{cur} tokens" if cur else "off (engine default)")
-                    + ".\nSet with /ctx <number> (0 = off). Applies to "
-                    "upcoming duo/agentic phone runs.")
+                    + ". Applies to upcoming duo/agentic phone runs.")
         if a in ("0", "off", "aus"):
             ov.pop("coder_ctx", None)
             ov.pop("planner_ctx", None)
             self._invalidate_chat_runconf()
             self.state.save()
             return "ctx override cleared - engine defaults apply."
-        if not a.isdigit():
+        if not a.removesuffix("k").isdigit():
             return "❌ /ctx <number> (tokens) or /ctx off."
+        tokens = int(a.removesuffix("k"))
+        if a.endswith("k") or tokens < 1024:  # 32 and 32k both mean 32768
+            tokens *= 1024
+        a = str(tokens)
         ov["coder_ctx"] = int(a)
         ov["planner_ctx"] = int(a)
         self._invalidate_chat_runconf()
@@ -730,9 +781,7 @@ class _BridgeCommandsMixin:
             raw = await self.hive.get_presets()
         except (HiveUnreachable, OSError) as exc:
             return f"🔌 Presets unavailable: {exc}"
-        names = sorted(raw.keys()) if isinstance(raw, dict) else \
-            [x if isinstance(x, str) else str(x.get("name", "?"))
-             for x in (raw or [])]
+        names = self._preset_names(raw)
         pick = int(a)
         if pick > len(names):
             return f"❌ Preset {pick} out of range 1–{len(names)}."
@@ -826,7 +875,7 @@ class _BridgeCommandsMixin:
                 mark = " ◀ active" if cid == active_cid else ""
                 lines.append(f"{i}. {title} ({cid}, {cnt}m){mark}")
         lines.append("")
-        lines.append("Switch: /chat <number> · Last PC chat: /chat auto · Fresh: /new")
+        lines.append("Tap a chat or send its number. Fresh chat: /new")
         return "\n".join(lines)
 
     async def effort_card(self, target: str) -> tuple[str, dict]:
@@ -892,6 +941,7 @@ class _BridgeCommandsMixin:
     def reset_overrides(self) -> str:
         self.state.data["run_overrides"] = {}
         self.state.data["pending_setup"] = None
+        self._invalidate_chat_runconf()
         self.state.save()
         return ("Model/CTX overrides cleared - upcoming runs use "
                 "the engine settings again.")
@@ -1081,7 +1131,7 @@ class _BridgeCommandsMixin:
         raise HiveUnreachable("workspace write conflict (409 twice)")
 
     def tools_text(self, arg: str) -> str:
-        """/tools <off|websearch|python|full> - per-run direct access level.
+        """/tools <off|websearch|research|mcp|python|full|browser> - per-run direct access level.
 
         Mirrors the UI's Chat Tools radio group. It rides the run body
         (direct_tools_enabled + direct_tools_tier), so the desktop setting
@@ -1091,11 +1141,11 @@ class _BridgeCommandsMixin:
                    "off": "off", "aus": "off", "0": "off",
                    "web": "readonly", "websearch": "readonly",
                    "read": "readonly", "readonly": "readonly",
-                   "mcp": "mcp",
+                   "research": "research", "mcp": "mcp",
                    "py": "python", "python": "python",
                    "full": "full", "all": "full"}
         labels = {"off": "off (plain chat)", "readonly": "websearch only",
-                  "mcp": "MCP + web + read",
+                  "research": "web + read", "mcp": "MCP + web + read",
                   "python": "read + python", "full": "full (read/write/shell)"}
         a = (arg or "").strip().lower()
         cur = str(self.state.data.get("direct_tools_tier") or "").strip().lower()
@@ -1103,15 +1153,21 @@ class _BridgeCommandsMixin:
             cur = "full" if self.state.data.get("tools") is True else (
                 "off" if self.state.data.get("tools") is False else "")
         if not a:
-            cur_txt = labels.get(cur, "engine default")
+            cur_txt = labels.get(cur, "same as in the browser")
             return (f"Direct access (Telegram): {cur_txt}.\n\n"
                     "  /tools off        - plain chat, no tools\n"
                     "  /tools websearch  - web search/fetch only\n"
+                    "  /tools research   - web + read files\n"
                     "  /tools mcp        - connected MCP servers + web + read\n"
                     "  /tools python     - read files + run_python\n"
-                    "  /tools full       - read/write/shell (workspace-locked)")
+                    "  /tools full       - read/write/shell (workspace-locked)\n"
+                    "  /tools browser    - same as in the browser")
+        if a == "browser":
+            self.state.data["direct_tools_tier"], self.state.data["tools"] = "", None
+            self.state.save()
+            return "Direct access (Telegram): same as in the browser, from the next phone run on."
         if a not in aliases:
-            return ("❌ Use /tools off | websearch | mcp | python | full.")
+            return ("❌ Use /tools off | websearch | research | mcp | python | full | browser.")
         tier = aliases[a]
         self.state.data["direct_tools_tier"] = tier
         self.state.data["tools"] = tier != "off"

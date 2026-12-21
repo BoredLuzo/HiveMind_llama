@@ -31,7 +31,7 @@ COMMAND_SPEC: dict[str, dict] = {
                  "desc": "welcome + state"},
     "help":     {"usage": "/help", "group": "run",
                  "desc": "this list (tap a command to use it)"},
-    "mode":     {"usage": "/mode <auto|agentic|chat|pipeline|automap|browser>", "group": "run",
+    "mode":     {"usage": "/mode <auto|agentic|chat|pipeline|browser>", "group": "run",
                  "desc": "run mode for phone runs (bare = buttons)",
                  "extra": ("/mode auto - duo agent, CAN create/edit files",
                            "/mode agentic - duo + agentic loop (thorough, slower)",
@@ -40,7 +40,7 @@ COMMAND_SPEC: dict[str, dict] = {
     "new":      {"usage": "/new", "group": "steer",
                  "desc": "start a fresh HiveMind chat (clears default_workspace)"},
     "chat":     {"usage": "/chat [number|id|auto]", "group": "steer",
-                 "desc": "show/pin active chat (bare = list recent chats)",
+                 "desc": "show/pin active chat (bare = pick a recent chat)",
                  "extra": ("/chat <number> - use that chat (stays there until /new or /chat auto)",
                            "/chat auto - use the chat the browser used last")},
     "follow":   {"usage": "/follow <on|off>", "group": "steer",
@@ -59,33 +59,29 @@ COMMAND_SPEC: dict[str, dict] = {
     "verbose":  {"usage": "/verbose", "group": "steer",
                  "desc": "show or hide the model's private thinking"},
     "models":   {"usage": "/models", "group": "model",
-                 "desc": "list available models (numbered)"},
+                 "desc": "pick the model for phone runs: tap it or send its number"},
     "setmodel": {"usage": "/setModel <number>", "group": "model",
-                 "desc": "pick a model by number, then answer the ctx question",
-                 "requires_arg": True},
+                 "desc": "the same with the number right away"},
     "cancel":   {"usage": "/cancel", "group": "model",
                  "desc": "clear model/ctx overrides for phone runs"},
     "ctx":      {"usage": "/ctx <number|off>", "group": "model",
-                 "desc": "context size for duo runs",
-                 "requires_arg": True},
+                 "desc": "context size for duo runs (bare = buttons)"},
     "planner":  {"usage": "/planner <number|off>", "group": "model",
-                 "desc": "separate planner model for duo runs",
-                 "requires_arg": True},
+                 "desc": "separate planner model for duo runs (bare = buttons)"},
     "effort":   {"usage": "/effort [auto|off|low|medium|high|max|0.85]", "group": "model",
                  "desc": "thinking effort for phone runs (bare = buttons)",
                  "extra": ("/effort <level> - Direct/Coder thinking effort, also a number like 0.85",
                            "/effort planner <level> - Planner thinking effort",
                            "/effort auto - follow engine/UI defaults")},
     "preset":   {"usage": "/preset <number>", "group": "model",
-                 "desc": "load a preset globally (number from the list)",
-                 "requires_arg": True},
+                 "desc": "load a preset globally (bare = pick from the list)"},
     "workspace": {"usage": "/workspace <path|default>", "group": "env",
                   "desc": "working folder for phone runs (or 'default' for placeholder)",
                   "requires_arg": True},
     "send":     {"usage": "/send <path>", "group": "env",
                  "desc": "send a workspace file to this chat",
                  "requires_arg": True},
-    "tools":    {"usage": "/tools <off|websearch|mcp|python|full>", "group": "env",
+    "tools":    {"usage": "/tools <off|websearch|research|mcp|python|full|browser>", "group": "env",
                  "desc": "direct-chat tools and file access for phone runs",
                  "extra": ("off = plain chat; websearch = web only;",
                            "python = read + python; full = read/write/shell")},
@@ -157,9 +153,9 @@ def _build_help() -> str:
         "Send any text = start a run.",
         "Text during a run goes into that run. What it does not",
         "read in time starts as the next run in the same chat.",
-        "Tap a command below to run it; commands that need a",
-        "value ask first (just send the value as the next message,",
-        "or 'stop' to cancel).",
+        "Tap a command below to run it. If it needs a value you get",
+        "buttons; where the choices are numbered, the number alone",
+        "is enough as the next message.",
         "",
     ]
     for key, title in GROUPS:
@@ -211,8 +207,30 @@ def mode_keyboard(current: str) -> dict:
 
     return {"inline_keyboard": [
         [button(m, f"/mode {m}") for m in ("auto", "agentic", "chat")],
-        [button(m, f"/mode {m}") for m in ("pipeline", "automap")],
-        [button("browser", "Same as in the browser")]]}
+        [button("pipeline", "/mode pipeline"), button("browser", "Same as in the browser")]]}
+
+
+# Commands that list something to pick from when sent without a value. The
+# next message may be just the number.
+PICKERS = ("models", "setmodel", "planner", "preset", "ctx", "chat")
+# Commands with a few fixed values: shown as buttons below the current state.
+_FIXED_CHOICES = {"follow": ("on", "off"), "decider": ("on", "off", "shadow"),
+                  "tools": ("off", "websearch", "research", "mcp", "python", "full", "browser"),
+                  "restrict": ("on", "off"), "gate": ("on", "off", "ask", "deny"),
+                  "git": ("ask", "auto", "off")}
+
+
+def value_keyboard(name: str, options: list[tuple[str, str]], per_row: int = 1) -> dict:
+    """One button per (label, value); a tap runs "/name value"."""
+    buttons = [{"text": label, "callback_data": f"run:{name}:{value}"} for label, value in options]
+    return {"inline_keyboard": [buttons[i:i + per_row] for i in range(0, len(buttons), per_row)]}
+
+
+def fixed_keyboard(name: str, arg: str) -> dict | None:
+    """Buttons for a command with fixed values; none once a value was given."""
+    if arg or name not in _FIXED_CHOICES:
+        return None
+    return value_keyboard(name, [(f"/{name} {v}", v) for v in _FIXED_CHOICES[name]], per_row=2)
 
 
 def param_hint(name: str) -> str:

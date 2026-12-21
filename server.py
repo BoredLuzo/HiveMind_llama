@@ -1330,7 +1330,7 @@ async def stream(req: Request):
                 _model_overrides[_ctx_key] = _ci
 
     for _bool_key in (
-        "direct_tools_enabled", "duo_websearch_enabled", "subagent_lite_enabled",
+        "direct_tools_enabled", "duo_websearch_enabled", "pipeline_websearch_enabled", "subagent_lite_enabled",
         "lsp_auto_diagnostics", "lsp_auto_warm_on_write", "smoke_test", "headless",
         "vram_preflight_gate",   # sent as false by "Try anyway" on the chat's run check
     ):

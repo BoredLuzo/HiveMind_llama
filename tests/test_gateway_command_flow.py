@@ -61,9 +61,9 @@ check("buttons are labelled with the command",
       all(b["text"].startswith("/") for b in flat))
 
 # ── 2. Ask-back-Regeln ──────────────────────────────────────────────────
-for name in ("setmodel", "ctx", "preset", "planner", "workspace", "pair"):
+for name in ("workspace", "send", "pair"):
     check(f"{name} asks for its value", gw_commands.wants_arg_first(name))
-for name in ("stop", "status", "mode", "gate", "help", "purge"):
+for name in ("stop", "status", "mode", "gate", "help", "purge", *gw_commands.PICKERS):
     check(f"{name} runs immediately", gw_commands.wants_arg_first(name) is False)
 check("cancel words", all(gw_commands.is_cancel(w) for w in ("stop", "cancel", "abbrechen")))
 check("a value is not a cancel", gw_commands.is_cancel("5") is False)
@@ -137,15 +137,43 @@ check("tap is acknowledged with a toast", gw.api.toasts and gw.api.toasts[0][1] 
       f"({gw.api.toasts})")
 
 # Ein Tipp auf einen Befehl mit Pflichtwert fragt nach und merkt sich das.
-gw, rec = asyncio.run(_tap("setmodel"))
-check("tapping /setModel asks for the value",
-      any("/setModel" in r["text"] and "next message" in r["text"] for r in rec.replies),
+gw, rec = asyncio.run(_tap("workspace"))
+check("tapping /workspace asks for the value",
+      any("/workspace" in r["text"] and "next message" in r["text"] for r in rec.replies),
       f"({[r['text'][:40] for r in rec.replies]})")
 check("ask-back carries a cancel button",
       any(r["markup"] and r["markup"]["inline_keyboard"][0][0]["callback_data"] == "cmdcancel"
           for r in rec.replies))
-check("pending command remembered", (gw._pending_cmd or {}).get("name") == "setmodel",
+check("pending command remembered", (gw._pending_cmd or {}).get("name") == "workspace",
       f"({gw._pending_cmd})")
+
+# Every button of a command does something: its value is one the command knows.
+for name in ("tools", "gate", "git", "decider", "restrict", "follow"):
+    gw, rec = asyncio.run(_tap(name))
+    _data = [b["callback_data"] for r in rec.replies for row in (r["markup"] or {}).get("inline_keyboard", []) for b in row]
+    check(f"/{name} shows its values as buttons",
+          len(_data) > 1 and all(d.startswith(f"run:{name}:") and gw_commands.READY_COMMAND_RE.fullmatch(
+              f"/{name} {d.split(':')[2]}") for d in _data), f"({_data})")
+
+
+async def _tap_value(data):
+    gw, rec = _make_gw()
+    gw._pending_cmd = {"name": "setmodel", "ts": __import__("time").time(), "number": True}
+    await gw.handle_run_callback(_update(data))
+    return gw, rec
+
+
+gw, rec = asyncio.run(_tap_value("run:tools:python"))
+check("a tap on a value sets it, without more buttons",
+      gw.state.data.get("direct_tools_tier") == "python" and gw._pending_cmd is None
+      and [r["markup"] for r in rec.replies] == [None], f"({rec.replies})")
+gw.bridge.tools_text("research")
+check("research reaches the run", gw.bridge._stream_overrides().get("direct_tools_tier") == "research")
+gw.bridge.tools_text("browser")
+check("/tools browser goes back to the browser's level",
+      not {"direct_tools_tier", "direct_tools_enabled"} & set(gw.bridge._stream_overrides()))
+gw, rec = asyncio.run(_tap_value("run:nonsense:1"))
+check("an unknown command button does nothing", not rec.replies)
 
 # Ein Tipp auf /help zeigt die Liste mit Tastatur.
 gw, rec = asyncio.run(_tap("help"))

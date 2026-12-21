@@ -912,7 +912,7 @@ async def web_fetch(url: str, max_chars: int = 4000) -> str:
     return f"[Fetched: {url}]\n\n{text}"
 
 
-async def check_status() -> dict:
+async def check_status(search: bool = True) -> dict:
     if not _SEARXNG_ENABLED:
         return {"ok": False, "reason": "disabled", "host": _SEARXNG_HOST,
                 "engines": _SEARXNG_ENGINES, "language": _SEARXNG_LANGUAGE}
@@ -927,6 +927,8 @@ async def check_status() -> dict:
             timeout=_httpx.Timeout(connect=3.0, read=3.0, write=3.0, pool=3.0),
         )
         if r.status_code < 400:
+            if not search:
+                return {"ok": True, "host": _SEARXNG_HOST}
             try:
                 r2 = await client.get(
                     f"{_SEARXNG_HOST}/search",

@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### Changed
+- **Telegram settings without typing:** `/models` shows one button per model, and just its number as the next message works too. `/planner`, `/preset`, `/ctx` and `/chat` do the same; `/tools`, `/gate`, `/restrict`, `/decider`, `/git`, `/follow` and the `/shutdown` confirmation have buttons. Any other message after such a list starts a run as usual.
+- **Telegram runs without web search when it cannot work:** if web search is on but SearXNG does not answer (Docker not running), the run gets no web tools and the start note says so. Messages with a link keep them.
+- `/tools` in Telegram also knows `research` and `browser` (the level set in the browser). `/mode automap` is gone.
+
+### Fixed
+- `/cancel` in Telegram also resets the model of the chat you are in.
+
 ## [1.8.5] - 2026-12-21
 
 ### Fixed

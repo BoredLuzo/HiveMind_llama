@@ -24,10 +24,11 @@ router = APIRouter(prefix="/websearch", tags=["Websearch"])
 
 
 @router.get("/status")
-async def websearch_status():
+async def websearch_status(search: bool = True):
+    """search=false only asks whether SearXNG answers, without a test search."""
     if not _ws_available():
         return JSONResponse({"ok": False, "reason": "websearch.py_missing"})
-    return await _ws_module().check_status()
+    return await _ws_module().check_status(search=search)
 
 
 @router.post("/config")

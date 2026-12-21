@@ -323,6 +323,11 @@ class HiveClient:
             raise HiveUnreachable(f"/models HTTP {r.status_code}")
         return r.json()
 
+    async def web_search_up(self) -> bool:
+        """Does SearXNG answer? Without a real search, so it costs nothing."""
+        r = await self._get("/websearch/status", params={"search": "false"})
+        return r.status_code == 200 and bool((r.json() or {}).get("ok"))
+
     async def get_presets(self) -> dict:
         r = await self._get("/presets")
         if r.status_code != 200:

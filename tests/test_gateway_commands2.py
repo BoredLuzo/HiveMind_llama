@@ -606,8 +606,8 @@ async def t_slash_and_pending():
 
     api.sent.clear()
     await gw.handle_owner_update(_p("/setModel", 2))
-    check("setModel without a number asks for it",
-          (gw._pending_cmd or {}).get("name") == "setmodel")
+    check("setModel without a number lists the models",
+          (gw._pending_cmd or {}).get("name") == "setmodel" and any("send its number" in t for _, t in api.sent))
     check("ask-back starts no run", gw.bridge.runs == [])
 
     api.sent.clear()
@@ -618,6 +618,22 @@ async def t_slash_and_pending():
     check("the numeric answer applied the model",
           any("Model set: m-two" in t for _, t in api.sent),
           f"({[t[:40] for _, t in api.sent]})")
+
+
+async def t_pick_then_talk():
+    """/models + "2" picks; after /models any other text is a normal prompt."""
+    gw, st, api = _gw("gwcmd_pick_")
+    await process_update(gw, _msg("/models", 60))
+    await process_update(gw, _msg("3", 61))
+    check("/models, then just the number", st.data["run_overrides"].get("model") == "m-three" and gw.bridge.runs == [])
+    await process_update(gw, _msg("/models", 62))
+    await process_update(gw, _msg("how are you", 63))
+    await asyncio.sleep(0)
+    await process_update(gw, _msg("2", 64))
+    await asyncio.sleep(0)
+    check("other text starts a run and closes the list",
+          gw.bridge.runs == ["how are you", "2"] and st.data["run_overrides"].get("model") == "m-three",
+          f"({gw.bridge.runs})")
 
 
 async def t_send_file():
@@ -734,6 +750,7 @@ async def _main():
     t_stop_verb()
     await t_recover_deny()
     await t_slash_and_pending()
+    await t_pick_then_talk()
     await t_help()
     await t_setup_token()
     await t_send_file()

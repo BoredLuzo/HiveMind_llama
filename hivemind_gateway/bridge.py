@@ -1010,6 +1010,7 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             self.state.data["mode_engine_seen"] = str(
                 (_s or {}).get("mode") or "")
             self.state.save()
+        _web_off = await self._web_search_down(q, _s)
         _appr_mode = self._effective_approval_mode(_s)
         # CHAT-RUNCONF: this chat answers with the parameters it started
         # with (see _chat_runconf). sel_mode below comes from the pin, not
@@ -1050,10 +1051,12 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             _model_line = (f"planner: {_planner_mdl or 'engine default'}\n"
                            f"coder: {_coder_mdl or 'engine default'}")
         if _restricted:
-            _model_line += ("\nlimited: can search the web and answer - no "
+            _model_line += (f"\nlimited: can {'only' if _web_off else 'search the web and'} answer - no "
                             "shell, no file changes (turn off 'Restrict "
                             "phone runs' in the UI to unlock; approval "
                             "cards will still ask first)")
+        if _web_off:
+            _model_line += "\n🌐 web search: off for this run, SearXNG does not answer (is Docker running?)"
         # the info note is PERMANENT (never status-edited): mode/models/
         # approvals/workspace stay visible in the chat while the separate
         # progress message carries the transient ⏳/✅ states. Both sends
@@ -1119,6 +1122,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             # source marker: lets the engine suppress desktop toasts for
             # phone runs (the phone surface answers approvals/questions)
             ov["source"] = "telegram"
+            if _web_off:
+                ov["duo_websearch_enabled"] = ov["pipeline_websearch_enabled"] = False
             if _restricted:
                 ov["phone_restricted"] = True
             if _appr_mode in ("ask", "deny"):

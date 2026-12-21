@@ -344,12 +344,38 @@ async def t_models_flow():
     hive = ModelsHive()
     br, st, ms = _mk("gwbr_models_", hive)
 
-    # /models list with flags
-    out = await br.models_text()
-    check("models numbered", "1. m-a" in out and "3. m-c" in out)
-    check("models show flags", "[thinking]" in out
-          and "[thinking+vision]" in out)
-    check("models hint", "/setModel" in out)
+    # /models: one button per model, numbered like /setModel counts
+    def _buttons(kb):
+        return [(b["text"], b["callback_data"]) for r in kb["inline_keyboard"] for b in r]
+
+    out, kb = await br.picker("setmodel")
+    check("models: buttons with number and abilities, none chosen yet",
+          _buttons(kb) == [("✓ Same as in the browser", "run:setmodel:off"), ("1. m-a 💭", "run:setmodel:1"),
+                           ("2. m-b", "run:setmodel:2"), ("3. m-c 💭 👁", "run:setmodel:3")], repr(_buttons(kb)))
+    _, kb = await br.picker("preset")
+    check("presets are listed the same way",
+          _buttons(kb) == [("1. code", "run:preset:1"), ("2. write", "run:preset:2")], repr(_buttons(kb)))
+    _, kb = await br.picker("ctx")
+    check("ctx sizes as buttons", ("32k", "run:ctx:32768") in _buttons(kb) and ("Engine default", "run:ctx:off") in _buttons(kb))
+    check("a typed 32k is understood", "32768" in await br.ctx_text("32k") and st.data["run_overrides"]["coder_ctx"] == 32768)
+    await br.ctx_text("16")
+    check("a bare 16 means 16k, not 16 tokens", st.data["run_overrides"]["coder_ctx"] == 16384)
+    await br.ctx_text("off")
+    st.data["mode"] = "automap"
+    check("a saved mode that no longer exists falls back to the browser's",
+          br.effective_phone_mode({"mode": "auto"}) == ("auto", "frontend") and not st.data["mode"])
+    many = [f"some-long-model-name-{i}:latest-q4_k_m" for i in range(1, 151)]
+    small, hive.get_models = hive.get_models, None
+
+    async def _many():
+        return {"models": many}
+
+    hive.get_models = _many
+    out, kb = await br.picker("planner")
+    check("a long list stays within Telegram's limits, the rest is there by number",
+          len(_buttons(kb)) <= 100 and len(json.dumps(kb)) < 10000 and len(out) < 4096
+          and "150. " + many[149] in out, f"({len(_buttons(kb))}, {len(json.dumps(kb))}, {len(out)})")
+    hive.get_models = small
 
     # /setModel: applies IMMEDIATELY (no quiz)
     out = await br.set_model("2")
@@ -360,7 +386,49 @@ async def t_models_flow():
     out = await br.set_model("99")
     check("setmodel range error", "out of range" in out)
     out = await br.set_model("abc")
-    check("setmodel non-numeric usage", "Usage" in out)
+    check("setmodel non-numeric usage", "not a number" in out)
+    _, kb = await br.picker("setmodel")
+    check("the chosen model is marked", ("✓ 2. m-b", "run:setmodel:2") in _buttons(kb))
+    st.data["chat_runconf"] = {"chat01": {"run_overrides": {"model": "m-b"}, "mode": ""}}
+    await br.set_model("off")
+    check("back to the browser's model, also in the current chat",
+          "model" not in st.data["run_overrides"] and not st.data.get("chat_runconf"))
+    st.data["chat_runconf"] = {"chat01": {"run_overrides": {"model": "m-b"}, "mode": ""}}
+    br.reset_overrides()
+    check("/cancel resets the current chat too", not st.data.get("chat_runconf"))
+    await br.set_model("2")
+
+    # web search is on in the browser, but SearXNG may be down
+    asked = []
+
+    async def _down():
+        asked.append(1)
+        return False
+
+    async def _up():
+        return True
+
+    keep, hive.web_search_up = hive.settings, _down
+
+    async def _web_on():
+        return {"duo_websearch_enabled": True, "mode": "simple"}
+
+    hive.settings = _web_on
+    ms.messages.clear()
+    await br.start_text_run("what is new today")
+    _ov = hive.stream_bodies[-1]["overrides"]
+    check("SearXNG down: the run gets no web tools and the start note says so",
+          _ov.get("duo_websearch_enabled") is False and _ov.get("pipeline_websearch_enabled") is False
+          and "web search: off" in str(ms.messages), repr(_ov))
+    await br.start_text_run("read https://example.com/a")
+    check("a link keeps the web tools", "duo_websearch_enabled" not in hive.stream_bodies[-1]["overrides"] and len(asked) == 1)
+    hive.web_search_up = _up
+    await br.start_text_run("what is new today")
+    check("SearXNG up: nothing changes", "duo_websearch_enabled" not in hive.stream_bodies[-1]["overrides"])
+    hive.settings = keep
+    hive.web_search_up = _down
+    await br.start_text_run("what is new today")
+    check("web search switched off: nobody asks", len(asked) == 1)
 
     # /ctx: coder + planner ctx override, rides the run body
     out = await br.ctx_text("16384")
@@ -805,7 +873,7 @@ async def t_takeover():
           br2.hive.stream_bodies[-1].get("workspace") == str(ws_dir))
 
     # /tools: state -> run body
-    check("tools default = engine", "engine default" in br2.tools_text(""))
+    check("tools default = engine", "same as in the browser" in br2.tools_text(""))
     br2.tools_text("off")
     await br2.start_text_run("q")
     check("tools off rides the run body",

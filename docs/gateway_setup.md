@@ -110,7 +110,8 @@ token; stop that other instance and start again.
 - **A run that did not finish** shows a **Continue** button. The chat keeps the
   files it changed and its last steps, so the next run knows where to go on.
 - **Chat & control:** `/new` (fresh chat), `/chat` (switch/list chats), `/follow <on|off>` (button for the last PC chat, default `on`), `/stop`, `/status`, `/verbose`, `/workspace <path>`, `/send <path>`, `/cron` (automations), `/purge`, `/shutdown`.
-- **Mode & models:** `/mode <auto|agentic|chat|pipeline|automap|browser>` (bare `/mode` shows buttons; `browser` = no own mode, use the one set in the browser), `/effort` (buttons from auto to max or an own value like `/effort 0.85`, applies from the next run), `/models`, `/setModel <nr>` (applies immediately), `/preset <nr>`, `/ctx <nr|off>`, `/cancel` (clears phone model/ctx overrides), `/planner`, `/decider`.
+- **Mode & models:** `/mode <auto|agentic|chat|pipeline|browser>` (bare `/mode` shows buttons; `browser` = no own mode, use the one set in the browser), `/effort` (buttons from auto to max or an own value like `/effort 0.85`, applies from the next run), `/models` (tap a model or send just its number), `/preset`, `/ctx` and `/planner` (the same), `/setModel <nr>`, `/cancel` (clears phone model/ctx overrides), `/decider`.
+- **Web search:** if it is switched on but SearXNG does not answer (Docker not running), a phone run starts without the web tools and the start note says so. A message with a link keeps them.
 - **Security & approvals:** `/restrict <on|off>`, `/gate <on|ask|deny|off>`, `/tools`, `/lock`, `/help`.
 - **Single run queue:** HiveMind runs one thing at a time. While a browser run works and mirroring is off, the bot asks you to wait.
 

@@ -159,6 +159,22 @@ def test_websearch_offline_fast_fail() -> None:
             f"(calls={calls}, res={res})",
         )
 
+    # check_status(search=False) asks for reachability only, no test search
+    urls = []
+
+    class _UpClient:
+        async def get(self, url, **kwargs):
+            urls.append(url)
+            return httpx.Response(200, json={})
+
+    async def _up_client():
+        return _UpClient()
+
+    with mock.patch.object(ws, "_get_client_async", _up_client), mock.patch.object(ws, "_SEARXNG_ENABLED", True):
+        res = asyncio.run(ws.check_status(search=False))
+    check("check_status(search=False) sends no search",
+          res.get("ok") is True and len(urls) == 1 and urls[0].endswith("/healthz"), f"({urls}, {res})")
+
     # 4b) _fetch_searxng_json: ConnectTimeout does NOT retry (1 call), ReadTimeout retries once (2 calls)
     ct_calls = 0
 

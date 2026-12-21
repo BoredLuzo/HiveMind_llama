@@ -23,6 +23,7 @@ import datetime as _dt
 import logging
 import os
 import sys
+import re
 import time
 from collections import defaultdict, deque
 from collections.abc import Iterator
@@ -582,6 +583,29 @@ class Gateway:
                 {"text": "✖ Cancel", "callback_data": "cmdcancel"}]]},
         )
 
+    async def _show_picker(self, p, name: str) -> None:
+        """List the choices; a tap or just the number as the next message picks."""
+        name = "setmodel" if name == "models" else name
+        try:
+            text, keyboard = await self.bridge.picker(name)
+        except (HiveUnreachable, HTTPError, OSError) as exc:
+            await self.reply(p.chat_id, f"🔌 HiveMind unreachable: {exc}",
+                             reply_to_message_id=p.message_id)
+            return
+        self._pending_cmd = {"name": name, "ts": time.time(), "number": True}
+        await self.reply(p.chat_id, text, reply_to_message_id=p.message_id,
+                         reply_markup=keyboard)
+
+    async def handle_run_callback(self, p: gw_auth.ParsedUpdate) -> None:
+        """A tap on a value button: the same as typing "/name value"."""
+        _, name, value = str(p.text).split(":", 2)
+        if name not in gw_commands.COMMAND_SPEC:
+            log.info("[BUTTON] unknown command callback %r", p.text)
+            return
+        self._pending_clear()
+        await self._toast(p, f"/{name} {value}")
+        await self._dispatch_named(p, name, value)
+
     async def _dispatch_named(self, p, name: str, arg: str = "") -> None:
         """Run a command by name through the normal typed-command path."""
         text = f"/{name}" + (f" {arg}" if arg else "")
@@ -633,6 +657,10 @@ class Gateway:
             return False
         value = str(p.text or "").strip()
         if not value:
+            return False
+        if pend.get("number") and not (re.fullmatch(r"\d+k?", value.lower()) or gw_commands.is_cancel(value)):
+            # a list was open, but this is a new prompt or command
+            self._pending_clear()
             return False
         if value.startswith("/"):
             _first_tok = value.split(None, 1)[0].lstrip("/").split("@", 1)[0].lower()
@@ -695,6 +723,8 @@ class Gateway:
                                  reply_to_message_id=p.message_id)
             return
         name, arg = cmd
+        if name == "models" or (not arg and name in gw_commands.PICKERS):
+            return await self._show_picker(p, name)
         if not arg and gw_commands.wants_arg_first(name):
             # ASK-BACK (2026-10-21): never run a command that needs a value
             # with an empty one - ask, then take the value as the next message.
@@ -774,7 +804,9 @@ class Gateway:
                              f"🔴 Will SHUT DOWN THE PC in {_buf} s. Confirm "
                              f"within 15 min:\n/shutdown {_code}\n"
                              f"(/shutdown cancel aborts){_run_note}",
-                             reply_to_message_id=p.message_id)
+                             reply_to_message_id=p.message_id,
+                             reply_markup=gw_commands.value_keyboard(
+                                 "shutdown", [("🔴 Shut down", _code), ("Cancel", "cancel")], per_row=2))
         elif name == "restrict":
             # R6 (owner): /restrict on|off from the phone - the UI toggle's
             # chat twin. ON: phone runs limited to web/reading/chat; OFF:
@@ -784,7 +816,8 @@ class Gateway:
                 cur = "on" if getattr(self, "phone_restricted", True) else "off"
                 await self.reply(p.chat_id,
                                  f"Phone restriction: {cur}. Use /restrict on|off.",
-                                 reply_to_message_id=p.message_id)
+                                 reply_to_message_id=p.message_id,
+                                 reply_markup=gw_commands.fixed_keyboard(name, ""))
                 return
             _ron = arg_l == "on"
             try:
@@ -895,15 +928,18 @@ class Gateway:
             await self.cmd_send_file(p, arg)
         elif name == "tools":
             await self.reply(p.chat_id, self.bridge.tools_text(arg),
-                             reply_to_message_id=p.message_id)
+                             reply_to_message_id=p.message_id,
+                             reply_markup=gw_commands.fixed_keyboard(name, arg))
         elif name == "gate":
             await self.reply(p.chat_id,
                              await self.bridge.gate_text(arg),
-                             reply_to_message_id=p.message_id)
+                             reply_to_message_id=p.message_id,
+                             reply_markup=gw_commands.fixed_keyboard(name, arg))
         elif name == "git":
             await self.reply(p.chat_id,
                              await self.bridge.git_text(arg),
-                             reply_to_message_id=p.message_id)
+                             reply_to_message_id=p.message_id,
+                             reply_markup=gw_commands.fixed_keyboard(name, arg))
         elif name == "ctx":
             await self.reply(p.chat_id,
                              await self.bridge.ctx_text(arg),
@@ -929,7 +965,8 @@ class Gateway:
                              reply_to_message_id=p.message_id)
         elif name == "decider":
             await self.reply(p.chat_id, await self.bridge.decider_text(arg),
-                             reply_to_message_id=p.message_id)
+                             reply_to_message_id=p.message_id,
+                             reply_markup=gw_commands.fixed_keyboard(name, arg))
         elif name == "verbose":
             await self.reply(p.chat_id, self.bridge.toggle_verbose(),
                              reply_to_message_id=p.message_id)
@@ -952,9 +989,8 @@ class Gateway:
                 "on = when the browser used another chat in the last hour, a "
                 "button lets you switch to it.\noff = no button.\n"
                 "The phone never changes chats by itself.",
-                reply_to_message_id=p.message_id)
-        elif name == "models":
-            await self._owner_bridge_call(p, self.bridge.models_text())
+                reply_to_message_id=p.message_id,
+                reply_markup=gw_commands.fixed_keyboard(name, arg))
         elif name == "setmodel":
             await self._owner_bridge_call(p, self.bridge.set_model(arg))
         elif name == "cancel":
@@ -1655,6 +1691,7 @@ async def _dispatch_owner_callback(gw: Gateway, p: gw_auth.ParsedUpdate) -> None
         ("usechat:", gw.handle_usechat_callback),
         ("effort:", gw.handle_effort_callback),
         ("mode:", gw.handle_mode_callback),
+        ("run:", gw.handle_run_callback),
         ("gate:", gw.handle_gate_callback),
     )
     for prefix, handler in prefix_handlers:
