@@ -22,8 +22,8 @@ import asyncio
 import datetime as _dt
 import logging
 import os
-import sys
 import re
+import sys
 import time
 from collections import defaultdict, deque
 from collections.abc import Iterator
@@ -585,7 +585,6 @@ class Gateway:
 
     async def _show_picker(self, p, name: str) -> None:
         """List the choices; a tap or just the number as the next message picks."""
-        name = "setmodel" if name == "models" else name
         try:
             text, keyboard = await self.bridge.picker(name)
         except (HiveUnreachable, HTTPError, OSError) as exc:
@@ -658,7 +657,7 @@ class Gateway:
         value = str(p.text or "").strip()
         if not value:
             return False
-        if pend.get("number") and not (re.fullmatch(r"\d+k?", value.lower()) or gw_commands.is_cancel(value)):
+        if pend.get("number") and not (re.fullmatch(r"\d+k?|off", value.lower()) or gw_commands.is_cancel(value)):
             # a list was open, but this is a new prompt or command
             self._pending_clear()
             return False
@@ -723,7 +722,9 @@ class Gateway:
                                  reply_to_message_id=p.message_id)
             return
         name, arg = cmd
-        if name == "models" or (not arg and name in gw_commands.PICKERS):
+        if name == "models":  # /models 3 = /setModel 3
+            name = "setmodel"
+        if not arg and name in gw_commands.PICKERS:
             return await self._show_picker(p, name)
         if not arg and gw_commands.wants_arg_first(name):
             # ASK-BACK (2026-10-21): never run a command that needs a value
@@ -761,6 +762,13 @@ class Gateway:
                 self._shutdown_armed = None
                 _armed = None
             a = (arg or "").strip()
+            if a.startswith("confirm "):  # the button on the card
+                a = a.removeprefix("confirm ")
+                if not _armed:
+                    # without this the old code would count as seconds
+                    await self.reply(p.chat_id, "⌛ This confirmation has expired. /shutdown starts a new one.",
+                                     reply_to_message_id=p.message_id)
+                    return
 
             if a == "cancel":
                 self._shutdown_armed = None
@@ -806,7 +814,7 @@ class Gateway:
                              f"(/shutdown cancel aborts){_run_note}",
                              reply_to_message_id=p.message_id,
                              reply_markup=gw_commands.value_keyboard(
-                                 "shutdown", [("🔴 Shut down", _code), ("Cancel", "cancel")], per_row=2))
+                                 "shutdown", [("🔴 Shut down", f"confirm {_code}"), ("Cancel", "cancel")], per_row=2))
         elif name == "restrict":
             # R6 (owner): /restrict on|off from the phone - the UI toggle's
             # chat twin. ON: phone runs limited to web/reading/chat; OFF:

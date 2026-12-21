@@ -212,7 +212,7 @@ def mode_keyboard(current: str) -> dict:
 
 # Commands that list something to pick from when sent without a value. The
 # next message may be just the number.
-PICKERS = ("models", "setmodel", "planner", "preset", "ctx", "chat")
+PICKERS = ("setmodel", "planner", "preset", "ctx", "chat")
 # Commands with a few fixed values: shown as buttons below the current state.
 _FIXED_CHOICES = {"follow": ("on", "off"), "decider": ("on", "off", "shadow"),
                   "tools": ("off", "websearch", "research", "mcp", "python", "full", "browser"),
@@ -224,6 +224,13 @@ def value_keyboard(name: str, options: list[tuple[str, str]], per_row: int = 1) 
     """One button per (label, value); a tap runs "/name value"."""
     buttons = [{"text": label, "callback_data": f"run:{name}:{value}"} for label, value in options]
     return {"inline_keyboard": [buttons[i:i + per_row] for i in range(0, len(buttons), per_row)]}
+
+
+def item_value(name: str, item: str, number: int) -> str:
+    """What the button of a listed item sends: the item itself, so an old card
+    still means the same after the list changed. Telegram takes 64 bytes, a
+    longer name falls back to its number."""
+    return item if len(f"run:{name}:{item}".encode()) <= 64 else str(number)
 
 
 def fixed_keyboard(name: str, arg: str) -> dict | None:

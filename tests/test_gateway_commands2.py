@@ -625,6 +625,14 @@ async def t_pick_then_talk():
     gw, st, api = _gw("gwcmd_pick_")
     await process_update(gw, _msg("/models", 60))
     await process_update(gw, _msg("3", 61))
+    await process_update(gw, _msg("/models 1", 65))
+    check("/models with the number right away", st.data["run_overrides"].get("model") == "m-one")
+    await process_update(gw, _msg("/ctx 8k", 66))
+    await process_update(gw, _msg("/ctx", 67))
+    await process_update(gw, _msg("off", 68))
+    check("'off' answers the list too", "coder_ctx" not in st.data["run_overrides"] and gw.bridge.runs == [])
+    await process_update(gw, _msg("/models", 69))
+    await process_update(gw, _msg("3", 70))
     check("/models, then just the number", st.data["run_overrides"].get("model") == "m-three" and gw.bridge.runs == [])
     await process_update(gw, _msg("/models", 62))
     await process_update(gw, _msg("how are you", 63))
@@ -634,6 +642,19 @@ async def t_pick_then_talk():
     check("other text starts a run and closes the list",
           gw.bridge.runs == ["how are you", "2"] and st.data["run_overrides"].get("model") == "m-three",
           f"({gw.bridge.runs})")
+
+
+async def t_old_shutdown_button():
+    """A tap on an expired card must not arm a new shutdown (code read as seconds)."""
+    gw, st, api = _gw("gwcmd_shutdown_")
+    await gw._dispatch_named(_p("x"), "shutdown", "confirm 0042")
+    check("expired shutdown button arms nothing",
+          getattr(gw, "_shutdown_armed", None) is None and "expired" in api.sent[-1][1], f"({api.sent})")
+    await gw._dispatch_named(_p("x"), "shutdown")
+    check("/shutdown arms and asks", gw._shutdown_armed is not None)
+    await gw._dispatch_named(_p("x"), "shutdown", "confirm 99999")
+    check("an old button does not confirm a newer card",
+          gw._shutdown_armed is not None and "Wrong code" in api.sent[-1][1])
 
 
 async def t_send_file():
@@ -751,6 +772,7 @@ async def _main():
     await t_recover_deny()
     await t_slash_and_pending()
     await t_pick_then_talk()
+    await t_old_shutdown_button()
     await t_help()
     await t_setup_token()
     await t_send_file()

@@ -10,6 +10,7 @@ answering the phone with "offline".
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 from typing import Any
 
 import httpx
@@ -338,7 +339,7 @@ class HiveClient:
         """POST /presets/{name}/load — GLOBAL state: sets the engine's
         active preset for UI and phone alike. The bridge warns about
         that in its confirmation."""
-        return await self._post_json(f"/presets/{name}/load", {})
+        return await self._post_json(f"/presets/{quote(name, safe='')}/load", {})
 
     # -- Automations (engine-owned scheduler, 2026-11-05) -----------------
     # The gateway owns the /cron UX; the engine owns the schedule + firing.

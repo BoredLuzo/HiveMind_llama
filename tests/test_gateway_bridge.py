@@ -350,11 +350,11 @@ async def t_models_flow():
 
     out, kb = await br.picker("setmodel")
     check("models: buttons with number and abilities, none chosen yet",
-          _buttons(kb) == [("✓ Same as in the browser", "run:setmodel:off"), ("1. m-a 💭", "run:setmodel:1"),
-                           ("2. m-b", "run:setmodel:2"), ("3. m-c 💭 👁", "run:setmodel:3")], repr(_buttons(kb)))
+          _buttons(kb) == [("✓ Same as in the browser", "run:setmodel:off"), ("1. m-a 💭", "run:setmodel:m-a"),
+                           ("2. m-b", "run:setmodel:m-b"), ("3. m-c 💭 👁", "run:setmodel:m-c")], repr(_buttons(kb)))
     _, kb = await br.picker("preset")
     check("presets are listed the same way",
-          _buttons(kb) == [("1. code", "run:preset:1"), ("2. write", "run:preset:2")], repr(_buttons(kb)))
+          _buttons(kb) == [("1. code", "run:preset:code"), ("2. write", "run:preset:write")], repr(_buttons(kb)))
     _, kb = await br.picker("ctx")
     check("ctx sizes as buttons", ("32k", "run:ctx:32768") in _buttons(kb) and ("Engine default", "run:ctx:off") in _buttons(kb))
     check("a typed 32k is understood", "32768" in await br.ctx_text("32k") and st.data["run_overrides"]["coder_ctx"] == 32768)
@@ -364,7 +364,7 @@ async def t_models_flow():
     st.data["mode"] = "automap"
     check("a saved mode that no longer exists falls back to the browser's",
           br.effective_phone_mode({"mode": "auto"}) == ("auto", "frontend") and not st.data["mode"])
-    many = [f"some-long-model-name-{i}:latest-q4_k_m" for i in range(1, 151)]
+    many = [f"some-long-model-name-{i}:latest-q4_k_m" for i in range(1, 150)] + ["x" * 80]
     small, hive.get_models = hive.get_models, None
 
     async def _many():
@@ -375,7 +375,19 @@ async def t_models_flow():
     check("a long list stays within Telegram's limits, the rest is there by number",
           len(_buttons(kb)) <= 100 and len(json.dumps(kb)) < 10000 and len(out) < 4096
           and "150. " + many[149] in out, f"({len(_buttons(kb))}, {len(json.dumps(kb))}, {len(out)})")
+    check("no button is larger than Telegram allows",
+          all(len(d.encode()) <= 64 for _, d in _buttons(kb)))
+    many.insert(0, "y" * 80)
+    _, kb = await br.picker("planner")
+    check("a name that is too long is sent by its number", _buttons(kb)[1][1] == "run:planner:1")
+    await br.planner_text("1")
+    check("and picks the same model", st.data["run_overrides"].get("planner_model") == "y" * 80)
+    await br.planner_text("off")
     hive.get_models = small
+    await br.set_model("m-c")  # a button from an older list: the name decides, not the position
+    check("a button means its model", st.data["run_overrides"]["model"] == "m-c")
+    check("a model that is gone is not replaced by another one",
+          "No model" in await br.set_model("m-old") and st.data["run_overrides"]["model"] == "m-c")
 
     # /setModel: applies IMMEDIATELY (no quiz)
     out = await br.set_model("2")
@@ -384,11 +396,11 @@ async def t_models_flow():
     check("setmodel points at /ctx and /preset",
           "/ctx" in out and "/preset" in out)
     out = await br.set_model("99")
-    check("setmodel range error", "out of range" in out)
+    check("setmodel range error", "No model '99'" in out)
     out = await br.set_model("abc")
-    check("setmodel non-numeric usage", "not a number" in out)
+    check("setmodel unknown name", "No model 'abc'" in out)
     _, kb = await br.picker("setmodel")
-    check("the chosen model is marked", ("✓ 2. m-b", "run:setmodel:2") in _buttons(kb))
+    check("the chosen model is marked", ("✓ 2. m-b", "run:setmodel:m-b") in _buttons(kb))
     st.data["chat_runconf"] = {"chat01": {"run_overrides": {"model": "m-b"}, "mode": ""}}
     await br.set_model("off")
     check("back to the browser's model, also in the current chat",
@@ -460,7 +472,7 @@ async def t_models_flow():
     check("preset 1 loads globally", hive.loaded_presets == ["code"]
           and "code" in out)
     out = await br.preset_text("9")
-    check("preset range error", "out of range" in out)
+    check("preset range error", "No preset '9'" in out)
 
     # /gate: approval policy via single-key settings post
     out = await br.gate_text("ask")

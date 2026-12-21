@@ -7,6 +7,7 @@
 
 ### Fixed
 - `/cancel` in Telegram also resets the model of the chat you are in.
+- `/chat <id>` in Telegram works for ids made of digits only, and presets with special characters in the name load.
 
 ## [1.8.5] - 2026-12-21
 

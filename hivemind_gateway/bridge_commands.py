@@ -636,13 +636,13 @@ class _BridgeCommandsMixin:
     async def picker(self, name: str) -> tuple[str, dict]:
         """What a bare /models, /planner, /preset, /ctx or /chat shows: the
         current value and a button per choice, numbered like the command."""
-        from .commands import value_keyboard
+        from .commands import item_value, value_keyboard
         ov = self.state.data.get("run_overrides") or {}
         if name == "chat":
             text = await self.chat_text("")
             chats = self.state.data.get("last_chat_list") or []
             return text, value_keyboard("chat", [
-                (f"{i}. {c['title'][:38]}", str(i)) for i, c in enumerate(chats, 1)
+                (f"{i}. {c['title'][:38]}", c["id"]) for i, c in enumerate(chats, 1)
             ] + [("Last PC chat", "auto")])
         if name == "ctx":
             return ((await self.ctx_text("")) + "\nTap a size or send a number (32k or 32768).",
@@ -652,7 +652,8 @@ class _BridgeCommandsMixin:
             names = self._preset_names(await self.hive.get_presets())
             return (("Load which preset? It applies to the phone and the browser.\n"
                      "Tap it or send its number.") if names else "No presets saved yet.",
-                    value_keyboard("preset", [(f"{i}. {n}", str(i)) for i, n in enumerate(names, 1)]))
+                    value_keyboard("preset", [
+                        (f"{i}. {n}", item_value("preset", n, i)) for i, n in enumerate(names, 1)]))
         planner = name == "planner"
         data = await self.hive.get_models()
         models = data.get("models") or []
@@ -669,10 +670,18 @@ class _BridgeCommandsMixin:
                 f"{current or reset[0].lower() + reset[1:]}\n"
                 "Tap a model or send its number. 💭 thinks · 👁 sees images · 🔧 uses tools")
         shown = self.MODEL_BUTTONS_MAX
+        command = "planner" if planner else "setmodel"
         options = [(("" if current else "✓ ") + reset, "off")]
-        options += [(label, str(i)) for i, label in enumerate(labels[:shown], 1)]
-        return ("\n".join([head, *labels[shown:]]),
-                value_keyboard("planner" if planner else "setmodel", options))
+        options += [(label, item_value(command, m, i))
+                    for i, (label, m) in enumerate(zip(labels[:shown], models), 1)]
+        return "\n".join([head, *labels[shown:]]), value_keyboard(command, options)
+
+    @staticmethod
+    def _pick(items: list[str], arg: str) -> str | None:
+        """The item called arg (buttons) or with that number in the list."""
+        if arg in items:
+            return arg
+        return items[int(arg) - 1] if arg.isdecimal() and 1 <= int(arg) <= len(items) else None
 
     @staticmethod
     def _preset_names(raw) -> list[str]:
@@ -682,25 +691,22 @@ class _BridgeCommandsMixin:
         return [x if isinstance(x, str) else str(x.get("name", "?")) for x in (raw or [])]
 
     async def set_model(self, arg: str) -> str:
-        """Pick a model by /models number - applies IMMEDIATELY to
+        """Pick a model by /models number or name - applies IMMEDIATELY to
         upcoming runs (no quiz). ctx via /ctx, preset via /preset."""
-        if (arg or "").strip().lower() in ("off", "browser", "default"):
+        arg = (arg or "").strip()
+        if arg.lower() in ("off", "browser", "default"):
             self.state.data.setdefault("run_overrides", {}).pop("model", None)
             self._invalidate_chat_runconf()
             self.state.save()
             return "✅ Model for phone runs: same as in the browser"
         try:
-            idx = int((arg or "").strip())
-        except ValueError:
-            return "❌ That is not a number. /models shows the list."
-        try:
             data = await self.hive.get_models()
         except (HiveUnreachable, OSError) as exc:
             return f"🔌 HiveMind unreachable: {exc}"
         models = data.get("models") or []
-        if not (1 <= idx <= len(models)):
-            return (f"❌ {idx} out of range 1–{len(models)}. List: /models")
-        name = models[idx - 1]
+        name = self._pick(models, arg)
+        if name is None:
+            return f"❌ No model '{arg}' in the list (1–{len(models)}): /models"
         prof = next((p for p in (data.get("profiles") or [])
                      if p.get("name") == name), {})
         can_think = bool(prof.get("thinking"))
@@ -750,46 +756,41 @@ class _BridgeCommandsMixin:
         if a in ("", "status"):
             cur = ov.get("planner_model")
             return ("planner model: " + (cur or "inherits the coder model")
-                    + ".\n/planner <number from /models> | /planner off")
+                    + ". Change it with /planner")
         if a in ("off", "aus"):
             ov.pop("planner_model", None)
             self._invalidate_chat_runconf()
             self.state.save()
             return "planner model cleared - inherits the coder model."
         try:
-            idx = int(a)
-        except ValueError:
-            return "❌ /planner <number from /models> | /planner off"
-        try:
             data = await self.hive.get_models()
         except (HiveUnreachable, OSError) as exc:
             return f"🔌 HiveMind unreachable: {exc}"
         models = data.get("models") or []
-        if not (1 <= idx <= len(models)):
-            return f"❌ {idx} out of range 1–{len(models)}. List: /models"
-        ov["planner_model"] = models[idx - 1]
+        name = self._pick(models, a)
+        if name is None:
+            return f"❌ No model '{a}' in the list (1–{len(models)}): /planner"
+        ov["planner_model"] = name
         self._invalidate_chat_runconf()
         self.state.save()
-        return f"✅ planner model: {models[idx - 1]} (duo runs)."
+        return f"✅ planner model: {name} (duo runs)."
 
     async def preset_text(self, arg: str) -> str:
         """/preset <no> - load a preset globally (phone + UI)."""
         a = (arg or "").strip()
-        if not a.isdigit() or int(a) < 1:
-            return "Usage: /preset <number>."
         try:
             raw = await self.hive.get_presets()
         except (HiveUnreachable, OSError) as exc:
             return f"🔌 Presets unavailable: {exc}"
         names = self._preset_names(raw)
-        pick = int(a)
-        if pick > len(names):
-            return f"❌ Preset {pick} out of range 1–{len(names)}."
-        resp = await self.hive.load_preset(names[pick - 1])
+        name = self._pick(names, a)
+        if name is None:
+            return f"❌ No preset '{a}' in the list (1–{len(names)}): /preset"
+        resp = await self.hive.load_preset(name)
         if getattr(resp, "status_code", 500) >= 300:
-            return (f"❌ Preset '{names[pick - 1]}' could not be loaded - "
+            return (f"❌ Preset '{name}' could not be loaded - "
                     "nothing changed.")
-        return (f"✅ Preset '{names[pick - 1]}' loaded (global - phone + "
+        return (f"✅ Preset '{name}' loaded (global - phone + "
                 "UI).")
 
     async def chat_text(self, arg: str) -> str:
@@ -817,7 +818,7 @@ class _BridgeCommandsMixin:
                     for c in (chats or [])[:10] if isinstance(c, dict) and c.get("id")
                 ]
             picked = None
-            if a.isdigit():
+            if a.isdigit() and len(a) < 8:  # 8 digits are a chat id
                 idx = int(a)
                 if 1 <= idx <= len(cached):
                     picked = cached[idx - 1]
