@@ -772,7 +772,7 @@ async function loadSoulInsights() {
     // One group per project, the project with the newest note first;
     // inside a group the newest note first (the server sends them that way).
     const groups = [];
-    const byWs = {};
+    const byWs = Object.create(null);
     data.insights.forEach(function(ins) {
       const ws = String(ins.workspace || '');
       if (!byWs[ws]) { byWs[ws] = []; groups.push(ws); }
@@ -786,7 +786,7 @@ async function loadSoulInsights() {
         const when = String(ins.saved_at || '').slice(0, 16).replace('T', ' ');
         return '<div class="insight-row" style="border-bottom:1px solid #1e2a38;padding:5px 2px">' +
           '<span style="' + mono + 'font-size:10px;color:' + scoreColor + ';font-weight:600">' + ins.relevance_score.toFixed(2) + '</span>' +
-          '<span style="' + mono + 'font-size:9px;color:#7a8fa8;margin-left:4px">\u00d7' + ins.merge_count + ' \u00b7 ' + esc(ins.source) +
+          '<span style="' + mono + 'font-size:9px;color:#7a8fa8;margin-left:4px">\u00d7' + (Number(ins.merge_count) || 1) + ' \u00b7 ' + esc(ins.source) +
             (when ? ' \u00b7 ' + esc(when) : '') + '</span>' +
           '<div style="' + mono + 'font-size:9px;color:#c8d8e8;margin-top:2px">' + esc((ins.insight || '').slice(0, 100)) + '</div>' +
           (ins.trigger_path ? '<div style="' + mono + 'font-size:8px;color:#5a6a7a;margin-top:1px">' + esc(ins.trigger_path) + '</div>' : '') +
@@ -1162,13 +1162,34 @@ async function triggerSoulEvolution(force) {
 
 // ── Skills (C-6, Phase 1) ────────────────────────────────────────────────
 // listId: the Agents card list (default) or the SOUL tab list. Both get the
+function _activeSkillsWorkspace() {
+  return String((typeof S !== 'undefined' && (S.currentChatWorkspace || S.workspace)) || '').trim();
+}
+
+function _skillsUrl(base) {
+  const ws = _activeSkillsWorkspace();
+  return ws ? (base + '?workspace=' + encodeURIComponent(ws)) : base;
+}
+
+function refreshAllSkillsUIs(skipListId) {
+  ['skills-list', 'skills-list-soul', 'skills-list-models'].forEach(function(id) {
+    if (id === skipListId) return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (id === 'skills-list' || el.querySelector('.skill-head')) {
+      loadSkillsUI(id);
+    }
+  });
+  refreshSkillsChip();
+}
+
 // same head (settings, import, write) so the skill settings live in either place.
 async function loadSkillsUI(listId) {
   const listEl = document.getElementById(listId || 'skills-list');
   if (!listEl) return;
   try {
     const [data, settings] = await Promise.all([
-      fetch('/skills').then(function(r) { return r.json(); }),
+      fetch(_skillsUrl('/skills')).then(function(r) { return r.json(); }),
       fetch('/settings').then(function(r) { return r.json(); }).catch(function() { return {}; }),
     ]);
     const skills = (data && data.skills) || [];
@@ -1230,11 +1251,15 @@ function _skillSetting(key, label, hint, settings) {
   row.innerHTML = '<div class="cfl-row"><span class="cfl-label">' + label + '</span>' +
     '<label class="cfl-sw"><input type="checkbox" data-setting="' + key + '"' + (settings[key] === true ? ' checked' : '') + '>' +
     '<span class="sl"></span></label></div><div class="skill-hint">' + hint + '</div>';
-  row.querySelector('input').addEventListener('change', function() {
+  row.querySelector('input').addEventListener('change', async function() {
     const on = this.checked;
     document.querySelectorAll('input[data-setting="' + key + '"]').forEach(function(i) { i.checked = on; });
     const patch = {}; patch[key] = on;
-    postSettings(patch);
+    const res = await postSettings(patch);
+    if (res && (res.ok === false || (res.stripped || []).indexOf(key) >= 0)) {
+      document.querySelectorAll('input[data-setting="' + key + '"]').forEach(function(i) { i.checked = !on; });
+      return;
+    }
     refreshSkillsChip();
   });
   return row;
@@ -1264,12 +1289,18 @@ function _skillModelSetting(settings) {
     '<div class="skill-hint">Writes the notes and skills. Automatic uses the model that is still loaded, so nothing new loads; the coder or another model may load after the run.</div>';
   const sel = row.querySelector('select');
   _skillModelOptions(sel, String(settings.skills_model || ''));
-  sel.addEventListener('change', function() {
+  let prev = String(settings.skills_model || '');
+  sel.addEventListener('change', async function() {
     const v = sel.value;
     document.querySelectorAll('select[data-setting="skills_model"]').forEach(function(o) {
       if (o !== sel) { if (![...o.options].some(function(op) { return op.value === v; })) _skillModelOptions(o, v); o.value = v; }
     });
-    postSettings({skills_model: v});
+    const res = await postSettings({skills_model: v});
+    if (res && (res.ok === false || (res.stripped || []).indexOf('skills_model') >= 0)) {
+      document.querySelectorAll('select[data-setting="skills_model"]').forEach(function(o) { o.value = prev; });
+      return;
+    }
+    prev = v;
   });
   return row;
 }
@@ -1307,15 +1338,18 @@ function _skillHead(listId, settings) {
     });
   });
   const done = function(d, verb) {
-    if (d && d.ok) { showInfo('Skill "' + d.name + '" ' + verb + ', switched off until you turn it on'); loadSkillsUI(listId); }
+    if (d && d.ok) { showInfo('Skill "' + d.name + '" ' + verb + ', switched off until you turn it on'); refreshAllSkillsUIs(); }
     else showInfo('\u26A0 ' + ((d && d.error) || 'failed'));
   };
   tools.querySelector('.skill-import').addEventListener('click', async function() {
     const path = window.prompt('Path to a skill: a .md file or a folder with SKILL.md (e.g. from ~/.claude/skills)');
     if (!path) return;
     try {
+      const ws = _activeSkillsWorkspace();
+      const body = {path: path, scope: scope};
+      if (ws) body.workspace = ws;
       const r = await fetch('/skills/import', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({path: path, scope: scope})});
+        body: JSON.stringify(body)});
       done(await r.json(), 'imported');
     } catch (e) { showInfo('\u26A0 Import failed: ' + e); }
   });
@@ -1329,8 +1363,11 @@ function _skillHead(listId, settings) {
     const btn = this, ta = tools.querySelector('textarea');
     btn.disabled = true; btn.textContent = 'Writing\u2026';
     try {
+      const ws = _activeSkillsWorkspace();
+      const body = {request: ta.value, scope: scope};
+      if (ws) body.workspace = ws;
       const r = await fetch('/skills/write', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({request: ta.value, scope: scope})});
+        body: JSON.stringify(body)});
       done(await r.json(), 'written');
     } catch (e) { showInfo('\u26A0 Writing failed: ' + e); }
     btn.disabled = false; btn.textContent = 'Write with the skills model';
@@ -1345,18 +1382,19 @@ function _updateSkillsChip(skills, settings) {
   if (!el) return;
   const on = (skills || []).filter(function(s) { return s.enabled; });
   const pick = settings.skills_model_select === true && on.length > 0;
-  el.textContent = 'skills: ' + (pick ? 'auto' : (on.length ? String(on.length) : 'off'));
-  el.classList.toggle('on', on.length > 0);
-  el.title = on.length
-    ? on.length + ' skill(s) on' + (pick ? ', the model picks the one it needs' : ', added by their trigger')
-      + ':\n' + on.map(function(s) { return s.name; }).join('\n') + '\nClick to open Skills'
-    : 'No skill is on. Click to open Skills';
+  const active = pick ? on : on.filter(function(s) { return s.auto !== false; });
+  el.textContent = 'skills: ' + (pick ? 'auto' : (active.length ? String(active.length) : 'off'));
+  el.classList.toggle('on', active.length > 0);
+  el.title = active.length
+    ? active.length + ' skill(s) ' + (pick ? 'on, the model picks the one it needs' : 'active by trigger')
+      + ':\n' + active.map(function(s) { return s.name; }).join('\n') + '\nClick to open Skills'
+    : 'No active skill (trigger or model-pick). Click to open Skills';
 }
 
 async function refreshSkillsChip() {
   try {
     const [data, settings] = await Promise.all([
-      fetch('/skills').then(function(r) { return r.json(); }),
+      fetch(_skillsUrl('/skills')).then(function(r) { return r.json(); }),
       fetch('/settings').then(function(r) { return r.json(); }),
     ]);
     _updateSkillsChip((data && data.skills) || [], settings || {});
@@ -1364,6 +1402,10 @@ async function refreshSkillsChip() {
 }
 
 function openSkillsPage() {
+  if (document.body.classList.contains('sidebar-collapsed')) {
+    if (typeof toggleSidebar === 'function') toggleSidebar();
+    else document.body.classList.remove('sidebar-collapsed');
+  }
   const tab = document.querySelector('.tab[data-p="soul"]');
   if (tab) tab.click();
   const btn = [...document.querySelectorAll('#soul-sub-tabs button')].find(function(b) { return b.textContent.trim() === 'Skills'; });
@@ -1378,8 +1420,16 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // key: 'enabled' (the skill is on) or 'auto' (added by its trigger)
 async function toggleSkill(el, name, key) {
+  const field = key || 'enabled';
   const body = {name: name};
-  body[key || 'enabled'] = el.checked;
+  body[field] = el.checked;
+  const ws = _activeSkillsWorkspace();
+  if (ws) body.workspace = ws;
+  const item = el.closest ? el.closest('.skill-item') : null;
+  const revert = function() {
+    el.checked = !el.checked;
+    if (item && field === 'enabled') item.classList.toggle('off', !el.checked);
+  };
   try {
     const r = await fetch('/skills/toggle', {
       method: 'POST',
@@ -1387,10 +1437,13 @@ async function toggleSkill(el, name, key) {
       body: JSON.stringify(body)
     });
     const data = await r.json();
-    if (!data.ok) { el.checked = !el.checked; showInfo('⚠ Skill toggle failed'); }
-    else refreshSkillsChip();
+    if (!data.ok) { revert(); showInfo('⚠ Skill toggle failed'); }
+    else {
+      const host = el.closest ? el.closest('#skills-list, #skills-list-soul, #skills-list-models') : null;
+      refreshAllSkillsUIs(host ? host.id : undefined);
+    }
   } catch (e) {
-    el.checked = !el.checked;
+    revert();
     showInfo('⚠ Network error while toggling skill');
   }
 }

@@ -323,15 +323,23 @@ function _autoField(id, value) {
 
 // Skills of an automation: 'auto', 'off' or the names ticked under "Chosen skills only".
 var _autoSkillsPicked = [];
+var _autoSkillsReqId = 0;
 async function automationSkillsChanged() {
   const box = document.getElementById('auto-skills-pick');
   if (!box) return;
   if (_autoField('auto-skills') !== 'pick') { box.style.display = 'none'; return; }
+  const reqId = ++_autoSkillsReqId;
   box.style.display = '';
   box.textContent = 'Loading skills...';
   try {
-    const ws = _autoField('auto-workspace');
-    const d = await (await fetch('/skills' + (ws ? '?workspace=' + encodeURIComponent(ws) : ''))).json();
+    const ws = _autoField('auto-workspace').trim();
+    const resp = await fetch('/skills' + (ws ? '?workspace=' + encodeURIComponent(ws) : ''));
+    const d = await resp.json().catch(function() { return {}; });
+    if (reqId !== _autoSkillsReqId) return;
+    if (!resp.ok || d.error) {
+      box.textContent = '\u26A0 ' + (d.error || ('HTTP ' + resp.status));
+      return;
+    }
     const skills = (d && d.skills) || [];
     box.innerHTML = '';
     if (!skills.length) { box.textContent = 'No skills in this workspace or in ~/.hivemind/skills.'; return; }
@@ -417,6 +425,11 @@ async function automationSave() {
   const schedule = _readAutoSchedule();
   const prompt = _autoField('auto-prompt').trim();
   if (!prompt) { showStatus('⚠ A prompt is required.'); return; }
+  const skillsMode = _autoField('auto-skills') || 'auto';
+  if (skillsMode === 'pick' && !_autoSkillsPicked.length) {
+    showStatus('⚠ Pick at least one skill, or switch Skills to Off/Auto.');
+    return;
+  }
   const payload = {
     name: _autoField('auto-name') || 'Automation',
     prompt: prompt,
@@ -424,7 +437,7 @@ async function automationSave() {
     mode: _autoField('auto-mode') || 'simple',
     tools_tier: _autoField('auto-tier') || 'mcp',
     notify_telegram: !!(document.getElementById('auto-notify-tg') || {}).checked,
-    skills: _autoField('auto-skills') === 'pick' ? _autoSkillsPicked.slice() : (_autoField('auto-skills') || 'auto'),
+    skills: skillsMode === 'pick' ? _autoSkillsPicked.slice() : skillsMode,
     workspace: _autoField('auto-workspace') || '',
     policy: _autoField('auto-policy') || 'skip',
     enabled: !!(document.getElementById('auto-enabled') || {}).checked,

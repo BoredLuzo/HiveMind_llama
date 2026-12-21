@@ -1812,12 +1812,13 @@ def main() -> int:
                     const keep = window.fetch;
                     const posted = [];
                     window.fetch = async (u, o) => {
-                        if (String(u) === '/skills') return new Response(JSON.stringify({skills: [
+                        const path = String(u).split('?')[0];
+                        if (path === '/skills') return new Response(JSON.stringify({skills: [
                             {name: 'pdf-tools', description: 'Work with PDF files.', trigger_keywords: ['pdf tools'],
                              trigger_paths: [], enabled: false, source: 'user', scope: 'global',
                              derived_triggers: true, path: 'C:/h/.hivemind/skills/pdf-tools/SKILL.md', body: '# PDF\\nUse pypdf.'}]}));
-                        if (String(u) === '/skills/toggle') { posted.push(JSON.parse(o.body)); return new Response('{"ok":true}'); }
-                        if (String(u) === '/settings' && !(o && o.method)) return new Response('{"skills_model_select": false}');
+                        if (path === '/skills/toggle') { posted.push(JSON.parse(o.body)); return new Response('{"ok":true}'); }
+                        if (path === '/settings' && !(o && o.method)) return new Response('{"skills_model_select": false}');
                         return keep(u, o);
                     };
                     const backTo = document.querySelector('.tab.on');
@@ -1853,7 +1854,12 @@ def main() -> int:
                         [[{name: 'a', enabled: true}, {name: 'b', enabled: false}], {}],
                         [[{name: 'a', enabled: true}], {skills_model_select: true}],
                         [[], {skills_model_select: true}],
+                        [[{name: 'a', enabled: true, auto: false}], {skills_model_select: false}],
                     ].map(c => { _updateSkillsChip(c[0], c[1]); return chipEl.textContent; });
+                    // clicking the header chip expands a collapsed sidebar
+                    document.body.classList.add('sidebar-collapsed');
+                    openSkillsPage();
+                    res.chipExpandedSidebar = !document.body.classList.contains('sidebar-collapsed');
                     // an automation with chosen skills saves their names
                     let saved = null;
                     window.fetch = async (u, o) => {
@@ -1876,13 +1882,15 @@ def main() -> int:
                 }""")
                 check("8j8. skills: a row per skill, the switch toggles without opening, the row opens to the text",
                       skill_rows["tools"] and not skill_rows["openAfterSwitch"] and skill_rows["open"]
-                      and skill_rows["posted"] == [{"name": "pdf-tools", "enabled": True},
-                                                   {"name": "pdf-tools", "auto": False}]
+                      and [{k: v for k, v in p.items() if k != "workspace"} for p in skill_rows["posted"]]
+                      == [{"name": "pdf-tools", "enabled": True},
+                          {"name": "pdf-tools", "auto": False}]
                       and skill_rows["body"] == "# PDF\nUse pypdf." and skill_rows["bodyVisible"]
                       and "pdf-tools" in skill_rows["head"] and "all projects" in skill_rows["head"]
                       and skill_rows["soulSettings"] == skill_rows["agentsSettings"]
                       == ["soul_skill_distillation", "soul_skill_writing", "skills_model_select"] and skill_rows["synced"]
-                      and skill_rows["chip"] == ["skills: 1", "skills: auto", "skills: off"]
+                      and skill_rows["chip"] == ["skills: 1", "skills: auto", "skills: off", "skills: off"]
+                      and skill_rows["chipExpandedSidebar"]
                       and skill_rows["modelSel"] == [True, True]
                       and skill_rows["autoSkills"] == ["pdf-tools"],
                       repr(skill_rows))

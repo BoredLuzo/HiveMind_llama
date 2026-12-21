@@ -343,11 +343,17 @@ class Memory:
         txt = (insight or '').strip()
         if not txt:
             return False
+        _ws_str = ''
+        if workspace:
+            try:
+                _ws_str = str(Path(workspace).expanduser().resolve())
+            except (OSError, RuntimeError, ValueError):
+                _ws_str = str(workspace)
         rec = {
             'insight': txt[:400],
             'trigger_path': _norm_path(trigger_path),
             # readable path for the Insights view; compared via project_key
-            'workspace': str(Path(workspace).resolve()) if workspace else '',
+            'workspace': _ws_str,
             'source': str(source or 'critic')[:40],
             'saved_at': _now_iso(),
             'embedding': _hash_embedding(txt),

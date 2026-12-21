@@ -67,7 +67,14 @@
     mcp: ['mcp', 'tools'],
     moe: ['experts', 'cpu experts'],
     experten: ['moe', 'experts'],
-    mmproj: ['vision', 'projector', 'image']
+    mmproj: ['vision', 'projector', 'image'],
+    skills: ['skill', 'skills', 'import'],
+    lernen: ['learn', 'insights', 'skills'],
+    notizen: ['insights', 'notes', 'learn'],
+    insights: ['insights', 'notes', 'learn'],
+    verlauf: ['history', 'chats'],
+    denkblock: ['thinking blocks'],
+    geladen: ['keep loaded', 'pin direct', 'preload']
   };
 
   function expandTerms(q, aliases) {

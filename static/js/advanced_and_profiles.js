@@ -56,6 +56,16 @@ async function _advSaveEntry(entry, newVal, rowStatusEl, modBadgeEl, resetBtnEl)
       throw new Error('a newer value was set elsewhere, reload the page (F5)');
     }
     entry.value = newVal;
+    if (S._lastSettings) S._lastSettings[entry.key] = newVal;
+    document.querySelectorAll('input[data-setting="' + entry.key + '"]').forEach(function(el) {
+      if (el.type === 'checkbox') el.checked = !!newVal;
+    });
+    document.querySelectorAll('select[data-setting="' + entry.key + '"]').forEach(function(el) {
+      el.value = String(newVal || '');
+    });
+    if (['skills_model_select', 'soul_skill_distillation', 'soul_skill_writing', 'skills_model'].indexOf(entry.key) >= 0) {
+      if (typeof refreshSkillsChip === 'function') refreshSkillsChip();
+    }
     var modified = !_advDeepEqual(entry.value, entry.default);
     if (modBadgeEl) modBadgeEl.style.display = modified ? 'inline-block' : 'none';
     if (resetBtnEl) resetBtnEl.disabled = !modified;

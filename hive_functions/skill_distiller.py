@@ -22,16 +22,18 @@ class SkillDistiller:
     MIN_SCORE_KEEP  = 0.10
     MAX_INSIGHTS    = 400
 
-    def run(self, insights: list[dict], focus_paths: list[str] | None = None) -> list[dict]:
+    def run(self, insights: list[dict], focus_paths: list[str] | None = None,
+            workspace: str = "") -> list[dict]:
         if not insights:
             return insights
-        updated = self._decay(insights, focus_paths)
+        updated = self._decay(insights, focus_paths, workspace=workspace)
         updated = self._merge_similar(updated)
         updated = self._evict(updated)
         return updated
 
-    def _decay(self, insights, focus_paths):
+    def _decay(self, insights, focus_paths, workspace: str = ""):
         fps = [p.replace('\\', '/').strip().lower() for p in (focus_paths or [])]
+        _proj = project_key(workspace) if workspace else ""
         # PERF-5 FIX: Compute current time ONCE instead of calling
         # strftime+strptime for every insight. strptime is expensive (~5us/call)
         # and with 400 insights = 2ms of pure string parsing per cycle.
@@ -40,6 +42,9 @@ class SkillDistiller:
         result = []
         for ins in insights:
             ins = dict(ins)
+            if _proj and project_key(ins.get('workspace')) != _proj:
+                result.append(ins)
+                continue
             score = float(ins.get('relevance_score', 1.0))
             tp = ins.get('trigger_path', '').lower()
             saved_at = _parse_iso_time(ins.get('saved_at', ''))

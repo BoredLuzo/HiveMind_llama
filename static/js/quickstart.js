@@ -153,6 +153,10 @@ async function qsRescanModels() {
   _qsEl('qs-no-models-hint').style.display = 'none';
   _qsPopulateModelSelect(_qsEl('qs-direct-model'), S.models, _qsInitial.direct_model, true);
   _qsPopulateModelSelect(_qsEl('qs-coder-model'), S.models, _qsInitial.coder_model, true);
+  var _qsSkSel = _qsEl('qs-skills-model');
+  if (_qsSkSel && typeof _skillModelOptions === 'function') {
+    _skillModelOptions(_qsSkSel, _qsSkSel.value || String((S._lastSettings || {}).skills_model || ''));
+  }
   _qsRenderEnvSummary();
   _qsCheckModels();
 }
@@ -600,6 +604,7 @@ async function saveQuickStartSettings() {
     if (typeof loadSettings === 'function') {
       await loadSettings();
     }
+    if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
     if (typeof refreshVoiceFlags === 'function') refreshVoiceFlags();
     if (typeof _voiceCardRefresh === 'function') _voiceCardRefresh();
     if (typeof _syncTtsCard === 'function') _syncTtsCard();

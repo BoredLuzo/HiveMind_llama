@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """File utilities (extracted from server.py)."""
 from __future__ import annotations
-import functools
 import hashlib as _hashlib
 import json
 import os
@@ -95,20 +94,24 @@ def norm_rel_path(path: str) -> str:
     return _RE_LEADING_DOTSLASH.sub("", s)
 
 
-@functools.lru_cache(maxsize=256)
-def _project_key_cached(workspace: str) -> str:
-    try:
-        resolved = str(Path(workspace).expanduser().resolve())
-    except (OSError, RuntimeError, ValueError):
-        resolved = workspace
-    return norm_rel_path(resolved).rstrip("/")
-
-
 def project_key(workspace: str | Path | None) -> str:
-    """Comparable key of a project folder ('' for none): absolute, slashes, lower case."""
+    """Comparable key of a project folder ('' for none): absolute, slashes, NT-lower."""
     if not workspace:
         return ""
-    return _project_key_cached(str(workspace))
+    raw = _strip_win_extended_prefix(str(workspace))
+    if not raw.strip():
+        return ""
+    if raw.strip() == "/":
+        return "/"
+    try:
+        resolved = _strip_win_extended_prefix(str(Path(raw).expanduser().resolve()))
+    except (OSError, RuntimeError, ValueError):
+        resolved = raw
+    s = _RE_MULTI_SLASH.sub("/", resolved.replace("\\", "/").strip())
+    if s == "/":
+        return "/"
+    s = s.rstrip("/")
+    return s.lower() if os.name == "nt" else s
 
 
 def paths_match(a: str, b: str) -> bool:
@@ -446,8 +449,12 @@ def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
     if workspace_lock is None:
         return None
     # skills for all projects (~/.hivemind/skills): read, never write
+    _global_skills = Path.home() / ".hivemind" / "skills"
     if _inside(p, Path(workspace_lock)) or (
-            tool_name == "read_file" and _inside(p, Path.home() / ".hivemind" / "skills")):
+            tool_name == "read_file"
+            and not _global_skills.is_symlink()
+            and not _is_junction(_global_skills)
+            and _inside(p, _global_skills)):
         return None
     from tools.errors import tool_error_response as _tool_error_response
     return _tool_error_response(

@@ -93,7 +93,7 @@
     // KEY-SEARCH (2026-10-31, audit): these keys have no DOM field; search
     // must still find them by their setting names.
     _push('agents', 'Llama ubatch / batch size', null, 'Llama backend', null,
-      'ubatch batch prefill chunk duo_ubatch llama_ubatch_size 256 512 1024');
+      'ubatch batch prefill chunk duo_ubatch 256 512 1024');
     _push('agents', 'Llama cache / checkpoints', null, 'Llama backend', null,
       'cache reuse ram mib ctx checkpoints llama_cache_reuse llama_cache_ram_mib llama_ctx_checkpoints');
     _push('agents', 'Run timeout (duo)', null, 'Duo timeout', null,
@@ -142,6 +142,47 @@
       'direct_workspace_mode workspace access temp isolated unlocked direct folder');
     _push('chats', 'Chat name / rename chat', document.getElementById('chat-title-input'), 'Chats', null,
       'chat title name rename label');
+    _push('soul', 'Skills (import, write, toggle)', null, 'Skills',
+      function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
+      'skills skill import write toggle claude skill.md .hivemind');
+    _push('soul', 'Learn from Code runs (Insights)', null, 'Skills',
+      function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
+      'soul_skill_distillation learn notes insights code runs project lernen notizen');
+    _push('soul', 'Write skills from repeated notes', null, 'Skills',
+      function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
+      'soul_skill_writing skill writing distill repeated notes skills');
+    _push('soul', 'Model picks skills (auto menu)', null, 'Skills',
+      function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
+      'skills_model_select model picks skills auto menu read_file');
+    _push('soul', 'Skills model (notes & skills)', null, 'Skills',
+      function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
+      'skills_model model notes skills automatic coder');
+    _push('soul', 'Soul — Insights (learned project notes)', null, 'Soul tab',
+      function() {
+        _switchPanel('soul');
+        var btn = Array.from(document.querySelectorAll('#soul-sub-tabs button'))
+          .find(function(b) { return b.textContent.trim() === 'Insights'; });
+        if (btn && typeof setSoulTab === 'function') setSoulTab('insights', btn);
+      },
+      'insights learned notes project notizen lernen');
+    _push('agents', 'Chat history (Direct — share of context, anchor, summarize)',
+      document.getElementById('hist-direct-wrap'), 'Tools & Optionals', null,
+      'history_reinject_pct_direct history_anchor_direct history_summarize_direct chat history verlauf share context anchor summarize direct');
+    _push('agents', 'Chat history (Code — share of context, anchor)',
+      document.getElementById('hist-agentic-wrap'), 'Tools & Optionals', null,
+      'history_reinject_pct_agentic history_anchor_agentic chat history verlauf share context anchor code agentic');
+    _push('configs', 'LSP wait & idle close',
+      document.getElementById('lsp-idle-input'), 'LSP', null,
+      'lsp_diagnostics_wait_s lsp_idle_timeout_s lsp wait idle close language server timeout');
+    _push('configs', 'Thinking blocks (auto / open / closed)',
+      document.getElementById('ui-thinking-blocks-sel'), 'Chat view', null,
+      'ui_thinking_blocks thinking blocks denkblock open closed collapse expand chat view');
+    _push('configs', 'Keep Chat model loaded (Pin direct)',
+      document.getElementById('pin-direct-toggle'), 'VRAM', null,
+      'pin_direct_after_response pin direct keep loaded geladen lassen chat model');
+    _push('agents', 'Planner Max Tokens',
+      document.getElementById('duo-planner-maxtokens-inp'), 'Reasoning', null,
+      'duo_planner_max_tokens planner max tokens output budget');
 
     // NAMING ROUND (2026-10-05, user): generic row texts ("Active") get the
     // enclosing card/section title as prefix; duplicate labels are deduped;
@@ -184,7 +225,7 @@
         });
       });
       panel.querySelectorAll('.tgl-row .tgl-text, .cfl-label').forEach(function(tx) {
-        if (tx.closest('.cfg-card')) return; // handled above with title prefix
+        if (tx.closest('.cfg-card') || tx.closest('.skill-head')) return; // handled explicitly
         if (_dead(tx)) return;
         var txt = (tx.textContent || '').trim();
         if (txt.length < 3) return;
@@ -364,7 +405,7 @@
      ['soul', 'SOUL panel', 'soul personality evolution'],
      ['models', 'MODELS panel', 'models vram tokens tok llama download install ctx moe'],
      ['chats', 'CHATS panel', 'chats history search sizes tokens'],
-     ['automations', 'AUTOMATIONS panel', 'automations cron schedule recurring timer zeitplan mcp telegram']].forEach(function(d) {
+     ['automations', 'AUTOMATIONS panel', 'automations cron schedule recurring timer zeitplan mcp telegram skills']].forEach(function(d) {
       var btn = null;
       document.querySelectorAll('.tab').forEach(function(b) {
         if (b.dataset && b.dataset.p === d[0]) btn = b;
@@ -384,6 +425,10 @@
 
   function _switchPanel(pid) {
     if (!pid) return;
+    if (document.body.classList.contains('sidebar-collapsed')) {
+      if (typeof toggleSidebar === 'function') toggleSidebar();
+      else document.body.classList.remove('sidebar-collapsed');
+    }
     var btn = Array.from(document.querySelectorAll('.tab'))
       .find(function(b) { return (b.dataset && b.dataset.p === pid) || b.textContent.trim() === PANEL_LABELS[pid]; });
     if (btn) btn.click();

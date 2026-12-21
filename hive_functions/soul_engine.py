@@ -227,13 +227,15 @@ def resolve_reflection_model(
     return raw
 
 
-def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None):
+def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None,
+                   workspace: str = ""):
     """Weaken, merge and thin out the stored insights after a completed run.
 
     Args:
         memory: Memory instance (has ._insights, ._persist_insights(), ._insight_lock).
         settings: Settings dict (soul_skill_distillation switches the pass on).
         focus_paths: Files the run worked on; their insights gain weight.
+        workspace: Project folder; when set, decay only affects this project.
     """
     _focus_paths = list(focus_paths or [])
     # Distillation: Decay, Merge, Evict
@@ -246,7 +248,9 @@ def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None)
             from .skill_distiller import SkillDistiller
             distiller = SkillDistiller()
             with lock:
-                memory._insights = distiller.run(memory._insights, focus_paths=_focus_paths)
+                memory._insights = distiller.run(
+                    memory._insights, focus_paths=_focus_paths, workspace=workspace,
+                )
                 memory._persist_insights()  # Distiller always flushes — this is the main persist point
                 _distilled = True
                 _current_insights = list(memory._insights)  # snapshot under lock

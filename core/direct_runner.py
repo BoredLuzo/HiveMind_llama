@@ -1102,8 +1102,11 @@ async def _run_direct_inner(ctx):
         if isinstance(_dir_skill_choice, list) and _dir_skill_choice:
             try:
                 from hive_functions.skills import format_skill_coder, skills_for_run
-                _dir_skills, _ = skills_for_run(str(getattr(ctx, "workspace", "") or "."),
-                                                _dir_skill_choice, direct_input)
+                _dsk_ws, _, _dsk_mode = _resolve_direct_workspace(ctx)
+                _dsk_root = str(_dsk_ws or "") if _dsk_mode == "workspace" else ""
+                _dir_skills, _ = await asyncio.to_thread(
+                    skills_for_run, _dsk_root, _dir_skill_choice, direct_input,
+                )
                 if _dir_skills:
                     direct_input = ("[Skills]\n" + "\n\n".join(format_skill_coder(s) for s in _dir_skills)
                                     + "\n[End skills]\n\n" + direct_input)

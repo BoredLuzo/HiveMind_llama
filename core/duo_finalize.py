@@ -230,18 +230,29 @@ async def _duo_run_finalize(ctx, ps):
     if _distill_on and ps._written_files and ctx.duo_stop_reason == "completed" and not is_ctx_aborted(ctx):
         from learning.insights import changes_excerpt
         from tools.workspace import get_transaction
-        spawn(ctx.run_insight_extractor(
-            task=ctx.user_input,
-            written_files=list(ps._written_files),
-            critic_verdict=ps.carry.get("final_verdict"),
-            critic_issues=list(ps.carry.get("critic_issues") or []),
-            workspace=ps._ws_str,
-            changes=changes_excerpt(list(ps._written_files), ps._ws_str, get_transaction()),
-        ))
+        _tx_snap = get_transaction()
+        _wf_copy = list(ps._written_files)
+        _ci_copy = list(ps.carry.get("critic_issues") or [])
+        _fv_copy = ps.carry.get("final_verdict")
+        _ws_copy = ps._ws_str
+
+        async def _extract_with_diff() -> None:
+            _chg = await asyncio.to_thread(changes_excerpt, _wf_copy, _ws_copy, _tx_snap)
+            await ctx.run_insight_extractor(
+                task=ctx.user_input,
+                written_files=_wf_copy,
+                critic_verdict=_fv_copy,
+                critic_issues=_ci_copy,
+                workspace=_ws_copy,
+                changes=_chg,
+            )
+
+        spawn(_extract_with_diff())
     if _distill_on and ctx.pipeline.memory and ctx.duo_stop_reason == "completed":
         spawn(asyncio.to_thread(
             ctx.run_soul_cycle, ctx.pipeline.memory, ctx.settings,
             list(ps.carry.get("_recent_focus_paths") or []),
+            workspace=ps._ws_str,
         ))
     elif (not _distill_on and ctx.pipeline.memory
           and hasattr(ctx.pipeline.memory, "flush_insights_if_dirty")):

@@ -156,5 +156,30 @@ check("6 the Insights view lists every note with its project, newest first",
       [(i["insight"], i["workspace"]) for i in view["insights"]]
       == [("new b", "C:/p/b"), ("new a", "C:/p/a"), ("old a", "C:/p/a")] and view["total"] == 3)
 
+# 7. project_key edge cases, binary excerpt skip, and per-project decay (v1.8.5 audit)
+from utils.file import project_key as _pkey  # noqa: E402
+check("7a project_key preserves '/' and strips Windows extended prefix",
+      _pkey("/") == "/" and _pkey(r"\\?\C:\Foo\Bar") == _pkey(r"C:\Foo\Bar"))
+with tempfile.TemporaryDirectory(prefix="hm_ins_bin_") as _btd:
+    _bp = Path(_btd) / "data.bin"
+    _bp.write_bytes(b"\x00\x01\x02binary")
+    check("7b changes_excerpt skips binary files",
+          LI.changes_excerpt(["data.bin"], _btd, None) == "")
+    _up = Path(_btd) / "same.py"
+    _up.write_text("x = 1\n", encoding="utf-8")
+    _tx_same = WorkspaceTransaction()
+    _tx_same.begin()
+    _tx_same.capture_before(_up)
+    check("7c changes_excerpt skips tracked unchanged file",
+          LI.changes_excerpt(["same.py"], _btd, _tx_same) == "")
+
+_d_a = {"insight": "a", "workspace": "C:/proj/a", "trigger_path": "app.py",
+        "saved_at": "2020-01-01T00:00:00", "relevance_score": 0.8}
+_d_b = {"insight": "b", "workspace": "C:/proj/b", "trigger_path": "app.py",
+        "saved_at": "2020-01-01T00:00:00", "relevance_score": 0.8}
+_decayed = SkillDistiller()._decay([_d_a, _d_b], ["app.py"], workspace="C:/proj/a")
+check("7d SkillDistiller._decay leaves other projects untouched",
+      _decayed[0]["relevance_score"] > 0.8 and _decayed[1]["relevance_score"] == 0.8, repr(_decayed))
+
 print(f"\nSUMMARY insights_per_project: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -1071,6 +1071,8 @@ async function loadChat(chatId, live) {
     // autosave (PUT /chats, pagehide beacon) used to rewrite chat.workspace
     // with the GLOBAL setting, silently re-pointing the chat's run chain.
     S.currentChatWorkspace = String(chat.workspace || '');
+    if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
+    else if (typeof refreshSkillsChip === 'function') refreshSkillsChip();
 
     // Restore chat DOM from saved messages
     _cpReset();  // PANEL-SCOPE (2026-10-03): snapshots must not merge across chats

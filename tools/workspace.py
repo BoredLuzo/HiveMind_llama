@@ -154,18 +154,39 @@ class WorkspaceTransaction:
                 added += j2 - j1
         return (added, removed, "edited")
 
+    def has_initial_snapshot(self, filepath: str | Path) -> bool:
+        try:
+            p = Path(filepath).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return str(p) in self._initial_snapshots
+
     def run_diff(self, filepath: str | Path, max_chars: int = 3000) -> str:
         """Unified diff of *filepath* against its first snapshot in this
-        transaction ('' when the transaction did not see the file)."""
+        transaction ('' when unseen, unchanged, binary, or too large)."""
         import difflib
+        _MAX_RUN_DIFF_BYTES = 256 * 1024
         p = Path(filepath).resolve()
         if str(p) not in self._initial_snapshots:
             return ""
-        before = (self._initial_snapshots[str(p)] or b"").decode("utf-8", errors="replace")
+        raw_before = self._initial_snapshots[str(p)] or b""
+        if len(raw_before) > _MAX_RUN_DIFF_BYTES or b"\x00" in raw_before:
+            return ""
         try:
-            after = p.read_bytes().decode("utf-8", errors="replace") if p.exists() else ""
+            if p.exists():
+                if p.stat().st_size > _MAX_RUN_DIFF_BYTES:
+                    return ""
+                raw_after = p.read_bytes()
+                if b"\x00" in raw_after:
+                    return ""
+            else:
+                raw_after = b""
         except OSError:
             return ""
+        if raw_before == raw_after:
+            return ""
+        before = raw_before.decode("utf-8", errors="replace")
+        after = raw_after.decode("utf-8", errors="replace")
         lines = difflib.unified_diff(before.splitlines(), after.splitlines(),
                                      fromfile=f"a/{p.name}", tofile=f"b/{p.name}", lineterm="", n=2)
         return "\n".join(lines)[:max_chars]

@@ -302,7 +302,7 @@ async function loadTokenStats() {
             var _ph0 = r.phases || {};
             var _pm0 = r.phases_ms || {};
             var _act = [];
-            [['planner', 'P', '#9a74dc'], ['coder', 'C', '#20b0a0'], ['critic', 'K', '#e09030'],
+            [['planner', 'P', '#9a74dc'], ['coder', 'C', '#20b0a0'], ['critic', 'Cr', '#e09030'],
              ['analyst', 'A', '#4f9ad0'], ['refiner', 'R', '#7fa0c0'],
              ['synthesizer', 'S', '#4fc0a0'], ['vision', 'V', '#c09040']]
               .forEach(function (d) {

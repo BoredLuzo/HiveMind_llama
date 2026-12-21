@@ -3,7 +3,9 @@ import logging
 
 from fastapi import APIRouter, Request
 
-from hive_functions.skills import import_skill, load_skills, set_skill_flag, skills_root, write_skill_md
+from hive_functions.skills import (
+    _safe_skill_slug, import_skill, load_skills, set_skill_flag, skills_root, write_skill_md,
+)
 
 logger = logging.getLogger("hivemind.server")
 
@@ -108,22 +110,29 @@ async def write_skill_ep(req: Request):
     pipe = getattr(_st, "pipeline", None)
     if not model or pipe is None:
         return {"ok": False, "error": "no model available; load a model first"}
+    import httpx
     try:
         raw = await asyncio.wait_for(pipe.ollama.chat(
             model=model,
             messages=[{"role": "system", "content": SKILL_WRITER},
                       {"role": "user", "content": request[:6000]}],
             temperature=0.3, max_tokens=1500), timeout=240.0)
-    except (asyncio.TimeoutError, OSError, RuntimeError, ValueError) as e:
+    except (asyncio.TimeoutError, OSError, RuntimeError, ValueError, httpx.HTTPError) as e:
         return {"ok": False, "error": f"the model did not answer: {e}"}
     skill = _parse_skill_json(raw)
     if skill is None or not str(skill.get("name", "")).strip():
         return {"ok": False, "error": "the model's answer was not a skill; try again or rephrase"}
-    skill.update({"enabled": False, "source": "written", "version": "1.0.0"})
-    root_base = skills_root(_scope(body), ws or _workspace()).parent.parent
+    slug = _safe_skill_slug(skill.get("name", ""))
+    if not slug:
+        return {"ok": False, "error": "the skill name is not usable as a file name"}
+    target_skills_dir = skills_root(_scope(body), ws or _workspace())
+    if (target_skills_dir / f"{slug}.md").exists() or (target_skills_dir / slug).exists():
+        return {"ok": False, "error": f"a skill called {slug} already exists in {target_skills_dir}"}
+    skill.update({"name": slug, "enabled": False, "source": "written", "version": "1.0.0"})
+    root_base = target_skills_dir.parent.parent
     if not await asyncio.to_thread(write_skill_md, root_base, skill):
         return {"ok": False, "error": "the skill file could not be written"}
-    return {"ok": True, "name": str(skill["name"]), "model": model}
+    return {"ok": True, "name": slug, "model": model}
 
 
 @router.post("/toggle")

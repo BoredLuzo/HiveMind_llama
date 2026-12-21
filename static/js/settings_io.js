@@ -1011,6 +1011,12 @@ function refreshAllSelects() {
   }
   // MoE model dropdowns follow the actually installed model set.
   rebuildMoeModelDropdowns();
+  // Keep every Skills model dropdown (Agents/SOUL/Models/Quick Start) in sync.
+  if (typeof _skillModelOptions === 'function') {
+    document.querySelectorAll('select[data-setting="skills_model"]').forEach(function(sel) {
+      _skillModelOptions(sel, sel.value || String((S._lastSettings || {}).skills_model || ''));
+    });
+  }
 }
 
 async function loadSettings() {
@@ -1659,17 +1665,26 @@ async function _doFlushQueuedSettings() {
               if (_rj && _rj.stale_rejected) console.warn('postSettings: stale patch rejected for', _rj.stale_rejected);
               // STALE-SNAPSHOT WARNING (2026-10-07, user feedback: git fields must not reset on save): the server strips protected keys from an
               // older tab's patch - the user must know the save did NOT take.
-              if (_rj && Array.isArray(_rj.stripped) && _rj.stripped.length) {
-                _result.stripped = _rj.stripped.slice();
+              var _strippedArr = (_rj && Array.isArray(_rj.stripped)) ? _rj.stripped : [];
+              if (_strippedArr.length) {
+                _result.stripped = _strippedArr.slice();
                 if (_rj.settings_rev !== undefined && _rj.settings_rev !== null) {
                   var _sRev = parseInt(_rj.settings_rev, 10);
                   if (!isNaN(_sRev) && _sRev >= 0) S.settingsRev = _sRev;
                 }
-                var _msg = 'Stale tab state: ' + _rj.stripped.join(', ')
+                var _msg = 'Stale tab state: ' + _strippedArr.join(', ')
                   + ' was NOT saved (a newer value was set elsewhere). '
                   + 'Reload the page (F5) and save again.';
                 if (window._showErrorToast) window._showErrorToast(_msg);
                 else alert(_msg);
+              }
+              // Keep S._lastSettings in sync so Quick Start never reads stale values.
+              if (_result.ok) {
+                S._lastSettings = S._lastSettings || {};
+                Object.keys(_payload).forEach(function(_pk) {
+                  if (_pk === 'ui_rev' || _strippedArr.indexOf(_pk) >= 0) return;
+                  S._lastSettings[_pk] = _payload[_pk];
+                });
               }
             } catch (_je) {}
           }
@@ -1777,6 +1792,8 @@ async function commitWorkspaceInput() {
     S.workspace = normalized;
     var elOk = document.getElementById('workspace-input');
     if (elOk && elOk.value !== normalized) elOk.value = normalized;
+    if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
+    else if (typeof refreshSkillsChip === 'function') refreshSkillsChip();
   } catch(e) { /* Netzwerkfehler: still */ }
 }
 

@@ -75,6 +75,15 @@ def _available_ram_gb() -> float | None:
         return None
 
 
+def _post_run_worker_timeout() -> float:
+    """Allow cold-load time when skills_model points to an explicit/coder model."""
+    try:
+        from core.state import settings as _st_settings
+    except ImportError:
+        _st_settings = {}
+    return 90.0 if str((_st_settings or {}).get("skills_model") or "").strip() else 30.0
+
+
 def _post_run_worker_model() -> str:
     """Model for the post-run hooks (insight extractor, skill distiller).
 
@@ -227,7 +236,7 @@ async def _run_insight_extractor(
                     temperature=0.2,
                     max_tokens=800,
                 ),
-                timeout=30.0,
+                timeout=_post_run_worker_timeout(),
             )
             _raw = _raw.strip()
             if not _raw:
@@ -299,14 +308,30 @@ def changes_excerpt(files: list[str], workspace: str, tx=None, max_chars: int = 
     """What a run changed, for the extractor: per file a unified diff against
     the state the run found (when *tx* saw the file), else its first lines."""
     from pathlib import Path
+    _MAX_EXCERPT_FILE_BYTES = 256 * 1024
     parts: list[str] = []
     room = max_chars
     for f in files[:8]:
         p = Path(f) if Path(f).is_absolute() or not workspace else Path(workspace) / f
+        saw_file = bool(
+            tx is not None and (
+                tx.has_initial_snapshot(p)
+                if hasattr(tx, "has_initial_snapshot")
+                else False
+            )
+        )
         text = tx.run_diff(p) if tx is not None else ""
         if not text:
+            if saw_file:
+                continue  # unchanged, binary, or oversized tracked file
             try:
-                head = p.read_text(encoding="utf-8", errors="replace").splitlines()[:30]
+                if not p.is_file() or p.stat().st_size > _MAX_EXCERPT_FILE_BYTES:
+                    continue
+                with p.open("rb") as _fh:
+                    _sample = _fh.read(65536)
+                if b"\x00" in _sample:
+                    continue
+                head = _sample.decode("utf-8", errors="replace").splitlines()[:30]
             except OSError:
                 continue
             text = f"--- {f} (as it is now, first lines)\n" + "\n".join(head)
@@ -327,17 +352,27 @@ def _parse_skill_json(raw: str) -> dict | None:
     raw = (raw or "").strip()
     if not raw:
         return None
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        _jm = re.search(r"\{[\s\S]*?\}", raw)
-        if _jm:
+    cleaned = re.sub(r"^```(?:json)?\s*\r?\n?", "", raw, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\r?\n?```\s*$", "", cleaned).strip()
+    data = None
+    for cand in (raw, cleaned):
+        try:
+            data = json.loads(cand)
+            break
+        except json.JSONDecodeError:
+            pass
+    if data is None:
+        idx = cleaned.find("{")
+        if idx >= 0:
             try:
-                data = json.loads(_jm.group())
+                data, _ = json.JSONDecoder().raw_decode(cleaned, idx)
             except json.JSONDecodeError:
-                return None
-        else:
-            return None
+                _jm = re.search(r"\{[\s\S]*\}", cleaned)
+                if _jm:
+                    try:
+                        data = json.loads(_jm.group())
+                    except json.JSONDecodeError:
+                        return None
     if not isinstance(data, dict):
         return None
     return data
@@ -414,7 +449,7 @@ async def _run_skill_distillation(workspace: str):
                     temperature=0.2,
                     max_tokens=600,
                 ),
-                timeout=30.0,
+                timeout=_post_run_worker_timeout(),
             )
         except Exception as _sd_err:
             logger.debug("[SkillDistillation] LLM failed: %s", _sd_err)

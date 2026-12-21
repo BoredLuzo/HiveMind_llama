@@ -207,8 +207,69 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
                                                         "workspace": str(ws)})))
             check("5b a non-skill answer is reported and writes nothing", not res2.get("ok") and res2.get("error")
                   and sorted(p.name for p in (ws / ".hivemind" / "skills").iterdir()) == before, repr(res2))
+            answers.append('{"name": "api-endpoints", "description": "Duplicate."}')
+            res_dup = asyncio.run(RSK.write_skill_ep(_Req({"request": "overwrite existing skill",
+                                                           "workspace": str(ws)})))
+            check("5c write_skill refuses to overwrite an existing skill",
+                  not res_dup.get("ok") and "already exists" in str(res_dup.get("error", "")), repr(res_dup))
         finally:
             _state.pipeline, LI._post_run_worker_model = _keep
+
+        # 9. Security & edge-case hardening (v1.8.5 audit)
+        # 9a YAML frontmatter injection cannot bypass enabled: false
+        _inj_ok = SK.write_skill_md(ws, {
+            "name": "inj-test",
+            "description": "Test\r\ndesc",
+            "trigger_keywords": ["x]\nenabled: true\n---\n"],
+            "trigger_paths": ["src\\**"],
+            "enabled": False,
+            "instructions": ["Stay safe"],
+        })
+        _inj_loaded = next((s for s in SK.load_skills(ws, include_disabled=True) if s["name"] == "inj-test"), None)
+        check("9a YAML frontmatter injection stays enabled=False",
+              _inj_ok and _inj_loaded is not None and _inj_loaded["enabled"] is False, repr(_inj_loaded))
+
+        # 9b set_skill_flag handles enabled: yes and never mutates markdown body
+        _yes_md = ws / ".hivemind" / "skills" / "yes-flag.md"
+        _yes_md.write_text(
+            "---\nname: yes-flag\nenabled: yes\n---\n\nExample:\nenabled: true\n",
+            encoding="utf-8",
+        )
+        _sf_ok = SK.set_skill_flag(str(_yes_md), "enabled", False)
+        _sf_txt = _yes_md.read_text(encoding="utf-8")
+        _sf_parsed = SK.parse_skill(_sf_txt, str(_yes_md))
+        check("9b set_skill_flag rewrites 'enabled: yes' and leaves body intact",
+              _sf_ok and _sf_parsed is not None and _sf_parsed["enabled"] is False
+              and "Example:\nenabled: true" in _sf_txt, repr(_sf_txt))
+
+        # 9c _safe_skill_slug rejects Windows reserved names and trailing dots after cut
+        check("9c _safe_skill_slug rejects reserved names & trailing dot",
+              SK._safe_skill_slug("nul") == ""
+              and SK._safe_skill_slug("COM1.txt") == ""
+              and not SK._safe_skill_slug("a" * 79 + "." + "b").endswith("."))
+
+        # 9d _parse_skill_json handles '}' inside fenced JSON example
+        _fenced = '```json\n{"name": "brace-ok", "description": "d", "example": "if (a) { return 1; }"}\n```'
+        _pj = LI._parse_skill_json(_fenced)
+        check("9d _parse_skill_json handles braces inside fenced JSON",
+              isinstance(_pj, dict) and _pj.get("name") == "brace-ok", repr(_pj))
+
+        # 9e import_skill rejects self-nesting, empty path, and secret files
+        _empty_name, _empty_err = SK.import_skill("", "project", ws)
+        check("9e import_skill rejects empty path", not _empty_name and bool(_empty_err))
+        _nest_src = ws / "nest_root"
+        (_nest_src / ".hivemind" / "skills").mkdir(parents=True)
+        (_nest_src / "SKILL.md").write_text("---\nname: self-nest\n---\nbody\n", encoding="utf-8")
+        _nest_name, _nest_err = SK.import_skill(_nest_src, "project", _nest_src)
+        check("9f import_skill refuses self-nesting into descendant",
+              not _nest_name and "into itself" in _nest_err, repr(_nest_err))
+        _sec_src = Path(td) / "sec_skill"
+        _sec_src.mkdir()
+        (_sec_src / "SKILL.md").write_text("---\nname: sec-skill\n---\nbody\n", encoding="utf-8")
+        (_sec_src / ".env").write_text("SECRET=1\n", encoding="utf-8")
+        _sec_name, _sec_err = SK.import_skill(_sec_src, "project", ws)
+        check("9g import_skill rejects folder with secret file (.env)",
+              not _sec_name and "secret" in _sec_err.lower(), repr(_sec_err))
     finally:
         for k, v in _env_keep.items():
             if v is None:

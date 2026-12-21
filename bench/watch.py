@@ -95,7 +95,7 @@ def render_dashboard() -> None:
                 current_action = line
                 break
 
-    print(f"\n--- Aktueller Task ---")
+    print("\n--- Current Task ---")
     print(current_action)
 
     print(f"\n--- Latest log activity ---")
@@ -111,7 +111,7 @@ def render_dashboard() -> None:
             d = json.loads(latest_json.read_text(encoding="utf-8"))
             summary = d.get("summary", {})
             results = d.get("results", [])
-            print(f"\n--- Zwischenstand: {latest_json.name} ({len(results)} Tasks beendet) ---")
+            print(f"\n--- Progress: {latest_json.name} ({len(results)} tasks finished) ---")
             for cond, s in summary.items():
                 pr = s.get("pass_rate", 0.0) * 100
                 med_s = s.get("median_seconds", 0.0)

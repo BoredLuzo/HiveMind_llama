@@ -69,7 +69,10 @@ for needle in ("Voice output (TTS)", "TTS voice", "Read aloud: direct answers (T
                "Voice input (STT)", "STT model", "STT language",
                "Routing: decider", "Routing: judge", "Routing: plan step",
                "Mode: Auto / Chat / Pipeline / Code",
-               "AUTOMATIONS panel", "Image Processing (Direct / Describe first)"):
+               "AUTOMATIONS panel", "Image Processing (Direct / Describe first)",
+               "Skills (import, write, toggle)", "skills_model_select", "skills_model",
+               "history_reinject_pct_direct", "lsp_idle_timeout_s",
+               "ui_thinking_blocks", "pin_direct_after_response", "duo_planner_max_tokens"):
     check(f"index entry {needle!r}", needle in APP)
 
 for el_id in ("tts-enabled-toggle", "stt-enabled-toggle", "routing-decider-sel",
