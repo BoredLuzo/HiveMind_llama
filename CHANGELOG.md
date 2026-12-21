@@ -1,6 +1,8 @@
-## [Unreleased]
+## [1.8.5] - 2026-12-21
 
 ### Fixed
+- **Skills & Insights hardening:** `import_skill` rejects file symlinks, broken links, self-nesting, `.git`, secret files, oversized single files and empty paths, and rolls back if disabling fails; `load_skills` and `set_skill_flag` skip symlinks/junctions; `write_skill_md` serializes YAML safely and `/skills/write` refuses overwriting existing skills; `changes_excerpt` runs off the event loop and skips binary/oversized/unchanged files; `project_key` preserves POSIX case, strips `\\?\` and keeps `/`; `SkillDistiller._decay` isolates other projects.
+- **Skills UI sync & Feature Search:** fixed the `postSettings` debounce race on `#h-skills-label`, synced `S._lastSettings` so Quick Start step 3 never resets Learning & Skills switches, synced all three Skills blocks on toggle/import/write/workspace/chat changes, expanded a collapsed sidebar on chip click, added validation/error display for Automation skills, and added missing Ctrl+K search entries & aliases for Skills, Insights, Chat history budgets, LSP wait/idle close, Thinking blocks, Pin direct, and Planner Max Tokens.
 - **Switched-on tools stay in small contexts:** web search, the git tools, the subagent, image viewing and Telegram file sending now come right after the five core tools when the tool list is fitted to the context. At 8k, web search and git were dropped from the Full toolset and from Code mode although they were switched on.
 - **Tools that cannot work are not offered:** with "Model may push" set to Never, `git_push` is no longer in the tool list, and the read-only Direct toolsets no longer list `get_background_output`, which needs a process they cannot start.
 - **Answers leave room for the tool list:** Direct and the tool agent now count the tool descriptions when they set the answer length and when they shrink old tool results. Before, a long chat with tools could run past the end of a small context.
