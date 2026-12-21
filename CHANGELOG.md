@@ -1,12 +1,3 @@
-## [Unreleased]
-
-### Changed
-- **Telegram `/mode` with buttons:** a bare `/mode` shows one button per mode and marks the one phone runs use now. "Same as in the browser" (`/mode browser`) replaces the unclear `/mode off`, which still works; the card and `/status` name the browser's current mode.
-- **Telegram commands in answers:** complete commands such as `/mode chat` are copied with one tap; bare commands still run on a tap.
-
-### Fixed
-- Notes from a Code run that was stopped while it was learning are saved right away.
-
 ## [1.8.5] - 2026-12-21
 
 ### Fixed
@@ -59,6 +50,11 @@
 - **Loading a preset** that turns off "keep the Chat model loaded" releases the model.
 - **Settings without any effect are gone:** `max_concurrent_models`, `max_model_size_gb`, `prefer_smaller_models`, `allow_cpu_offload`, `warn_on_cpu_offload`, `llama_ubatch_size` (use `duo_ubatch`) and two old web search timeouts. Almost all other settings now have a description in `docs/settings.md`.
 - **Installers:** pure CPU can be chosen as the backend on Windows too, paths starting with `~` work for the log and models folder of a systemd install, an empty decider folder no longer counts as installed, an invalid port is refused right away, single steps find `uv` in an older terminal, Arch gets the AMD and Intel Vulkan drivers, and moving a systemd install also moves the home folder of the service user.
+- Notes from a Code run that was stopped while it was learning are saved right away.
+
+### Changed
+- **Telegram `/mode` with buttons:** a bare `/mode` shows one button per mode and marks the one phone runs use now. "Same as in the browser" (`/mode browser`) replaces the unclear `/mode off`, which still works; the card and `/status` name the browser's current mode.
+- **Telegram commands in answers:** complete commands such as `/mode chat` are copied with one tap; bare commands still run on a tap.
 
 ## [1.8.4] - 2026-12-17
 

@@ -25,6 +25,7 @@ HiveMind 1.8.5 completes the new per-project **Skills & Learning** workflow (opt
 
 ## UI, Settings & Gateway Fixes
 
+- **Telegram `/mode` with buttons:** a bare `/mode` shows one button per mode and marks the one in use. **Same as in the browser** (`/mode browser`) replaces the unclear `/mode off`, which still works; the card and `/status` name the browser's current mode. Complete commands in answers, such as `/mode chat`, are copied with one tap.
 - **Gateway lock safety:** an OS-level lock guard serialises concurrent gateway starts and stops so stale-lock recovery can never launch two bots on one token, and `stop` waits until the process exits.
 - **Settings resilience:** `settings.json` reads UTF-8 with BOM cleanly, avoids caching defaults on transient file locks, drops removed dead keys on load, preserves saved `0` values, keeps Pipeline mode in Quick Start, and reports failed or stale-tab saves clearly.
 - **Layout, chat cards & Feature Search:** fixed medium/narrow window layouts (`961–1180 px` and `< 960 px`), tightened chat card workspace/timestamp display, updated token stats (`–` without judged runs, `Cr` for Critic), ensured `New Chat` refreshes Skills panels, kept missing automation skill picks visible, and expanded Ctrl+K Feature Search coverage.
