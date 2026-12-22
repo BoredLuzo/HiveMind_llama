@@ -29,6 +29,9 @@ _SKIP_DIRS: set[str] = {
     "dist", "build", ".next", ".nuxt", "out", "target", ".idea",
     ".vscode", ".pytest_cache", ".mypy_cache", "coverage", ".turbo",
     "vendor", "Pods", ".gradle", ".angular", "eggs", ".eggs",
+    # Skills and settings of coding agents, not the project's code. 20 skills
+    # took 61 of the map's 200 places and pushed 39 project files out.
+    ".hivemind", ".agents", ".claude",
 }
 
 _SKIP_FILE_PREFIXES: tuple[str, ...] = (".hivemind_ckpt_", ".hivemind_")

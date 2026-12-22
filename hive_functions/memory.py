@@ -235,10 +235,10 @@ class ToolContextLRU:
                 if (self._turn - int(e.get('turn', 0))) % 2 == 0:
                     e['ttl'] = max(0, int(e.get('ttl', self.pathless_ttl)) - 1)
 
-    def mark_evicted(self, message_index: int):
+    def mark_evicted(self, message_index: int, evicted: bool = True):
         for e in self._entries:
             if e.get('idx') == int(message_index):
-                e['evicted'] = True
+                e['evicted'] = evicted
 
     def alive_by_path(self, path: str, kind: str | None = None) -> list[dict]:
         """Alive (not yet evicted) entries for one normalized path.

@@ -1,187 +1,313 @@
-# HiveMind Technical Debt, Architecture Health & Roadmap
+# HiveMind Technical Debt & Roadmap
 
-Single tracked living ledger for open technical debt, quality/performance levers,
-verification gaps, documentation drift, and post-`v1.8.0` roadmap items.
+The one list of open technical debt, unmeasured claims, verification gaps and
+next steps. It is tracked, but left out of the release ZIPs (`.gitattributes`,
+`export-ignore`). How the system works today: [architecture.md](architecture.md).
 
-This document supersedes the older external backlog snapshots (`v1.2.0` structure
-backlog, `v1.5.6` maintenance TODO) and is excluded from user release ZIPs via
-`.gitattributes` (`export-ignore`). For current-state system design, see
-[architecture.md](architecture.md).
+**Snapshot:** `v1.8.7` (`3abefab`, 2026-12-22) plus the changes listed under
+`[Unreleased]` in the [changelog](../CHANGELOG.md).
 
-**Snapshot:** `v1.8.0` (`dbfd9f0`, 2026-12-14)
-**Priority legend:** `P0` = release blocker (none open) · `P1` = high-value next up · `P2` = planned / measurable gain · `P3` = structural / strategic · `ACCEPTED` = conscious trade-off or won't-do
+**Priority:** `P1` = next up, clear gain · `P2` = planned · `P3` = when touching
+that area. Release blockers (`P0`): none open.
+
+**IDs are stable.** A finished item leaves this list; the changelog and the git
+history keep it.
 
 ---
 
-## Snapshot & Health Summary
+## 1. State
 
-`v1.8.0` (`dbfd9f0`) is release-clean: **0 open P0 bugs**, **467/467** offline
-regression suites passing (including 36/36 Playwright UI smoke checks), Pyright
-covering **267/267** runtime non-`__init__` modules (**290** `TARGETS`, 1 accepted
-baseline error), Ruff clean (16 correctness rules), `uv.lock` synchronized, and
-all shipped `.jinja` templates audited clean.
-
-### Codebase Footprint
-
-| Area | Files | Lines (LOC) | Notes |
+| Area | Files | Lines | Notes |
 |---|---:|---:|---|
-| Runtime Python (non-test) | 370 | 139,506 | 267 runtime non-`__init__` modules; 65 functions ≥ 200 LOC |
-| Test Python (`tests/`) | 484 | 107,162 | 467 registered suites in `tests/run_regressions.py` |
-| Frontend JS (`static/**/*.js`) | 22 | 20,731 | `static/app.js` reduced to 153 LOC entry shim |
-| Frontend HTML (`index.html`) | 1 | 3,485 | Inline layout + settings cards |
-| Frontend CSS (`static/style.css`) | 1 | 2,331 | Single stylesheet |
+| Runtime Python | 372 | 143,404 | 4,437 functions, 69 with 200+ lines, 17 with 500+ |
+| Tests | 507 | 114,520 | 489 registered suites |
+| Frontend JS | 22 | 21,946 | `static/app.js` is a 154-line entry |
+| `index.html` / `static/style.css` | 2 | 6,095 | 3,556 + 2,539 |
+| Settings | – | – | 325 keys, all read somewhere; 132 have no control in the UI |
 
-### Quality-Gate Baselines
+| Gate | State |
+|---|---|
+| Ruff (16 correctness rules) | clean |
+| Pyright (291 targets) | 1 accepted error (`core/duo_runner.py`) |
+| Silent / broad `except` (`tests/lint_baseline.json`) | 20 / 502 in runtime code, frozen: none may be added |
 
-| Gate | Config / Baseline | Current State |
+Growth since `v1.8.0` (8 days): +3,900 lines of runtime code, +7,000 lines of
+tests, +1,200 lines of JS. The code grows faster than it is simplified (`A1`).
+
+### What real use shows
+
+Ten days of telemetry on one machine (8 GB VRAM, 35B MoE coder, 3,344 coder
+rounds, 2,637 tool calls):
+
+| Measure | Value | Reading |
 |---|---|---|
-| Silent / broad `except` | `tests/lint_baseline.json` | 502 runtime `broad_except`, 20 runtime `except_pass` (frozen; no new handlers) |
-| Type checking (Pyright) | `deploy/pyright_baseline.json` | 1 accepted error (`core/duo_runner.py\|reportGeneralTypeIssues`) |
-| Linting (Ruff) | `ruff.toml` | 16 correctness rules active; style/debt rules deferred |
+| Failed tool calls | 73 (2.8 %) | good; `edit_file` 3.3 %, `run_bash` 5.2 % |
+| Rounds without a usable tool call | 24 (0.7 %) | good |
+| Model writing / reading the prompt | 12.3 h / 2.8 h | the prompt cache works |
+| 20 rounds that re-read for over a minute | 1.0 h of the 2.8 h | after masking or compression (`P5`) |
+| Shell commands | 5.6 h, of which 4.0 h `sleep` | **largest avoidable loss; the tool can wait now (`H1`)** |
+| Runs ended by a full context | 1 | masking kept missing its target; fixed in `[Unreleased]` |
+| Notes learned / merged / turned into a skill now | 12 / 0 / 0 | **learning does not add up yet (`K1`)** |
 
 ---
 
-## 1. Functional & Quality Gaps
+## 2. Coding harness
 
-- [x] **Q1 · P1 — Pre-Explore worker protocol & sampling** *(Fixed 2026-12-14: `partition.py` & `llm.py` emit paired `role="tool"` messages with `tool_call_id`/`name`, unbreaking `_build_touched_context`; `_compress_msgs` and `duo_dtool_setup` enforce pair integrity; nudges use one consistent tool-call phrasing; `presence_penalty` resolves via `resolve_presence_penalty()` with `0.0` default.)*
+- [ ] **H1 · P2 — Does the agent still wait with `sleep`?**
+  - **Where:** `wait_s` of `get_background_output` (`tools/handlers/exec_tools.py`)
+  - **Issue:** 180 of 867 shell calls were `sleep 45…120`, 146 of them while a
+    process from `start_background` was running. The tool can wait by itself now
+    (`tests/test_background_wait.py`). One run with
+    a real model used it (a 70 s build, one call, no `sleep`); long runs are open.
+  - **Done when:** `sleep` drops clearly in the telemetry of the next long runs.
 
-- [x] **Q2 · P1 — Rule-based router false positives** *(Fixed 2026-12-14: `routing/decider.py` tightens `has_path` so conceptual slash pairs like `client/server` do not match as paths, and suppresses non-code `prose_request` and `opinion_idiom` prompts when no file/path/fence is named.)*
+- [ ] **P5 · P2 — Masking may cost more than it saves**
+  - **Where:** `core/duo_ctx_meter.py`, `duo_mask_before_compress` (default on)
+  - **Issue:** masking changes old messages, so everything behind them is read
+    again: 140–270 s each on a large MoE model, and the room it made lasted
+    3–124 rounds. A full compression took 10–22 s and lasted 62–608 rounds.
+  - **Direction:** A/B on two models with long runs. If the numbers hold,
+    compress first when the re-read would cost more than the summary.
 
-- [x] **Q4 · P3 — `↓ Latest` jump-button position on input resize without scroll** *(Fixed 2026-12-14: guarded `ResizeObserver` on `#chat` in `static/js/scroll.js` refreshes `_updateJumpBtmBtn()` while scrolled up.)*
+- [ ] **P6 · P2 — The thinking limit does not reach stock llama.cpp**
+  - **Where:** `core/duo_helpers.py::_apply_thinking_fields`,
+    `core/duo_runner.py`, `core/tool_loop.py`
+  - **Issue:** the tool loops send `thinking_budget`. `llama-server` only knows
+    `thinking_budget_tokens` (the plain chat call already sends both), so
+    HiveMind has to break off a thinking round itself and the round is lost
+    (`thinking_drift`, 11 rounds in ten days).
+  - **Direction:** send both names in the shared helper. Needs a real-model test
+    first: it changes how every thinking model ends a round.
 
----
+- [ ] **P2 · P2 — Speed and context levers without a clean A/B**
+  - **Where:** `bench/`, `README.md` (numbers are from `v1.6.3` / `v1.6.4`)
+  - **Unmeasured:** deep retrieval hints, `apply_patch`,
+    `duo_auto_test_on_edit`, `duo_partial_compression`, the MoE levers, masking
+    (`P5`).
+  - **Then:** refresh the README table (formerly `D3`).
 
-## 2. Performance & KV-Cache Levers
+- [ ] **R2 · P3 — `apply_patch` is hardly used**
+  - Two calls in ten days, both failed; `edit_file` had 396 calls. The headers
+    are tolerant since `v1.8.7`. If the next telemetry shows no use, remove it
+    from the `core` tier: every tool description costs context.
 
-- [x] **P1 · P1 — Single-slot coder KV-cache overwrite during self-compression** *(Fixed 2026-12-14: `core/duo_compress_cycle.py` checks `_slot_parallelism()` and automatically uses the instant local summary when `_comp_port == _dport` on a single-slot coder (`n_parallel <= 1`) in `auto`/`partial` mode, preserving the coder's KV prefix; multi-slot and explicit `duo_compress_mode="full"` still run LLM compression.)*
+- [ ] **A2 · P2 — Eight hosts for tool rounds**
+  - **Where:** `core/duo_runner.py`, `core/tool_loop.py`,
+    `core/direct_runner.py`, `core/chat_tools_route.py`, `core/fix_agent.py`,
+    `core/subagent_lite.py`, `routers/openai_compat.py`,
+    `hive_functions/pre_explore/partition.py`
+  - **Issue:** guards, retries, truncation and telemetry overlap only in part.
+    A fix in one loop is easily missing in the others (`P6` is an example).
+  - **Direction:** small shared helpers, no single mega-loop.
 
-- [ ] **P2 · P2 — Unmeasured live GPU A/B for `v1.6`–`v1.8` speed & context levers**
-  - **Where:** `bench/`, `README.md`
-  - **Issue:** Public benchmark numbers in `README.md` are still from `v1.6.3` / `v1.6.4` (2026-11-18/21). Several landed levers lack clean, unloaded-GPU A/B numbers:
-    - `build_preseed_context` + `context/repo_index.py` deep retrieval (`D2`)
-    - `apply_patch` multi-file diff editing (`D3`)
-    - `duo_auto_test_on_edit` and `_compact_stale_edit_payloads`
-    - `duo_partial_compression` and `_MASK_HEADROOM_FACTOR = 0.80`
-    - 35B MoE levers (`llama_mlock_skip_large_moe`, `duo_ubatch_moe`, `n-cpu-moe` tuning, tool-round thinking cap)
-  - **Impact:** Hard to verify net token/latency gains and detect regressions across releases.
-
-- [ ] **P3 · P3 — Optional startup preload blocks server boot**
-  - **Where:** `server.py` (L863, `startup_preload_enabled`, default `False`)
-  - **Issue:** When enabled, model warmup awaits during startup lifespan rather than running asynchronously in the background. Low priority while default-off.
-
-- [ ] **P4 · P3 — Three HTTP middlewares in `server.py`**
-  - **Where:** `server.py` (L240–L250: `_csrf_origin_guard`, `_external_bind_guard`, inline middleware)
-  - **Issue:** Every request traverses three HTTP middlewares. Overhead is microsecond-scale; low leverage unless profiling shows otherwise.
-
----
-
-## 3. Architecture & Maintainability Debt
-
-- [ ] **A1 · P2 — Monolithic modules & oversized functions (65 runtime functions ≥ 200 LOC)**
-  - **Top Python monoliths:**
-
-    | File | File LOC | Largest Functions (LOC) |
-    |---|---:|---|
-    | `core/duo_runner.py` | 6,177 | `run_code_duo` (2,562), `_duo_planner_phase` (829) |
-    | `infra/mcp_server.py` | 2,922 | — |
-    | `backend/llama_start_phases.py` | 2,810 | `_phase_preflight_and_spawn` (777), `_phase_moe` (368) |
-    | `tools/runner.py` | 2,794 | — |
-    | `core/duo/_pre_explore.py` | 2,766 | `_pe_run_parallel` (559), `_pe_load_workers` (527) |
-    | `backend/manager_load.py` | 2,052 | `ensure_loaded` (602), `_start_process` (364) |
-    | `hive_functions/planner.py` | 2,005 | — |
-    | `hivemind_gateway/main.py` | 2,004 | — |
-    | `server.py` | 1,900 | `stream` (545) |
-    | `core/chat_run.py` | 1,333 | `_run_stream_locked` (1,104) |
-    | `hive_functions/pre_explore/partition.py` | 1,207 | `_explore_partition` (948) |
-
-  - **Top Frontend monoliths:** `index.html` (3,485 LOC), `static/js/stream_handlers.js` (2,567 LOC), `static/style.css` (2,331 LOC), `static/js/settings_io.js` (2,272 LOC), `static/js/stream_transport.js` (2,259 LOC). *(Note: `static/app.js` modularization is complete — 153 LOC entry shim across 22 JS modules.)*
-  - **Extraction guardrail:** Never extract a 40–60 field state bag. Only pull cohesive sub-blocks with ≤ 10–15 outputs and a characterization test written beforehand.
-
-- [ ] **A2 · P2 — Eight parallel tool-execution loop hosts**
-  - **Where:** `core/duo_runner.py`, `core/tool_loop.py`, `core/direct_runner.py`, `core/chat_tools_route.py`, `core/fix_agent.py`, `core/subagent_lite.py`, `routers/openai_compat.py`, `hive_functions/pre_explore/partition.py`
-  - **Issue:** Each loop orchestrates tool rounds with partially overlapping guards, retry policies, truncation, and telemetry (for example, structured per-round `calls` telemetry is currently emitted only by the agentic loop).
-  - **Direction:** Share small, composable guard/telemetry helpers rather than forcing a single mega-loop abstraction.
-
-- [ ] **A3 · P3 — Remaining inline routes in `server.py`**
-  - **Where:** `server.py` — `POST /stream` (L1181, 545 LOC), `/vram/kill_all` (L1154), `/run/journal` (L1728), `/lsp/status` (L1804), `/health` (L1849).
-  - **Note:** `routers/openai_compat.py` is already extracted; moving `/stream` into `routers/stream.py` would complete the router split.
-
-- [ ] **A4 · P3 — Multiple output-truncation policies**
-  - **Where:** `core/tool_executor.py::_cap_tool_result` (context-scaled 65% head + 35% tail, special `read_file` tail) vs. `tools/handlers/exec_tools.py` (`run_python` 2,200 + 1,700 char cap; `run_bash` 16,000-char hard cap + 300-line head/tail buffer; background output 4,000-char tail).
-  - **Direction:** Consolidate around one documented policy or clearly document why handler-level caps precede `_cap_tool_result`.
-
-- [ ] **A5 · P3 — 12-argument service locator in `tools/handlers/_shared.py`**
-  - **Where:** `tools/handlers/_shared.py::init_runtime_deps` (12 optional injected parameters).
-  - **Direction:** Replace with a typed runtime-dependencies dataclass to clarify ownership and simplify isolated handler tests.
-
-- [ ] **A6 · P3 — Two rollback transaction classes with diverging semantics**
-  - **Where:** `WorkspaceTransaction` (`tools/workspace.py`, re-capture semantics) vs. `FileTransaction` (`hive_functions/pre_explore/tooling.py`, first-wins semantics).
-  - **Note:** Divergence is documented at both class headers; unify only if a shared semantic contract is proven safe for both callers.
-
-- [ ] **A7 · P3 — Frozen exception, lint & typing debt**
-  - **Silent / broad `except` (`tests/lint_baseline.json`):** 502 runtime `broad_except` and 20 runtime `except_pass`.
-    - Top `broad_except` files: `core/duo/_pre_explore.py` (43), `core/duo_runner.py` (33), `core/duo/preflight.py` (20), `server.py` (19), `hive_functions/planner.py` (19), `routers/vram.py` (14), `tools/runner.py` (12), `tools/handlers/exec_tools.py` (12), `routers/config.py` (12), `backend/llama_manager_utils.py` (12).
-    - Top `except_pass` files: `run.py` (5), `learning/insights.py` (4), `routing/model_automap.py` (3), `vram/loader.py` (2).
-    - Critical Direct and Agentic request paths were audited in `9beec0f`; narrow remaining handlers opportunistically when touching those files.
-  - **Ruff (`ruff.toml`):** 16 correctness rules enabled; `F541`, `BLE001`, `S110`, import sorting (`I`), and `pyupgrade` (`UP`) remain deferred.
-  - **Pyright (`deploy/pyright_baseline.json`):** 1 frozen error (`core/duo_runner.py|reportGeneralTypeIssues`), coupled to `A1`.
+- [ ] **A8 · P3 — The "touched files" filter has no source**
+  - **Where:** `core/duo_dtool_setup.py`, `core/duo/_pre_explore.py`,
+    `duo_pass_explore_files`
+  - **Issue:** with pre-explore on, the coder should get the files the plan
+    touches. The list was filled behind an import of a module that was never
+    part of the repo, so it is always empty and the code falls back to "all".
+    The dead import is gone; the filter still waits for its data.
+  - **Direction:** fill the list from the parsed contracts and test it with a
+    real model, or remove the filter (about 60 lines). Pre-explore is off by
+    default.
 
 ---
 
-## 4. Testing, Verification & Release-Ops Gaps
+## 3. Knowledge harness
 
-- [ ] **T1 · P1 — No automated real-LLM end-to-end smoke in the regression gate**
-  - **Issue:** All 467 suites in `tests/run_regressions.py` are offline/mocked. Real-model E2E behavior (`tests/live_smoke.py`, 10-prompt Direct + Agentic matrix, long-chat history reinjection, and newcomer first-run failure paths such as missing model, wrong GPU, or occupied port) is currently manual.
-  - **Goal:** Establish a repeatable local live-smoke checklist/script run before minor/major releases.
+- [ ] **K1 · P1 — The same lesson is not recognized twice**
+  - **Where:** `hive_functions/skill_distiller.py` (`MERGE_THRESHOLD = 0.72`),
+    `hive_functions/memory.py::_hash_embedding`, `learning/insights.py`
+  - **Issue:** notes merge by word overlap. Four of five reworded pairs score
+    0.36–0.60 and stay separate. An automatic skill needs a note that was
+    learned twice, so it practically never happens. A lower threshold is no way
+    out: different notes about one file score about the same.
+  - **Direction:** show the extractor the project's existing notes, numbered. It
+    answers with new notes and with the numbers this run confirmed. A confirmed
+    note gains weight and counts as repeated. No second model, no vector store.
+  - **Done when:** a test with a reworded lesson raises the count, and a real
+    project gets its first skill after repeated runs.
 
-- [ ] **T2 · P1 — External integration smoke matrix unrecorded for `v1.8.0`**
-  - **Where:** `tests/live_integrations.py`, [integrations.md](integrations.md)
-  - **Issue:** All 7 opt-in checks (`telegram`, `stt`, `tts`, `vision`, `searxng`, `mcp`, `send_file`) have an offline contract test, but live passes with real credentials/fixtures are not yet recorded for `v1.8.0`.
+- [ ] **K6 · P2 — Skills: what is still missing**
+  - **Where:** `hive_functions/skills.py`, `skills_for_chat` in Direct
+  - **State:** skills of other agents are found, listed with their description
+    and read on demand (`tests/test_skills_other_agents.py`). With the old
+    name trigger, 2 of 12 natural prompts found their skill.
+  - **Measured** (Qwen4 35B-A3B Swift IQ3, 20 skills on, 2026-12-22): Direct 12 of
+    12 prompts, Code 21 of 22 runs. No skill was read in 12 runs that needed
+    none. A skill with a script ran to the end in both modes. After a compression
+    the model read its skill again in 6 of 6 runs.
+  - **Open:** a task that starts with "first read these files" is the weak spot: the
+    skill was found in 19 of 25 runs, without the reminder next to the task in 14
+    of 28. Only one model was measured. Skills inside Claude plugins
+    (`~/.claude/plugins/…`) are not listed, they can be imported. There is no
+    `/skill-name` in the chat, and the list shows no token cost.
+  - **Done when:** `/skill-name` works, so the user can name the skill, and the
+    list shows what each skill costs.
 
-- [ ] **T3 · P2 — Observe first hosted `windows-full.yml` weekly cron on `main` post-`v1.8.0`**
-  - **Verify:** `--all-extras` sync passes, `lsp_real_pyright` runs (not skipped), total runtime stays well under the 60-minute cap, and 0 `WinError-10053` socket flakes occur.
+- [ ] **K7 · P3 — Does the model use the file that survives a compression?**
+  - **Where:** `_compress_tool_context` (`context/compression.py`)
+  - **State:** the newest tool outputs stay whole while there is room
+    (`tests/test_tail_cap.py`). Before, the file read last was cut to 8,000
+    characters or lost as a whole.
+  - **Open:** old and new code have not been compared with a real model.
+  - **Done when:** a long task needs fewer re-reads after a compression.
 
-- [ ] **T4 · P3 — Manual browser visual sign-off & legacy pin conversion**
-  - **Visual checks pending:** Dynamic `↓ Latest` button positioning under growing input/follow-up bars (`dbfd9f0`), and the new per-mode "Chat history" controls in "Tools & Optionals" (`0a61fc8`) — both passed syntax and Playwright smoke checks, not yet visually signed off in live use.
-  - **Test pins:** Legacy source-grep pins are converted to behavior tests only when touched (per-touch policy; no bulk rewrite).
+- [ ] **K2 · P2 — Good notes fade within about ten runs**
+  - **Where:** `SkillDistiller._decay` (`-0.08` per run in the project)
+  - **Issue:** a note survives only while runs edit its file. A rule such as
+    "call A after B" is just as true when nobody touched the file for ten runs.
+  - **Direction:** notes of type `contract` and `gotcha` rest instead of fading,
+    or fade only when their file changed and the note was not confirmed (`K1`).
+
+- [ ] **K3 · P2 — Notes reach the coder only, and only two of them**
+  - **Where:** `core/duo_runner.py::_duo_build_preloop_hints`
+    (`duo_repo_memory_top_k`, default 2)
+  - **Issue:** the planner, the direct chat and automations without a coder run
+    never see them. A question about the project in chat starts from zero.
+  - **Direction:** offer the notes to the planner and to direct chat with a
+    project folder. `[REPO-MEMORY]` in the log now counts what was shown.
+
+- [ ] **K4 · P3 — Memory depends on being asked**
+  - "Remember that …" is the only way into the personal memory. After more than
+    900 runs the one install we measured held no entry.
+  - **Direction:** suggest a memory after a chat and let the user confirm it.
+    Never store silently.
+
+- [ ] **K5 · P3 — No search over own documents**
+  - The agent reads files and searches text; there is no index over PDFs or
+    notes with answers that name their source.
+  - **Direction:** a project "library": extracted text (`/documents/extract`
+    exists), SQLite FTS5 (already used for notes), answers with file and page.
 
 ---
 
-## 5. Documentation Drift
+## 4. Architecture
 
-- [x] **D1 · P2 — Update `docs/architecture.md` for `v1.7`–`v1.8` subsystems** *(Done 2026-12-14: updated §1, §6, and §7 for `static/js/`, `hivemind_gateway/`, `routers/voice.py`, `history_window.py`, Direct prefix stability, LSP-first diagnostics, masking headroom, and single-slot KV-cache protection.)*
+- [ ] **A1 · P2 — Very large functions**
 
-- [x] **D2 · P2 — Update `docs/guide.md` for `v1.8.0` user-facing features** *(Done 2026-12-14: added Saved Chats rename/workspace, per-mode Chat History budgets, and custom voice / active audio-slot cross-link.)*
+  | File | Lines | Largest functions |
+  |---|---:|---|
+  | `core/duo_runner.py` | 6,199 | `run_code_duo` (2,568), `_duo_planner_phase` (829) |
+  | `tools/runner.py` | 2,939 | – |
+  | `infra/mcp_server.py` | 2,922 | – |
+  | `backend/llama_start_phases.py` | 2,844 | `_phase_preflight_and_spawn` (777), `_phase_moe` (368) |
+  | `core/duo/_pre_explore.py` | 2,736 | `_pe_run_parallel` (559), `_pe_load_workers` (527) |
+  | `hivemind_gateway/main.py` | 2,265 | – |
+  | `backend/manager_load.py` | 2,055 | `ensure_loaded` (602), `_start_process` (364) |
+  | `hive_functions/planner.py` | 2,005 | – |
+  | `server.py` | 1,932 | `stream` (554) |
+  | `core/chat_run.py` | – | `_run_stream_locked` (1,105) |
+  | `hive_functions/pre_explore/partition.py` | – | `_explore_partition` (960) |
+  | `core/duo_compress_cycle.py` | – | `_duo_compress_cycle` (800) |
+  | `core/direct_runner.py` | 1,637 | `_run_direct_inner` (736) |
 
-- [ ] **D3 · P3 — Refresh `README.md` benchmark table**
-  - **Issue:** Still cites `v1.6.3` / `v1.6.4` runs (accurately labeled as last completed runs). Update after a clean `v1.8.x` benchmark pass (`P2`).
+  - Frontend: `index.html` (3,556), `stream_handlers.js` (2,571), `style.css`
+    (2,539), `stream_transport.js` (2,390), `settings_io.js` (2,344).
+  - **Rule:** never move 40–60 fields into a state bag. Only take out blocks
+    with at most 10–15 outputs, with a behavior test written first. When a
+    change touches one of these functions, it should end up shorter, not longer.
+
+- [ ] **A9 · P2 — 325 settings, 132 of them without a control**
+  - **Issue:** every setting is read, but nobody can judge which combinations
+    still work. Many were added as an off switch for one fix.
+  - **Direction:** per release, make a handful of never-changed settings a
+    constant. Principle 4 in [architecture.md](architecture.md#14-design-principles)
+    asks for a switch per guard; keep that for guards that can stop a run.
+
+- [ ] **A7 · P3 — Broad exception handlers**
+  - 502 broad and 20 silent handlers in runtime code. Most: `_pre_explore.py`,
+    `duo_runner.py`, `duo/preflight.py`, `server.py`, `planner.py`.
+  - They hide real faults: the missing module in `A8` went unnoticed since
+    `v1.0.1` because the import error was swallowed. Narrow them when touching a
+    file; the baseline is frozen.
+
+- [ ] **A10 · P3 — Code that only tests use**
+  - `context/compression.py::_compress_chat_session` (45 lines, replaced by
+    `summarize_dropped`), `infra/security.py::external_bind_decision`,
+    `context/repo_index.py::deep_search_workspace` and about a dozen one-liners.
+    Remove them together with their tests.
+
+- [ ] **A3 · P3 — Routes still in `server.py`**: `/stream`, `/vram/kill_all`,
+  `/run/journal`, `/lsp/status`, `/health`. `/stream` would complete the split.
+
+- [ ] **A4 · P3 — Several rules for cutting tool output**:
+  `core/tool_executor.py::_cap_tool_result` and the caps in
+  `tools/handlers/exec_tools.py`. One rule, or a note why both are needed.
+
+- [ ] **A5 · P3 — `init_runtime_deps` with 12 optional parameters**
+  (`tools/handlers/_shared.py`): a typed dataclass would show who owns what.
+
+- [ ] **A6 · P3 — Two rollback classes**: `WorkspaceTransaction`
+  (`tools/workspace.py`) and `FileTransaction`
+  (`hive_functions/pre_explore/tooling.py`) differ on purpose, as noted in both
+  headers. Merge only with a proven common contract.
+
+- [ ] **P3 · P3 — Startup preload blocks the boot** (`startup_preload_enabled`,
+  off by default): the warmup is awaited instead of running in the background.
 
 ---
 
-## 6. Post-`v1.8.0` Feature & Strategic Roadmap
+## 5. Direct chat
 
-- [ ] **R1 · P2 — Full-duplex Live-Voice mode (`/v1/realtime` WebSocket)**
-  - **Current state:** Voice chains STT / `input_audio` → `/v1/chat/completions` → `/v1/audio/speech` (works generically with any OpenAI-compatible custom voice engine or active audio slot; single-slot audio endpoints reset KV checkpoints).
-  - **Target:** WebSocket bridge to `/v1/realtime`, browser `AudioWorklet` + client-side VAD (`echoCancellation: true`), 24 kHz PCM16 streaming, barge-in (`response.cancel`), and live tool calls.
-
-- [ ] **R2 · P2 — Edit/diff engine follow-up (`apply_patch`)**
-  - **Target:** Evaluate Aider-style hunk fuzz matching and run `bench/` multi-file tasks through `apply_patch` to verify whole-file rewrite churn reduction.
-
-- [x] **R3 · P3 — Structured `calls` telemetry parity for Direct tool loops** *(Done 2026-12-14: `core/tool_loop.py` emits per-round `calls` via `core.telemetry.call_record` + `append_round` for Direct, Tool-Agent, and OpenAI-compat tool runs.)*
-
-- [ ] **R4 · P3 — Multi-slot (`-np 2`) or dedicated light/CPU compressor scheduling**
-  - **Target:** Eliminate single-slot coder KV-cache eviction during compression (`P1`).
+- [ ] **C1 · P3 — A follow-up forgets the tool results of earlier answers**
+  - Only the texts of earlier turns are kept. A follow-up question about a file
+    or a web page reads it again. Images are attached again from disk, but the
+    prompt start changes, so they are read again too.
+  - **Direction:** keep a short list "read in the last answer: …" with the turn.
 
 ---
 
-## 7. Deliberately Accepted Trade-Offs & Won't-Do Decisions
+## 6. Verification
 
-Recorded here so future audits do not re-open settled decisions without new evidence:
+- [ ] **T1 · P1 — No test with a real model in the release gate**
+  - All 487 suites run offline. Faults in the interplay with an engine show up
+    only in daily use; the masking loop and the chat re-reads were found in logs.
+  - **Direction:** one script, about ten minutes, before each minor release: a
+    chat with three follow-ups (cache reuse must be high), a small coding task,
+    a forced compression, a stop and a resume. `tests/live_smoke.py` is a start.
 
-- **`run_code_duo` monolith + single Pyright baseline entry:** Extracting a 40–60 field state bag worsens maintainability. The loop stays intact unless small cohesive sub-blocks can be pulled cleanly.
-- **No bulk test-harness migration or coverage-% target:** Coverage is diagnostic only; new tests follow the per-touch behavior-test policy.
-- **Observation masking at 80% of `compress_threshold` (`_MASK_HEADROOM_FACTOR = 0.80`):** Conscious trade-off favoring KV-cache prefix stability over retaining slightly older raw tool outputs.
-- **Intentional German stems in `routing/decider.py` and `static/js/panels_feature_search.js`:** Documented in `AGENTS.md` to preserve classification and feature-search accuracy for German input.
-- **Client-side-only UI settings (`chat_autosave_enabled`, `duo_pair`):** Deliberately owned by the browser UI; no engine reader required.
-- **`arg_compact` stripping old written payloads from history:** Documented trade-off in [architecture.md](architecture.md) §10 (reduces prompt growth at the cost of occasional re-reads on later rounds).
-- **Alternating `run_bash` cycles (`A, B, A, B`, formerly `Q3`):** Deliberately left unflagged; alternating shell commands often have legitimate diagnostic reasons, and existing identical-call / progress / round-budget guards suffice.
+- [ ] **T2 · P2 — Integrations without a recorded live pass**
+  (`tests/live_integrations.py`, [integrations.md](integrations.md)): Telegram,
+  voice in and out, vision, web search, MCP, sending files.
+
+- [ ] **T3 · P2 — Weekly Windows gate**: the first scheduled run on `main`
+  (2026-12-21) failed on assumptions about the developer's machine; fixed the
+  same day and green twice by hand. Open: the first green scheduled run.
+
+- [ ] **T4 · P3 — Tests that pin source text** are turned into behavior tests
+  when touched, not in bulk.
+
+---
+
+## 7. Roadmap
+
+- [ ] **R1 · P2 — Live voice** (`/v1/realtime` WebSocket): browser audio with
+  voice detection, interrupting the answer, tool calls while speaking.
+- [ ] **R4 · P3 — A second slot or a small CPU model for summaries**, so that
+  compressing does not push the coder's prompt out of the cache.
+
+---
+
+## 8. Settled decisions
+
+Not to be reopened without new evidence:
+
+- **`run_code_duo` stays one function** with its one Pyright exception until
+  small blocks can be taken out cleanly.
+- **No bulk test migration, no coverage target.**
+- **Masking frees 20 % below the compression threshold or does not happen**
+  (`_MASK_HEADROOM_FACTOR = 0.80`): a masking that misses its target is taken
+  back and the run compresses instead.
+- **Chat history leaves out turns in steps** of a third of its budget: fewer
+  turns on average, but the engine re-reads the prompt far less often.
+- **German word stems** in `routing/decider.py` and
+  `static/js/panels_feature_search.js` stay (see `AGENTS.md`).
+- **Settings that only the browser reads** (`chat_autosave_enabled`,
+  `duo_pair`, the `tts_read_*` group) belong to the UI.
+- **`arg_compact` removes old written content from the history**
+  ([architecture.md](architecture.md), section 10): less growth, an occasional
+  re-read.
+- **Alternating shell commands (A, B, A, B)** are not treated as a loop.
+- **The time limit ends a long run, not the compression cap**
+  (`duo_max_compressions`, 80): after the cap only the oldest messages go.

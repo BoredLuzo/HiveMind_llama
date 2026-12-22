@@ -42,6 +42,7 @@ _EXPECTED_EXCLUDED = {"git_token", "_registry", "models_dir",
                       "duo_tool_sandbox_max_cpu_s", "duo_tool_sandbox_posix_rlimits",
                       "debug_api_enabled",
                       "workspace",
+                      "skills_foreign_on",  # only the user turns on another agent's skill
                       # BOOKKEEPING (2026-10-28): written by the apply path
                       # itself, never stored in a snapshot
                       "active_preset", "settings_saved_at", "preset_applied_at"}

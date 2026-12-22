@@ -4,8 +4,8 @@ import logging
 from fastapi import APIRouter, Request
 
 from hive_functions.skills import (
-    SKILLS_ROOT_ERROR, _safe_skill_slug, delete_skill, import_skill, load_skills, set_skill_flag,
-    skill_name_taken, skills_root, write_skill_md,
+    SKILLS_ROOT_ERROR, _safe_skill_slug, delete_skill, foreign_skill_key, import_skill, load_skills,
+    set_skill_flag, skill_name_taken, skills_root, write_skill_md,
 )
 
 logger = logging.getLogger("hivemind.server")
@@ -72,6 +72,8 @@ async def list_skills(workspace: str = ""):
             "is_folder": _is_folder(s),
             "scope": s["scope"],
             "derived_triggers": bool(s.get("derived_triggers")),
+            "model_pick": s["model_pick"],
+            "foreign": s["foreign"],
             "body": s.get("body", "")[:4000],
         }
         for s in skills
@@ -150,6 +152,21 @@ async def write_skill_ep(req: Request):
     return {"ok": True, "name": slug, "model": model}
 
 
+async def _switch_foreign_skill(path: str, on: bool) -> bool:
+    """A skill of another agent: the switch goes into the settings, not into its file."""
+    from core.state import persist_settings_update
+
+    def _switch(s: dict) -> None:
+        paths = set(s.get("skills_foreign_on") or []) - {foreign_skill_key(path)}
+        s["skills_foreign_on"] = sorted(paths | ({foreign_skill_key(path)} if on else set()))
+    try:
+        await persist_settings_update(_switch)
+    except (OSError, ValueError) as e:
+        logger.warning("[SKILLS] Could not save the switch of %s: %s", path, e)
+        return False
+    return True
+
+
 @router.post("/toggle")
 async def toggle_skill(req: Request):
     body = await req.json()
@@ -168,7 +185,10 @@ async def toggle_skill(req: Request):
     if target is None:
         return {"ok": False, "reason": f"skill '{name}' not found"}
     path = target.get("_path", "")
-    ok = set_skill_flag(path, key, value) if path else False
+    if target["foreign"]:
+        ok = key == "enabled" and await _switch_foreign_skill(path, value)
+    else:
+        ok = set_skill_flag(path, key, value) if path else False
     return {"ok": ok, "name": name, key: value}
 
 

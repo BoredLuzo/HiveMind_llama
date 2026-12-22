@@ -293,6 +293,12 @@ def background_buffer(handle: str) -> str:
         return entry["buf"] if entry else ""
 
 
+def is_running(handle: str) -> bool:
+    with _LOCK:
+        entry = _REGISTRY.get(handle)
+    return entry is not None and entry["proc"].poll() is None
+
+
 def get_background_output(handle: str) -> str:
     with _LOCK:
         entry = _REGISTRY.get(handle)
@@ -300,6 +306,8 @@ def get_background_output(handle: str) -> str:
         return f"[background: no process '{handle}' — stopped or never started]"
     proc = entry["proc"]
     running = proc.poll() is None
+    if not running and entry.get("reader"):
+        entry["reader"].join(timeout=1.0)  # its last lines
     status = "running" if running else f"exited (code {proc.returncode})"
     with _LOCK:
         buf = entry["buf"]

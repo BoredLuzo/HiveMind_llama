@@ -1001,8 +1001,8 @@ async def _handle_tool_loop_detection(
         _append_tool_footer(dtool_msgs, _SYS_PREFIX + (
             f"[BACKGROUND STILL RUNNING] You polled {_dname} {_bg_poll_n}x in "
             f"a row without new information. Polling costs one full model "
-            f"round per call, so do useful work while the process runs, poll "
-            f"less often, or call stop_background once its output is no "
+            f"round per call, so do useful work while the process runs, wait "
+            f"for its end with wait_s, or call stop_background once its output is no "
             f"longer needed. Exited background processes stop on their own - "
             f"do not poll a finished handle."
         ))

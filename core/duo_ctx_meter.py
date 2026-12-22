@@ -34,6 +34,8 @@ logger = logging.getLogger("hivemind.duo")
 # Masking aims 20% below compress_threshold (clamped above hard_floor_tokens)
 # so subsequent rounds reuse the KV cache instead of re-busting every 1-2 rounds.
 _MASK_HEADROOM_FACTOR = 0.80
+# a masking that ends this close above its target still counts
+_MASK_TARGET_SLACK = 1.05
 
 
 @dataclasses.dataclass
@@ -265,52 +267,67 @@ def _ctx_shrink_round(
     # MASK-HEADROOM (2026-12-14): mask down to 80% of compress_threshold
     # (clamped above hard_floor_tokens) so subsequent rounds reuse the KV cache
     # instead of crossing the threshold and re-busting the prefix every 1-2 rounds.
+    # ALL-OR-NOTHING (2026-12-22): a masking makes the engine read almost the
+    # whole prompt again (140-270 s at 150k tokens), a compression 10-20 s. One
+    # that misses its target only buys a few rounds until the next, so it is
+    # taken back and the compression runs now, with the tool outputs intact.
     if res.compress_ok and mask_enabled:
         _mask_floor = int(dtool_ctx * _EVICT_HARD_FLOOR_PCT)
         _mask_target = max(_mask_floor, int(compress_threshold * _MASK_HEADROOM_FACTOR))
+        # both are real tokens, the masking counts estimated ones
+        _real, _est = int(coder_real_prompt_tokens[0] or 0), int(coder_est_at_real[0] or 0)
+        _est_per_real = _est / _real if _real > 0 and _est > 0 else 1.0
+        _msgs_before = list(dtool_msgs)
+        _masked_paths: list[str] = []
         try:
             res.masked_n = _evict_stale_tool_outputs(
                 messages=dtool_msgs,
                 lru=tool_ctx_lru,
-                target_token_budget=_mask_target,
-                hard_floor_tokens=_mask_floor,
+                target_token_budget=int(_mask_target * _est_per_real),
+                hard_floor_tokens=int(_mask_floor * _est_per_real),
                 protect_paths=recent_focus_paths,
                 cache_horizon=cache_horizon,
-                evicted_paths_out=evicted_paths_out,
+                evicted_paths_out=_masked_paths,
             )
         except (OSError, RuntimeError, ValueError, TypeError, KeyError,
                 AttributeError, IndexError) as _mask_err:
             logger.warning("[CTX-MASK] failed: %s", _mask_err)
             res.masked_n = 0
         if res.masked_n > 0:
+            _raw_after = _est_ctx_int(dtool_msgs, image_tokens)
+            _after = _calib_tokens(coder_real_prompt_tokens, coder_est_at_real, _raw_after)
+            if _after > min(int(compress_threshold), _mask_target * _MASK_TARGET_SLACK):
+                for _i, _m in enumerate(_msgs_before):
+                    if dtool_msgs[_i] is not _m:
+                        tool_ctx_lru.mark_evicted(_i, False)
+                dtool_msgs[:] = _msgs_before
+                logger.info(
+                    "[CTX-MASK] %d output(s) would leave %d, target %d - not masked, compressing instead",
+                    res.masked_n, _after, _mask_target,
+                )
+                res.masked_n = 0
+                return res
             # Stale pre-mask real prompt tokens must be rebased so
             # res.guard_tokens reflects the post-mask estimate and the next
             # round keeps the calibrated clamp factor.
-            _raw_after = _est_ctx_int(dtool_msgs, image_tokens)
             _rebase_shrink_calibration(
                 coder_real_prompt_tokens, coder_est_at_real, _raw_after,
             )
             if coder_real_at_msgs_len:
                 coder_real_at_msgs_len[0] = len(dtool_msgs)
+            if evicted_paths_out is not None:
+                evicted_paths_out.extend(_masked_paths)
             res.est_tokens = _calib_tokens(
                 coder_real_prompt_tokens,
                 coder_est_at_real,
                 _raw_after,
             )
             res.guard_tokens = int(res.est_tokens)
-            if res.guard_tokens <= int(compress_threshold):
-                res.compress_ok = False
-                res.events.append({"type": "status",
-                    "content": f"🧹 Context masked: {res.masked_n} stale tool output(s) removed — no summary needed."})
-                logger.info(
-                    "[CTX-MASK] masked=%d est_after=%d threshold=%d (LLM compression skipped)",
-                    res.masked_n, int(res.est_tokens), int(compress_threshold),
-                )
-            else:
-                res.events.append({"type": "status",
-                    "content": f"🧹 Context masked: {res.masked_n} stale tool output(s) removed — running summary."})
-                logger.info(
-                    "[CTX-MASK] masked=%d est_after=%d guard=%d threshold=%d (LLM compression still needed)",
-                    res.masked_n, int(res.est_tokens), int(res.guard_tokens), int(compress_threshold),
-                )
+            res.compress_ok = False
+            res.events.append({"type": "status",
+                "content": f"🧹 Context masked: {res.masked_n} stale tool output(s) removed — no summary needed."})
+            logger.info(
+                "[CTX-MASK] masked=%d est_after=%d threshold=%d (LLM compression skipped)",
+                res.masked_n, int(res.est_tokens), int(compress_threshold),
+            )
     return res

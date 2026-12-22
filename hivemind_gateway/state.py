@@ -194,6 +194,3 @@ class GatewayState:
         self.data["active_run"] = (
             {"run_id": run_id, "chat_id": chat_id, "started": started}
             if run_id else None)
-
-    def reset_for_tests(self) -> None:  # pragma: no cover - test helper
-        self.data = self._empty()

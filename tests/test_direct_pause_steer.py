@@ -447,5 +447,6 @@ async def main():
     _cleanup_run(rid)
 
 
-asyncio.run(main())
-sys.exit(h.finish("direct_pause_steer"))
+if __name__ == "__main__":
+    asyncio.run(main())
+    sys.exit(h.finish("direct_pause_steer"))

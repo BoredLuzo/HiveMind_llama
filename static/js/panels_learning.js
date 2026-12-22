@@ -1220,7 +1220,16 @@ async function loadSkillsUI(listId) {
       listEl.appendChild(none);
       return;
     }
-    skills.forEach(function(sk) { listEl.appendChild(_skillRow(sk)); });
+    const own = skills.filter(function(sk) { return !sk.foreign; });
+    const others = skills.filter(function(sk) { return sk.foreign; });
+    own.forEach(function(sk) { listEl.appendChild(_skillRow(sk)); });
+    if (others.length) {
+      const head = document.createElement('div');
+      head.className = 'skill-empty skill-others';
+      head.textContent = 'From other agents (.claude/skills, .agents/skills): off until you turn them on. Their files stay as they are.';
+      listEl.appendChild(head);
+      others.forEach(function(sk) { listEl.appendChild(_skillRow(sk)); });
+    }
   } catch (e) {
     listEl.innerHTML = '';
     listEl.appendChild(_skillsError(e));
@@ -1242,23 +1251,26 @@ function _skillRow(sk) {
       '<span class="skill-name">' + esc(sk.name) + '</span>' +
       '<span class="skill-badge scope">' + (sk.scope === 'global' ? 'all projects' : 'project') + '</span>' +
       (sk.source && sk.source !== 'user' ? '<span class="skill-badge src">' + esc(sk.source) + '</span>' : '') +
-      sw('skill-auto', sk.auto !== false, 'auto', 'Auto: added by itself when its trigger matches. Off: only when the model picks it') +
+      (sk.foreign ? '' : sw('skill-auto', sk.auto !== false, 'auto', 'Auto: added by itself when its trigger matches. Off: only when the model picks it')) +
       sw('skill-on', sk.enabled, 'on', 'On: the coder may use this skill') +
     '</summary>' +
     '<div class="skill-detail">' +
       '<div>' + esc(sk.description || '(no description)') + '</div>' +
-      '<div class="skill-meta">Trigger: ' + (trig || '-') + '</div>' +
+      '<div class="skill-meta">Trigger: ' + (trig || '-') +
+        (sk.model_pick === false ? ' \u00b7 its author wants it used only when you name it' : '') + '</div>' +
       '<div class="skill-meta path">' + esc(sk.path || '') + '</div>' +
       '<pre class="skill-body"></pre>' +
-      '<button type="button" class="ghost skill-del">Delete skill</button>' +
+      (sk.foreign ? '' : '<button type="button" class="ghost skill-del">Delete skill</button>') +
     '</div>';
   item.querySelector('.skill-body').textContent = sk.body || '';
   item.querySelector('.skill-on input').addEventListener('change', function() {
     item.classList.toggle('off', !this.checked);
     toggleSkill(this, sk.name, 'enabled');
   });
-  item.querySelector('.skill-auto input').addEventListener('change', function() { toggleSkill(this, sk.name, 'auto'); });
-  item.querySelector('.skill-del').addEventListener('click', function() { deleteSkill(sk); });
+  if (!sk.foreign) {
+    item.querySelector('.skill-auto input').addEventListener('change', function() { toggleSkill(this, sk.name, 'auto'); });
+    item.querySelector('.skill-del').addEventListener('click', function() { deleteSkill(sk); });
+  }
   // the switches must not open or close the row
   item.querySelectorAll('.skill-sw').forEach(function(l) { l.addEventListener('click', function(e) { e.stopPropagation(); }); });
   return item;
@@ -1362,7 +1374,7 @@ function _skillHead(listId, settings) {
   box.appendChild(_skillSetting('soul_skill_writing', 'Write skills from repeated notes',
     'A note that keeps coming back becomes a skill of the project, switched off until you turn it on. Also learns from runs, like the switch above.', settings));
   box.appendChild(_skillSetting('skills_model_select', 'Model picks skills',
-    'Like Claude: the coder sees name and description of every switched-on skill and reads the one it needs. About 40 tokens per skill each run.', settings));
+    'Like Claude: the model sees name and description of every switched-on skill and reads the one it needs. In Code, and in Direct when it may read files. About 130 tokens per skill.', settings));
   box.appendChild(_skillModelSetting(settings));
   box.appendChild(_skillThinkingSetting(settings));
   const tools = document.createElement('div');
@@ -1390,7 +1402,7 @@ function _skillHead(listId, settings) {
     else showInfo('\u26A0 ' + ((d && d.error) || 'failed'));
   };
   tools.querySelector('.skill-import').addEventListener('click', async function() {
-    const path = window.prompt('Path to a skill: a .md file or a folder with SKILL.md (e.g. from ~/.claude/skills)');
+    const path = window.prompt('Path to a skill: a .md file or a folder with SKILL.md');
     if (!path) return;
     try {
       const ws = _activeSkillsWorkspace();

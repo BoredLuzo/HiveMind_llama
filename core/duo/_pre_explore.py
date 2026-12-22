@@ -4,7 +4,7 @@ from pathlib import Path
 
 logger = logging.getLogger("hivemind.duo")
 
-from context.chat import _load_chat_context, _chat_context_valid, _save_chat_context, _SESSIONS_DIR
+from context.chat import _load_chat_context, _chat_context_valid, _mutate_chat_context, _save_chat_context
 from context.resume import _try_resume
 from utils.token import CHARS_PER_TOKEN as _CPT
 from tools.definitions import _filter_tools_for_mode
@@ -743,20 +743,6 @@ async def _phase_pre_explore_prepare(ctx, state: dict):
         logger.warning("[PRE-EXPLORE] tree scout failed, exploring without a workspace tree: %s", _fb_err)
         _tree_ctx = ""
 
-    # PATCH-3: contract memory — prior knowledge from the last run.
-    # Known repos need 60-80% fewer pre-explore rounds.
-    try:
-        import importlib as _imp_p3
-        _p3_mod = _imp_p3.import_module("patch_3_contract_memory")
-        _p3_prior_contracts = _p3_mod.load_contract_memory(_ws_str, ctx.chat_id, _SESSIONS_DIR)
-        _p3_prior_block = _p3_mod.build_prior_knowledge_block(_p3_prior_contracts)
-        if _p3_prior_block and _tree_ctx:
-            _tree_ctx = _p3_prior_block + "\n\n" + _tree_ctx
-        elif _p3_prior_block:
-            _tree_ctx = _p3_prior_block
-    except Exception as _exc_s:
-        logger.debug("[PRE-EXPLORE] suppressed error at L732: %s", _exc_s)
-
     _exec_has_thinking = ctx.model_profile(exec_mdl
     ).get("thinking", False)
     if _exec_has_thinking:
@@ -983,24 +969,6 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                 "ts":        time.time(),
                 "workspace": str(Path(_ws_str).resolve()),
             })
-        _p3_contracts = None
-        try:
-            import importlib as _imp_p3_save
-            _p3_save_mod = _imp_p3_save.import_module("patch_3_contract_memory")
-            _p3_contracts = parse_contract_summary(_explore_ctx)
-            if _p3_contracts and ctx.chat_id:
-                _p3_save_mod.save_contract_memory(
-                    _ws_str, ctx.chat_id, _SESSIONS_DIR,
-                    _p3_contracts, (ctx.user_input or "")[:200],
-                )
-        except Exception as _exc_s:
-            logger.debug("[PRE-EXPLORE] suppressed error at L968: %s", _exc_s)
-        # Extract touched-file paths from contracts for context density filter
-        if _p3_contracts:
-            for _ct in _p3_contracts:
-                if _ct.get("touched_by_task") == "yes":
-                    for _f in _ct.get("files_read", []):
-                        _touched_paths.add(str(_f).replace("\\", "/").lower())
         # Save .context.json next to the chat file (disk persistence)
         if ctx.chat_id:
             _files_read_list = []
@@ -1010,7 +978,7 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                     for _fp in _RE_FILE_EXT.findall(_mc):
                         if _fp not in _files_read_list:
                             _files_read_list.append(_fp)
-            _save_chat_context(ctx.chat_id, {
+            _explored = {
                 "workspace":    _ws_str,
                 "explore_ctx":  _explore_ctx,
                 "files_read":   _files_read_list,
@@ -1020,7 +988,9 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                 "tree_ctx":     _tree_ctx if _tree_ctx else "",
                 "run_count":    (_chat_ctx_loaded.get("run_count", 0) + 1) if _chat_ctx_loaded else 1,
                 "task_sig":     hashlib.md5(ctx.user_input[:60].encode()).hexdigest()[:8],
-            })
+            }
+            # the file also holds the chat's test history, last run and turns
+            _mutate_chat_context(ctx.chat_id, lambda c: c.update(_explored))
             yield await ctx.emit({"type": "status",
                 "content": "💾 Chat context saved — next input starts immediately"})
     ctx.clear_step_skip(ctx.run_id)

@@ -3,7 +3,7 @@
 How the main pieces of HiveMind fit together, and how context is built, pinned,
 guarded and compressed during a `code_duo` agentic run. Part 1 is the map, the
 rest is the reference. For usage and settings see the [README](../README.md);
-for tracked architecture debt, known trade-offs, and the post-1.8.0 roadmap see
+for tracked architecture debt, known trade-offs, and the roadmap see
 [technical_debt.md](technical_debt.md).
 
 ## 1. System Overview
@@ -185,12 +185,38 @@ bool(state.get("_contracts_raw"))` in `core/duo_runner.py`.
 - **Direct Turn-1 → Turn-2 prefix stability (`context/chat_util.py`):** per-turn
   date and capability reminders are appended to the trailing user turn instead of
   mutating `messages[0]`, keeping the system prefix byte-identical across turns.
+  The turn is stored as sent (`sent` in the chat's `.context.json`,
+  `with_sent_text()` in `context/chat.py`) and goes into the next prompt
+  unchanged, so a follow-up only adds to the end. The saved chat keeps the
+  plain text. Over the budget, `pick_turns()` leaves out turns in steps of a
+  third, so the start of the history stays the same for several messages.
 - **Post-write diagnostics (`tools/handlers/linting.py`, `tools/runner.py`):**
   edits query the warm language server (LSP) first and fall back to cold
   `pyright`/`py_compile` only when LSP did not handle the file.
 
 The write-guard in `tools/runner.py` (section 9) backstops the same rule
 deterministically.
+
+### Project knowledge: rules, notes, skills
+
+| Source | Written by | Reaches the coder |
+|---|---|---|
+| Rules (`HIVEMIND.md`, `AGENTS.md`, …; `hive_functions/project_rules.py`) | the user | first turn of a chat, complete if the window has room |
+| Notes (`learning_logs/memories_db.json`, `hive_functions/memory.py`) | the extractor after a run (`learning/insights.py`) | the best `duo_repo_memory_top_k` for the task, same project only |
+| Skills (`.hivemind/skills/` in the project or the home folder, `hive_functions/skills.py`) | the user, an import, *Write skill*, or a repeated note | from a list the model picks from, by keyword or file, or as chosen for an automation |
+| Skills of other agents (`.claude/skills/`, `.agents/skills/`) | other agents; HiveMind only reads them | the same, once the user turned them on (`skills_foreign_on`) |
+
+The model reads a skill with `read_file`, which adds the skill's folder and its
+files. A compression may remove that text; the note after it names the skill, so
+that the model can read it again. In Direct the list needs a tool level with
+`read_file` (`skills_for_chat()`).
+
+`_duo_build_preloop_hints()` (`core/duo_runner.py`) puts them into the coder's
+first message. After a run, `_learn_from_run_stream()` (`core/duo_finalize.py`)
+extracts notes, lets old ones fade and merges similar ones
+(`hive_functions/skill_distiller.py`), then turns at most one note that was
+learned twice into a skill, switched off. Known limits: `K1`–`K3` in
+[technical_debt.md](technical_debt.md).
 
 ## 7. Compression
 
@@ -229,7 +255,8 @@ overwrite the coder's KV prefix (`reuse=0%`); explicit `duo_compress_mode="full"
 or multi-slot coders (`n_parallel >= 2`) still run LLM self-compression.
 Observation masking (`core/duo_ctx_meter.py`) frees 20% headroom below
 `compress_threshold` (`_MASK_HEADROOM_FACTOR = 0.80`) so masking does not
-re-trigger every round or two.
+re-trigger every round or two. A masking that misses that target (5% slack) is
+taken back and the compression runs in the same round.
 
 ### Summary generation
 
@@ -443,6 +470,7 @@ measurable progress (under 64 MiB) is being made.
 | `[CTX-FULL] skip=N/4` | Not enough headroom for a safe round, compressing first |
 | `[CTX-COMPRESS] trigger=...` | Compression start (force, 90pct or threshold) |
 | `[CTX-COMPRESS] done ...` | Compression done, mode partial or full, before and after sizes |
+| `[CTX-MASK]` | Old tool outputs shortened instead of a compression, or taken back because the target was missed |
 | `[COMPRESS-MODEL]` | Which model ran the compression |
 | `[CTX-COMPRESS-RETRY]` | Mini-shrink retry result incl. retry_helped |
 | `[CTX-COMPRESS-RULE]` | Rule-based fallback applied after the LLM summary failed validation |
@@ -457,6 +485,7 @@ measurable progress (under 64 MiB) is being made.
 | `[TOOL-TRUNCATION]` | edit_file cut at the output limit, compression forced instead of a retry |
 | `[FLAGS]` | Runtime llama flags applied from settings |
 | `[STUB-ECHO]` | Model echoed stub text as tool output, replaced with an error |
+| `[REPO-MEMORY]` | How many learned notes the coder got |
 | `[READ-GUARD]` | Short-term read-hint cleanup after compression |
 | `[TOOL_ERROR: READ_REQUIRED]` | Write blocked on an unread existing file |
 | `[NO-OP]` | No-op hint after two consecutive zero-effect edits on one path |

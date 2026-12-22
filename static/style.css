@@ -2529,7 +2529,8 @@ textarea.fld-input{resize:vertical;line-height:1.5}
 .skill-badge.scope{color:var(--blue);border-color:rgba(72,120,192,.4)}
 .skill-badge.src{color:var(--purple);border-color:rgba(136,88,192,.4)}
 .skill-sw{display:inline-flex;align-items:center;gap:4px;font-size:8px;color:var(--tx2);text-transform:uppercase;letter-spacing:.07em}
-.skill-sw.skill-auto{margin-left:auto}
+.skill-sw.skill-auto,.skill-badge + .skill-on{margin-left:auto}
+.skill-others{margin:8px 0 2px}
 .skill-detail{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx);line-height:1.5;padding:0 0 8px 15px}
 .skill-meta{font-size:9px;color:var(--tx2)}
 .skill-meta.path{word-break:break-all;opacity:.75}

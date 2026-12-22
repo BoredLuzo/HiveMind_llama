@@ -33,15 +33,17 @@ class _ChatHistorySeedState:
     _sess_compress_threshold: int = 0
 
 
-def history_turns(full: list, budget: int, cfg) -> tuple[list, list, int]:
+def history_turns(full: list, budget: int, cfg, sent: list | None = None) -> tuple[list, list, int]:
     """(turns for the prompt, turns that did not fit, marker index or -1).
 
     Anchor + newest turns. A marker stands where turns were left out; the
-    caller may replace it with a summary of the left-out turns.
+    caller may replace it with a summary of the left-out turns. *sent* is
+    *full* as the model got it (with_sent_text): the prompt repeats that, the
+    left-out turns stay plain for the summary.
     """
     if budget <= 0:
         return [], list(full or []), -1
-    pick = pick_turns(full, budget, anchor=history_anchor(cfg, "direct"))
+    pick = pick_turns(sent or full, budget, anchor=history_anchor(cfg, "direct"))
     if not pick.dropped:
         return pick.anchor + pick.recent, [], -1
     marker = {
@@ -51,7 +53,9 @@ def history_turns(full: list, budget: int, cfg) -> tuple[list, list, int]:
     # the history must end with a reply: a trailing user turn is taken for
     # the new prompt and cut off (_normalize_seed) - with the anchor
     close = [] if pick.recent else [{"role": "assistant", "content": "Noted."}]
-    return pick.anchor + [marker] + close + pick.recent, pick.dropped, len(pick.anchor)
+    end = len(full) - len(pick.recent)
+    dropped = full[end - len(pick.dropped):end]
+    return pick.anchor + [marker] + close + pick.recent, dropped, len(pick.anchor)
 
 
 async def _chat_history_seed(ps):
@@ -136,7 +140,9 @@ async def _chat_history_seed(ps):
     # the left-out turns are summarized later, on the direct path only
     # (direct_runner): here the route is not decided yet, and an agentic
     # run must not load the direct model for a summary it never reads
-    _pipeline_sess_msgs, _dropped, _marker = history_turns(_full, _budget, settings)
+    from context.chat import with_sent_text
+    _pipeline_sess_msgs, _dropped, _marker = history_turns(
+        _full, _budget, settings, sent=with_sent_text(chat_id or "", _full))
     _logger.info("[SESSION-WINDOW] chat=%d kept=%d left_out=%d budget=%d",
                  len(_full), len(_pipeline_sess_msgs), len(_dropped), _budget)
     _sess_compress_threshold = int(settings.get("session_compress_threshold", SESSION_COMPRESS_THRESHOLD))

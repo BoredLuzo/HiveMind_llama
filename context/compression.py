@@ -774,7 +774,10 @@ async def _compress_tool_context(
             if len(_tail_acc) >= _max_tail_msgs:
                 break
             _cm_tok = max(1, _estimate_ctx_tokens([_cand_m]))
-            if len(_tail_acc) >= 2 and (_tail_toks + _cm_tok) > _tail_tok_budget:
+            # A tool result without its call would be thrown away below, so the
+            # call comes along even when a notice stands after the result.
+            if (len(_tail_acc) >= 2 and _tail_acc[-1].get("role") != "tool"
+                    and (_tail_toks + _cm_tok) > _tail_tok_budget):
                 break
             _tail_acc.append(_cand_m)
             _tail_toks += _cm_tok
@@ -1071,10 +1074,19 @@ async def _compress_tool_context(
     # kept-tail tool outputs are the after-size driver (12-18 raw messages,
     # single read_file dumps reach 20k+ chars). Cap each kept tool output;
     # 0 = off. Setting: duo_compress_tail_tool_max_chars.
+    # WHOLE WHILE THERE IS ROOM (2026-12-22): newest first, an output stays
+    # whole as long as the result fills at most half of the target. The file
+    # read last was cut at any context size, and the model guessed the rest.
     _cap = max(0, int(tail_tool_max_chars or 0))
     if _cap:
         _capped = 0
-        for _i, _m in enumerate(_recent_tail_msgs):
+        _room = int(target_tokens or 0) // 2 - _estimate_ctx_tokens(_compressed)
+        for _i, _m in reversed(list(enumerate(_recent_tail_msgs))):
+            _toks = _estimate_ctx_tokens([_m])
+            if _toks <= _room:
+                _room -= _toks
+                continue
+            _room -= min(_toks, _cap // 3)  # what stays of it
             if _m.get("role") != "tool":
                 continue
             _c = _m.get("content") or ""

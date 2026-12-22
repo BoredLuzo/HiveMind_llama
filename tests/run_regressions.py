@@ -213,6 +213,7 @@ SUITES = [
     ("spawn_probe_caches",     "tests/test_spawn_probe_caches.py",              60),
     ("lsp_first_and_kv_cache", "tests/test_lsp_first_and_kv_cache.py",          60),
     ("history_reinject",       "tests/test_history_reinject.py",                60),
+    ("chat_prompt_stable",     "tests/test_chat_prompt_stable.py",              60),
     ("pre_explore_globals",  "tests/test_pre_explore_globals.py",     25),
     ("installer_coreutils", "tests/test_installer_coreutils.py",      20),
     ("installer_download_skip", "tests/test_installer_download_skip.py",     40),
@@ -530,6 +531,8 @@ SUITES = [
     ("model_ready",            "tests/test_model_ready.py",            60),
     ("run_error",              "tests/test_run_error.py",              60),
     ("run_bash_servers",       "tests/test_run_bash_servers.py",      120),
+    ("background_wait",        "tests/test_background_wait.py",       120),
+    ("skills_other_agents",    "tests/test_skills_other_agents.py",   120),
     ("check_engine",           "tests/test_check_engine.py",           30),
     # polish & technical-debt sweep (2026-12-08): behavior suites for edges the
     # earlier suites left unpinned (see the module docstrings).

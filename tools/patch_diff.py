@@ -74,10 +74,6 @@ class Hunk:
     def removed(self) -> int:
         return sum(1 for l in self.lines if l.tag == "-")
 
-    def has_context(self) -> bool:
-        return any(l.tag == " " for l in self.lines)
-
-
 @dataclass
 class FilePatch:
     old_path: str | None    # sanitized workspace-relative, None = new file

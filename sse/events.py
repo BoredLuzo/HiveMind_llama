@@ -188,6 +188,8 @@ def make_tool_call_event(name: str, args: dict) -> dict:
 
     elif name == "get_background_output":
         label = str(args.get("handle", "") or "").strip() or "list all"
+        if args.get("wait_s"):
+            label += f" (waits up to {args['wait_s']} s)"
 
     elif name == "stop_background":
         label = str(args.get("handle", "")).strip()

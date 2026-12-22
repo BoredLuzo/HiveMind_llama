@@ -47,21 +47,9 @@ async def api_generate_load(model: str, keep_alive: str,
     await _llama_load(model, keep_alive=keep_alive, num_ctx=num_ctx)
 
 
-async def api_generate_pin(model: str, num_ctx: Optional[int] = None):
-    await _llama_load(model, keep_alive="-1", num_ctx=num_ctx)
-
-
-async def api_generate_evict(model: str):
-    await _llama_load(model, keep_alive="0")
-
-
 async def api_prefetch_next(model: str, num_ctx: Optional[int] = None):
     await _llama_prefetch(model, num_ctx=num_ctx)
 
 
 def start_idle_monitor():
     _llama_manager.start_idle_monitor()
-
-
-async def shutdown_backend():
-    await _llama_manager.shutdown()

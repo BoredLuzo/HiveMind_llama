@@ -71,7 +71,8 @@ def _append_or_merge_user_msg(msgs: list, text: str) -> None:
     msgs.append({"role": "user", "content": text})
 
 
-def build_context_freed_notice(before_est: float, after_est: float, ctx_limit: float) -> str:
+def build_context_freed_notice(before_est: float, after_est: float, ctx_limit: float,
+                               read_paths: Iterable = ()) -> str:
     """Model-facing notice after a successful context compression.
 
     CONTEXT-FREED-NOTICE (2026-12-09): the compression summary header says
@@ -79,6 +80,9 @@ def build_context_freed_notice(before_est: float, after_est: float, ctx_limit: f
     room came back — so it re-ran searches/reads whose results were already
     summarized. Tell it the freed/available estimate and forbid the repeat.
     Empty when the rewrite did not shrink the context.
+
+    A skill read earlier may be gone as well. Its text is not kept (it would
+    take the room this step frees), so the model is told to read it again.
     """
     try:
         before = max(0, int(before_est or 0))
@@ -94,12 +98,18 @@ def build_context_freed_notice(before_est: float, after_est: float, ctx_limit: f
     if ctx > 0:
         _free_txt = (f"; ~{max(0, ctx - after)} tokens of the ~{ctx}-token "
                      f"window are free again")
+    from hive_functions.skills import loaded_skill_files
+    _skills = loaded_skill_files(read_paths)
+    _skill_txt = (
+        " Exception: you work by the instructions in " + ", ".join(_skills)
+        + ". If they are no longer above, read them again before you go on."
+    ) if _skills else ""
     return (
         f"[CONTEXT FREED] Compression replaced the older tool outputs with the "
         f"summary above: ~{freed} tokens compressed ({pct}% smaller: ~{before} "
         f"-> ~{after} est. tokens){_free_txt}. Do NOT repeat searches/reads "
         f"whose results are summarized above; re-read a file only when you "
-        f"need its exact content to edit it."
+        f"need its exact content to edit it.{_skill_txt}"
     )
 
 
@@ -1105,8 +1115,10 @@ async def _duo_compress_cycle(ctx, ps):
             if _compression_rewrote_msgs
             else _est_tokens_after_compress
         )
+        from tools.runner import get_read_file_stats
         _freed_notice = build_context_freed_notice(
-            _est_tokens_before_compress, _after_notice_est, _dtool_ctx)
+            _est_tokens_before_compress, _after_notice_est, _dtool_ctx,
+            get_read_file_stats().get("paths") or ())
         if _freed_notice:
             _append_or_merge_user_msg(_dtool_msgs, _freed_notice)
     except (TypeError, ValueError, AttributeError) as _cf_err:

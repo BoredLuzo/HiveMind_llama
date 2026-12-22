@@ -577,6 +577,10 @@ async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: st
         else:
             content = await asyncio.to_thread(p.read_text, encoding="utf-8", errors="replace")
         lines = content.splitlines(keepends=True)
+        _skill_note = ""
+        if p.name == "SKILL.md" and int(start_line or 1) <= 1:
+            from hive_functions.skills import skill_folder_note
+            _skill_note = await asyncio.to_thread(skill_folder_note, p)
 
         # Binary file detection (range-reads; full reads were already caught
         # above via the head sniff). Check first 512 chars for NUL bytes and
@@ -622,7 +626,7 @@ async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: st
                 # reflect the ACTUAL last shown line so continue with start_line
                 # never skips unread lines.
                 _max_cont = len(lines) + 1
-                _probe_head = f"[{p} lines {s+1}-{len(lines)} / {len(lines)}]\n"
+                _probe_head = f"[{p} lines {s+1}-{len(lines)} / {len(lines)}]\n" + _skill_note
                 _probe_note = (
                     f"\n[TRUNCATED: showing the first {_bgt.read_char_cap} chars of this range — "
                     f"file total: {len(lines)} lines / {len(content)} chars — "
@@ -636,7 +640,7 @@ async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: st
                 _shown_n = max(1, min(e_clamped - s, len(_shown.splitlines())))
                 _shown_end = min(len(lines), s + _shown_n)
                 _cont = _shown_end + 1
-                _head = f"[{p} lines {s+1}-{_shown_end} / {len(lines)}]\n"
+                _head = f"[{p} lines {s+1}-{_shown_end} / {len(lines)}]\n" + _skill_note
                 _note = (
                     f"\n[TRUNCATED: showing the first {_bgt.read_char_cap} chars of this range — "
                     f"file total: {len(lines)} lines / {len(content)} chars — "
@@ -644,11 +648,11 @@ async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: st
                 )
                 _chunk = _shown + _note
             else:
-                _head = f"[{p} lines {s+1}-{e_clamped} / {len(lines)}]\n"
+                _head = f"[{p} lines {s+1}-{e_clamped} / {len(lines)}]\n" + _skill_note
                 _chunk = content_chunk
             return _head + _chunk
 
-        _chunk = content[:_bgt.read_char_cap]
+        _chunk = _skill_note + content[:_bgt.read_char_cap]
         if len(content) > _bgt.read_char_cap:
             _chunk += f"\n[TRUNCATED: {len(content)-_bgt.read_char_cap} more chars omitted — use start_line/end_line to read sections]"
         return f"[{p} total lines: {len(lines)}]\n" + _chunk
@@ -776,17 +780,6 @@ def _extract_py_top_defs(src: str) -> dict[str, str]:
             if not n.startswith("_") and n not in out:
                 out[n] = hint
     return out
-
-
-def _missing_top_level_py_symbols(p: Path, old_src: str, new_src: str) -> list[str]:
-    if p.suffix.lower() != ".py" or not old_src or not new_src:
-        return []
-    try:
-        old_defs = _extract_py_top_defs(old_src)
-        new_defs = _extract_py_top_defs(new_src)
-        return sorted(set(old_defs) - set(new_defs))
-    except (SyntaxError, ValueError, TypeError):
-        return []
 
 
 def _symbol_definition_hints(old_src: str, names: list[str], limit: int = 3, *, _defs: dict[str, str] | None = None) -> str:

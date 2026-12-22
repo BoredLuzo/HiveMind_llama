@@ -528,6 +528,15 @@ def drain_steer_messages(run_id: str) -> list:
     ]
 
 
+def user_is_waiting(run_id: str) -> bool:
+    """The user wants something from this run (stop, pause, a new message), so
+    a tool that only waits should come back."""
+    ev = _abort_event(run_id)
+    return bool((ev is not None and ev.is_set()) or _is_aborted(run_id)
+                or is_graceful_stop_requested(run_id) or is_pause_pending(run_id)
+                or _steer_queue.get(run_id))
+
+
 def steer_queue_view(run_id: str) -> list:
     """Copy of the queued messages (endpoint/UI side)."""
     return list(_steer_queue.get(str(run_id or ""), []))

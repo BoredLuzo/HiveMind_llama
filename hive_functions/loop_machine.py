@@ -99,9 +99,6 @@ class ExecutionController:
             count += 1
         return count
 
-    def is_stuck(self) -> bool:
-        return self.repeat_count() >= self.max_repeats
-
     def stuck_action(self, repeats: int) -> str:
         """Single rule for every repeat counter: "" go on, "hint", or "stop".
 

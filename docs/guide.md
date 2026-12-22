@@ -356,7 +356,8 @@ are therefore better than many small ones.
 | `duo_compress_threshold` | `0` | Token count that triggers compression. `0` derives it from the context size. |
 | `duo_compress_local_only` | `false` | Skips the model summary and shortens by fixed rules. Fast and predictable. |
 | `duo_compress_model` | `auto` | Model that writes the summary. |
-| `duo_compress_tail_tool_max_chars` | `8000` | Longest tool output that is kept. 3000–4000 helps in runs with many tool calls. |
+| `duo_compress_tail_tool_max_chars` | `8000` | Characters kept of a tool output when a compression has no room for all of it; the newest ones stay whole while there is room. 3000–4000 helps in runs with many tool calls. |
+| `duo_mask_before_compress` | `true` | Shortens old tool outputs first and compresses only if that is not enough. On a large model with a slow prompt, turning it off can be faster. |
 | `duo_partial_compression` | `false` | Summarizes only the older part. Little gain on hybrid models such as qwen3.6. |
 | `duo_max_compressions` | `80` | Limit per run. |
 | `llama_cache_ram_mib` | `1024` | Prompt cache in system RAM. A 100k context needs about 1.8 GB. |
@@ -449,9 +450,50 @@ All of these are optional. Each has its own page:
 
 - **Memory:** say "remember that ..." and HiveMind keeps it in a local database
   and uses it when it fits the topic.
-- **Skills:** insights from finished runs can be collected and reused
-  (`soul_skill_distillation`, off by default).
+- **Project notes:** after a Code run HiveMind can write down what it learned about
+  the project (`soul_skill_distillation`, off by default). The next Code run on that
+  project gets the notes that fit the task. They are listed under **Insights**.
+- **Skills:** see below.
 - **Soul** *(experimental)*: adapts the assistant's style over time.
+
+### Skills
+
+A skill is a short how-to for the coder: a Markdown file with a name, a
+description and the steps. HiveMind reads its own format and the `SKILL.md` folders
+other tools use.
+
+| Where | Applies to |
+|---|---|
+| `<project>/.hivemind/skills/` | this project |
+| `.hivemind/skills/` in your home folder | every project |
+| `.claude/skills/`, `.agents/skills/` (project or home folder) | the same, once you turn them on |
+
+The last row holds skills of other agents. HiveMind reads them, keeps your switch in
+its own settings and never changes their files. If two skills have the same name, your
+own comes first.
+
+Click **skills** in the top bar to see them, import one from another tool, let the
+model write one from a description, or delete one. Each skill has two switches:
+
+- **On:** the model may use it.
+- **Auto:** it is added by itself when your prompt has one of its keywords or names a
+  file it is meant for. With Auto off, only the model or you pick it. A skill from
+  another agent has no keywords; its name in the prompt picks it.
+
+More options under **Learning & Skills**:
+
+- **Model picks skills** (`skills_model_select`, on by default): the model sees name and
+  description of every skill that is on and reads the one it needs, with its scripts
+  and other files. Costs about 130 tokens per skill, so turn on only what you use.
+  This works in Code, and in Direct from the tool level **Research** up. If Direct
+  works in the temp folder, it sees the skills of your home folder only.
+- **Write skills from repeated notes** (`soul_skill_writing`): a note that comes up
+  again becomes a skill. It stays off until you turn it on. This is still rare,
+  because the same lesson in other words is not always recognized.
+- **Model** and **Thinking for notes & skills** (`skills_model`, `skills_thinking`).
+
+Automations have their own choice: by trigger, chosen skills only, or off. Read a
+skill from someone else before you turn it on: the coder follows it.
 
 ## Safety and reliability
 

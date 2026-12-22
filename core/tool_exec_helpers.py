@@ -860,7 +860,9 @@ async def _run_bash_fail_fix_pass_insight(_dname, _dargs, _dresult, result, hook
                 result.last_run_bash_failure.get("err", ""),
                 _files_for_hint)
             _insight_sig = _insight.lower()
-            if _insight_sig and _insight_sig != result.last_learned_insight_sig:
+            # a command that only ran too long was not fixed by the edit
+            _timed_out = "RUN_BASH_TIMEOUT" in result.last_run_bash_failure.get("err", "")
+            if _insight_sig and not _timed_out and _insight_sig != result.last_learned_insight_sig:
                 _insight_path = _files_for_hint[0] if _files_for_hint else workspace_lock
                 if hooks.remember_insight:
                     # ~4 decay cycles (0.08/cycle) evict it (MIN 0.10).

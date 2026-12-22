@@ -1064,6 +1064,7 @@ async def _run_direct_inner(ctx):
                 and "WEB SEARCH IS AVAILABLE" not in sys_p:
             sys_p += _DIRECT_WS_NOTE
         _direct_ws_unlocked = False
+        _direct_ws = _direct_ws_mode = ""
         if _direct_names:
             _direct_ws, _direct_ws_lock, _direct_ws_mode = _resolve_direct_workspace(ctx)
             _direct_ws_unlocked = (_direct_ws_lock is None)
@@ -1101,16 +1102,28 @@ async def _run_direct_inner(ctx):
                 from hive_functions.project_rules import hivemind_md_hint
                 if _rules_hint := hivemind_md_hint(_direct_ws):
                     direct_input = _rules_hint + "\n\n" + direct_input
-        # Skills in Direct: only the ones an automation names (Code runs match by trigger)
+        # Skills in Direct: the ones an automation names in full; otherwise the
+        # model reads the one it needs, so it needs read_file.
         _dir_skill_choice = (ctx.settings or {}).get("skills_run")
-        if isinstance(_dir_skill_choice, list) and _dir_skill_choice:
+        _dir_can_read = "read_file" in _direct_names
+        _dir_project = str(getattr(ctx, "workspace", "") or "")
+        if _dir_can_read or (isinstance(_dir_skill_choice, list) and _dir_skill_choice):
             try:
-                from hive_functions.skills import chosen_skills_block
-                # the project's skills, also when the file tools use the temp folder
-                _dir_skills = await asyncio.to_thread(
-                    chosen_skills_block, str(getattr(ctx, "workspace", "") or ""), _dir_skill_choice)
-                if _dir_skills:
-                    direct_input = _dir_skills + "\n\n" + direct_input
+                from hive_functions.skills import chosen_skills_block, skills_for_chat
+                if isinstance(_dir_skill_choice, list):
+                    # the project's skills, also when the file tools use the temp folder
+                    _dir_skills = await asyncio.to_thread(
+                        chosen_skills_block, _dir_project, _dir_skill_choice)
+                    if _dir_skills:
+                        direct_input = _dir_skills + "\n\n" + direct_input
+                else:
+                    # from the temp folder the project's files cannot be read
+                    _dir_menu, _dir_note = await asyncio.to_thread(
+                        skills_for_chat, "" if _direct_ws_mode == "temp" else _dir_project, _direct_ws,
+                        _dir_skill_choice, ctx.user_input, bool(ctx.settings.get("skills_model_select", True)))
+                    if _dir_menu:
+                        sys_p += "\n\n" + _dir_menu
+                    direct_input = _dir_note + direct_input
             except (ImportError, OSError, ValueError, RuntimeError) as _dsk_err:
                 _direct_log.debug("[SKILLS] Direct load failed: %s", _dsk_err)
         # DATE-FIX (2026-10-06): LAST position + explicit tomorrow anchor +
@@ -1150,15 +1163,21 @@ async def _run_direct_inner(ctx):
                 + ". Reference them by path if needed (binary - do not read raw bytes)."
             )
         await _summarize_left_out(ctx)
-        messages = ctx.make_messages(ctx.pipeline, sys_p, direct_input, _direct_images, True, True, cached_mem_ctx=ctx.pipeline_mem_ctx, cached_sess_msgs=ctx.pipeline_sess_msgs)
-        if _direct_audio and messages and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":
-            messages[-1]["audio"] = list(_direct_audio)
-        _append_direct_capability_trail(
-            messages,
-            names=_direct_names,
-            ws_ok=_direct_ws_tool,
-            workspace_unlocked=_direct_ws_unlocked,
-        )
+
+        def _build_messages(text: str) -> list:
+            msgs = ctx.make_messages(ctx.pipeline, sys_p, text, _direct_images, True, True, cached_mem_ctx=ctx.pipeline_mem_ctx, cached_sess_msgs=ctx.pipeline_sess_msgs)
+            if _direct_audio and msgs and isinstance(msgs[-1], dict) and msgs[-1].get("role") == "user":
+                msgs[-1]["audio"] = list(_direct_audio)
+            _append_direct_capability_trail(
+                msgs,
+                names=_direct_names,
+                ws_ok=_direct_ws_tool,
+                workspace_unlocked=_direct_ws_unlocked,
+            )
+            return msgs
+
+        messages = _build_messages(direct_input)
+        _sent_turn = messages[-1]
         # FIX (2026-09-01): emit the "Answer" agent event BEFORE the direct
         # tools loop. Otherwise the ToolLoop streams its token events before the
         # frontend has an S.curAgent bubble (appendToken drops tokens when
@@ -1215,15 +1234,8 @@ async def _run_direct_inner(ctx):
                         direct_input
                         + f"\n\n[Web search results]\n{_direct_ws_result}\n[End search results]\n"
                     )
-                    messages = ctx.make_messages(ctx.pipeline, sys_p, direct_input, _direct_images, True, True, cached_mem_ctx=ctx.pipeline_mem_ctx, cached_sess_msgs=ctx.pipeline_sess_msgs)
-                    if _direct_audio and messages and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":
-                        messages[-1]["audio"] = list(_direct_audio)
-                    _append_direct_capability_trail(
-                        messages,
-                        names=_direct_names,
-                        ws_ok=_direct_ws_tool,
-                        workspace_unlocked=_direct_ws_unlocked,
-                    )
+                    messages = _build_messages(direct_input)
+                    _sent_turn = messages[-1]
                     yield await ctx.emit({"type": "status", "content": "✓ Web search complete"})
         from core.model_sampling import resolve_agent_sampling as _resolve_dir_smp
         _dir_user_samp = (
@@ -1538,9 +1550,11 @@ async def _run_direct_inner(ctx):
             ctx.memory.add_to_session("assistant", content)
         if getattr(ctx, "chat_id", None):
             try:
-                from context.chat import _mutate_chat_context
+                from context.chat import _mutate_chat_context, remember_sent
 
                 def _persist_direct_session(cdict):
+                    if isinstance(_sent_turn.get("content"), str) and str(ctx.user_input or "").strip():
+                        remember_sent(cdict, str(ctx.user_input), _sent_turn["content"])
                     cdict["session"] = ctx.memory.get_session_messages(
                         limit=40, user_cap=10**6, assistant_cap=10**6,
                     )

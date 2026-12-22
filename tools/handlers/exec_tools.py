@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import sys
+import time
 
 _BASH_BIN = shutil.which("bash") or "/bin/sh"  # X6 (audit r2): bash-less distros
 _WIN_BASH_CACHE: str | None = None
@@ -1674,7 +1675,23 @@ async def _inline_tool_start_background(args: dict, _workspace: Path, _workspace
     if not res.get("ok"):
         return _tool_error_response("BACKGROUND_START_FAILED", str(res.get("error", "unknown")), tool="start_background")
     return (f"{_background_head(res)}\n"
-            f"Check output with get_background_output('{res['handle']}'), stop with stop_background('{res['handle']}').")
+            f"Check output with get_background_output('{res['handle']}'), stop with stop_background('{res['handle']}'). "
+            "If it ends by itself, wait for it with wait_s in get_background_output, not with sleep.")
+
+
+# Shorter than the time after which an unused model is unloaded (10 min).
+_BG_WAIT_MAX_S = 240
+
+
+async def _wait_for_background_end(handle: str, wait_s: float) -> None:
+    """Until the process ends, the time is up or the user wants something."""
+    from infra.run_control import user_is_waiting
+    from tools.background import is_running
+    from tools.runner import _current_run_id
+    run_id = _current_run_id.get()
+    end = time.monotonic() + min(wait_s, _BG_WAIT_MAX_S)
+    while is_running(handle) and time.monotonic() < end and not user_is_waiting(run_id):
+        await asyncio.sleep(0.2)
 
 
 async def _inline_tool_get_background_output(args: dict, _workspace: Path, _workspace_lock: str | None) -> str:
@@ -1688,6 +1705,11 @@ async def _inline_tool_get_background_output(args: dict, _workspace: Path, _work
         for _e in _lst:
             _lines.append(f"- {_e['handle']} pid={_e['pid']} running={_e['running']} {_e['cmd']}")
         return "\n".join(_lines)
+    try:
+        await _wait_for_background_end(handle, float(args.get("wait_s") or 0))
+    except (TypeError, ValueError):
+        return _tool_error_response("INVALID_ARGUMENT", "wait_s must be a number of seconds.",
+                                    tool="get_background_output")
     return await asyncio.to_thread(get_background_output, handle)
 
 

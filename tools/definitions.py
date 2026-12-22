@@ -252,11 +252,12 @@ _INLINE_CODING_TOOLS = [
         "name": "get_background_output",
         "description": (
             "Read stdout/stderr + status of background handle (omit handle to list all running). "
-            "Polling is safe and never aborts the run, but each poll costs a model round: "
-            "do other work while the process runs and poll less often."
+            "To wait for a process, set wait_s instead of running sleep: the call returns as soon "
+            "as it ends. Each call costs a model round, so do other work first if there is any."
         ),
         "parameters": {"type": "object", "properties": {
-            "handle": {"type": "string", "description": "Handle from start_background (optional)"}
+            "handle": {"type": "string", "description": "Handle from start_background (optional)"},
+            "wait_s": {"type": "integer", "description": "Wait up to this many seconds for the process to end (max 240)"}
         }, "required": []}
     }},
     {"type": "function", "function": {
@@ -759,15 +760,6 @@ _GIT_READ_OPT_IN_MODES = frozenset({"direct_research", "direct_python"})
 # The lean tier is for small models: status and commit only, no branch,
 # push or repo tools to choose between.
 _GIT_LEAN_MODES = frozenset({"duo_lean"})
-
-
-def has_git_credentials(settings: dict | None = None) -> bool:
-    """True when at least one git credential/identity field is non-empty."""
-    if settings is None:
-        from settings import load_settings
-        settings = load_settings() or {}
-    return any(str(settings.get(_k) or "").strip()
-               for _k in _GIT_CREDENTIAL_KEYS)
 
 
 def git_tools_enabled(settings: dict | None = None) -> bool:

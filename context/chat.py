@@ -91,6 +91,32 @@ def history_seed_provenance(chat_id: str, limit: int = 40) -> tuple:
     return [], "none"
 
 
+def remember_sent(ctx: dict, user_text: str, sent: str) -> None:
+    """Keep a direct user turn as the model got it (date, tools, rules)."""
+    ctx.setdefault("sent", []).append([" ".join(user_text.split()), sent])
+
+
+def with_sent_text(chat_id: str, turns: list) -> list:
+    """*turns* with each user turn as it was sent, where that is known.
+
+    The engine keeps the prompt it has read. The saved chat holds only what
+    the user typed, so from the last user turn on the next prompt was new to
+    it (2026-12-21: 11 of 14 chat requests). Matched from the newest turn
+    back: an edited or repeated turn leaves its older version unused.
+    """
+    left = list((_load_chat_context(chat_id) or {}).get("sent") or [])
+    out = list(turns)
+    for i in range(len(out) - 1, -1, -1):
+        if out[i].get("role") != "user":
+            continue
+        text = " ".join(str(out[i].get("content") or "").split())
+        hit = next((j for j in range(len(left) - 1, -1, -1) if left[j][0] == text), None)
+        if hit is not None:
+            out[i] = {**out[i], "content": left[hit][1]}
+            del left[hit:]
+    return out
+
+
 def history_seed(chat_id: str, limit: int = 40) -> list:
     """Seed for a NEW run (2026-10-03): the saved conversation, minus a
     TRAILING user message - that message is the new prompt itself and

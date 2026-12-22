@@ -2359,6 +2359,8 @@ async def _duo_build_preloop_hints(
                 + "\n".join(_hint_lines[:_repo_mem_top_k])
                 + "\n[End ctx.memory]\n"
             )
+            logger.info("[REPO-MEMORY] %d note(s) shown to the coder",
+                        min(len(_hint_lines), _repo_mem_top_k))
             yield await ctx.emit({
                 "type": "status",
                 "content": f"🧠 Loaded {min(len(_hint_lines), _repo_mem_top_k)} learned repo insight(s) for this task.",
@@ -2426,22 +2428,21 @@ async def _duo_build_preloop_hints(
 
     _matched_skills: list = []
     try:
-        from hive_functions.skills import format_skill_coder, skills_for_run, workspace_file_paths
-        _ws_files = await asyncio.to_thread(workspace_file_paths, _ws_str) if _ws_str else []
+        from hive_functions.skills import format_skill_coder, skills_for_run
         _matched_skills, _skills_loaded = (await asyncio.to_thread(
-            skills_for_run, _ws_str, ctx.settings.get("skills_run", "auto"), ctx.user_input, _ws_files)
+            skills_for_run, _ws_str, ctx.settings.get("skills_run", "auto"), ctx.user_input)
             if _ws_str else ([], []))
         if _matched_skills or _skills_loaded:
             if _matched_skills:
                 _skills_lines = ["[Skills: relevant reusable patterns]"]
                 for _sk in _matched_skills:
-                    _skills_lines.append(format_skill_coder(_sk))
+                    _skills_lines.append(format_skill_coder(_sk, _ws_str))
                 _coder_dyn_hints += "\n\n" + "\n\n".join(_skills_lines) + "\n[End skills]\n"
                 yield await ctx.emit({
                     "type": "status",
                     "content": f"🧩 Loaded {len(_matched_skills)} skill(s).",
                 })
-            if ctx.settings.get("skills_model_select", False):
+            if ctx.settings.get("skills_model_select", True):
                 from hive_functions.skills import format_skill_menu
                 _menu = format_skill_menu([s for s in _skills_loaded if s not in _matched_skills], _ws_str)
                 if _menu:
@@ -4554,8 +4555,10 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
 
                 if _di == 0 and not critic_issues:
                     _test_hint = _build_test_hint(_ws_str)
+                    from hive_functions.skills import SKILL_MENU_HEAD, SKILL_REMINDER
+                    _skill_hint = SKILL_REMINDER + "\n" if SKILL_MENU_HEAD in _coder_dyn_hints else ""
                     _hint_content = (
-                        "If you changed code, verify the result before you finish.\n"
+                        f"{_skill_hint}If you changed code, verify the result before you finish.\n"
                         f"{_test_hint}"
                     )
                     if _dtool_msgs and _dtool_msgs[-1].get("role") == "user":

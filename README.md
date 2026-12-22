@@ -29,6 +29,8 @@ project, edits files, runs your tests and fixes what fails.
   optional approval step before anything is written or executed.
 - **Long tasks.** The agent compresses its own context when it fills up, and a
   split task resumes after a restart.
+- **Skills and project notes.** Teach the coder how your project works with short
+  how-to files, or use the `SKILL.md` skills of other agents such as Claude Code.
 - **Optional extras, all local:** web search, voice, Telegram remote control,
   scheduled runs, and MCP in both directions.
 

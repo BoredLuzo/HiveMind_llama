@@ -186,18 +186,6 @@ def get_test_cmd(lang: str, file: str = "") -> str | None:
     return cmd.format(file=file) if cmd else None
 
 
-def get_run_cmd(lang: str, file: str = "") -> str | None:
-    cfg = LANGUAGE_RUNNERS.get(lang)
-    if not cfg:
-        return None
-    cmd = cfg.get("run_cmd")
-    return cmd.format(file=file) if cmd else None
-
-
-def get_start_cmd(lang: str) -> str | None:
-    cfg = LANGUAGE_RUNNERS.get(lang)
-    return cfg.get("start_cmd") if cfg else None
-
 # POSIX-TOOL-LADDER (2026-09-08): the command templates above were written for
 # the Windows runner (python / Select-Object pipes). On POSIX, python is
 # python3 and PowerShell pipe cmdlets do not exist — translate at import time.

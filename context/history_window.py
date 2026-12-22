@@ -152,16 +152,21 @@ def pick_turns(history: list, budget_tokens: int, *, anchor: bool = True) -> Tur
                     head.append(reply)
                     used += r_cost
     rest = msgs[start:]
-    kept: list = []
-    for m in reversed(rest):
-        cost = _tok(m["content"])
-        if (kept or head) and used + cost > budget_tokens:
-            break
-        if not kept and not head and cost > budget_tokens:
-            m = {**m, "content": cut_middle(m["content"], budget_tokens)}
-            cost = _tok(m["content"])
-        kept.insert(0, m)
-        used += cost
+    costs = [_tok(m["content"]) for m in rest]
+    room, left = budget_tokens - used, sum(costs)
+    # Leave out in steps of a third: one turn less per message would change
+    # the start of the prompt every time, and the engine reads it all again.
+    step = max(1, room // 3)
+    cut = -(-(left - room) // step) * step
+    newest = max((i for i, m in enumerate(rest) if m["role"] == "user"), default=0)
+    out = gone = 0
+    while out < len(rest) and (left > room or (gone < cut and out < newest)):
+        gone += costs[out]
+        left -= costs[out]
+        out += 1
+    kept = rest[out:]
+    if rest and not kept and not head:
+        kept = [{**rest[-1], "content": cut_middle(rest[-1]["content"], budget_tokens)}]
     while kept and kept[0]["role"] != "user":
         kept.pop(0)
     dropped = rest[: len(rest) - len(kept)]

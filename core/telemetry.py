@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 
@@ -157,6 +158,9 @@ def call_record(name: str, args, result) -> dict:
         elif path:
             rec["path"] = _short(path)
         rec["ok"] = ok
+        if not ok:
+            code = re.match(r"\[(?:TOOL_)?ERROR[:\s]+([A-Z][A-Z_0-9]+)", res)
+            rec["err"] = code.group(1) if code else "other"
         return rec
     except (TypeError, ValueError, AttributeError):
         return {"tool": str(name or ""), "ok": None}

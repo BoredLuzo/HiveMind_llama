@@ -13,9 +13,11 @@ runner. This suite drives the remaining pure helpers:
   * the phase sections: shared locals written back on every exit
   * sequential timeout: budget and the partitions kept
   * explore cache signature follows raw worker settings
+  * saving what was explored keeps the rest of the chat's side file
 """
 import asyncio
 import sys
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -197,6 +199,29 @@ check("timeout keeps finished partitions, nothing finished gives the marker",
       and PE._timed_out_explore_ctx([{"label": "docs", "contract": None}], 320)
       == "[Pre-Explore timeout guard after 320s]",
       f" ({_kept[:80]!r})")
+
+
+async def _save_scenario(folder):
+    import context.chat as CC
+    with mock.patch.object(CC, "_SESSIONS_DIR", Path(folder)):
+        CC._save_chat_context("c1", {"test_history": {"t": {"outcomes": ["fail"]}},
+                                     "session": [{"role": "user", "content": "hi"}], "explore_ctx": "old"})
+        ctx = _Ctx()
+        ctx.chat_id, ctx.user_input, ctx.settings = "c1", "add a button", {}
+        ctx.run_id, ctx.clear_step_skip = "r1", lambda _rid: None
+        ctx.phase_timer = mock.Mock()
+        async for _ in PE._phase_pre_explore_finalize(ctx, {
+                "_explore_ctx": "1. read app.py 2. edit app.py", "_pre_explore_msgs": [],
+                "_ws_str": str(folder), "_chat_ctx_loaded": {}}):
+            pass
+        return CC._load_chat_context("c1")
+
+
+with tempfile.TemporaryDirectory(prefix="hm_preexp_") as _td:
+    _side = asyncio.run(_save_scenario(_td))
+check("saving what was explored keeps test history and turns of the chat",
+      _side.get("explore_ctx", "").startswith("1. read") and "test_history" in _side and "session" in _side,
+      f" ({sorted(_side)})")
 
 import explore.cache as EC  # noqa: E402
 

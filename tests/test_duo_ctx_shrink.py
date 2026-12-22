@@ -206,25 +206,57 @@ check("mask event: exact type and text",
       _r.events == [{"type": "status",
                      "content": "🧹 Context masked: 4 stale tool output(s) removed — no summary needed."}])
 
-# ── 5. mask above threshold rebases stale calibration & keeps compression on ──
-_cpt5 = [6500]
-_car5 = [5000]
-with _patched(_FakeDecide(_COMPRESS), _FakeEvict(3), _est_fake(6500)):
-    _r = _run(coder_real_prompt_tokens=_cpt5, coder_est_at_real=_car5)
-_exp5 = int(round(6500 * min(1.35, max(1.0, 6500 / 5000))))
-check("mask: rebases stale calibration preserving ratio and refreshes guard/est",
-      _cpt5[0] == _exp5 and _car5[0] == 6500
-      and _r.guard_tokens == _exp5 and _r.est_tokens == _exp5,
-      f"cpt={_cpt5[0]} exp={_exp5} car={_car5[0]}")
-check("mask above threshold keeps compression on",
-      _r.compress_ok is True and _r.masked_n == 3 and len(_r.events) == 1)
+# ── 5. a mask that misses its target is taken back, compression runs ────────
+# 2026-12-21: five maskings in seven minutes ended just under the threshold,
+# each one made the engine read the prompt again, then it compressed anyway.
+from hive_functions.memory import ToolContextLRU  # noqa: E402
+
+
+def _tool_run(n_tools: int, prose_chars: int):
+    """A run with *n_tools* old outputs of 3000 chars and unmaskable prose."""
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "p" * prose_chars}]
+    lru = ToolContextLRU()
+    for i in range(n_tools):
+        lru.register(len(msgs), path=f"f{i}.py", size_chars=3000, kind="read_file")
+        msgs.append({"role": "tool", "name": "read_file", "content": f"f{i}.py " + "x" * 3000})
+    return msgs, lru
+
+
+def _shrink(msgs, lru, real_per_est=1.0, threshold=None):
+    est = M._estimate_ctx_tokens(msgs)
+    real, est_at, paths = [int(est * real_per_est)], [est], []
+    threshold = threshold or real[0] - 10
+    res = _run(dtool_ctx=int(threshold / 0.93), compress_threshold=threshold, est_tokens=real[0],
+               guard_tokens=real[0], dtool_msgs=msgs, tool_ctx_lru=lru,
+               coder_real_prompt_tokens=real, coder_est_at_real=est_at, evicted_paths_out=paths)
+    return res, real, est_at, paths, threshold
+
+
+_m5, _lru5 = _tool_run(4, 90000)
+_before5 = [dict(m) for m in _m5]
+_r, _real5, _est5, _paths5, _thr5 = _shrink(_m5, _lru5)
+check("mask misses its target: compression runs in the same round",
+      _r.compress_ok is True and _r.masked_n == 0 and _r.events == [])
+check("mask misses its target: every tool output is still there for the summary",
+      _m5 == _before5 and len(_lru5.candidates()) == 4 and _paths5 == [])
+check("mask misses its target: meter and calibration stay as measured",
+      _r.guard_tokens == _real5[0] == _thr5 + 10 and _est5[0] == M._estimate_ctx_tokens(_m5))
+
+_m5b, _lru5b = _tool_run(40, 3000)
+_r, _real5b, _, _paths5b, _thr5b = _shrink(_m5b, _lru5b, real_per_est=1.25)
+check("mask reaches its target in real tokens when the estimate runs low",
+      _r.compress_ok is False and _r.masked_n > 0 and len(_paths5b) == _r.masked_n
+      and _r.guard_tokens <= _thr5b * M._MASK_HEADROOM_FACTOR * M._MASK_TARGET_SLACK,
+      f"guard={_r.guard_tokens} threshold={_thr5b} masked={_r.masked_n}")
+check("mask stops at its target instead of clearing everything",
+      len(_lru5b.candidates()) > 5 and _r.guard_tokens > _thr5b * 0.7)
 
 # High-context mask must leave the next round a usable output budget. A zero
 # calibration reset made the runner use factor 1.35, clamp max_tokens to 512
 # and thinking to 1 token.
 _cpt6 = [0]
 _car6 = [0]
-with _patched(_FakeDecide(_COMPRESS), _FakeEvict(3), _est_fake(159269)):
+with _patched(_FakeDecide(_COMPRESS), _FakeEvict(3), _est_fake(155000)):
     _r6 = _run(
         dtool_ctx=200000, compress_threshold=187850,
         est_tokens=178354, guard_tokens=190000, total_tool_rounds=3,
@@ -236,7 +268,7 @@ _max_tok6 = _clamp_req(
     max_output=38087, factor=_factor6, reserve_tokens=1024,
 )
 check("mask: post-mask calibration keeps next-round max_tokens usable (no 512 / 1-token fallback)",
-      _cpt6[0] == 159269 and _car6[0] == 159269
+      _cpt6[0] == 155000 and _car6[0] == 155000
       and _factor6 == 1.05 and _max_tok6 >= 4096,
       f"cpt={_cpt6[0]} est={_r6.est_tokens} factor={_factor6} max_tokens={_max_tok6}")
 

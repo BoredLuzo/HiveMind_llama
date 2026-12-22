@@ -103,6 +103,7 @@ _UI_REV_PROTECTED_KEYS = {
 # core/pipeline_runner.py, so it must persist in settings.json even though a
 # preset never carries it.
 _PRESET_NEVER_KEYS = {"git_token", "_registry", "models_dir",
+                      "_agent_budgets_v2_raised",  # marker of a finished migration
                       "image_processing_mode", "vision_agent_mode",
                       # SECURITY-POSTURE (audit 2026-11-03): a shared preset
                       # must not be able to disable approvals / phone
@@ -122,6 +123,7 @@ _PRESET_NEVER_KEYS = {"git_token", "_registry", "models_dir",
                       "duo_tool_sandbox_max_cpu_s", "duo_tool_sandbox_posix_rlimits",
                       "debug_api_enabled",
                       "workspace",
+                      "skills_foreign_on",  # paths; only the user turns such a skill on
                       # BOOKKEEPING (2026-10-28, preset audit): these three are
                       # written by the apply path itself (active_preset, both
                       # stamps). In the snapshot they froze the saving moment

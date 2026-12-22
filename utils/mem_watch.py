@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 import os
-from pathlib import Path
 
 logger = logging.getLogger("hivemind.mem")
 
@@ -200,8 +199,3 @@ def log_snapshot(label: str) -> None:
             logger.info("[MEM] %s", payload)
     except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError, ImportError) as exc:
         logger.debug("memory snapshot failed: %s", exc)
-
-
-def settings_path_hint() -> str:
-    """Where the log file lands (for docs/tests), repo-relative."""
-    return str(Path("logs") / "hivemind.log")

@@ -69,8 +69,8 @@ class _Hooks:
     async def on_tool_result(self, name, args, result):
         return None
 
-    async def remember_insight(self, *a, **k):
-        pass
+    def remember_insight(self, text, **k):
+        self.events.append({"type": "note", "content": text})
 
     async def evict_model(self, model):
         pass
@@ -222,6 +222,15 @@ rs0 = DuoRoundState(think_runtime=False)
 res, hooks, msgs, rs, seen, ltl = run_round([tc("run_bash", {"cmd": "x"})], round_state=rs0)
 check("reactive think activated", rs.reactive_think_activated is True)
 check("reactive think runtime on", rs.think_runtime is True)
+
+# fail -> edit -> pass leaves a note, unless the command only ran too long
+for _code, _notes in (("RUN_BASH_NONZERO", 1), ("RUN_BASH_TIMEOUT", 0)):
+    _HANDLERS["run_bash"] = "2 passed\n---\n[exit code: 0]"
+    res, hooks, *_ = run_round(
+        [tc("run_bash", {"cmd": "pytest"})], changed_since_failure={"a.py"},
+        last_run_bash_failure={"cmd": "pytest", "err": f"[TOOL_ERROR:{_code}] run_bash: x", "round": 1})
+    check(f"note after a fixed failure: {_code}",
+          sum(e.get("type") == "note" for e in hooks.events) == _notes and res.last_run_bash_failure is None)
 
 # ── 8. Too-large content -> SPLIT REQUIRED ───────────────────────────────
 _HANDLERS["edit_file"] = "[TOOL_ERROR:EDIT_FILE_CONTENT_TOO_LARGE] edit_file: content too large"

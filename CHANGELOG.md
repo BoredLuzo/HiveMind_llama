@@ -1,5 +1,27 @@
 ## [Unreleased]
 
+### Added
+- **The coder waits for background processes:** `get_background_output` has a `wait_s` option. It answers as soon as the process ends, at the latest after 240 seconds. Stop, pause and a new message from you end the wait at once. Until now the coder guessed with `sleep`: 4.0 of 5.6 shell hours in ten days.
+- **Skills of other agents:** `.claude/skills` and `.agents/skills`, in the project and in your home folder, appear in the Skills list. They stay off until you turn them on, and HiveMind never changes their files.
+- **Skills in Direct:** when Direct may read files, the model sees the skills that are on. From the temp folder these are the ones in your home folder.
+
+### Changed
+- **The model picks the skill** (`skills_model_select`, now on by default; a saved "off" stays): it sees every skill that is on, with its whole description instead of 200 characters and without the limit of 20. When it reads one, it also gets the folder and the files next to it, so scripts are found. A short line next to the task reminds it of the list, and a skill that is already shown in full is not read a second time.
+- **Long skills are no longer cut** at 6,000 characters. The model gets the path and reads them itself.
+- **`trigger_paths` of a skill** fires when the prompt names such a file, not whenever the project contains one.
+- **After a compression** the model is told which skill it was working by, so that it can read it again.
+
+### Fixed
+- **Chat follow-ups are read faster:** the date, tool and search notes of a message stay in the chat history exactly as they were sent. They used to be dropped with the next message, so an engine that keeps the prompt had to read the last turns again. The chat itself still shows only what you typed. After an answer that used tools, the last turn is still read again.
+- **Long runs lose less time near the context limit:** old tool outputs are masked only when that frees enough room. A masking that ended just below the limit made the engine read almost the whole prompt again and was followed by the next one a few rounds later; now the context is compressed right away, with the tool outputs intact. The repeated masking could also end a run with "context cannot be reduced".
+- **Long chats answer sooner:** once a chat was over its history budget, every message pushed one more old turn out, so the engine read the whole history again each time. Old turns now leave in larger steps, and a summary of them is kept for several messages.
+- **Pre-explore keeps the chat's data:** saving what was explored replaced the chat's whole side file, so the results of earlier test runs and the notes on the last run were lost.
+- **No notes from timeouts:** a command that only ran too long was noted as "fixed" by the next edit.
+- **The file read last survives a compression.** It was cut to its last 8,000 characters at any context size, or lost as a whole when a notice followed it. The newest tool outputs stay whole now as long as the result fills at most half of the compression threshold.
+- **The project map leaves out `.claude`, `.agents` and `.hivemind`.** It counted the files of every skill there as project files: 20 skills took 61 of 200 places, and project files were missing.
+- **Skill files with a colon in the description** or a byte order mark load instead of disappearing, and `disable-model-invocation` is respected.
+- **Presets load without a warning** about an internal marker, and the telemetry names the error code of a failed tool call.
+
 ## [1.8.7] - 2026-12-22
 
 ### Changed

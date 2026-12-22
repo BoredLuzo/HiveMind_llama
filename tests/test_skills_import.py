@@ -126,8 +126,8 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
 
         on_hints, off_hints = asyncio.run(_hints(True)), asyncio.run(_hints(False))
         check("7c Model picks skills: the coder sees the menu only when on",
-              "[Skills you can use" in on_hints and "- pdf-tools:" in on_hints
-              and "[Skills you can use" not in off_hints, on_hints[-300:])
+              SK.SKILL_MENU_HEAD in on_hints and "- pdf-tools:" in on_hints
+              and SK.SKILL_MENU_HEAD not in off_hints, on_hints[-300:])
 
         # 8: a run's skill choice
         check("8a the choice is auto, off or a list of names",
@@ -164,8 +164,8 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
 
         # 4: body cut
         long_sk = dict(sk, body="x" * (SK.SKILL_BODY_MAX_CHARS + 500))
-        out = SK.format_skill_coder(long_sk)
-        check("4 a long skill is cut in the coder prompt", len(out) < SK.SKILL_BODY_MAX_CHARS + 400
+        out = SK.format_skill_coder(long_sk, can_read=False)
+        check("4 a long skill is cut where the model has no read_file", len(out) < SK.SKILL_BODY_MAX_CHARS + 400
               and sk["_path"] in out)
 
         # 5: write endpoint

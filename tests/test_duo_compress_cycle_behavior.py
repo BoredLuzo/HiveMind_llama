@@ -177,7 +177,9 @@ async def _drain(gen) -> list:
 _ctx_ok = _make_ctx()
 _msgs_ok = _big_msgs()
 _ps_ok = _make_state(_msgs_ok)
-_events_ok = asyncio.run(_drain(_duo_compress_cycle(_ctx_ok, _ps_ok)))
+_skill_md = "C:/ws/.claude/skills/pdf-tools/SKILL.md"
+with mock.patch("tools.runner.get_read_file_stats", lambda: {"paths": {_skill_md, "C:/ws/file_1.py"}}):
+    _events_ok = asyncio.run(_drain(_duo_compress_cycle(_ctx_ok, _ps_ok)))
 
 check("2a happy path does not stop the run",
       _ps_ok.stop is False and _ps_ok._loop_detected is False)
@@ -198,6 +200,9 @@ check("2d happy path clears loop/explore state and resets LRU",
       and len(_ps_ok._seen_explore_paths) == 0
       and _ps_ok._explore_only_rounds == 0
       and _ps_ok._tool_ctx_lru.reset_calls >= 1)
+check("2f a skill read before the compression is named for reading again",
+      any("[CONTEXT FREED]" in str(m.get("content")) and _skill_md in str(m.get("content"))
+          for m in _ps_ok._dtool_msgs))
 check("2e happy path yields start/end status and ctx_meter events",
       any(e.get("type") == "ctx_meter" and e.get("compressing") is True for e in _events_ok)
       and any(e.get("type") == "ctx_meter" and e.get("compressing") is False for e in _events_ok)

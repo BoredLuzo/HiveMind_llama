@@ -403,12 +403,16 @@ def is_link(p: Path) -> bool:
     return p.is_symlink() or _is_junction(p)
 
 
-def safe_skills_dir(base: str | Path | None) -> Path | None:
-    """<base>/.hivemind/skills (base None: the home folder, for all projects),
+# Skill folders of other agents: the shared one and Claude Code's.
+OTHER_SKILL_FOLDERS = (".agents", ".claude")
+
+
+def safe_skills_dir(base: str | Path | None, folder: str = ".hivemind") -> Path | None:
+    """<base>/<folder>/skills (base None: the home folder, for all projects),
     or None when there is no home folder or one of the two folders is a link:
     a cloned project must not point HiveMind at files elsewhere."""
     try:
-        parent = (Path(base) if base is not None else Path.home()) / ".hivemind"
+        parent = (Path(base) if base is not None else Path.home()) / folder
         return None if is_link(parent) or is_link(parent / "skills") else parent / "skills"
     except (TypeError, ValueError, RuntimeError, OSError):
         return None
@@ -477,8 +481,9 @@ def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
         return None
     if _inside(p, Path(workspace_lock)):
         return None
-    # skills for all projects (~/.hivemind/skills): read, never write
-    if tool_name == "read_file" and (_global_skills := safe_skills_dir(None)) and _inside(p, _global_skills):
+    # skills for all projects (~/.hivemind/skills and other agents'): read, never write
+    if tool_name == "read_file" and any(
+            (_d := safe_skills_dir(None, _f)) and _inside(p, _d) for _f in (".hivemind", *OTHER_SKILL_FOLDERS)):
         return None
     from tools.errors import tool_error_response as _tool_error_response
     return _tool_error_response(

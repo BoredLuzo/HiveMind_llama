@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**324 settings keys.**
+**325 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -63,7 +63,7 @@ its comment) in either file, then re-run the generator.
 | `duo_compress_mode` | str | `auto` | yes | Context compression strategy ("auto", "mask_only", "partial", or "full"). |
 | `duo_compress_model` | str | `auto` | yes | Model that writes the summary. auto = a light model when it fits, else the coder's model. |
 | `duo_compress_overflow_reserve` | int | `1024` | yes | Tokens kept free for the answer when the compression point is calculated. |
-| `duo_compress_tail_tool_max_chars` | int | `8000` | yes | Chars kept from tool output when a compression tail-caps it (read by duo_runner with an 8000 fallback). |
+| `duo_compress_tail_tool_max_chars` | int | `8000` | yes | Chars kept from a tool output when a compression has no room for all of it. |
 | `duo_compress_threshold` | int | `0` | yes | Tokens at which the coder's history is compressed (0 = automatic, from the context size). |
 | `duo_concise_write_thinking` | bool | `False` | yes | Opt-in concise-thinking hint for file writes: tells reasoning models not to draft full file contents inside <think> before calling write_file, edit_file, or apply_patch. Off by default; live toggle in Advanced Settings -> Agentic. |
 | `duo_context_budget_chars` | int | `8000` | yes | Upper char cap for the tiny-workspace pre-seed block (core/duo_helpers.build_preseed_context). The effective cap is min(this, ctx_tokens/4, floor 2000); 8000 keeps the old behavior. |
@@ -259,8 +259,9 @@ its comment) in either file, then re-run the generator.
 | `server_port` | int | `8001` | - |  |
 | `session_compress_threshold` | int | `20` | yes | Number of chat messages after which older ones are summarized. |
 | `session_history_budget_tokens` | int | `0` | yes | Fixed token budget for the direct-mode chat history; 0 (default) uses history_reinject_pct_direct instead. |
+| `skills_foreign_on` | list | `[]` | yes | Skills of other agents (.agents/skills, .claude/skills) that are on: the paths of their SKILL.md. Set by the switches in the Skills list. |
 | `skills_model` | str | `` | yes | Model that writes notes and skills: empty = same/loaded model (default), "coder" = the coder model, or a model name. |
-| `skills_model_select` | bool | `False` | yes | List all skills (name, description, path) for the coder to read the one it needs, like Claude. |
+| `skills_model_select` | bool | `True` | yes | The model sees name and description of every skill that is on and reads the one it needs (Code, and Direct with file tools). |
 | `skills_thinking` | str | `off` | yes | Thinking for insight extraction, skill distillation and Write skill: off (default, fast JSON), low, medium, high. |
 | `smart_preload_enabled` | bool | `False` | yes | OFF by default: prefetch/keep-warm loads the NEXT agent's model while the current one works - great on a big card, but on a tight VRAM budget it can evict the model that is actually answering. Opt in when the card has room. |
 | `smart_preload_keep_alive` | str | `10m` | yes | How long models stay loaded after a Code or Pipeline run releases them. |

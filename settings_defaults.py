@@ -273,8 +273,7 @@ DEFAULT_SETTINGS = {
     # call, no slot evict.
     "duo_mask_before_compress":  True,
     "duo_compress_overflow_reserve": 1024,  # Tokens kept free for the answer when the compression point is calculated.
-    # Chars kept from tool output when a compression tail-caps it (read by
-    # duo_runner with an 8000 fallback).
+    # Chars kept from a tool output when a compression has no room for all of it.
     "duo_compress_tail_tool_max_chars": 8000,
     "duo_max_compressions":      80,  # Most compressions per run.
     "duo_compress_model":        "auto",  # Model that writes the summary. auto = a light model when it fits, else the coder's model.
@@ -708,7 +707,8 @@ DEFAULT_SETTINGS = {
     "soul_skill_distillation": False,  # After a Code run, note what was learned about the project; old notes lose weight, similar ones merge.
     "skills_model":            "",     # Model that writes notes and skills: empty = same/loaded model (default), "coder" = the coder model, or a model name.
     "skills_thinking":         "off",  # Thinking for insight extraction, skill distillation and Write skill: off (default, fast JSON), low, medium, high.
-    "skills_model_select":     False,  # List all skills (name, description, path) for the coder to read the one it needs, like Claude.
+    "skills_model_select":     True,   # The model sees name and description of every skill that is on and reads the one it needs (Code, and Direct with file tools).
+    "skills_foreign_on":       [],     # Skills of other agents (.agents/skills, .claude/skills) that are on: the paths of their SKILL.md. Set by the switches in the Skills list.
     "soul_skill_writing":      False,  # Turn a recurring note into a skill file in the project's .hivemind/skills/ (off until enabled).
     "learning_preset_mode":    False,  # Use the learned SOUL text instead of the normal one.
 

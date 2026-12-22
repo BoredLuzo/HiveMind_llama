@@ -79,6 +79,20 @@ no_anchor = pick_turns(h40, 3000, anchor=False)
 check("without the anchor only the newest turns",
       not no_anchor.anchor and no_anchor.recent[-1]["content"].startswith("reply-39")
       and all(not m["content"].startswith("prompt-0 ") for m in no_anchor.recent))
+# a growing chat over the budget: the start of the history moves in steps, not
+# with every message (each move makes the engine read the whole prompt again)
+starts, fits = [], True
+for n in range(20, 60):
+    grown = pick_turns(chat(n), 3000)
+    starts.append(grown.recent[0]["content"].split()[0])
+    size = estimate_ctx_tokens(grown.anchor + grown.recent)
+    fits = fits and 3000 * 0.6 <= size <= 3000 + 50
+moves = sum(a != b for a, b in zip(starts, starts[1:]))
+check("over the budget most new messages keep the start of the history", 0 < moves <= 20, moves)
+check("and it stays under the budget without throwing half of it away", fits)
+long_last = chat(6) + [{"role": "user", "content": "LAST " + "w " * 3200}, {"role": "assistant", "content": "done"}]
+check("the newest exchange is never left out just to fill a step",
+      pick_turns(long_last, 2600).recent[0]["content"].startswith("LAST"))
 huge = [{"role": "user", "content": "START " + "x " * 20000 + " END"}, {"role": "assistant", "content": "ok"}]
 cut = pick_turns(huge, 800)
 check("an anchor larger than the budget keeps its start and its end",
@@ -237,6 +251,10 @@ check("a command is cut to about 150 chars",
       len(call_record("run_bash", {"command": "x" * 500}, "ok")["cmd"]) <= 150)
 check("a test run names its count", call_record("run_tests", {}, "Tests: 195/195 pass")["result"] == "195/195 pass")
 check("an unknown tool only says whether it worked",
-      call_record("mystery_tool", {"blob": "data"}, "[TOOL_ERROR:X] boom") == {"tool": "mystery_tool", "ok": False})
+      call_record("mystery_tool", {"blob": "data"}, "[TOOL_ERROR:X] boom")
+      == {"tool": "mystery_tool", "ok": False, "err": "other"})
+check("a failed call names its error code, not the message",
+      call_record("run_bash", {"command": "x"}, "[TOOL_ERROR:RUN_BASH_TIMEOUT] run_bash: SECRET")
+      == {"tool": "run_bash", "cmd": "x", "ok": False, "err": "RUN_BASH_TIMEOUT"})
 
 sys.exit(h.finish("history_reinject"))

@@ -91,4 +91,35 @@ check("smaller cap yields shorter content",
 check("smaller cap still keeps the tail", all("FAILED test_x" in (m.get("content") or "")
                                               for m in tools3))
 
+
+
+# the file read last stays whole while there is room, at any context size
+def last_read(ctx, target, size, notice):
+    msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "task"}]
+    for i in range(1, 9):
+        msgs.append({"role": "assistant", "content": None, "tool_calls": [
+            {"id": f"c{i}", "type": "function",
+             "function": {"name": "read_file", "arguments": f'{{"path": "m{i}.txt"}}'}}]})
+        msgs.append({"role": "tool", "name": "read_file", "tool_call_id": f"c{i}",
+                     "content": f"HEAD {i}\n" + "words of prose here\n" * (size // 20) + f"END {i}"})
+    if notice:
+        msgs.append({"role": "user", "content": "[EXPLORATION PROGRESS: 8/10 files read]"})
+    out, released, _ = asyncio.run(_compress_tool_context(
+        messages=msgs, model="x", port=0, client=_NoClient(), system_prompt="sys",
+        original_task="t", written_files=[], done_tasks=[], keep_recent_msgs=18, ctx_tokens=ctx,
+        compression_mode="full", local_only=True, tail_tool_max_chars=8000, target_tokens=target))
+    text = " ".join(str(m.get("content") or "") for m in out if m.get("role") == "tool")
+    state = "whole" if "HEAD 8" in text and "END 8" in text else "cut" if "END 8" in text else "gone"
+    return state, "m8.txt" in released
+
+
+for notice in (False, True):
+    after = "with a notice after it" if notice else "at the end"
+    check(f"small context, {after}: a file that fits stays whole",
+          last_read(28000, 20500, 9100, notice) == ("whole", False), last_read(28000, 20500, 9100, notice))
+    check(f"large context, {after}: a large file stays whole",
+          last_read(150000, 137850, 40000, notice) == ("whole", False), last_read(150000, 137850, 40000, notice))
+    check(f"small context, {after}: one that does not fit keeps its end and may be read again",
+          last_read(28000, 20500, 60000, notice) == ("cut", True), last_read(28000, 20500, 60000, notice))
+
 sys.exit(h.finish("tail_cap"))
