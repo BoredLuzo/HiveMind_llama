@@ -1,11 +1,11 @@
-"""Skills API router: list, toggle, import and write skills."""
+"""Skills API router: list, toggle, import, write and delete skills."""
 import logging
 
 from fastapi import APIRouter, Request
 
 from hive_functions.skills import (
-    SKILLS_ROOT_ERROR, _safe_skill_slug, import_skill, load_skills, set_skill_flag, skill_name_taken,
-    skills_root, write_skill_md,
+    SKILLS_ROOT_ERROR, _safe_skill_slug, delete_skill, import_skill, load_skills, set_skill_flag,
+    skill_name_taken, skills_root, write_skill_md,
 )
 
 logger = logging.getLogger("hivemind.server")
@@ -47,7 +47,16 @@ async def list_skills(workspace: str = ""):
         from fastapi.responses import JSONResponse
         return JSONResponse({"error": err}, status_code=400)
     ws = ws or _workspace()
+    from pathlib import Path as _P
+    from hive_functions.skills import _skill_dirs
     skills = load_skills(ws, include_disabled=True)
+    roots = {d for _, d in _skill_dirs(ws)}
+    def _is_folder(s: dict) -> bool:
+        p = s.get("_path", "")
+        if not p:
+            return False
+        ep = _P(p)
+        return ep.name == "SKILL.md" and ep.parent.parent in roots
     return {"workspace": ws, "skills": [
         {
             "name": s["name"],
@@ -60,6 +69,7 @@ async def list_skills(workspace: str = ""):
             "source": s["source"],
             "version": s["version"],
             "path": s.get("_path", ""),
+            "is_folder": _is_folder(s),
             "scope": s["scope"],
             "derived_triggers": bool(s.get("derived_triggers")),
             "body": s.get("body", "")[:4000],
@@ -116,7 +126,7 @@ async def write_skill_ep(req: Request):
             model=model,
             messages=[{"role": "system", "content": SKILL_WRITER},
                       {"role": "user", "content": request[:6000]}],
-            temperature=0.2, max_tokens=_max_toks, ctx=8192,
+            temperature=0.2, max_tokens=_max_toks, ctx=8192 + _tbudget,
             think=_think, thinking_budget=_tbudget,
             sampler=_JSON_SIDE_SAMPLING,
             read_timeout=_write_timeout + 10.0), timeout=_write_timeout)
@@ -160,3 +170,16 @@ async def toggle_skill(req: Request):
     path = target.get("_path", "")
     ok = set_skill_flag(path, key, value) if path else False
     return {"ok": ok, "name": name, key: value}
+
+
+@router.post("/delete")
+async def delete_skill_ep(req: Request):
+    """Delete the skill file or folder the list showed (name + path)."""
+    body = await req.json()
+    ws, err = _resolve_ws_param(body.get("workspace"))
+    if err:
+        return {"ok": False, "error": err}
+    import asyncio
+    error = await asyncio.to_thread(
+        delete_skill, str(body.get("name", "")), str(body.get("path", "")), ws or _workspace())
+    return {"ok": not error, "error": error}

@@ -689,6 +689,7 @@ function checkWebsearchStatus(quiet) {
     _set(dot, 'Error — server unreachable?', '#d05050');
     _set(ad, 'Error', '#d05050');
     _setLed('is-err');
+    if (typeof _setWebChip === 'function') _setWebChip('offline');
   });
 }
 
@@ -713,7 +714,6 @@ async function loadAgentMap() {
     const d = await (await fetch('/automap/current')).json();
     S.currentAssignments = d.assignments || {};
     renderAgentMap();
-    if (typeof updateModelsChip === 'function') updateModelsChip();
     if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
   } catch(e) {
     buildAgentMapFromSettings();
@@ -727,7 +727,6 @@ function buildAgentMapFromSettings() {
     S.currentAssignments[agent] = {model: model, display: model, tags: [], vision: false, thinking: false};
   });
   renderAgentMap();
-  if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
 }
 
@@ -739,8 +738,7 @@ const AGENT_COLORS = {
 function renderAgentMap(highlightAgents) {
   const c = document.getElementById('h-agentmap');
   if (!c) return;
-  // The role chips belong to the pipeline: only there do all these roles
-  // run. Other modes show their models in the #h-models chip instead.
+  // The role chips belong to the pipeline: only there do all these roles run.
   c.innerHTML = '';
   if ((S.mode || 'auto') !== 'pipeline') return;
   const order = ['judge','analyst','refiner','critic','synthesizer','direct','vision'];
@@ -867,7 +865,6 @@ function showAutomapEvent(taskType, assignments) {
   });
   S._lastDirectRunModel = '';
   renderAgentMap(changed);
-  if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
   changed.forEach(function(agent) {
     updateAgentDropdownAutomap(agent, assignments[agent]);
@@ -1611,7 +1608,6 @@ async function loadSettings() {
       _vramBudgetGb = parseFloat(s.vram_budget_gb);
       // initial ctx-fit estimates (needs the budget loaded first)
       if (typeof refreshCtxEstimates === 'function') refreshCtxEstimates();
-      if (typeof updateModelsChip === 'function') updateModelsChip();
     }
     // Per-model thinking overrides are no longer persisted
     // User toggles (duo_agentic_thinking etc.) control thinking at runtime
@@ -1977,7 +1973,6 @@ function onDuoPlannerModelChange(model) {
   updateDuoPairHint();
   updateDuoImageUI();
   if (typeof refreshCtxEstimates === 'function') refreshCtxEstimates();
-  if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
 }
 
@@ -2014,7 +2009,6 @@ function _applyDuoModelChange(agentKey, stateField, settingKey, model, extraPatc
   if (agentKey === 'duo_coder') updateMoeVisibility();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
   if (typeof refreshCtxEstimates === 'function') refreshCtxEstimates();
-  if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
   checkDuoModels();
 }
@@ -2154,51 +2148,13 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     if (document.getElementById('mcp-client-toggle')) mcpLoadStatus();
   });
 }
-// MODELS CHIP (2026-10-23): the header shows which model(s) the selected mode
-// will actually call — one muted chip, full names on hover. Deliberately not
-// a second row of selects; the pickers stay in the Agents tab.
+// Model name without its folder, cut to chip length.
 function _shortModel(m) {
   if (!m) return '';
   m = String(m);
   var slash = m.lastIndexOf('/');
   if (slash >= 0) m = m.slice(slash + 1);
   return m.length > 26 ? m.slice(0, 24) + '\u2026' : m;
-}
-function updateModelsChip() {
-  var el = document.getElementById('h-models');
-  if (!el) return;
-  var mode = S.mode || 'auto';
-  var parts = [], title = '';
-  if (mode === 'code_duo') {
-    var c = _shortModel(S.duoCoderModel);
-    if (c) parts.push('C: ' + c);
-    var p = (S.duoPlannerModel && S.duoPlannerModel !== S.duoCoderModel)
-      ? _shortModel(S.duoPlannerModel) : '';
-    if (p) parts.push('P: ' + p);
-    var crName = !S.duoAgenticMode ? (S.duoCriticModel || ((S.currentAssignments && S.currentAssignments.duo_critic && S.currentAssignments.duo_critic.model) || '') || S.duoCoderModel) : '';
-    var cr = crName ? _shortModel(crName) : '';
-    if (cr) parts.push('Cr: ' + cr);
-    title = 'Coder: ' + (S.duoCoderModel || '?')
-      + (p ? ' \u00b7 Planner: ' + S.duoPlannerModel : ' \u00b7 Planner: coder ctx')
-      + (!S.duoAgenticMode ? ' \u00b7 Critic: ' + (crName || '?') : '');
-  } else if (mode === 'pipeline') {
-    var a = S.agentsCfg && S.agentsCfg.analyst && S.agentsCfg.analyst.model;
-    var sy = S.agentsCfg && S.agentsCfg.synthesizer && S.agentsCfg.synthesizer.model;
-    if (a) parts.push('A: ' + _shortModel(a));
-    if (sy) parts.push('S: ' + _shortModel(sy));
-    title = 'Pipeline \u00b7 analyst: ' + (a || '?') + ' \u00b7 synthesizer: ' + (sy || '?');
-  } else if (mode === 'automap') {
-    parts.push('auto-fit');
-    title = 'Automap assigns models per run (Models panel)';
-  } else {
-    var d = S._lastDirectRunModel
-      || (S.currentAssignments && S.currentAssignments.direct && S.currentAssignments.direct.model)
-      || (S.agentsCfg && S.agentsCfg.direct && S.agentsCfg.direct.model) || '';
-    if (d) { parts.push(_shortModel(d)); title = 'Direct model: ' + d; }
-  }
-  el.textContent = parts.join(' \u00b7 ');
-  el.style.display = parts.length ? '' : 'none';
-  if (title) el.title = title;
 }
 
 function setMode(mode, el) {
@@ -2254,7 +2210,6 @@ function setModeUI(mode) {
   updateModeDesc();
   updateComplexityVisibility();
   renderAgentMap();
-  if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
 }
 
@@ -2364,7 +2319,6 @@ function setDuoSubMode(mode, opts) {
     updateAgenticHint();
   }
   updateDuoPairHint();
-  if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
   updateCtxScopeHint();
   updateComplexityVisibility();

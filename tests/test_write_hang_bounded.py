@@ -36,7 +36,10 @@ def _deny_dir():
         # folders are writable for an admin, e.g. on GitHub's Windows runner
         own = Path(tempfile.mkdtemp(prefix="hm_denied_"))
         rule = subprocess.run(["icacls", str(own), "/deny", "*S-1-1-0:(WD,AD)"], capture_output=True)
-        return own if rule.returncode == 0 else None
+        if rule.returncode != 0:
+            own.rmdir()
+            return None
+        return own
     for c in (Path("/proc"), Path("/sys")):
         if c.is_dir():
             return c
@@ -60,7 +63,9 @@ else:
     t0 = time.time()
     err = None
     try:
-        _mkstemp_bounded(d, ".tmp")
+        _fd, _p = _mkstemp_bounded(d, ".tmp")
+        os.close(_fd)
+        _p.unlink(missing_ok=True)
     except PermissionError as exc:
         err = exc
     except Exception as exc:          # noqa: BLE001 - recorded for the assertion

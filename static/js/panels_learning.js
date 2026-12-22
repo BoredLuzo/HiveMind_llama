@@ -1250,6 +1250,7 @@ function _skillRow(sk) {
       '<div class="skill-meta">Trigger: ' + (trig || '-') + '</div>' +
       '<div class="skill-meta path">' + esc(sk.path || '') + '</div>' +
       '<pre class="skill-body"></pre>' +
+      '<button type="button" class="ghost skill-del">Delete skill</button>' +
     '</div>';
   item.querySelector('.skill-body').textContent = sk.body || '';
   item.querySelector('.skill-on input').addEventListener('change', function() {
@@ -1257,6 +1258,7 @@ function _skillRow(sk) {
     toggleSkill(this, sk.name, 'enabled');
   });
   item.querySelector('.skill-auto input').addEventListener('change', function() { toggleSkill(this, sk.name, 'auto'); });
+  item.querySelector('.skill-del').addEventListener('click', function() { deleteSkill(sk); });
   // the switches must not open or close the row
   item.querySelectorAll('.skill-sw').forEach(function(l) { l.addEventListener('click', function(e) { e.stopPropagation(); }); });
   return item;
@@ -1328,11 +1330,11 @@ function _skillThinkingSetting(settings) {
   row.innerHTML = '<div class="cfl-row"><span class="cfl-label">Skills thinking</span>' +
     '<select class="skill-model-sel" data-setting="skills_thinking">' +
       '<option value="off">Off (fast, best for JSON)</option>' +
-      '<option value="low">Low (512 tok)</option>' +
-      '<option value="medium">Medium (1536 tok)</option>' +
-      '<option value="high">High (4096 tok)</option>' +
+      '<option value="low">Low (1024 tok)</option>' +
+      '<option value="medium">Medium (4096 tok)</option>' +
+      '<option value="high">High (8192 tok)</option>' +
     '</select></div>' +
-    '<div class="skill-hint">Thinking budget for notes, skill distillation and Write skill. Off avoids empty answers on thinking models.</div>';
+    '<div class="skill-hint">Thinking budget for notes, skill distillation and Write skill. Off is the fastest.</div>';
   const sel = row.querySelector('select');
   sel.value = String(settings.skills_thinking || 'off').toLowerCase();
   if (!sel.value) sel.value = 'off';
@@ -1492,6 +1494,27 @@ async function toggleSkill(el, name, key) {
     revert();
     showInfo('⚠ Network error while toggling skill');
   }
+}
+
+async function deleteSkill(sk) {
+  const folder = (typeof sk.is_folder === 'boolean')
+    ? sk.is_folder
+    : (/[\\/]SKILL\.md$/.test(sk.path || '') && !/[\\/]\.hivemind[\\/]skills[\\/]SKILL\.md$/i.test(sk.path || ''));
+  const what = folder ? sk.path.replace(/[\\/]SKILL\.md$/, '') + ' (the whole folder)' : sk.path;
+  if (!confirm('Delete the skill "' + sk.name + '"' + (sk.scope === 'global' ? ' for all projects' : '') +
+               '?\n\n' + what + '\n\nThis cannot be undone.')) return;
+  try {
+    const r = await fetch('/skills/delete', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: sk.name, path: sk.path, workspace: _activeSkillsWorkspace()})
+    });
+    const d = await r.json();
+    if (!d.ok) showInfo('\u26A0 ' + (d.error || 'Skill not deleted'));
+  } catch (e) {
+    showInfo('\u26A0 Network error while deleting the skill');
+  }
+  refreshAllSkillsUIs();
 }
 
 async function resumeWithAnswer() {

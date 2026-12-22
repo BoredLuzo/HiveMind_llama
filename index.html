@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261221-04">
+  <link rel="stylesheet" href="/static/style.css?v=20261221-23">
 </head>
 <body>
 <header>
@@ -14,7 +14,6 @@
   <div id="h-dot" title="Connection status"></div>
   <div class="h-sep"></div>
   <div id="h-mode">auto</div>
-  <div id="h-models" style="display:none" title="Models for the current mode"></div>
   <div id="h-tools"></div>
   <button id="h-web" type="button" onclick="checkWebsearchStatus()" style="display:none"></button>
   <div id="h-complexity"></div>
@@ -3482,9 +3481,9 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div class="fld-label" style="margin-top:6px">Thinking for notes &amp; skills</div>
           <select id="qs-skills-thinking" class="fld-input" data-setting="skills_thinking">
             <option value="off">Off (fast, best for JSON)</option>
-            <option value="low">Low (512 tok)</option>
-            <option value="medium">Medium (1536 tok)</option>
-            <option value="high">High (4096 tok)</option>
+            <option value="low">Low (1024 tok)</option>
+            <option value="medium">Medium (4096 tok)</option>
+            <option value="high">High (8192 tok)</option>
           </select>
         </div>
         <div class="fld" style="margin-bottom:10px">
@@ -3537,12 +3536,12 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/scroll.js?v=20261220-01"></script>
         <script src="/static/js/reasoning.js?v=20261126-01"></script>
         <script src="/static/js/voice.js?v=20261214-02"></script>
-        <script src="/static/js/settings_io.js?v=20261221-02"></script>
-        <script src="/static/js/agent_cards_presets.js?v=20261214-09"></script>
-        <script src="/static/js/planner_ui.js?v=20261214-03"></script>
-        <script src="/static/js/code_panel.js?v=20261220-01"></script>
-        <script src="/static/js/chats_history.js?v=20261221-03"></script>
-        <script src="/static/js/panels_learning.js?v=20261221-10"></script>
+        <script src="/static/js/settings_io.js?v=20261222-01"></script>
+        <script src="/static/js/agent_cards_presets.js?v=20261221-20"></script>
+        <script src="/static/js/planner_ui.js?v=20261221-20"></script>
+        <script src="/static/js/code_panel.js?v=20261222-01"></script>
+        <script src="/static/js/chats_history.js?v=20261221-21"></script>
+        <script src="/static/js/panels_learning.js?v=20261222-01"></script>
         <script src="/static/js/panels_token_stats.js?v=20261221-01"></script>
         <script src="/static/js/panels_automations.js?v=20261221-03"></script>
         <script src="/static/js/panels_special_agents.js?v=20261221-03"></script>
@@ -3550,7 +3549,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/panels_feature_search.js?v=20261221-02"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261221-02"></script>
         <script src="/static/js/quickstart.js?v=20261221-05"></script>
-        <script src="/static/js/stream_transport.js?v=20261220-01"></script>
+        <script src="/static/js/stream_transport.js?v=20261221-23"></script>
         <script src="/static/js/stream_handlers.js?v=20261221-01"></script>
         <script src="/static/app.js?v=20261220-01"></script>
 </body>

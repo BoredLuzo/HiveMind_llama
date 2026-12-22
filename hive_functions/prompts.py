@@ -133,11 +133,11 @@ Rules:
 - description: "Use this when the user wants to ..." phrasing.
 - trigger_keywords: 3-6 lowercase keywords for prompt matching.
 - trigger_paths: 1-3 glob patterns (e.g. "frontend/src/**", "**/package.json").
-- instructions: 2-5 concrete, actionable steps.
-- anti_patterns: 1-3 "Do NOT ..." traps that cause bugs.
+- instructions: 1-5 concrete, actionable steps.
+- anti_patterns: 0-3 "Do NOT ..." traps that cause bugs.
 - example: a short code/config snippet, or "" if not applicable.
 - priority: 5 default; 8+ if the pattern is central to the codebase.
-- Only distill the GIVEN insight — do not invent unrelated patterns.
+- You see only this insight, not the code: every step, trap and example must follow from it. Do not guess how the rest of the project works.
 """
 
 

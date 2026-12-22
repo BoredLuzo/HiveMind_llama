@@ -959,7 +959,7 @@ async def post_settings(req: Request):
     # H-audit: GET masks the token as '****' - a stale-tab snapshot POSTs
     # it back and settings.update() would silently DESTROY the credential
     # while has_credentials() keeps reporting True.
-    if isinstance(data, dict) and data.get("git_token") in ("****", "***", ""):
+    if isinstance(data, dict) and data.get("git_token") in ("****", "***", "", None):
         # mask echo or empty field: never destroy the stored credential
         data.pop("git_token", None)
     if isinstance(data, dict) and isinstance(data.get("mcp_servers"), list):

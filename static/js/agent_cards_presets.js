@@ -467,7 +467,6 @@ function _syncAgentModelState(key, model, sel) {
     updateDuoPairHint();
   }
   if (typeof renderAgentMap === 'function') renderAgentMap();
-  if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _updateVisionPreview === 'function') { try { _updateVisionPreview(); } catch(e) {} }
 }
 

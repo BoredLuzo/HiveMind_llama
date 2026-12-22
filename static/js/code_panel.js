@@ -4,7 +4,7 @@
 // COMPACT chip (tool + target path + char counter, gone once the real
 // tool_call chip arrives) — the generated code itself streams into the
 // RIGHT code panel (tab per file, plain render while streaming, throttled).
-// edit_file streams its new_text; writes stream the full content.
+// edit_file streams the new_text of each of its edits; writes stream the full content.
 var _tgCards = {};
 var _tgPanelLastRender = 0;
 var _TG_PANEL_RENDER_MS = 120;
@@ -86,6 +86,42 @@ function _tgExtractField(buf, field, fromIdx) {
   return _sp ? _sp.value : null;
 }
 
+function _tgEditText(buf, live) {
+  // Panel text of an edit_file call: the new_text of every old/new pair (a
+  // call may carry many in "edits"), one below the other. Handles both key
+  // orders (old_text before new_text and new_text before old_text), while
+  // skipping literals such as `"new_text": "` inside the paired value.
+  // live: while a pair still sends its old_text, show that instead of
+  // standing still.
+  var out = null, at = 0;
+  for (var n = 1; ; n++) {
+    var ot = _tgFieldSpan(buf, 'old_text', at);
+    var nt0 = _tgFieldSpan(buf, 'new_text', at);
+    var otFirst = !!(ot && (!nt0 || ot.start < nt0.start));
+    var nt = otFirst ? ((ot.end != null) ? _tgFieldSpan(buf, 'new_text', ot.end) : null) : nt0;
+    var head = (out == null) ? '' : out + '\n\n\u2500\u2500 edit ' + n + ' \u2500\u2500\n';
+    // An open new_text without a value has not really begun; a closed empty
+    // one is a deletion.
+    if (nt && (nt.end != null || nt.value !== '')) {
+      out = head + nt.value;
+      if (nt.end == null) return out;
+      at = nt.end;
+      if (!otFirst) {
+        var otAfter = _tgFieldSpan(buf, 'old_text', nt.end);
+        if (otAfter && buf.slice(nt.end, otAfter.start).indexOf('}') === -1) {
+          if (otAfter.end == null) return out;
+          at = otAfter.end;
+        }
+      }
+      continue;
+    }
+    if (!live || !ot) return out;
+    var tail = ot.value.length > 600 ? '\u2026' + ot.value.slice(-600) : ot.value;
+    return head + '\u23F3 edit_file: old_text found (' + ot.value.length
+        + ' chars) \u2014 new text follows\u2026\n\n' + tail;
+  }
+}
+
 function _tgPanelStream(st) {
   // Push the streamed value into the right code panel. The tab appears as
   // soon as anything streams — under a PENDING key when the path hasn't
@@ -93,37 +129,7 @@ function _tgPanelStream(st) {
   // the real file the moment the path parses out of the buffer. Content
   // renders plain + throttled while streaming; the file_change event after
   // execution replaces it with the real file.
-  var field = (st.tool === 'edit_file') ? 'new_text' : 'content';
-  // NEW_TEXT AFTER OLD_TEXT (2026-09-20): edit_file streams path, old_text,
-  // new_text in order. An old_text body that itself contains the literal
-  // `"new_text": "` (code that edits code) made the naive first-match
-  // extractor lock onto the wrong position forever. Search for new_text
-  // only AFTER the old_text value ends.
-  var txt = null;
-  var _otInfo = null;
-  if (st.tool === 'edit_file') {
-    _otInfo = _tgFieldSpan(st.buf, 'old_text');
-    var _ntFrom = (_otInfo && _otInfo.end != null) ? _otInfo.end : 0;
-    var _nt = _tgFieldSpan(st.buf, 'new_text', _ntFrom);
-    if (_nt) {
-      // started = closed, or streaming with actual content. An open span
-      // with an empty value means new_text has not really begun (pure
-      // deletions close the span with an empty value and render as such).
-      if (_nt.end != null || _nt.value !== '') txt = _nt.value;
-    }
-  } else {
-    txt = _tgExtractField(st.buf, field);
-  }
-  // OLD_TEXT DEAD-AIR (2026-09-20): while new_text has not started, the
-  // panel sat frozen on its previous content for the whole old_text stream
-  // (often minutes at local speeds) — the "inconsistent streaming" feel.
-  // Show the matching progress instead.
-  if (txt == null && st.tool === 'edit_file' && _otInfo && _otInfo.value != null) {
-    var _otTail = _otInfo.value;
-    if (_otTail.length > 600) _otTail = '\u2026' + _otTail.slice(-600);
-    txt = '\u23F3 edit_file: old_text found (' + _otInfo.value.length
-        + ' chars) \u2014 new text follows\u2026\n\n' + _otTail;
-  }
+  var txt = (st.tool === 'edit_file') ? _tgEditText(st.buf, true) : _tgExtractField(st.buf, 'content');
   if (txt == null) return;
   var op = (st.tool === 'edit_file') ? 'edit' : (st.tool === 'write_file_append' ? 'append' : 'write');
   _cpEnsureFollowListener();
@@ -307,13 +313,7 @@ function _tgPanelFlush() {
     var st = _tgCards[k];
     if (!st) continue;
     _tgSyncCardMeta(st);
-    var txt;
-    if (st.tool === 'edit_file') {
-      var _otE = _tgFieldSpan(st.buf, 'old_text');
-      txt = _tgExtractField(st.buf, 'new_text', (_otE && _otE.end != null) ? _otE.end : 0);
-    } else {
-      txt = _tgExtractField(st.buf, 'content');
-    }
+    var txt = (st.tool === 'edit_file') ? _tgEditText(st.buf, false) : _tgExtractField(st.buf, 'content');
     if (txt == null) continue;
     var op = (st.tool === 'edit_file') ? 'edit' : (st.tool === 'write_file_append' ? 'append' : 'write');
     if (st.path) {

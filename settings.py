@@ -4,7 +4,9 @@
 from __future__ import annotations
 import copy
 import json
+import math
 import os
+import re
 import logging
 import threading
 import time
@@ -90,23 +92,42 @@ def load_settings(*, strict: bool = False) -> dict:
 def wrong_type(key: str, value) -> str:
     """What is wrong with the type of a settings value, or "".
 
-    None means "not set" for every key. Numbers may arrive as text, and a
-    key that ships as "auto" may also hold a number or a switch."""
+    None is accepted only for keys whose default is None (and unknown keys).
+    Numbers may arrive as text (finite integers for int keys, finite numbers
+    for float keys), and a key that ships as "auto"/"on"/"off" may also hold
+    a number or a switch."""
     default = DEFAULT_SETTINGS.get(key)
-    if value is None or default is None:
+    if default is None:
         return ""
-    scalar = isinstance(value, (bool, int, float, str))
+    if value is None:
+        return f"{key} must be of type {type(default).__name__}"
     if default in ("auto", "on", "off"):
-        ok = scalar
+        ok = (isinstance(value, (bool, int, float, str))
+              and not (isinstance(value, float) and not math.isfinite(value)))
+    elif isinstance(default, bool):
+        ok = isinstance(value, bool)
     elif isinstance(default, (str, list, dict)):
         ok = isinstance(value, type(default))
-    else:
-        ok = scalar
-        if ok and value and isinstance(value, str) and not isinstance(default, bool):
-            try:
-                float(value)
-            except ValueError:
+    elif isinstance(default, (int, float)):
+        if isinstance(value, bool):
+            ok = False
+        elif isinstance(value, (int, float)):
+            ok = math.isfinite(value)
+        elif isinstance(value, str):
+            s = value.strip()
+            if not s:
                 ok = False
+            elif isinstance(default, int):
+                ok = bool(re.fullmatch(r"[+-]?\d+", s))
+            else:
+                try:
+                    ok = math.isfinite(float(s))
+                except ValueError:
+                    ok = False
+        else:
+            ok = False
+    else:
+        ok = isinstance(value, type(default))
     return "" if ok else f"{key} must be of type {type(default).__name__}"
 
 
@@ -232,7 +253,9 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                     if k not in data:
                         data[k] = copy.deepcopy(v)
                 # Fix: merge individual agent keys from DEFAULT_AGENT_CFG.
-                _sa = data.setdefault("agents", {})
+                if not isinstance(data.get("agents"), dict):
+                    data["agents"] = {}
+                _sa = data["agents"]
                 for _ak, _av in DEFAULT_AGENT_CFG.items():
                     if _ak not in _sa:
                         _sa[_ak] = copy.deepcopy(_av)

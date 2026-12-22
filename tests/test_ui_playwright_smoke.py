@@ -1810,7 +1810,7 @@ def main() -> int:
                       repr(insight_groups))
                 skill_rows = page.evaluate("""async () => {
                     const keep = window.fetch;
-                    const posted = [];
+                    const posted = [], deleted = [], delAsked = [];
                     window.fetch = async (u, o) => {
                         const path = String(u).split('?')[0];
                         if (path === '/skills') return new Response(JSON.stringify({skills: [
@@ -1818,6 +1818,7 @@ def main() -> int:
                              trigger_paths: [], enabled: false, source: 'user', scope: 'global',
                              derived_triggers: true, path: 'C:/h/.hivemind/skills/pdf-tools/SKILL.md', body: '# PDF\\nUse pypdf.'}]}));
                         if (path === '/skills/toggle') { posted.push(JSON.parse(o.body)); return new Response('{"ok":true}'); }
+                        if (path === '/skills/delete') { deleted.push(JSON.parse(o.body)); return new Response('{"ok":true}'); }
                         if (path === '/settings' && !(o && o.method)) return new Response('{"skills_model_select": false}');
                         return keep(u, o);
                     };
@@ -1851,6 +1852,20 @@ def main() -> int:
                                  body: item.querySelector('.skill-body').textContent,
                                  bodyVisible: item.querySelector('.skill-body').getBoundingClientRect().height > 0,
                                  head: item.querySelector('summary').textContent};
+                    const keepConfirm = window.confirm;
+                    let yes = false;
+                    window.confirm = t => { delAsked.push(t); return yes; };
+                    const del = item.querySelector('.skill-del');
+                    res.delVisible = del.getBoundingClientRect().height > 0;
+                    del.click();
+                    await new Promise(r => setTimeout(r, 30));
+                    res.deletedOnNo = deleted.length;
+                    yes = true;
+                    del.click();
+                    await new Promise(r => setTimeout(r, 50));
+                    window.confirm = keepConfirm;
+                    res.deleted = deleted;
+                    res.delAsked = delAsked[0];
                     const chipEl = document.getElementById('h-skills-label');
                     res.chip = [
                         [[{name: 'a', enabled: true}, {name: 'b', enabled: false}], {}],
@@ -1944,6 +1959,12 @@ def main() -> int:
                       and skill_rows["thinkSel"] == [True, True]
                       and skill_rows["autoSkills"] == ["pdf-tools"],
                       repr(skill_rows))
+                check("8j8b. skills: delete asks first, names the folder and sends exactly this skill",
+                      skill_rows["delVisible"] and skill_rows["deletedOnNo"] == 0
+                      and [(d["name"], d["path"]) for d in skill_rows["deleted"]]
+                      == [("pdf-tools", "C:/h/.hivemind/skills/pdf-tools/SKILL.md")]
+                      and "C:/h/.hivemind/skills/pdf-tools (the whole folder)" in skill_rows["delAsked"]
+                      and "all projects" in skill_rows["delAsked"], repr(skill_rows))
                 check("8j9. skills: missing picks stay visible, errors show, saved settings merge, New Chat refreshes",
                       skill_rows["goneShown"] and skill_rows["afterUntick"] == ["other"] and skill_rows["refused"]
                       and json.loads(skill_rows["merged"]) == {

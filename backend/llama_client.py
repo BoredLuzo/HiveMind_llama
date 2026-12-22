@@ -345,6 +345,10 @@ class LlamaClient:
                                  thinking=think, thinking_budget=thinking_budget,
                                  sampler=(SIDE_CALL_SAMPLING if sampler is None else sampler),
                                  model=model)
+        if think and thinking_budget:
+            # llama-server's own name for the limit: it ends the thinking there,
+            # so max_tokens still has room for the answer
+            payload["thinking_budget_tokens"] = thinking_budget
         # SAMPLER-PROOF (2026-10-30): log what really goes on the wire - the
         # only way to show top_k/min_p/presence_penalty arrive at the server.
         self._log.info(

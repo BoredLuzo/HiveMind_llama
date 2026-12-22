@@ -1121,7 +1121,11 @@ init_soul_evolution(base_path=THIS_FILE)
 _RUN_JOURNAL: dict = {}
 _RUN_JOURNAL_KEEP_S = 1800
 _RUN_JOURNAL_MAX_RUNS = 6
-_RUN_JOURNAL_MAX_FRAMES = 20000
+_RUN_JOURNAL_MAX_FRAMES = 100000           # the byte cap is the real limit
+# One /run/journal answer: a reloaded tab replays it in one go, and 100,000
+# token frames froze it for 12 s (20,000: 0.05 s). A tab that fell behind on
+# its open stream still gets everything the journal holds.
+_RUN_JOURNAL_REPLAY_MAX = 20000
 _RUN_JOURNAL_MAX_BYTES = 8 * 1024 * 1024   # per run, frames are raw SSE strings
 _KEEP_AWAKE_AFTER_RUN_S = 120
 _RUN_JOURNAL_MAX_PENDING = 2000            # frames before run_id is known
@@ -1775,24 +1779,25 @@ async def run_journal(run_id: str = "", after: int = 0):
         if not reg:
             return {"active": False}
         _frames = reg["frames"]
-        # TG-AUDIT (2026-10-07): `base` is the window's logical offset -
-        # once the cap slices the deque, frame[0] is NOT logical frame 0
-        # anymore. Clients compute the delta as frames[after-base:] and
-        # track `n` (the logical count), not len(frames). Without a cap
-        # base==0 and everything behaves exactly as before.
+        # TG-AUDIT (2026-10-07): once the cap slices the deque, frame[0] is
+        # NOT logical frame 0 anymore. Clients track `n` (the logical count),
+        # not len(frames).
         _n_total = int(reg.get("n_total") or len(_frames))
         _base = max(0, _n_total - len(_frames))
+        # `base` is the logical index of the first frame sent: above `after`
+        # it tells the caller how much it missed
+        _first = min(len(_frames), max(0, int(after) - _base, len(_frames) - _RUN_JOURNAL_REPLAY_MAX))
         return {
             "active": True,
             "run_id": run_id,
             "n": _n_total,
-            "base": _base,
+            "base": _base + _first,
             "done": bool(reg["done"]),
             "aborted": bool(reg["aborted"]),
             "ts": float(reg["ts"]),
             "chat_id": str(reg.get("chat_id") or ""),
             "source": str(reg.get("source") or ""),
-            "frames": list(itertools.islice(_frames, max(0, int(after) - _base), None)),
+            "frames": list(itertools.islice(_frames, _first, None)),
         }
     except Exception as e:
         return JSONResponse({"active": False, "error": str(e)[:200]}, status_code=500)

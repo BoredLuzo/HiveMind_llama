@@ -100,6 +100,58 @@ def main() -> int:
         check("B4: /skills/toggle 400 on dead workspace",
               getattr(r, "status_code", 0) == 400)
 
+        print("\n=== /skills/delete ===\n")
+        from unittest import mock
+        _md = "---\nname: {}\ndescription: d\n---\nbody\n"
+        home = tmp / "home"
+        _proj, _glob = ws_live / ".hivemind" / "skills", home / ".hivemind" / "skills"
+        for d in (_proj, _glob / "pack"):
+            d.mkdir(parents=True, exist_ok=True)
+        for f, n in ((_proj / "one.md", "one"), (_proj / "SKILL.md", "stray"),
+                     (_glob / "one.md", "one"), (_glob / "pack" / "SKILL.md", "pack")):
+            f.write_text(_md.format(n), encoding="utf-8")
+        (_glob / "pack" / "extra.txt").write_text("x", encoding="utf-8")
+
+        def _del(name, path):
+            return asyncio.run(S.delete_skill_ep(_FakeReq(
+                {"name": name, "path": str(path), "workspace": str(ws_live)})))
+
+        with mock.patch.object(Path, "home", return_value=home):
+            r = _del("one", _proj / "one.md")
+            check("D1: a project skill is deleted, the same name for all projects stays",
+                  r["ok"] and not (_proj / "one.md").exists() and (_glob / "one.md").exists(), str(r))
+            r = _del("one", _proj / "one.md")
+            check("D2: a second click deletes nothing else",
+                  not r["ok"] and (_glob / "one.md").exists(), str(r))
+            r = _del("stray", _proj / "SKILL.md")
+            check("D3: a SKILL.md directly in the skills folder takes only itself",
+                  r["ok"] and _proj.is_dir() and not (_proj / "SKILL.md").exists(), str(r))
+            r = _del("pack", _glob / "pack" / "SKILL.md")
+            check("D4: a folder skill goes with its files, the others stay",
+                  r["ok"] and not (_glob / "pack").exists() and (_glob / "one.md").exists(), str(r))
+            victim = ws_live / "keep.md"
+            victim.write_text(_md.format("keep"), encoding="utf-8")
+            r = _del("keep", victim)
+            check("D5: a file outside the skills folders is refused", not r["ok"] and victim.exists(), str(r))
+
+            # is_folder flag distinguishes top-level SKILL.md from folder skill
+            (_proj / "SKILL.md").write_text(_md.format("top-skill"), encoding="utf-8")
+            (_glob / "dir-skill").mkdir(parents=True, exist_ok=True)
+            (_glob / "dir-skill" / "SKILL.md").write_text(_md.format("dir-skill"), encoding="utf-8")
+            listed = {s["name"]: s for s in asyncio.run(S.list_skills(str(ws_live)))["skills"]}
+            check("D6: is_folder is False for top-level SKILL.md and True for folder skill",
+                  listed.get("top-skill", {}).get("is_folder") is False
+                  and listed.get("dir-skill", {}).get("is_folder") is True,
+                  str({k: v.get("is_folder") for k, v in listed.items()}))
+            # fail-closed delete_skill refuses nested path deeper than <root>/<slug>/SKILL.md
+            deep = _proj / "a" / "b" / "SKILL.md"
+            deep.parent.mkdir(parents=True, exist_ok=True)
+            deep.write_text(_md.format("deep"), encoding="utf-8")
+            with mock.patch("hive_functions.skills.load_skills", return_value=[{"name": "deep", "_path": str(deep)}]):
+                err_deep = S.delete_skill("deep", str(deep), ws_live)
+            check("D7: delete_skill refuses nested path outside <root>/<slug>/SKILL.md",
+                  bool(err_deep) and deep.parent.exists(), err_deep)
+
         print("\n=== _TOOL_USE_COUNTS cap ===\n")
         import tools.runner as R
         _orig = dict(R._TOOL_USE_COUNTS)

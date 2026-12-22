@@ -7,15 +7,18 @@ from __future__ import annotations
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-# audio and PDF uploads are raw bytes and pass; browsers and curl label JSON
-# as text/plain or as a form when the caller sets no type
-_JSON_TYPES = ("application/json", "text/plain", "application/x-www-form-urlencoded")
+# audio, PDF, plain-text document uploads and self-validated routes pass;
+# browsers and curl may omit Content-Type or label JSON as text/plain or form
+_JSON_TYPES = ("", "application/json", "text/plain", "application/x-www-form-urlencoded")
+_RAW_BODY_PATHS = frozenset({"/documents/extract", "/stt", "/context/editor"})
 
 
 async def require_json_object(request: Request) -> None:
     """App-wide dependency. Starlette caches the parsed body for the route."""
+    if request.url.path in _RAW_BODY_PATHS:
+        return
     kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if kind not in _JSON_TYPES or not await request.body():
+    if kind not in _JSON_TYPES or not (await request.body()).strip():
         return
     try:
         body = await request.json()

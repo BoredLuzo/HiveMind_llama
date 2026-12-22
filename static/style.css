@@ -109,10 +109,6 @@ header{grid-column:1/-1;background:var(--bg2);border-bottom:1px solid #222a38;
 #h-web{font-family:'IBM Plex Mono',monospace;font-size:10px;padding:2px 8px;border-radius:3px;cursor:pointer;
   background:var(--bg3);border:1px solid rgba(58,153,96,.35);color:var(--green);white-space:nowrap}
 #h-web.err{color:#e05555;border-color:rgba(224,85,85,.45)}
-/* MODELS CHIP: which model(s) the selected mode calls — muted, details on hover */
-#h-models{font-family:'IBM Plex Mono',monospace;font-size:10px;padding:2px 8px;border-radius:3px;
-  background:var(--bg3);border:1px solid var(--b2);color:var(--tx2);max-width:340px;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:default}
 #h-complexity{font-family:'IBM Plex Mono',monospace;font-size:10px;padding:2px 8px;border-radius:3px;
   border:1px solid var(--b2);background:var(--bg3);display:none}
 #h-complexity.is-complex{color:var(--amber);border-color:rgba(224,144,48,.4)}
@@ -1363,7 +1359,12 @@ select:focus,.sinput:focus{border-color:var(--amber2)}
 }
 @media (max-width:960px){
   body{grid-template-columns:1fr;grid-template-rows:48px minmax(0,1fr) minmax(280px,45vh);column-gap:0;padding-right:0}
-  header{padding:0 10px;overflow-x:auto}
+  /* the header still scrolls sideways, without the bar that covered the chat */
+  header{padding:0 10px;overflow-x:auto;scrollbar-width:none}
+  header::-webkit-scrollbar{display:none}
+  #h-author{display:none}
+  /* the header's PANEL button opens it; the edge tab only covered the send button */
+  body.sidebar-collapsed #sb-toggle{display:none}
   .chat-col{grid-column:1;grid-row:2;margin:0;border-left:none;border-right:none;border-radius:0;box-shadow:none}
   #sidebar{grid-column:1;grid-row:3;margin:0;border-left:none;border-right:none;border-bottom:none;border-radius:0;box-shadow:none}
   /* one column: an open code panel covers the chat, a closed one takes no row */
@@ -2532,5 +2533,7 @@ textarea.fld-input{resize:vertical;line-height:1.5}
 .skill-detail{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx);line-height:1.5;padding:0 0 8px 15px}
 .skill-meta{font-size:9px;color:var(--tx2)}
 .skill-meta.path{word-break:break-all;opacity:.75}
+.skill-del{height:24px;font-size:10px;padding:0 8px;margin-top:6px;border-color:rgba(192,96,96,.4);color:#c06060}
+.skill-del:hover{border-color:#d07070;color:#d07070}
 .skill-body{white-space:pre-wrap;max-height:220px;overflow:auto;margin:6px 0 0;padding:6px 8px;background:var(--bg);
   border:1px solid var(--b);border-radius:5px;color:var(--tx);font-size:10px}

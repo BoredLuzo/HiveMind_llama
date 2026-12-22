@@ -307,6 +307,30 @@ SKILLS_ROOT_ERROR = ("the skills folder cannot be used: .hivemind or .hivemind/s
                      "or there is no home folder")
 
 
+def delete_skill(name: str, path: str, workspace_root: str | Path) -> str:
+    """Delete a listed skill: its .md file, or its whole folder when it is a
+    folder with SKILL.md. Returns an error text, "" when it is gone."""
+    import shutil
+    # name AND path: a second click must not hit a same-named skill of the
+    # other scope that only shows up now
+    if not any(s["name"] == name and s.get("_path") == path
+               for s in load_skills(workspace_root, include_disabled=True)):
+        return f"skill '{name}' not found"
+    entry = Path(path)
+    roots = [d for _, d in _skill_dirs(workspace_root)]
+    try:
+        if entry.parent in roots:
+            entry.unlink()
+        elif entry.name == "SKILL.md" and entry.parent.parent in roots and not is_link(entry.parent):
+            shutil.rmtree(entry.parent)
+        else:
+            return f"skill '{name}' not found"
+    except OSError as e:
+        logger.warning("[SKILLS] Delete failed for %s: %s", path, e)
+        return f"could not delete it: {e.strerror or e}"
+    return ""
+
+
 def skill_name_taken(root: Path, slug: str) -> bool:
     """A file or folder skill of that name is there. A dangling link counts
     too: writing to it would create its target."""
@@ -420,9 +444,8 @@ def select_skill_candidates(insights: list[dict], max_candidates: int = 3,
             merge_count = int(ins.get("merge_count", 1) or 1)
         except (AttributeError, TypeError, ValueError, KeyError):
             merge_count = 1
-        is_pattern = (src == "insight_extractor:pattern") and score >= 0.7
-        is_recurring = (merge_count >= 2) and score >= 0.7
-        if is_pattern or is_recurring:
+        # one run's note is not a habit yet, whatever type the model gave it
+        if merge_count >= 2 and score >= 0.7:
             candidates.append(ins)
     candidates.sort(
         key=lambda i: (int(i.get("merge_count", 1) or 1), float(i.get("relevance_score", 0) or 0)),

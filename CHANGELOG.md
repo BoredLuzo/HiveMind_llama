@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+### Changed
+- **Delete a skill:** every skill in the list has a "Delete skill" button. It asks first and names the file or folder that goes.
+- **No model names in the header:** the chip with the models of the selected mode is gone; the Agents tab shows them.
+
+### Fixed
+- **Telegram `/ctx` no longer forces Planner on:** setting `/ctx` previously sent `duo_planner: true` on every phone run even when Planner was disabled in desktop settings. The override now only sets the Planner context target for when Planner is enabled, and the run start note omits Planner when it is disabled.
+- **Telegram commands edge cases:** `/planner Off` (mixed case) now clears `planner_model`, `/ctx 0k` clears context overrides instead of storing `0`, and non-ASCII digits (such as `²`) are rejected cleanly in `/ctx` and `/chat`.
+- **Settings validation & request body guards:** `wrong_type()` now rejects `None` for non-nullable defaults, non-boolean strings for boolean keys, empty/non-integer strings or booleans for integer keys, and `NaN`/`Inf` for floats; `settings.json` with `agents: null` no longer wipes other settings; `git_token: null` cannot clear a saved token; `POST /documents/extract` accepts `Content-Type: text/plain`; missing `Content-Type` with invalid JSON returns `400` instead of `500`; and `POST /context/editor` keeps its 256 KB `413` limit.
+- **Skills delete hardening:** `delete_skill()` only removes a folder when it is a direct `<root>/<slug>/SKILL.md` child and not a link (fail-closed). `GET /skills` reports `is_folder` so a top-level `.hivemind/skills/SKILL.md` is no longer mislabelled as a folder in the delete confirmation.
+- **Skills only from notes that come back:** a single run's note could become a skill at once, although the switch says "repeated notes". Now a note must come up at least twice, and the model may only write what follows from the note instead of guessing the rest of the project.
+- **Skills thinking has room and a real end:** Low, Medium and High are now 1024, 4096 and 8192 tokens (were 512, 1536 and 4096), with a context and time limit to match. The limit also reaches llama.cpp, which ignored it: a model could think until no room was left and the answer stayed empty.
+- **A tab that fell behind keeps more:** open streams keep up to 8 MB / 100,000 frames in the run journal instead of stopping at 20,000 parts, while `/run/journal` tab reload/reattach replays up to the latest 20,000 frames. When something is still lost, the note says that only the view has a gap.
+- **Narrow windows (such as 150 % scaling):** the header no longer shows a scroll bar over the chat, and the side tab "Panel" no longer covers the send button (the PANEL button in the header opens it).
+- **Every edit streams into the code panel:** an `edit_file` call with several changes showed only the first one and then stood still until the call was finished. All of them now appear one below the other as they are written, including when a model emits `new_text` before `old_text`.
+- **Web search header chip on unreachable server:** `#h-web` now switches to offline when the status check fails with a network error.
+- The run time under an answer no longer shows "8m 60s" for nine minutes.
+
 ## [1.8.6] - 2026-12-21
 
 ### Changed

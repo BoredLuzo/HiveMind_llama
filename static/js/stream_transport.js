@@ -1398,7 +1398,7 @@ function _perfOnDone(d) {
       }
       if (dur === null || dur === undefined) return;
 
-      var m = Math.floor(dur / 60), s = Math.round(dur % 60);
+      var sec = Math.round(dur), m = Math.floor(sec / 60), s = sec % 60;
       var ts = m > 0 ? (m + 'm' + String(s).padStart(2,'0') + 's') : (s + 's');
       var cls = (st === 'ok' || st === 'completed') ? 'hp-ok'
               : (st === 'timeout')                  ? 'hp-timeout'
@@ -1421,8 +1421,8 @@ function _perfOnDone(d) {
     // Total pill — only when ≥2 phases ran
     var _totalPhases = _phaseOrder.filter(function(k){ return _timings[k] && _timings[k].status !== 'skipped' && _timings[k].duration_s !== null; });
     if (_totalPhases.length >= 2 && _timings.total && _timings.total.duration_s > 0) {
-      var td = _timings.total.duration_s;
-      var tm = Math.floor(td / 60), ts2 = Math.round(td % 60);
+      var td = _timings.total.duration_s, tsec = Math.round(td);
+      var tm = Math.floor(tsec / 60), ts2 = tsec % 60;
       var tstr = tm > 0 ? (tm + 'm' + String(ts2).padStart(2,'0') + 's') : (ts2 + 's');
       _html += '<div class="hphase hp-total" title="Total: ' + td + 's"><span class="hp-lbl">∑</span>' + tstr + '</div>';
     }
@@ -2032,7 +2032,8 @@ function _journalNote(txt, opts) {
 }
 
 function _journalGapNote(n) {
-  _journalNote('This tab fell too far behind: ' + (n || 'some') + ' parts of the stream are lost, so the answer above may be incomplete.');
+  _journalNote('This tab fell too far behind and missed ' + (n || 'some') + ' parts of the stream, so this answer has a gap. '
+    + 'The run and its files are not affected, and what came after the gap is shown in full.');
 }
 
 function _journalClearReattachBanner(reattached) {

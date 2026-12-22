@@ -1046,10 +1046,16 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
         elif _eff in ("simple", "chat", "direct"):
             _model_line = f"model: {_ov_model or _direct_mdl or 'engine default'}"
         elif _ov_model:
-            _model_line = f"model: {_ov_model} (planner + coder)"
+            _planner_on = (bool(_s.get("duo_planner_enabled", False)) if isinstance(_s, dict) else False)
+            _model_line = (f"model: {_ov_model} (planner + coder)"
+                           if _planner_on else f"model: {_ov_model} (coder)")
         else:
-            _model_line = (f"planner: {_planner_mdl or 'engine default'}\n"
-                           f"coder: {_coder_mdl or 'engine default'}")
+            _planner_on = (bool(_s.get("duo_planner_enabled", False)) if isinstance(_s, dict) else False)
+            if _planner_on:
+                _model_line = (f"planner: {_planner_mdl or 'engine default'}\n"
+                               f"coder: {_coder_mdl or 'engine default'}")
+            else:
+                _model_line = f"coder: {_coder_mdl or 'engine default'}"
         if _restricted:
             _model_line += (f"\nlimited: can {'only' if _web_off else 'search the web and'} answer - no "
                             "shell, no file changes (turn off 'Restrict "

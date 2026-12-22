@@ -58,7 +58,6 @@ async function newChat() {
   if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
   S.currentChatMessages = [];
   S._lastDirectRunModel = '';
-  if (typeof updateModelsChip === 'function') updateModelsChip();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
   setPauseBtnState('idle');
   setStopBtnState('idle');
@@ -475,7 +474,8 @@ function renderImgPreview() {
 function _fmtStatsLine(stats) {
   var bits = [];
   var s = parseFloat(stats.elapsed) || 0;
-  if (s >= 60) bits.push(Math.floor(s / 60) + 'm ' + Math.round(s % 60) + 's');
+  var whole = Math.round(s);
+  if (whole >= 60) bits.push(Math.floor(whole / 60) + 'm ' + whole % 60 + 's');
   else if (s > 0) bits.push(Math.round(s * 10) / 10 + 's');
   if (stats.out > 0) bits.push(_fmtTokens(stats.out) + ' tok');
   if (stats.cached > 0) bits.push(_fmtTokens(stats.cached) + ' cached');

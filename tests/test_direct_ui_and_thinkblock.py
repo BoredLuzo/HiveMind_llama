@@ -1,4 +1,4 @@
-"""Regression checks for direct chat empty-bubble bug, header model chip, and direct_tools run_meta.
+"""Regression checks for direct chat empty-bubble bug, routed direct model, and direct_tools run_meta.
 
 Clean-install v1.6.3 screenshot + log bug report (2026-11-18):
   1. Refactoring `startAgent`/`startDuoAgent` extracted `function _createThinkBlock(tid)`
@@ -6,9 +6,8 @@ Clean-install v1.6.3 screenshot + log bug report (2026-11-18):
      JS hoisting bound the caller to the parameterless inline helper, which read
      `S.curAgent.tid` while `S.curAgent` was still `null` — throwing a TypeError inside
      `startAgent()`, leaving `#chat` with zero assistant bubble and only `RUN COMPLETED`.
-  2. `_syncAgentModelState()` only called `updateModelsChip()` for duo roles (not `direct` /
-     `analyst` / `synthesizer`), `loadAgentMap()` / `showAutomapEvent()` did not call it,
-     and `startAgent` did not reflect the actual routed model (`lfm3:1.7b-qad`) in `#h-models`.
+  2. `startAgent` did not remember the actual routed model (`lfm3:1.7b-qad`), and picking
+     another direct model did not replace it.
   3. `_run_direct_tools` never emitted `run_meta` (`{"direct": _direct_model}`), causing
      `core.chat_run` `done` attribution to fall back to `analyst` (`gemma-4:e4b-it-qat`).
 
@@ -54,7 +53,7 @@ check("index.html cache-buster bumped to >= 20261118-01",
       _cb_match is not None and (_cb_match.group(1), int(_cb_match.group(2))) >= ("20261118", 1),
       f" ({_cb_match.group(0) if _cb_match else '?'})")
 
-# ── 2) Live Node VM execution of startAgent / startDuoAgent / _createThinkBlock / updateModelsChip ──
+# ── 2) Live Node VM execution of startAgent / startDuoAgent / _createThinkBlock ──
 _node = shutil.which("node")
 if _node:
     def _extract_fn(src: str, sig: str) -> str:
@@ -65,9 +64,8 @@ if _node:
         return src[idx:end + 2]
 
     _js_bundle = "\n\n".join([
-        _extract_fn(_app_js, "function _shortModel(m)"),
-        _extract_fn(_app_js, "function updateModelsChip()"),
         _extract_fn(_app_js, "function _syncAgentModelState(key, model, sel)"),
+        _extract_fn(_app_js, "function _fmtStatsLine(stats)"),
         _extract_fn(_app_js, "function startAgent(name, model, role, isRepair)"),
         _extract_fn(_app_js, "function _attachLoadTimer(hdr, tid, baseColor)"),
         _extract_fn(_app_js, "function _buildAgentThinkBlock(tid)"),
@@ -110,7 +108,6 @@ function _regIds(el) {
   (el.children || []).forEach(_regIds);
 }
 _ids['chat'] = mkEl('div'); _ids['chat'].id = 'chat';
-_ids['h-models'] = mkEl('div'); _ids['h-models'].id = 'h-models';
 global.document = {
   createElement: mkEl,
   getElementById: (id) => _ids[id] || null,
@@ -143,11 +140,9 @@ global.S = {
   agentsCfg: { direct: { model: 'gemma-4:e4b-it-qat' } },
 };
 """ + _js_bundle + r"""
-updateModelsChip();
-const chipBefore = _ids['h-models'].textContent;
 startAgent('Answer', 'lfm3:1.7b-qad', '', false);
 const directTid = S.curAgent && S.curAgent.tid;
-const chipAfterStart = _ids['h-models'].textContent;
+const routedAfterStart = S._lastDirectRunModel;
 const chatCount1 = _ids['chat'].children.length;
 const hasTk1 = !!_ids['tk-' + directTid];
 const inlineId = _createThinkBlock();
@@ -157,17 +152,17 @@ const duoTid = S.curAgent && S.curAgent.tid;
 const chatCount2 = _ids['chat'].children.length;
 const hasTk2 = !!_ids['tk-' + duoTid];
 _syncAgentModelState('direct', 'qwen3.5:4b', null);
-const chipAfterSync = _ids['h-models'].textContent;
+const routedAfterSync = S._lastDirectRunModel || S.currentAssignments.direct.model;
 console.log(JSON.stringify({
-  chipBefore,
-  chipAfterStart,
+  routedAfterStart,
   chatCount1,
   hasTk1,
   inlineIdOk: typeof inlineId === 'string' && inlineId.startsWith('thk-' + directTid + '-'),
   chatCount2,
   hasTk2,
-  chipAfterSync,
+  routedAfterSync,
   mapRendered: _mapRendered,
+  times: [539.7, 59.8, 12.34, 61].map(s => _fmtStatsLine({elapsed: s})),
 }));
 """
     _proc = subprocess.run([_node, "-"], input=_harness_js, capture_output=True, text=True, encoding="utf-8", timeout=15)
@@ -180,12 +175,13 @@ console.log(JSON.stringify({
           _out.get("inlineIdOk") is True, f" ({_out})")
     check("startDuoAgent renders Duo bubble + tk-<tid> cleanly",
           _out.get("chatCount2") == 2 and _out.get("hasTk2") is True, f" ({_out})")
-    check("#h-models updates dynamically for Answer model and _syncAgentModelState('direct')",
-          _out.get("chipBefore") == "gemma-4:e4b-it-qat"
-          and _out.get("chipAfterStart") == "lfm3:1.7b-qad"
-          and _out.get("chipAfterSync") == "qwen3.5:4b"
+    check("the direct model follows the routed Answer model and _syncAgentModelState('direct')",
+          _out.get("routedAfterStart") == "lfm3:1.7b-qad"
+          and _out.get("routedAfterSync") == "qwen3.5:4b"
           and _out.get("mapRendered", 0) >= 1,
           f" ({_out})")
+    check("the run time rounds up to a full minute, never '60s'",
+          _out.get("times") == ["9m 0s", "1m 0s", "12.3s", "1m 1s"], f" ({_out.get('times')})")
 else:
     print("  SKIP node not installed — JS VM behavioral checks skipped")
 

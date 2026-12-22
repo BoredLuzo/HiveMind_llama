@@ -1208,6 +1208,7 @@ async def t_audit_fixes():
     st_m.data["run_overrides"] = {}
     hive_m.settings_body = {
         "mode": "auto",
+        "duo_planner_enabled": True,
         "agents": {"duo_coder": {"model": "coder-x"}},
         "duo_planner_model": None,
     }
@@ -2070,6 +2071,47 @@ async def t_review_fixes():
           any("my&lt;tool&gt;" in t for t in texts) and not any("my<tool>" in t for t in texts))
     check("REVIEW: every tool block fits one Telegram message",
           texts and max(len(t) for t in texts) <= 4096, str(max((len(t) for t in texts), default=0)))
+
+    # /ctx must NOT silently force duo_planner=True when Planner is off
+    br_p, st_p, ms_p = _mk("gwbr_noplanner_", FakeHive(_run_events()))
+    st_p.data["run_overrides"] = {"model": "m-c", "planner_ctx": 60000, "coder_ctx": 60000}
+    ov_p = br_p._stream_overrides()
+    check("REVIEW: /ctx sets duo_planner_ctx_target without forcing duo_planner=True",
+          ov_p.get("duo_planner_ctx_target") == 60000 and "duo_planner" not in ov_p, str(ov_p))
+    # /planner Off (mixed case) clears planner_model
+    st_p.data["run_overrides"]["planner_model"] = "p-old"
+    _pl_note = await br_p.planner_text("Off")
+    check("REVIEW: /planner Off clears planner_model",
+          "planner_model" not in st_p.data["run_overrides"] and "cleared" in _pl_note.lower(), _pl_note)
+    # /ctx 0k clears ctx overrides instead of storing 0
+    _ctx_note = await br_p.ctx_text("0k")
+    check("REVIEW: /ctx 0k clears ctx overrides",
+          "coder_ctx" not in st_p.data["run_overrides"]
+          and "planner_ctx" not in st_p.data["run_overrides"]
+          and "cleared" in _ctx_note.lower(), _ctx_note)
+    # Unicode superscript digit must not raise ValueError in /ctx or /chat
+    _ctx_u = await br_p.ctx_text("²")
+    _chat_u = await br_p.chat_text("²")
+    check("REVIEW: Unicode superscript rejected cleanly in /ctx and /chat",
+          _ctx_u.startswith("❌") and isinstance(_chat_u, str), f"{_ctx_u} | {_chat_u}")
+    # Start note must omit planner when duo_planner_enabled is False
+    hive_np = FakeHive(_run_events())
+    hive_np.settings_body = {
+        "duo_planner_enabled": False,
+        "agents": {"duo_coder": {"model": "coder-x"}},
+        "duo_planner_model": "plan-y",
+    }
+    br_np, st_np, ms_np = _mk("gwbr_np_note_", hive_np)
+    st_np.data["mode"] = "agentic"
+    await br_np.start_text_run("build it")
+    _start_note = next((m for m in ms_np.messages if "coder-x" in m), "")
+    check("REVIEW: start note omits planner when duo_planner_enabled is False",
+          bool(_start_note) and "planner" not in _start_note.lower(), _start_note)
+    st_np.data["run_overrides"] = {"model": "ov-m"}
+    await br_np.start_text_run("build it again")
+    _start_note2 = next((m for m in ms_np.messages if "ov-m" in m), "")
+    check("REVIEW: start note with /model omits planner when disabled",
+          "ov-m (coder)" in _start_note2 and "planner" not in _start_note2.lower(), _start_note2)
 
 
 asyncio.run(_main())

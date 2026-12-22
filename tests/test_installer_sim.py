@@ -308,17 +308,22 @@ def case_install_optionals_garbage_voice_pick():
     sim.mkdir(parents=True)
     try:
         shutil.copy2(ROOT / "install.bat", sim / "install.bat")
-        # Pipe exact 1-char answers for choice prompts (O, N, N, N) and a real
+        # GitHub's Windows runner has docker.exe in System32, which the stripped
+        # PATH keeps: the installer must report what is really there and, when
+        # Docker is found, asks whether to set up SearXNG right after step 7.
+        has_docker = shutil.which("docker", path=build_env()["PATH"]) is not None
+        # Pipe exact 1-char answers for choice prompts and a real
         # newline-terminated "9" for `set /p VOICE_PICK=` so garbage-input
         # normalization runs without sending stray CR/LF bytes to choice.
-        r = run_cmd(sim, "install.bat", stdin="ONN9\nNX\n")
+        stdin_seq = "ONNN9\nNX\n" if has_docker else "ONN9\nNX\n"
+        r = run_cmd(sim, "install.bat", stdin=stdin_seq)
         check(f"{label}: optionals path entered",
               "Optional parts only" in r.stdout)
-        # GitHub's Windows runner has docker.exe in System32, which the stripped
-        # PATH keeps: the installer must report what is really there
-        has_docker = shutil.which("docker", path=build_env()["PATH"]) is not None
         check(f"{label}: docker presence reported correctly",
               ("Docker not found" in r.stdout) is not has_docker, f"(docker={has_docker})")
+        if has_docker:
+            check(f"{label}: SearXNG prompt shown when Docker is present",
+                  "Set up SearXNG now?" in r.stdout)
         check(f"{label}: garbage voice pick shows the skip hint",
               "Skipped - add it later with no reinstall" in r.stdout)
         check(f"{label}: summary reached with default port",
@@ -335,7 +340,8 @@ def case_install_single_step_7():
     sim = Path(tempfile.mkdtemp(prefix="hmsim_step7_"))
     try:
         shutil.copy2(ROOT / "install.bat", sim / "install.bat")
-        r = run_cmd(sim, "install.bat", stdin="7\nX\n")
+        has_docker = shutil.which("docker", path=build_env()["PATH"]) is not None
+        r = run_cmd(sim, "install.bat", stdin="7\nNX\n" if has_docker else "7\nX\n")
         check(f"{label}: only step 7 ran",
               "[7/9] SearXNG (web search" in r.stdout
               and "[OK] step 7/9 SearXNG - done." in r.stdout

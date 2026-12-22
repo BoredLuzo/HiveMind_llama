@@ -551,7 +551,6 @@ class _BridgeCommandsMixin:
         pctx = ov.get("planner_ctx")
         if pctx:
             out["duo_planner_ctx_target"] = min(int(pctx), 131072)
-            out["duo_planner"] = True
         cctx = ov.get("coder_ctx")
         if cctx:
             out["duo_coder_ctx_agentic"] = min(int(cctx), 131072)
@@ -730,15 +729,21 @@ class _BridgeCommandsMixin:
             return ("ctx override: "
                     + (f"{cur} tokens" if cur else "off (engine default)")
                     + ". Applies to upcoming duo/agentic phone runs.")
-        if a in ("0", "off", "aus"):
+        if a in ("0", "0k", "off", "aus"):
             ov.pop("coder_ctx", None)
             ov.pop("planner_ctx", None)
             self._invalidate_chat_runconf()
             self.state.save()
             return "ctx override cleared - engine defaults apply."
-        if not a.removesuffix("k").isdigit():
+        if not a.removesuffix("k").isdecimal():
             return "❌ /ctx <number> (tokens) or /ctx off."
         tokens = int(a.removesuffix("k"))
+        if tokens == 0:
+            ov.pop("coder_ctx", None)
+            ov.pop("planner_ctx", None)
+            self._invalidate_chat_runconf()
+            self.state.save()
+            return "ctx override cleared - engine defaults apply."
         if a.endswith("k") or tokens < 1024:  # 32 and 32k both mean 32768
             tokens *= 1024
         a = str(tokens)
@@ -757,7 +762,7 @@ class _BridgeCommandsMixin:
             cur = ov.get("planner_model")
             return ("planner model: " + (cur or "inherits the coder model")
                     + ". Change it with /planner")
-        if a in ("off", "aus"):
+        if a.lower() in ("off", "aus"):
             ov.pop("planner_model", None)
             self._invalidate_chat_runconf()
             self.state.save()
@@ -811,14 +816,14 @@ class _BridgeCommandsMixin:
             return ("🔓 Chat unpinned. " if had else "") + f"Now in {where}."
         if a:
             cached = list(self.state.data.get("last_chat_list") or [])
-            if a.isdigit() and not cached:
+            if a.isdecimal() and not cached:
                 chats = await self.hive.get_chats()
                 cached = [
                     {"id": str(c.get("id") or ""), "title": str(c.get("title") or "Untitled")}
                     for c in (chats or [])[:10] if isinstance(c, dict) and c.get("id")
                 ]
             picked = None
-            if a.isdigit() and len(a) < 8:  # 8 digits are a chat id
+            if a.isdecimal() and len(a) < 8:  # 8 digits are a chat id
                 idx = int(a)
                 if 1 <= idx <= len(cached):
                     picked = cached[idx - 1]

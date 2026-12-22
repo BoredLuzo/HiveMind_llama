@@ -442,7 +442,6 @@ function startAgent(name, model, role, isRepair) {
   S.curAgent = {body: body, tid: tid, name: name, lt: _lt};
   if ((name === 'Answer' || name === 'Direct') && model) {
     S._lastDirectRunModel = model;
-    if (typeof updateModelsChip === 'function') updateModelsChip();
     if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
   }
   // THINK-BLOCK-FIX (2026-08-19): new agent → discard the old think-block reference.

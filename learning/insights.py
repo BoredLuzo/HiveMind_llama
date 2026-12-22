@@ -80,9 +80,9 @@ def _available_ram_gb() -> float | None:
 
 _SKILLS_THINKING_TIMEOUTS: dict[str, float] = {
     "off": 30.0,
-    "low": 75.0,
-    "medium": 120.0,
-    "high": 240.0,
+    "low": 90.0,
+    "medium": 180.0,
+    "high": 330.0,
 }
 
 
@@ -113,9 +113,9 @@ _JSON_SIDE_SAMPLING: dict[str, Any] = {
 
 _SKILLS_THINKING_BUDGETS: dict[str, int] = {
     "off": 0,
-    "low": 512,
-    "medium": 1536,
-    "high": 4096,
+    "low": 1024,
+    "medium": 4096,
+    "high": 8192,
 }
 
 
@@ -307,7 +307,7 @@ async def _run_insight_extractor(
                     messages=_messages,
                     temperature=0.2,
                     max_tokens=_max_toks,
-                    ctx=8192,
+                    ctx=8192 + _tbudget,
                     think=_think,
                     thinking_budget=_tbudget,
                     sampler=_JSON_SIDE_SAMPLING,
@@ -546,7 +546,7 @@ async def _run_skill_distillation(
                         ],
                         temperature=0.2,
                         max_tokens=_max_toks,
-                        ctx=8192,
+                        ctx=8192 + _tbudget,
                         think=_think,
                         thinking_budget=_tbudget,
                         sampler=_JSON_SIDE_SAMPLING,

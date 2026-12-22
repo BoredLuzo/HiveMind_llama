@@ -70,10 +70,13 @@ with tempfile.TemporaryDirectory(prefix="hm_insights_") as _td:
           repr(by_ws))
 
     # 3. skill candidates per project
-    cands = [dict(n, source="insight_extractor:pattern") for n in notes[:2]]
+    cands = [dict(n, source="insight_extractor:pattern", merge_count=2) for n in notes[:2]]
     picked = select_skill_candidates(cands, workspace=str(B))
     check("3 skill candidates come from the target project only",
           len(picked) == 1 and picked[0]["workspace"] == M.project_key(str(B)))
+    once = [dict(n, source="insight_extractor:pattern", relevance_score=1.0) for n in notes[:2]]
+    check("3b a note seen once becomes no skill, even as a sure pattern",
+          select_skill_candidates(once, workspace=str(B)) == [])
 
     # 4. the extractor sees the change
     f = A / "app.py"
@@ -298,9 +301,9 @@ _st13_keep = _st13.settings
 try:
     _st13.settings = {"skills_thinking": "off"}
     check("13a resolve_skills_thinking off", LI.resolve_skills_thinking(base_max_tokens=1000) == (False, 0, 1000))
-    check("13b resolve_skills_thinking low", LI.resolve_skills_thinking("low", base_max_tokens=1000) == (True, 512, 1640))
-    check("13c resolve_skills_thinking medium", LI.resolve_skills_thinking("medium", base_max_tokens=1000) == (True, 1536, 2664))
-    check("13d resolve_skills_thinking high", LI.resolve_skills_thinking("high", base_max_tokens=1000) == (True, 4096, 5224))
+    check("13b resolve_skills_thinking low", LI.resolve_skills_thinking("low", base_max_tokens=1000) == (True, 1024, 2152))
+    check("13c resolve_skills_thinking medium", LI.resolve_skills_thinking("medium", base_max_tokens=1000) == (True, 4096, 5224))
+    check("13d resolve_skills_thinking high", LI.resolve_skills_thinking("high", base_max_tokens=1000) == (True, 8192, 9320))
     check("13e resolve_skills_thinking unknown falls back to off", LI.resolve_skills_thinking("bogus", base_max_tokens=1000) == (False, 0, 1000))
     check("13f _JSON_SIDE_SAMPLING omits repeat_penalty", "repeat_penalty" not in LI._JSON_SIDE_SAMPLING and LI._JSON_SIDE_SAMPLING["temperature"] == 0.2)
 finally:
@@ -311,7 +314,12 @@ with tempfile.TemporaryDirectory(prefix="hm_ins_stream_") as _std:
     _ws13.mkdir()
     (_ws13 / "app.py").write_text("a = 1\n", encoding="utf-8")
     _m13 = M.Memory()
-    _m13._insights = []
+    # the same note from an earlier run: this run's note is the second one
+    _note13 = "Always use stream events for visible learning"
+    _m13._insights = [{"insight": _note13, "trigger_path": "", "workspace": M.project_key(str(_ws13)),
+                       "embedding": M._hash_embedding(_note13), "relevance_score": 0.8, "merge_count": 1,
+                       "source": "insight_extractor:pattern",
+                       "saved_at": _time.strftime("%Y-%m-%dT%H:%M:%S")}]
     _m13._insight_path = Path(_std) / "notes.json"
     _seen_kw: list[dict] = []
 
@@ -387,15 +395,15 @@ try:
     _st13.settings = {"skills_thinking": "off", "skills_model": ""}
     check("14a timeout warm off=30s", LI._post_run_worker_timeout() == 30.0)
     _st13.settings = {"skills_thinking": "low", "skills_model": ""}
-    check("14b timeout warm low=75s", LI._post_run_worker_timeout() == 75.0)
+    check("14b timeout warm low=90s", LI._post_run_worker_timeout() == 90.0)
     _st13.settings = {"skills_thinking": "medium", "skills_model": ""}
-    check("14c timeout warm medium=120s", LI._post_run_worker_timeout() == 120.0)
+    check("14c timeout warm medium=180s", LI._post_run_worker_timeout() == 180.0)
     _st13.settings = {"skills_thinking": "high", "skills_model": ""}
-    check("14d timeout warm high=240s", LI._post_run_worker_timeout() == 240.0)
+    check("14d timeout warm high=330s", LI._post_run_worker_timeout() == 330.0)
     _st13.settings = {"skills_thinking": "off", "skills_model": "small:1b"}
     check("14e timeout explicit model off=90s", LI._post_run_worker_timeout() == 90.0)
     _st13.settings = {"skills_thinking": "high", "skills_model": "small:1b"}
-    check("14f timeout explicit model high=300s", LI._post_run_worker_timeout() == 300.0)
+    check("14f timeout explicit model high=390s", LI._post_run_worker_timeout() == 390.0)
 finally:
     _st13.settings = _st14_keep
 
@@ -494,6 +502,37 @@ with tempfile.TemporaryDirectory(prefix="hm_ins_err_") as _etd:
     check("14j abort cancels learning promptly (<1.5s) and emits Stopped",
           _ab_dt < 1.5 and any("[Learning] Stopped." in m for m in _ab_msgs),
           repr((_ab_dt, _ab_msgs)))
+
+# 15. the thinking limit reaches llama-server under the name it reads
+import json as _json15  # noqa: E402
+from unittest import mock as _mock15  # noqa: E402
+
+import httpx as _httpx15  # noqa: E402
+
+from backend import llama_client as _LC  # noqa: E402
+
+
+async def _sent_payload(think, budget):
+    sent = {}
+
+    def _answer(req):
+        sent.update(_json15.loads(req.content))
+        return _httpx15.Response(200, json={"choices": [{"message": {"content": "[]"}}]})
+
+    async def _port(*_a, **_kw):
+        return 65000
+
+    client = _LC.LlamaClient()
+    client._client = _httpx15.AsyncClient(transport=_httpx15.MockTransport(_answer))
+    with _mock15.patch.object(_LC.manager, "ensure_loaded", _port):
+        await client.chat("m:7b", [{"role": "user", "content": "x"}], think=think, thinking_budget=budget)
+    await client._client.aclose()
+    return sent
+
+check("15a thinking on: llama-server gets the limit",
+      asyncio.run(_sent_payload(True, 4096)).get("thinking_budget_tokens") == 4096)
+check("15b thinking off: no limit is sent",
+      "thinking_budget_tokens" not in asyncio.run(_sent_payload(False, 0)))
 
 print(f"\nSUMMARY insights_per_project: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
