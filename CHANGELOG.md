@@ -1,10 +1,13 @@
 ## [Unreleased]
 
+## [1.8.7] - 2026-12-22
+
 ### Changed
 - **Delete a skill:** every skill in the list has a "Delete skill" button. It asks first and names the file or folder that goes.
 - **No model names in the header:** the chip with the models of the selected mode is gone; the Agents tab shows them.
 
 ### Fixed
+- **`apply_patch` tolerates miscounted `@@` hunk headers:** unified diffs where the model miscounts hunk line counts or omits counts in `@@ ... @@` now apply cleanly when the context matches uniquely, while genuinely truncated hunks are still rejected.
 - **Telegram `/ctx` no longer forces Planner on:** setting `/ctx` previously sent `duo_planner: true` on every phone run even when Planner was disabled in desktop settings. The override now only sets the Planner context target for when Planner is enabled, and the run start note omits Planner when it is disabled.
 - **Telegram commands edge cases:** `/planner Off` (mixed case) now clears `planner_model`, `/ctx 0k` clears context overrides instead of storing `0`, and non-ASCII digits (such as `²`) are rejected cleanly in `/ctx` and `/chat`.
 - **Settings validation & request body guards:** `wrong_type()` now rejects `None` for non-nullable defaults, non-boolean strings for boolean keys, empty/non-integer strings or booleans for integer keys, and `NaN`/`Inf` for floats; `settings.json` with `agents: null` no longer wipes other settings; `git_token: null` cannot clear a saved token; `POST /documents/extract` accepts `Content-Type: text/plain`; missing `Content-Type` with invalid JSON returns `400` instead of `500`; and `POST /context/editor` keeps its 256 KB `413` limit.

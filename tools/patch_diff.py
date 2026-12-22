@@ -108,7 +108,7 @@ class FilePatch:
 
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _HUNK_HEADER_RE = re.compile(
-    r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+    r"^@@(?:\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?)?\s+@@")
 _WINDOWS_RESERVED_DEVICES = frozenset({
     "con", "prn", "aux", "nul",
     *(f"com{n}" for n in range(1, 10)),
@@ -210,76 +210,97 @@ def _apply_no_nl_marker(raw: str, h: Hunk) -> None:
                 h.old_ends_without_newline = True
 
 
+def _is_hunk_boundary(lines: list[str], i: int) -> bool:
+    """True when lines[i] begins a new hunk or file section rather than a body line."""
+    raw = lines[i]
+    if _HUNK_HEADER_RE.match(raw):
+        return True
+    if raw.startswith(_HEADER_NOISE_PREFIXES) or raw.startswith(_UNSUPPORTED_GIT_HEADER_PREFIXES):
+        return True
+    # A deleted line starting with "-- " renders as "--- ..." inside a hunk;
+    # only treat "--- " as the next file header when paired with "+++ " and
+    # either EOF or a following "@@ ... @@" header.
+    if (raw.startswith("--- ")
+            and i + 1 < len(lines)
+            and lines[i + 1].startswith("+++ ")
+            and (i + 2 >= len(lines) or bool(_HUNK_HEADER_RE.match(lines[i + 2])))):
+        return True
+    return False
+
+
 def _parse_hunks(lines: list[str], i: int) -> tuple[list[Hunk], int]:
-    """Read hunks starting at lines[i] (the first @@ header) until counts
-    are satisfied and the next structural line appears. Count-driven, so a
-    '--- ' line that is really a deletion of '-- ' inside a hunk body is
-    never mistaken for the next file section."""
+    """Read hunks starting at lines[i] (the first @@ header).
+
+    Reads actual body lines until the next hunk/file boundary so minor
+    off-by-one counts (or omitted counts in `@@ ... @@`) from local models
+    do not reject an otherwise valid patch. Genuinely truncated hunks at
+    EOF are still rejected with PATCH_MALFORMED."""
     hunks: list[Hunk] = []
     n = len(lines)
     while i < n and (m := _HUNK_HEADER_RE.match(lines[i])):
+        has_counts = m.group(1) is not None
+        hdr_old = int(m.group(2)) if m.group(2) is not None else (1 if has_counts else 0)
+        hdr_new = int(m.group(4)) if m.group(4) is not None else (1 if has_counts else 0)
         h = Hunk(
-            old_start=int(m.group(1)),
-            old_count=int(m.group(2) if m.group(2) is not None else 1),
-            new_start=int(m.group(3)),
-            new_count=int(m.group(4) if m.group(4) is not None else 1),
+            old_start=int(m.group(1) or 1),
+            old_count=hdr_old,
+            new_start=int(m.group(3) or 1),
+            new_count=hdr_new,
         )
         i += 1
-        need_old = h.old_count
-        need_new = h.new_count
-        while (need_old > 0 or need_new > 0) and i < n:
+        actual_old = 0
+        actual_new = 0
+        while i < n:
+            if _is_hunk_boundary(lines, i):
+                break
             raw = lines[i]
             if raw.startswith("\\"):
                 _apply_no_nl_marker(raw, h)
                 i += 1
                 continue
             if not raw:
+                j = i
+                while j < n and not lines[j]:
+                    j += 1
+                if (j >= n or _is_hunk_boundary(lines, j)) and (
+                    not has_counts or (actual_old >= hdr_old and actual_new >= hdr_new)
+                ):
+                    break
                 # empty body line = empty context line (common with -U0
                 # emitters and hand-written patches)
                 tag, text = " ", ""
             else:
                 tag, text = raw[0], raw[1:]
+                if tag not in (" ", "-", "+"):
+                    raise PatchError(
+                        "PATCH_MALFORMED",
+                        f"line {i + 1} does not start with ' ', '+' or '-' inside "
+                        f"a hunk: {raw[:60]!r} (truncated patch?)")
             if tag == " ":
-                if need_old <= 0 or need_new <= 0:
-                    raise PatchError(
-                        "PATCH_MALFORMED",
-                        f"hunk header counts exceeded at line {i + 1} "
-                        f"(extra context line)")
-                need_old -= 1
-                need_new -= 1
+                actual_old += 1
+                actual_new += 1
             elif tag == "-":
-                if need_old <= 0:
-                    raise PatchError(
-                        "PATCH_MALFORMED",
-                        f"hunk header counts exceeded at line {i + 1} "
-                        f"(extra '-' line)")
-                need_old -= 1
+                actual_old += 1
             elif tag == "+":
-                if need_new <= 0:
-                    raise PatchError(
-                        "PATCH_MALFORMED",
-                        f"hunk header counts exceeded at line {i + 1} "
-                        f"(extra '+' line)")
                 h.new_ends_without_newline = False
-                need_new -= 1
-            else:
-                raise PatchError(
-                    "PATCH_MALFORMED",
-                    f"line {i + 1} does not start with ' ', '+' or '-' inside "
-                    f"a hunk: {raw[:60]!r} (truncated patch?)")
+                actual_new += 1
             h.lines.append(DiffLine(tag=tag, text=text))
             i += 1
-        while i < n and lines[i].startswith("\\"):
-            _apply_no_nl_marker(lines[i], h)
-            i += 1
-        if need_old > 0 or need_new > 0:
-            raise PatchError(
-                "PATCH_MALFORMED",
-                f"truncated hunk at line {i}: header promised "
-                f"{h.old_count} old / {h.new_count} new lines, patch ended early")
-        if h.old_count == 0 and h.new_count == 0:
+        if actual_old == 0 and actual_new == 0:
             raise PatchError(
                 "PATCH_MALFORMED", f"hunk at line {i} carries no lines")
+        if has_counts and all(not lines[k] for k in range(i, n)):
+            short_old = hdr_old - actual_old
+            short_new = hdr_new - actual_new
+            if (short_old > 2 or short_new > 2) or (
+                short_new > 0 and h.added() == 0 and (not h.lines or h.lines[-1].tag != " ")
+            ):
+                raise PatchError(
+                    "PATCH_MALFORMED",
+                    f"truncated hunk at line {i}: header promised "
+                    f"{hdr_old} old / {hdr_new} new lines, got {actual_old} / {actual_new}")
+        h.old_count = actual_old
+        h.new_count = actual_new
         # NOTE: a hunk with zero context lines is NOT rejected here — a
         # whole-file deletion is exactly that. The unique-match requirement
         # in _find_unique still anchors it; only old_count == 0 hunks (no

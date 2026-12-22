@@ -466,4 +466,75 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         else:
             _st.settings["read_guard_enabled"] = _orig_rg
 
+# ── 12. tolerant @@-header counts ───────────────────────────────────────────
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+    ws = Path(td)
+    asyncio.run(_seed(ws, "under.py", "def f():\n    return 1\n"))
+    out_u = asyncio.run(_inline_tool_apply_patch({
+        "patch": (
+            "--- a/under.py\n+++ b/under.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            " def f():\n-    return 1\n+    x = 1\n+    x += 1\n+    x += 1\n+    return x\n"
+        ),
+    }, ws, str(ws)))
+    check("12a under-counted @@ header applies cleanly",
+          "apply_patch: 1 file(s) patched" in out_u and "return x" in _read(ws, "under.py"),
+          f"({out_u.strip()[:100]})")
+
+    asyncio.run(_seed(ws, "over.py", "a = 1\nb = 2\n"))
+    out_o = asyncio.run(_inline_tool_apply_patch({
+        "patch": (
+            "--- a/over.py\n+++ b/over.py\n"
+            "@@ -1,3 +1,3 @@\n"
+            "-a = 1\n+a = 10\n b = 2\n"
+        ),
+    }, ws, str(ws)))
+    check("12b over-counted @@ header (off by 1 at EOF) applies cleanly",
+          "apply_patch: 1 file(s) patched" in out_o and _read(ws, "over.py") == "a = 10\nb = 2\n",
+          f"({out_o.strip()[:100]})")
+
+    asyncio.run(_seed(ws, "multi.py", "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n"))
+    out_m = asyncio.run(_inline_tool_apply_patch({
+        "patch": (
+            "--- a/multi.py\n+++ b/multi.py\n"
+            "@@ -1,6 +1,6 @@\n"
+            "-a = 1\n+a = 9\n b = 2\n"
+            "@@ -4,1 +4,1 @@\n"
+            "-d = 4\n+d = 9\n"
+        ),
+    }, ws, str(ws)))
+    check("12c over-counted @@ header before second hunk applies both hunks",
+          "apply_patch: 1 file(s) patched" in out_m
+          and _read(ws, "multi.py") == "a = 9\nb = 2\nc = 3\nd = 9\ne = 5\n",
+          f"({out_m.strip()[:100]})")
+
+    asyncio.run(_seed(ws, "bare.py", "x = 1\ny = 2\n"))
+    out_b = asyncio.run(_inline_tool_apply_patch({
+        "patch": "--- a/bare.py\n+++ b/bare.py\n@@ @@\n-x = 1\n+x = 42\n y = 2\n",
+    }, ws, str(ws)))
+    check("12d bare @@ @@ header applies cleanly",
+          "apply_patch: 1 file(s) patched" in out_b and _read(ws, "bare.py") == "x = 42\ny = 2\n",
+          f"({out_b.strip()[:100]})")
+
+    out_cl = asyncio.run(_inline_tool_apply_patch({
+        "patch": "--- a/bare.py\n+++ b/bare.py\n@@ -1 +1 @@\n-x = 42\n+x = 7\n y = 2\n",
+    }, ws, str(ws)))
+    check("12e count-less @@ -1 +1 @@ header applies cleanly",
+          "apply_patch: 1 file(s) patched" in out_cl and _read(ws, "bare.py") == "x = 7\ny = 2\n",
+          f"({out_cl.strip()[:100]})")
+
+    asyncio.run(_seed(ws, "sql.sql", "-- comment\nSELECT 1;\n"))
+    out_s = asyncio.run(_inline_tool_apply_patch({
+        "patch": (
+            "--- a/sql.sql\n+++ b/sql.sql\n"
+            "@@ -1,3 +1,2 @@\n"
+            "--- comment\n"
+            "+-- updated\n"
+            " SELECT 1;\n"
+        ),
+    }, ws, str(ws)))
+    check("12f deleting '-- comment' inside miscounted hunk is not a file header",
+          "apply_patch: 1 file(s) patched" in out_s and _read(ws, "sql.sql") == "-- updated\nSELECT 1;\n",
+          f"({out_s.strip()[:100]})")
+
 sys.exit(h.finish("apply_patch"))
