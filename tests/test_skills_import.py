@@ -169,8 +169,8 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
         # 4: body cut
         long_sk = dict(sk, body="x" * (SK.SKILL_BODY_MAX_CHARS + 500))
         out = SK.format_skill_coder(long_sk, can_read=False)
-        check("4 a long skill is cut where the model has no read_file", len(out) < SK.SKILL_BODY_MAX_CHARS + 400
-              and sk["_path"] in out)
+        check("4 a long skill is cut where the model has no read_file", "x" * SK.SKILL_BODY_MAX_CHARS in out
+              and "x" * (SK.SKILL_BODY_MAX_CHARS + 1) not in out and sk["_path"] in out)
 
         # 5: write endpoint
         import core.state as _state
