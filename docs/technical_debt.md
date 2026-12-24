@@ -4,8 +4,7 @@ The one list of open technical debt, unmeasured claims, verification gaps and
 next steps. It is tracked, but left out of the release ZIPs (`.gitattributes`,
 `export-ignore`). How the system works today: [architecture.md](architecture.md).
 
-**Snapshot:** `v1.8.7` (`3abefab`, 2026-12-22) plus the changes listed under
-`[Unreleased]` in the [changelog](../CHANGELOG.md).
+**Snapshot:** `v1.8.8` (2026-12-24). What changed: [changelog](../CHANGELOG.md).
 
 **Priority:** `P1` = next up, clear gain · `P2` = planned · `P3` = when touching
 that area. Release blockers (`P0`): none open.
@@ -19,11 +18,11 @@ history keep it.
 
 | Area | Files | Lines | Notes |
 |---|---:|---:|---|
-| Runtime Python | 372 | 143,404 | 4,437 functions, 69 with 200+ lines, 17 with 500+ |
-| Tests | 507 | 114,520 | 489 registered suites |
-| Frontend JS | 22 | 21,946 | `static/app.js` is a 154-line entry |
-| `index.html` / `static/style.css` | 2 | 6,095 | 3,556 + 2,539 |
-| Settings | – | – | 325 keys, all read somewhere; 132 have no control in the UI |
+| Runtime Python | 371 | 143,315 | 4,458 functions, 68 with 200+ lines, 17 with 500+ |
+| Tests | 507 | 114,938 | 489 registered suites |
+| Frontend JS | 22 | 22,001 | `static/app.js` is a 154-line entry |
+| `index.html` / `static/style.css` | 2 | 6,108 | 3,556 + 2,552 |
+| Settings | – | – | 323 keys, all read somewhere; 131 have no control in the UI |
 
 | Gate | State |
 |---|---|
@@ -31,8 +30,8 @@ history keep it.
 | Pyright (291 targets) | 1 accepted error (`core/duo_runner.py`) |
 | Silent / broad `except` (`tests/lint_baseline.json`) | 20 / 502 in runtime code, frozen: none may be added |
 
-Growth since `v1.8.0` (8 days): +3,900 lines of runtime code, +7,000 lines of
-tests, +1,200 lines of JS. The code grows faster than it is simplified (`A1`).
+Growth since `v1.8.0` (10 days): +4,000 lines of runtime code, +7,800 lines of
+tests, +1,300 lines of JS. The code grows faster than it is simplified (`A1`).
 
 ### What real use shows
 
@@ -46,7 +45,7 @@ rounds, 2,637 tool calls):
 | Model writing / reading the prompt | 12.3 h / 2.8 h | the prompt cache works |
 | 20 rounds that re-read for over a minute | 1.0 h of the 2.8 h | after masking or compression (`P5`) |
 | Shell commands | 5.6 h, of which 4.0 h `sleep` | **largest avoidable loss; the tool can wait now (`H1`)** |
-| Runs ended by a full context | 1 | masking kept missing its target; fixed in `[Unreleased]` |
+| Runs ended by a full context | 1 | masking kept missing its target; fixed in `v1.8.8` |
 | Notes learned / merged / turned into a skill now | 12 / 0 / 0 | **learning does not add up yet (`K1`)** |
 
 ---
@@ -177,27 +176,27 @@ rounds, 2,637 tool calls):
 
   | File | Lines | Largest functions |
   |---|---:|---|
-  | `core/duo_runner.py` | 6,199 | `run_code_duo` (2,568), `_duo_planner_phase` (829) |
+  | `core/duo_runner.py` | 6,176 | `run_code_duo` (2,568), `_duo_planner_phase` (829) |
   | `tools/runner.py` | 2,939 | – |
   | `infra/mcp_server.py` | 2,922 | – |
   | `backend/llama_start_phases.py` | 2,844 | `_phase_preflight_and_spawn` (777), `_phase_moe` (368) |
   | `core/duo/_pre_explore.py` | 2,736 | `_pe_run_parallel` (559), `_pe_load_workers` (527) |
-  | `hivemind_gateway/main.py` | 2,265 | – |
+  | `hivemind_gateway/main.py` | 2,294 | – |
   | `backend/manager_load.py` | 2,055 | `ensure_loaded` (602), `_start_process` (364) |
   | `hive_functions/planner.py` | 2,005 | – |
-  | `server.py` | 1,932 | `stream` (554) |
+  | `server.py` | 1,935 | `stream` (561) |
   | `core/chat_run.py` | – | `_run_stream_locked` (1,105) |
   | `hive_functions/pre_explore/partition.py` | – | `_explore_partition` (960) |
-  | `core/duo_compress_cycle.py` | – | `_duo_compress_cycle` (800) |
-  | `core/direct_runner.py` | 1,637 | `_run_direct_inner` (736) |
+  | `core/duo_compress_cycle.py` | – | `_duo_compress_cycle` (802) |
+  | `core/direct_runner.py` | 1,664 | `_run_direct_inner` (751) |
 
-  - Frontend: `index.html` (3,556), `stream_handlers.js` (2,571), `style.css`
-    (2,539), `stream_transport.js` (2,390), `settings_io.js` (2,344).
+  - Frontend: `index.html` (3,556), `stream_handlers.js` (2,570), `style.css`
+    (2,552), `stream_transport.js` (2,390), `settings_io.js` (2,344).
   - **Rule:** never move 40–60 fields into a state bag. Only take out blocks
     with at most 10–15 outputs, with a behavior test written first. When a
     change touches one of these functions, it should end up shorter, not longer.
 
-- [ ] **A9 · P2 — 325 settings, 132 of them without a control**
+- [ ] **A9 · P2 — 323 settings, 131 of them without a control**
   - **Issue:** every setting is read, but nobody can judge which combinations
     still work. Many were added as an off switch for one fix.
   - **Direction:** per release, make a handful of never-changed settings a
@@ -250,7 +249,7 @@ rounds, 2,637 tool calls):
 ## 6. Verification
 
 - [ ] **T1 · P1 — No test with a real model in the release gate**
-  - All 487 suites run offline. Faults in the interplay with an engine show up
+  - All 489 suites run offline. Faults in the interplay with an engine show up
     only in daily use; the masking loop and the chat re-reads were found in logs.
   - **Direction:** one script, about ten minutes, before each minor release: a
     chat with three follow-ups (cache reuse must be high), a small coding task,

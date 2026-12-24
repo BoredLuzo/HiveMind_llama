@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [1.8.8] - 2026-12-24
+
 ### Added
 - **The coder waits for background processes:** `get_background_output` has a `wait_s` option. It answers as soon as the process ends, at the latest after 240 seconds. Stop, pause and a new message from you end the wait at once. Until now the coder guessed with `sleep`: 4.0 of 5.6 shell hours in ten days.
 - **Skills of other agents:** `.claude/skills` and `.agents/skills`, in the project and in your home folder, appear in the Skills list. They stay off until you turn them on, and HiveMind never changes their files.
