@@ -170,7 +170,7 @@ async def _run_all() -> None:
                     emit=lambda ev: asyncio.sleep(0),
                     is_aborted=lambda cid: False,
                     on_tool_result=lambda n, a, r: asyncio.sleep(0),
-                    remember_insight=lambda *a, **k: asyncio.sleep(0),
+                    note_fix=lambda *a, **k: asyncio.sleep(0),
                     evict_model=lambda m: asyncio.sleep(0),
                 )
                 trs_f1 = ToolRoundState(
@@ -362,7 +362,7 @@ async def _run_all() -> None:
                 emit=lambda ev: asyncio.sleep(0),
                 is_aborted=lambda cid: False,
                 on_tool_result=lambda n, a, r: asyncio.sleep(0),
-                remember_insight=lambda *a, **k: asyncio.sleep(0),
+                note_fix=lambda *a, **k: asyncio.sleep(0),
                 evict_model=lambda m: asyncio.sleep(0),
             )
             res_f3 = None
@@ -414,7 +414,7 @@ async def _run_all() -> None:
                 emit=lambda ev: asyncio.sleep(0),
                 is_aborted=lambda cid: False,
                 on_tool_result=lambda n, a, r: asyncio.sleep(0),
-                remember_insight=lambda *a, **k: asyncio.sleep(0),
+                note_fix=lambda *a, **k: asyncio.sleep(0),
                 evict_model=lambda m: asyncio.sleep(0),
             )
             fake_tcs = [{
@@ -621,7 +621,7 @@ async def _run_all() -> None:
                     emit=lambda ev: asyncio.sleep(0),
                     is_aborted=lambda cid: False,
                     on_tool_result=lambda n, a, r: asyncio.sleep(0),
-                    remember_insight=lambda *a, **k: asyncio.sleep(0),
+                    note_fix=lambda *a, **k: asyncio.sleep(0),
                     evict_model=lambda m: asyncio.sleep(0),
                 )
                 msgs_a: list[dict] = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]

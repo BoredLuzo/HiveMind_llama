@@ -99,6 +99,9 @@ class FakeHive:
         self.aborts.append(run_id)
         return FakeResponse(200, {"ok": True})
 
+    async def settings(self):
+        return {}
+
     async def get_models(self):
         return {"models": ["m-one", "m-two", "m-three"], "profiles": []}
 

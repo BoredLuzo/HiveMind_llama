@@ -111,6 +111,10 @@ class FakeManager:
         self.calls.append(("definition", str(path), line, character))
         return list(self.definition_result)
 
+    async def settle(self, path):
+        self.calls.append(("settle", str(path)))
+        return getattr(self, "settled", True)
+
     async def references(self, path, line, character,
                          include_declaration=True):
         self.calls.append(("references", str(path), line, character))
@@ -308,6 +312,19 @@ check("5a results deduplicate, cap at lsp_max_results and show a more-note",
       out.startswith("sample.py:1:1\nsub/other.rs:4:2")
       and "+1 more" in out and "lsp_max_results" in out, f"({out!r})")
 restore_settings()
+for _tool, _extra in (("lsp_references", {}), ("lsp_rename", {"new_name": "renamed_main"})):
+    _args = {"path": "sample.py", "line": 1, "character": 1, **_extra}
+
+    def _loading(m, settled=False):
+        m.references_result, m.settled = LOCS, settled
+        m.rename_result = {"changes": {str(sample1): [{"range": LOCS[0]["range"], "newText": "renamed_main"}]}}
+
+    out, _m = run(_tool, _args, ws1, setup=_loading)
+    check(f"5a2 {_tool} waits for the server first and says when it is still reading",
+          [c[0] for c in _m.calls if c[0] in ("settle", _tool[4:])] == ["settle", _tool[4:]]
+          and "INCOMPLETE" in out, f"({out!r})")
+    out, _m = run(_tool, _args, ws1, setup=lambda m: _loading(m, True))
+    check(f"5a3 {_tool} says nothing once the project is read", "INCOMPLETE" not in out, f"({out!r})")
 out, _m = run("lsp_definition",
               {"path": "sample.py", "line": 5, "character": 3}, ws1)
 check("5b empty definition -> named empty answer",
@@ -367,6 +384,11 @@ out, _m = run("lsp_workspace_symbols", {"query": "main"}, ws1,
                                                     "character": 1}}}}]))
 check("6f workspace symbols render relative path:line:col",
       out.startswith("ws_main (Function) sub/other.rs:4:2"), f"({out!r})")
+out_inc, _m = run("lsp_workspace_symbols", {"query": "missing"}, ws1,
+                  setup=lambda m: (setattr(m, "wsymbols_result", []),
+                                   setattr(m, "last_workspace_complete", False)))
+check("6g workspace symbols warn INCOMPLETE when server is still indexing",
+      "INCOMPLETE" in out_inc, f"({out_inc!r})")
 
 # ── 7. missing server -> LSP_UNAVAILABLE with install hint ──────────────────
 out, _m = run("lsp_diagnostics", {"path": "sub/other.rs"}, ws1,

@@ -32,6 +32,12 @@ _MODE_DESCRIPTIONS = {
 
 
 
+def _ctx_label(tokens) -> str:
+    """32768 -> 32k, 70000 -> 70k, 31744 -> 31k."""
+    n = int(tokens)
+    return f"{n // (1000 if n % 1000 == 0 else 1024)}k"
+
+
 class _BridgeCommandsMixin:
     if TYPE_CHECKING:
         # Cross-mixin contract: bound on RunBridge or sibling mixins.
@@ -355,9 +361,7 @@ class _BridgeCommandsMixin:
             f"workspace: {_ws_txt}\n"
             f"mode (phone runs): {mode}\n"
             f"effort: {_eff_txt}\n"
-            f"model: {ov.get('model') or 'engine default'}\n"
-            f"ctx: planner {ov.get('planner_ctx') or '-'} · coder "
-            f"{ov.get('coder_ctx') or '-'}\n"
+            + "".join(f"{line}\n" for line in self._setup_lines(_rs or {})) +
             f"tools (simple runs): {tools_txt}\n"
             f"phone restrict: {restr_txt}\n"
             f"thinking (/verbose): {'on' if self.verbose else 'off'}\n"
@@ -456,6 +460,7 @@ class _BridgeCommandsMixin:
             if engine_mode and seen and engine_mode != seen:
                 self.state.data["mode"] = ""
                 self.state.data["mode_engine_seen"] = ""
+                self._invalidate_chat_runconf()
                 self.state.save()
                 return (engine_mode, "frontend")
             return (override, "phone")
@@ -465,6 +470,7 @@ class _BridgeCommandsMixin:
         """The mode phone runs use now, in the words of /mode and the browser."""
         mode, source = self.effective_phone_mode(engine_settings)
         if source == "phone":
+            mode = MODE_ALIASES.get(mode, mode)
             return _MODE_COMMANDS.get(mode, mode)
         browser = {"simple": "Chat", "code_duo": "Code"}.get(mode, mode.capitalize())
         return "same as in the browser" + (f" (now {browser})" if (engine_settings or {}).get("mode") else "")
@@ -539,8 +545,11 @@ class _BridgeCommandsMixin:
         out: dict = {}
         model = ov.get("model")
         if model:
-            out["duo_planner_model"] = model
-            out["duo_coder_model"] = model
+            out["duo_planner_model"] = out["duo_coder_model"] = out["direct_model"] = model
+        if "planner_on" in ov:
+            out["duo_planner"] = bool(ov["planner_on"])
+        if "web" in ov:
+            out["duo_websearch_enabled"] = out["pipeline_websearch_enabled"] = bool(ov["web"])
         # /planner override: a SEPARATE planner model (duo runs)
         planner_model = ov.get("planner_model")
         if planner_model:
@@ -553,8 +562,10 @@ class _BridgeCommandsMixin:
             out["duo_planner_ctx_target"] = min(int(pctx), 131072)
         cctx = ov.get("coder_ctx")
         if cctx:
-            out["duo_coder_ctx_agentic"] = min(int(cctx), 131072)
-            out["duo_coder_ctx_normal"] = min(int(cctx), 131072)
+            for _ck in ("duo_coder_ctx_agentic", "duo_coder_ctx_normal", "direct_ctx_target"):
+                out[_ck] = min(int(cctx), 131072)
+        if pctx and pctx != cctx:
+            out["duo_planner_use_coder_ctx"] = False
         tools = self.state.data.get("tools")
         tier = str(self.state.data.get("direct_tools_tier") or "").strip().lower()
         if tier in ("off", "websearch", "readonly", "research", "mcp", "python", "full"):
@@ -579,13 +590,11 @@ class _BridgeCommandsMixin:
             out["duo_action_approval_enabled"] = True
         return out
 
-    async def _web_search_down(self, prompt: str, engine_settings: dict) -> bool:
+    async def _web_search_down(self, prompt: str, web_on: bool) -> bool:
         """True when web search is switched on but SearXNG does not answer. The
         run then gets no web tools: small models went on to fetch search pages
         by hand. A prompt with a link keeps them, reading a page needs no SearXNG."""
-        if not any((engine_settings or {}).get(k) for k in ("duo_websearch_enabled", "pipeline_websearch_enabled")):
-            return False
-        if re.search(r"https?://", prompt):
+        if not web_on or re.search(r"https?://", prompt):
             return False
         try:
             return not await self.hive.web_search_up()
@@ -632,10 +641,99 @@ class _BridgeCommandsMixin:
 
     MODEL_BUTTONS_MAX = 60  # Telegram takes 100 buttons and ~10 KB per message
 
+    def _phone_setup(self, s: dict, chosen: dict | None = None) -> dict:
+        """What a phone run uses: the phone's own choice, else the browser's."""
+        from core.ctx_overrides import _ctx_override_lookup
+        ov: dict = (self.state.data.get("run_overrides") if chosen is None else chosen) or {}
+        agents = s.get("agents") or {}
+        mode, source = self.effective_phone_mode(s)
+        agentic = mode == "agentic" or (source == "frontend" and s.get("duo_agentic_mode"))
+        coder = ov.get("model") or (agents.get("duo_coder") or {}).get("model") or s.get("duo_coder_model")
+        coder_ctx = (ov.get("coder_ctx")
+                     or _ctx_override_lookup(s.get("ctx_overrides") or {}, coder or "", "duo_coder")
+                     or s.get("duo_coder_ctx_agentic" if agentic else "duo_coder_ctx_normal"))
+        chat_ctx = s.get("direct_ctx_target") or ((s.get("ctx_overrides") or {}).get("roles") or {}).get("direct")
+        shared = s.get("duo_planner_use_coder_ctx", True)
+        web = s.get("pipeline_websearch_enabled" if mode == "pipeline" else "duo_websearch_enabled")
+        return {
+            "chat": ov.get("model") or (agents.get("direct") or {}).get("model"),
+            "chat_ctx": ov.get("coder_ctx") or chat_ctx,
+            "coder": coder, "coder_ctx": coder_ctx,
+            "planner_on": bool(ov.get("planner_on", s.get("duo_planner_enabled"))),
+            "planner": ov.get("planner_model") or ov.get("model") or s.get("duo_planner_model") or coder,
+            "planner_ctx": ov.get("planner_ctx") or (coder_ctx if shared else s.get("duo_planner_ctx_target")),
+            "web": bool(ov.get("web", web)),
+        }
+
+    def _setup_lines(self, s: dict) -> list[str]:
+        """Models, planner, context and web search of phone runs, one line each."""
+        ov = self.state.data.get("run_overrides") or {}
+        use = self._phone_setup(s)
+
+        def line(label: str, text: str, *own: str) -> str:
+            return f"{label}: {text}" + (" 📱" if any(k in ov for k in own) else "")
+
+        def model(role: str) -> str:
+            size = use[f"{role}_ctx"]
+            return (use[role] or "automatic") + (f" · {_ctx_label(size)} context" if size else "")
+
+        return [line("Chat", model("chat"), "model", "coder_ctx"),
+                line("Coder", model("coder"), "model", "coder_ctx"),
+                line("Planner", f"on · {model('planner')}", "planner_on", "planner_model", "model", "planner_ctx")
+                if use["planner_on"] else line("Planner", "off", "planner_on"),
+                line("Web search", "on" if use["web"] else "off", "web")]
+
+    async def _setup_card(self) -> tuple[str, dict]:
+        """/setup: what the next phone run uses, and the buttons to change it."""
+        from .commands import value_keyboard
+        try:
+            s = await self.hive.settings() or {}
+        except (HiveUnreachable, OSError, ValueError):
+            s = {}
+        ov = self.state.data.get("run_overrides") or {}
+        use = self._phone_setup(s)
+        mode, source = self.effective_phone_mode(s)
+        note = {"simple": "Chat mode uses the chat model only; coder and planner work in auto and agentic.",
+                "auto": "Auto: questions go to the chat model, tasks to the coder. Small tasks skip the planner.",
+                }.get(MODE_ALIASES.get(mode, mode), "")
+        efforts = [str(ov.get(k) or s.get(k) or "auto").replace("none", "off")
+                   for k in ("reasoning_effort", "planner_reasoning_effort")]
+        text = "\n".join([
+            "⚙️ The next phone run uses\n",
+            f"Mode: {self._mode_label(s)}" + (" 📱" if source == "phone" else ""),
+            *self._setup_lines(s),
+            f"Effort: {efforts[0]} · planner {efforts[1]}"
+            + (" 📱" if "reasoning_effort" in ov or "planner_reasoning_effort" in ov else ""),
+            "\n📱 = set on the phone, the rest is as in the browser.",
+            note if s else "🔌 HiveMind is not reachable, so the browser's values are missing here."]).rstrip()
+
+        def switch(command: str, label: str, on: bool) -> list[dict]:
+            return value_keyboard(command, [(("✓ " if on else "") + f"{label} on", "on"),
+                                            (("" if on else "✓ ") + f"{label} off", "off")], 2)["inline_keyboard"][0]
+
+        return text, {"inline_keyboard": [
+            [{"text": "Mode …", "callback_data": "mode:"}, {"text": "Effort …", "callback_data": "effort:coder:"}],
+            switch("planner", "Planner", use["planner_on"]),
+            switch("web", "Web search", use["web"]),
+            *value_keyboard("setup", [("Model …", "setmodel"), ("Planner model …", "planner"),
+                                      ("Context …", "ctx_coder"), ("Planner context …", "ctx_planner"),
+                                      ("Preset …", "preset"), ("All as in the browser", "browser")],
+                            per_row=2)["inline_keyboard"]]}
+
+    async def setup_change(self, name: str, value: str) -> str:
+        """Set one value of the /setup card; returns what was done."""
+        change = {"setmodel": self.set_model, "planner": self.planner_text, "ctx": self.ctx_text,
+                  "preset": self.preset_text, "web": self.web_text}.get(name)
+        if change:
+            return await change(value)
+        if name == "cancel" or (name == "setup" and (value or "").strip().lower() == "browser"):
+            return self.reset_overrides()
+        return "Settings"
+
     async def picker(self, name: str) -> tuple[str, dict]:
-        """What a bare /models, /planner, /preset, /ctx or /chat shows: the
-        current value and a button per choice, numbered like the command."""
-        from .commands import item_value, value_keyboard
+        """What /setup and a bare /models, /planner, /preset, /ctx or /chat show:
+        the current value and a button per choice, numbered like the command."""
+        from .commands import BACK_TO_SETUP, item_value, value_keyboard
         ov = self.state.data.get("run_overrides") or {}
         if name == "chat":
             text = await self.chat_text("")
@@ -643,16 +741,26 @@ class _BridgeCommandsMixin:
             return text, value_keyboard("chat", [
                 (f"{i}. {c['title'][:38]}", c["id"]) for i, c in enumerate(chats, 1)
             ] + [("Last PC chat", "auto")])
-        if name == "ctx":
-            return ((await self.ctx_text("")) + "\nTap a size or send a number (32k or 32768).",
-                    value_keyboard("ctx", [(f"{k}k", str(k * 1024)) for k in (8, 16, 32, 64, 128)]
-                                   + [("Engine default", "off")], per_row=3))
+        if name.startswith("ctx"):
+            role = "planner" if name == "ctx_planner" else "coder"
+            own = ov.get(f"{role}_ctx")
+            sizes = [(f"{k}k", str(k * 1024)) for k in (8, 16, 32, 48, 64, 96, 128)]
+            keyboard = value_keyboard("ctx", [
+                (("✓ " if value == str(own or "off") else "") + label, f"{role} {value}")
+                for label, value in [*sizes, ("As in the browser", "off")]], per_row=4)
+            keyboard["inline_keyboard"].append([BACK_TO_SETUP])
+            return (f"{'Planner context' if role == 'planner' else 'Context of chat and coder'}: "
+                    f"{_ctx_label(own) if own else 'as in the browser'}\n"
+                    "Tap a size or send a number (32k or 32768).", keyboard)
         if name == "preset":
             names = self._preset_names(await self.hive.get_presets())
+            keyboard = value_keyboard("preset", [
+                (f"{i}. {n}", item_value("preset", n, i)) for i, n in enumerate(names, 1)])
+            keyboard["inline_keyboard"].append([BACK_TO_SETUP])
             return (("Load which preset? It applies to the phone and the browser.\n"
-                     "Tap it or send its number.") if names else "No presets saved yet.",
-                    value_keyboard("preset", [
-                        (f"{i}. {n}", item_value("preset", n, i)) for i, n in enumerate(names, 1)]))
+                     "Tap it or send its number.") if names else "No presets saved yet.", keyboard)
+        if name not in ("setmodel", "planner"):
+            return await self._setup_card()
         planner = name == "planner"
         data = await self.hive.get_models()
         models = data.get("models") or []
@@ -664,16 +772,18 @@ class _BridgeCommandsMixin:
                   + "".join(icon for key, icon in (("thinking", " 💭"), ("vision", " 👁"), ("tool_call", " 🔧"))
                             if profs.get(m, {}).get(key))
                   for i, m in enumerate(models, 1)]
-        reset = "Same as the coder" if planner else "Same as in the browser"
-        head = (f"{'Planner model' if planner else 'Model for phone runs'}: "
+        reset = "Same as in the browser"
+        head = (f"{'Planner model (picking one switches the planner on)' if planner else 'Model for phone runs'}: "
                 f"{current or reset[0].lower() + reset[1:]}\n"
                 "Tap a model or send its number. 💭 thinks · 👁 sees images · 🔧 uses tools")
         shown = self.MODEL_BUTTONS_MAX
         command = "planner" if planner else "setmodel"
-        options = [(("" if current else "✓ ") + reset, "off")]
+        options = [(("" if current else "✓ ") + reset, "browser")]
         options += [(label, item_value(command, m, i))
                     for i, (label, m) in enumerate(zip(labels[:shown], models), 1)]
-        return "\n".join([head, *labels[shown:]]), value_keyboard(command, options)
+        keyboard = value_keyboard(command, options)
+        keyboard["inline_keyboard"].append([BACK_TO_SETUP])
+        return "\n".join([head, *labels[shown:]]), keyboard
 
     @staticmethod
     def _pick(items: list[str], arg: str) -> str | None:
@@ -694,9 +804,7 @@ class _BridgeCommandsMixin:
         upcoming runs (no quiz). ctx via /ctx, preset via /preset."""
         arg = (arg or "").strip()
         if arg.lower() in ("off", "browser", "default"):
-            self.state.data.setdefault("run_overrides", {}).pop("model", None)
-            self._invalidate_chat_runconf()
-            self.state.save()
+            self._set_override(model=None)
             return "✅ Model for phone runs: same as in the browser"
         try:
             data = await self.hive.get_models()
@@ -709,64 +817,63 @@ class _BridgeCommandsMixin:
         prof = next((p for p in (data.get("profiles") or [])
                      if p.get("name") == name), {})
         can_think = bool(prof.get("thinking"))
-        ov = self.state.data.setdefault("run_overrides", {})
-        ov["model"] = name
         self.state.data["pending_setup"] = None
+        self._set_override(model=name)
+        return f"✅ Model set: {name}" + ("" if can_think else " (cannot think)")
+
+    def _set_override(self, **values) -> None:
+        """Store phone choices (None = as in the browser), also for the current chat."""
+        ov = self.state.data.setdefault("run_overrides", {})
+        for key, value in values.items():
+            ov.pop(key, None)
+            if value is not None:
+                ov[key] = value
         self._invalidate_chat_runconf()
         self.state.save()
-        out = f"✅ Model set: {name}"
-        if not can_think:
-            out += " (cannot think)"
-        out += "\nFrom the next phone run on. More: /mode · /effort · /ctx · /preset"
-        return out
+
+    async def web_text(self, arg: str) -> str:
+        """/web <on|off|browser> - web search for phone runs."""
+        a = (arg or "").strip().lower()
+        if a not in ("on", "off", "browser"):
+            return "❌ /web on, /web off or /web browser."
+        self._set_override(web=None if a == "browser" else a == "on")
+        if a == "on":
+            try:
+                if not await self.hive.web_search_up():
+                    return "⚠️ Web search: on, but SearXNG does not answer (is Docker running?)"
+            except (HiveUnreachable, HTTPError, OSError, ValueError):
+                return "✅ Web search: on (HiveMind unreachable, SearXNG not checked)"
+        return f"✅ Web search: {'as in the browser' if a == 'browser' else a}"
 
     async def ctx_text(self, arg: str) -> str:
-        """/ctx <number|off> - context override for coder + planner."""
-        a = (arg or "").strip().lower()
-        ov = self.state.data.setdefault("run_overrides", {})
-        if a in ("", "status"):
-            cur = ov.get("coder_ctx") or ov.get("planner_ctx")
-            return ("ctx override: "
-                    + (f"{cur} tokens" if cur else "off (engine default)")
-                    + ". Applies to upcoming duo/agentic phone runs.")
-        if a in ("0", "0k", "off", "aus"):
-            ov.pop("coder_ctx", None)
-            ov.pop("planner_ctx", None)
-            self._invalidate_chat_runconf()
-            self.state.save()
-            return "ctx override cleared - engine defaults apply."
+        """/ctx [coder|planner] <number|off> - context of phone runs. "coder" is
+        also the chat's; without a role it is set for all of them."""
+        words = (arg or "").lower().split()
+        roles = [words.pop(0)] if words and words[0] in ("coder", "planner") else ["coder", "planner"]
+        a = "".join(words)
+        label = "Planner context" if roles == ["planner"] else "Context"
+        if a in ("off", "aus", "browser") or (a.removesuffix("k").isdecimal() and not int(a.removesuffix("k"))):
+            self._set_override(**{f"{r}_ctx": None for r in roles})
+            return f"✅ {label}: as in the browser"
         if not a.removesuffix("k").isdecimal():
-            return "❌ /ctx <number> (tokens) or /ctx off."
+            return "❌ /ctx 32k, /ctx planner 32k or /ctx off."
         tokens = int(a.removesuffix("k"))
-        if tokens == 0:
-            ov.pop("coder_ctx", None)
-            ov.pop("planner_ctx", None)
-            self._invalidate_chat_runconf()
-            self.state.save()
-            return "ctx override cleared - engine defaults apply."
         if a.endswith("k") or tokens < 1024:  # 32 and 32k both mean 32768
             tokens *= 1024
-        a = str(tokens)
-        ov["coder_ctx"] = int(a)
-        ov["planner_ctx"] = int(a)
-        self._invalidate_chat_runconf()
-        self.state.save()
-        return (f"✅ ctx: {a} tokens (coder + planner target) - applies "
-                "to upcoming duo/agentic phone runs.")
+        tokens = min(tokens, 131072)
+        self._set_override(**{f"{r}_ctx": tokens for r in roles})
+        return f"✅ {label}: {tokens} tokens"
 
     async def planner_text(self, arg: str) -> str:
-        """/planner <no|off> - separate planner model for duo runs."""
+        """/planner <on|off|browser|number|name> - the planner of phone runs."""
         a = (arg or "").strip()
-        ov = self.state.data.setdefault("run_overrides", {})
-        if a in ("", "status"):
-            cur = ov.get("planner_model")
-            return ("planner model: " + (cur or "inherits the coder model")
-                    + ". Change it with /planner")
-        if a.lower() in ("off", "aus"):
-            ov.pop("planner_model", None)
-            self._invalidate_chat_runconf()
-            self.state.save()
-            return "planner model cleared - inherits the coder model."
+        if a.lower() in ("on", "off", "aus"):
+            on = a.lower() == "on"
+            self._set_override(planner_on=on)
+            return f"✅ Planner: {'on' if on else 'off'}"
+        if a.lower() == "browser":
+            self._set_override(planner_on=None, planner_model=None)
+            return "✅ Planner: as in the browser"
         try:
             data = await self.hive.get_models()
         except (HiveUnreachable, OSError) as exc:
@@ -775,10 +882,8 @@ class _BridgeCommandsMixin:
         name = self._pick(models, a)
         if name is None:
             return f"❌ No model '{a}' in the list (1–{len(models)}): /planner"
-        ov["planner_model"] = name
-        self._invalidate_chat_runconf()
-        self.state.save()
-        return f"✅ planner model: {name} (duo runs)."
+        self._set_override(planner_on=True, planner_model=name)
+        return f"✅ Planner: on, with {name}"
 
     async def preset_text(self, arg: str) -> str:
         """/preset <no> - load a preset globally (phone + UI)."""
@@ -945,13 +1050,10 @@ class _BridgeCommandsMixin:
         return msg
 
     def reset_overrides(self) -> str:
-        self.state.data["run_overrides"] = {}
-        self.state.data["pending_setup"] = None
+        self.state.data.update(run_overrides={}, pending_setup=None, mode="", mode_engine_seen="")
         self._invalidate_chat_runconf()
         self.state.save()
-        return ("Model/CTX overrides cleared - upcoming runs use "
-                "the engine settings again.")
-
+        return "✅ Phone runs use everything as in the browser again"
 
     async def gate_text(self, arg: str) -> str:
         """Chat control of the phone approval policy (ask|deny|off) plus

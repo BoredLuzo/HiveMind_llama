@@ -74,6 +74,7 @@ async def list_skills(workspace: str = ""):
             "derived_triggers": bool(s.get("derived_triggers")),
             "model_pick": s["model_pick"],
             "foreign": s["foreign"],
+            "body_chars": len(s.get("body", "")),
             "body": s.get("body", "")[:4000],
         }
         for s in skills

@@ -104,7 +104,7 @@ class _Gateway:
         self.replies = []
         self.pairing = SimpleNamespace(start_window=lambda: "PAIR-CODE")
         self.bridge = SimpleNamespace(
-            new_chat=self._new_chat,
+            new_chat=self._new_chat, picker=self._picker,
             ms=SimpleNamespace(send_message=self._send_message))
         self._redaction = SimpleNamespace(add_secret=lambda secret: None)
         self._bg_tasks = set()
@@ -113,6 +113,9 @@ class _Gateway:
 
     async def _new_chat(self):
         return "New HiveMind chat"
+
+    async def _picker(self, name):
+        return f"<{name} card>", {"inline_keyboard": []}
 
     async def _send_message(self, text):
         return {"message_id": 1}
@@ -257,10 +260,16 @@ _r = _run([[]], kill_switch=_OFF, veto=True)
 check("6 UI veto returns 0, handles nothing and closes both clients",
       _r.code == 0 and _both_closed(_r) and _r.handled == [])
 
-# backlog drop: one notice to a known owner, offset starts behind the backlog
+# every start tells a known owner once, with the current settings
+_r = _run([[], KeyboardInterrupt()], kill_switch=_OFF)
+check("7 a start is announced once, without a word about skipped messages",
+      len(_r.gw.replies) == 1 and "is running" in _r.gw.replies[0]
+      and "<setup card>" in _r.gw.replies[0] and "skipped" not in _r.gw.replies[0], str(_r.gw.replies))
+
+# backlog drop: the start note says so, offset starts behind the backlog
 _r = _run([[{"update_id": 100}], KeyboardInterrupt()], kill_switch=_OFF)
-check("7a backlog notice is sent once to the owner",
-      len(_r.gw.replies) == 1 and "replay protection" in _r.gw.replies[0])
+check("7a the start note names the skipped backlog, in the same message",
+      len(_r.gw.replies) == 1 and "skipped" in _r.gw.replies[0], str(_r.gw.replies))
 check("7b backlog offset is set behind the newest backlog update", _r.state.offset == 101)
 check("7c backlog update itself is not handled (replay protection)", _r.handled == [])
 
@@ -269,6 +278,7 @@ _r = _run([[], KeyboardInterrupt()], kill_switch=_OFF, owner_id=None)
 check("8a unbound owner starts the pairing window (code printed to stderr)",
       "PAIR-CODE" in _r.stderr and "/pair <code>" in _r.stderr)
 check("8b pairing path closes both clients", _both_closed(_r))
+check("8c nobody is written to before pairing", _r.gw.replies == [])
 
 
 # ── 2. /workspace: pinned / followed / plain [TG] isolation ───────────────────────────────

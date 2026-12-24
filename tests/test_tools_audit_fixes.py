@@ -62,8 +62,7 @@ def test_verify_serial_guard():
         verify_mutation_serial = 5
         last_run_bash_failure = None
         changed_since_failure = set()
-        last_learned_insight_sig = ""
-    hooks = type("H", (), {"remember_insight": None})()
+    hooks = type("H", (), {"note_fix": None})()
 
     import asyncio
     r = _R()

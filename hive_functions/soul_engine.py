@@ -5,7 +5,6 @@ import copy
 import json
 import time
 import logging
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Optional, Callable
 
@@ -226,45 +225,3 @@ def resolve_reflection_model(
     if not raw or raw.lower() == "direct":
         return str(direct_model or "").strip()
     return raw
-
-
-def run_soul_cycle(memory, settings: dict, focus_paths: list[str] | None = None,
-                   workspace: str = ""):
-    """Weaken, merge and thin out the stored insights after a completed run.
-
-    Args:
-        memory: Memory instance (has ._insights, ._persist_insights(), ._insight_lock).
-        settings: Settings dict (soul_skill_distillation or soul_skill_writing
-            switches the pass on: only merged notes count as repeated).
-        focus_paths: Files the run worked on; their insights gain weight.
-        workspace: Project folder of the run; notes of other projects do not decay.
-    """
-    _focus_paths = list(focus_paths or [])
-    # Distillation: Decay, Merge, Evict
-    _current_insights: list[dict] = []
-    _distilled = False
-    _raw_lock = getattr(memory, '_insight_lock', None)
-    lock = _raw_lock if _raw_lock is not None else nullcontext()
-    if settings.get('soul_skill_distillation', False) or settings.get('soul_skill_writing', False):
-        try:
-            from .skill_distiller import SkillDistiller
-            distiller = SkillDistiller()
-            with lock:
-                memory._insights = distiller.run(
-                    memory._insights, focus_paths=_focus_paths, workspace=workspace,
-                )
-                memory._persist_insights()  # Distiller always flushes — this is the main persist point
-                _distilled = True
-                _current_insights = list(memory._insights)  # snapshot under lock
-            _logger.info("[SkillDistiller] Ran distillation: %d insights remaining, focus_paths=%s",
-                        len(_current_insights), _focus_paths[:3])
-        except Exception as e:
-            _logger.warning("[SkillDistiller] Failed: %s", e)
-
-    # PERF-3: If distillation was disabled or skipped but insights are dirty,
-    # flush them to disk so no data is lost between cycles.
-    if not _distilled and hasattr(memory, 'flush_insights_if_dirty'):
-        try:
-            memory.flush_insights_if_dirty()
-        except (OSError, TypeError, ValueError, AttributeError) as exc:
-            _logger.debug("insight flush skipped: %s", exc)

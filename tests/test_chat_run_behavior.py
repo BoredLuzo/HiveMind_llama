@@ -138,7 +138,7 @@ def _ev(e):
     return {"type": f"non_sse:{type(e).__name__}"}
 
 
-async def _drive_run(overrides, request_ws, orchestrator, settings_extra=None):
+async def _drive_run(overrides, request_ws, orchestrator, settings_extra=None, **run_args):
     """Run run_stream with a stubbed server module + fake orchestrator."""
     from core import state as S
     from infra import run_control as RC
@@ -173,12 +173,12 @@ async def _drive_run(overrides, request_ws, orchestrator, settings_extra=None):
             mock.patch.object(TS, "_record_run", new=_record), \
             mock.patch.object(NTF, "notify_run_completed", new=lambda *a: None), \
             mock.patch.object(NTF, "notify_run_stopped", new=lambda *a: None):
-        gen = C.run_stream(
-            user_input="hello world", images=[], mode="chat", iterations=1,
-            active_preset="default", constraint_mode=True,
-            force_complexity="simple", model_overrides=overrides,
-            request_workspace=request_ws,
-        )
+        gen = C.run_stream(**{
+            "user_input": "hello world", "images": [], "mode": "chat", "iterations": 1,
+            "active_preset": "default", "constraint_mode": True,
+            "force_complexity": "simple", "model_overrides": overrides,
+            "request_workspace": request_ws, **run_args,
+        })
         async for ev in gen:
             events.append(ev)
         await asyncio.sleep(0.3)  # the run record is written on a daemon thread
@@ -345,6 +345,23 @@ async def main():
     check("8c pipeline_runner completes cleanly when exec_ctrl is None & synthesizer skipped",
           done_pipe.get("stop_reason") == "completed",
           f" ({done_pipe})")
+
+    # ── 9. Auto may skip the planner, it never turns on one that is off ──
+    from core.duo_config import DuoConfig
+    from routing.decider import Decision
+
+    async def _wants_a_plan(*_a, **_k):
+        return Decision(route="agentic", planner=True, source="rule", confidence=0.9)
+
+    seen = {}
+    with mock.patch.object(C, "_decide_route_impl", new=_wants_a_plan):
+        for switch in (False, True):
+            _ev9, calls9, _sl9, _rec9 = await _drive_run(
+                {}, str(ws), None, user_input="build a complete web shop from scratch in Python",
+                mode="auto", force_complexity=None, duo_config=DuoConfig.from_legacy_params(duo_planner=switch))
+            seen[switch] = [(c.complexity, c.duo_config.planner) for c in calls9]
+    check("9 planner switched off stays off in Auto, switched on it is used",
+          seen == {False: [("code_duo", False)], True: [("code_duo", True)]}, f" ({seen})")
 
 
 asyncio.run(main())

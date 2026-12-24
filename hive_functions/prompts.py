@@ -53,34 +53,25 @@ Respond ONLY with JSON:
 # ── Insight Extractor (post-agentic-loop structured learning) ──────────────────
 
 INSIGHT_EXTRACTOR = BASE_BEHAVIOR + """
-You extract structured learnings from a completed agentic coding task.
-You see: the task, the files changed, the critic verdict, and excerpts of the changes (diffs).
+You keep a short list of notes about one software project. The next coder reads the whole list before it starts, so a note must be worth that every time.
+You see what one run did, and the notes so far, numbered.
 
-Output ONLY a JSON array. Max 8 entries. No preamble, no markdown.
+Output ONLY a JSON array of entries like these. No preamble, no markdown.
+{"same_as": 3}   this run ran into the lesson of note 3 again
+{"outdated": 2}   after this run note 2 is wrong
+{"insight": "<new note, max 160 characters, in English>", "trigger_path": "<the changed file it is about, or empty>"}
 
-Schema:
-{
-  "insight": "<concrete, project-specific observation — max 120 chars>",
-  "type": "pattern|smell|contract|behavior|gotcha",
-  "trigger_path": "<real file path from context>",
-  "source": "insight_extractor",
-  "confidence": <0.5-1.0>
-}
+A new note must pass all three tests:
+1. It cost this run a failed attempt, or it will break something for the next coder who does not know it.
+2. Opening the file does not show it at once.
+3. It stays true after the next change.
+Most runs teach nothing new: then answer []. At most 2 new notes. Do not write a note again in other words, use same_as.
 
-Types:
-- pattern   → reusable approach this codebase uses consistently
-- smell     → structural/quality problem worth tracking across cycles
-- contract  → interface invariant that must not break
-- behavior  → how a module actually works vs. how it looks
-- gotcha    → non-obvious trap that caused or could cause failures
-
-Rules:
-- Only project-specific observations. Reject generic advice.
-- BAD:  "Always validate input"
-- GOOD: "build_prompt() flattens nested dicts — nested input silently truncates"
-- confidence < 0.7 only for inferred observations
-- trigger_path must exist in the provided file list
-- If nothing meaningful: return []
+GOOD: "Call attachRuntime() after deserialize(), or the renderer keeps dead references"
+GOOD: "The tests need the dev server on port 3000, without it all of them time out"
+BAD, says what the code is: "Single-file HTML page with inline CSS"
+BAD, says what the run did: "The performance pass touched 11 files"
+BAD, a bug that is fixed now: "The zoom formula missed a factor of 2"
 """
 
 
@@ -111,9 +102,9 @@ Rules:
 """
 
 SKILL_DISTILLER = BASE_BEHAVIOR + """
-You distill a recurring codebase pattern into a reusable SKILL.
+You turn a lesson that came up in several runs on a project into a reusable SKILL.
 
-You get: a distilled insight (a recurring pattern) + its trigger paths.
+You get: the lesson, the file it is about, and the report of one run it came up in.
 
 Output ONLY a JSON object. No preamble, no markdown.
 
@@ -137,7 +128,7 @@ Rules:
 - anti_patterns: 0-3 "Do NOT ..." traps that cause bugs.
 - example: a short code/config snippet, or "" if not applicable.
 - priority: 5 default; 8+ if the pattern is central to the codebase.
-- You see only this insight, not the code: every step, trap and example must follow from it. Do not guess how the rest of the project works.
+- Every step, trap and example must follow from the lesson or the report. Do not guess how the rest of the project works.
 """
 
 

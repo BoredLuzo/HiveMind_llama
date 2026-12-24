@@ -14,7 +14,6 @@ Contents:
   chunking.py           — Chunked task decomposition + resume
   memory.py             — Agent memory read/write
   soul_engine.py        — Personality / soul system
-  skill_distiller.py    — Skill extraction from agent runs
   test_runner.py        — Agentic test execution
   loop_machine.py       — Execution state controller
   git_tools.py          — Git integration: autocommit, diff, status

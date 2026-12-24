@@ -649,10 +649,13 @@ async def web_search(query: str, max_results: int = _MAX_RESULTS_DEFAULT) -> str
     # Rescue pass: if default instance engines failed (CAPTCHA / 429) or only returned
     # off-site / zero-overlap spam (e.g. un-updated container), query healthy fallback engines once.
     rescue_err: str | None = None
+    raw_rescue: list = []
+    rescue_unresponsive: list = []
     if not results and not _SEARXNG_ENGINES and (unresponsive or raw_results):
         rescue_data, rescue_err = await _fetch_searxng_json(query, max_results, engines_override=_RESCUE_ENGINES)
         if rescue_data:
             raw_rescue = rescue_data.get("results", []) or []
+            rescue_unresponsive = rescue_data.get("unresponsive_engines", []) or []
             results, has_site = _process_searxng_results(query, raw_rescue)
 
     if not results:
@@ -663,6 +666,15 @@ async def web_search(query: str, max_results: int = _MAX_RESULTS_DEFAULT) -> str
             if _wd:
                 _SEARCH_CACHE[_cache_key] = (time.time(), _wd)
                 return _wd
+        all_unresponsive = list(unresponsive) + [e for e in rescue_unresponsive if e not in unresponsive]
+        if rescue_err or (not raw_results and not raw_rescue and all_unresponsive):
+            failed = ", ".join(": ".join(map(str, e)) if isinstance(e, (list, tuple)) else str(e) for e in all_unresponsive[:6])
+            return (
+                f"[web_search: the search FAILED for '{query}' - search engines did not answer: "
+                f"{failed or 'none reachable'}]\n"
+                "This does not mean that nothing exists. Do NOT retry right away: continue without web data, or "
+                "web_fetch a URL you know, and tell the user that the web search is blocked."
+            )
         return (
             f"[web_search: No results for '{query}']\n"
             "Do NOT retry the same topic with reshuffled words. Either use a much more "

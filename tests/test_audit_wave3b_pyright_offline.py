@@ -248,7 +248,7 @@ def test_websearch_offline_fast_fail() -> None:
 
     check(
         "web_search skips offline _wiki_direct fallback when rescue request errored",
-        wiki_calls == 0 and "No results" in out,
+        wiki_calls == 0 and "the search FAILED" in out,
         f"(wiki_calls={wiki_calls}, out={out[:80]!r})",
     )
 

@@ -177,6 +177,7 @@ MAX_MESSAGE_BYTES = 16 * 1024 * 1024   # one frame; a source file result is far 
 STDERR_KEEP = 4000           # stderr tail kept for error messages (see mcp_client)
 MAX_DOC_CHARS = 4_000_000    # full-text sync cap: refuse absurd files instead of ballooning RAM
 DIAG_POLL_S = 0.05           # diagnostics wait poll interval
+SETTLE_S = 15.0              # a server that has just started gets this long to read the project
 DEFAULT_IDLE_TIMEOUT_S = 600  # close a language server after this idle time (0 = off)
 REAPER_SWEEP_S = 60          # reaper check interval
 
@@ -407,6 +408,7 @@ class _LspConnection:
         # .vscode/settings.json content, set by the manager before start()
         self.config_settings: dict = {}
         self.dead = False
+        self.started_at = 0.0   # set when the handshake is done, see settle()
         self.last_error = ""
 
     # -- process -------------------------------------------------------
@@ -483,6 +485,7 @@ class _LspConnection:
         caps = result.get("capabilities") if isinstance(result, dict) else None
         self.server_capabilities = caps if isinstance(caps, dict) else {}
         await self.notify("initialized")
+        self.started_at = self.loop.time()
         if self.config_settings:
             # Push the workspace settings so servers that do not use the
             # configuration pull (rust-analyzer) still see their section
@@ -897,6 +900,19 @@ class _LspConnection:
                          for d in self._diag_last_nonempty.get(uri, [])]
         return [dict(d) for d in self.diagnostics.get(uri, [])]
 
+    async def settle(self) -> bool:
+        """Wait until a server that has just started has read the project.
+
+        Before that it answers from the open file alone: 1 reference instead
+        of 241, a rename plan for one file (pyright and typescript, live
+        2026-12-23). Its first diagnostics mean it is done. False: still
+        reading, the answer may be incomplete. A server that never publishes
+        costs the wait once and counts as done after a minute."""
+        deadline = self.started_at + SETTLE_S
+        while not self._diag_gen and not self.dead and self.loop.time() < deadline:
+            await asyncio.sleep(DIAG_POLL_S)
+        return bool(self._diag_gen) or self.loop.time() > self.started_at + 4 * SETTLE_S
+
     # -- shutdown ------------------------------------------------------
     async def close(self) -> None:
         """Robust shutdown: polite goodbye first (didClose, shutdown
@@ -1059,6 +1075,7 @@ class LspManager:
         # must not be restarted on every tool call with the full handshake.
         self._start_failed_at: dict[str, float] = {}
         self._start_backoff_s = 60.0
+        self.last_workspace_complete = True   # False: the last workspace_symbols came too early, see settle()
 
     # -- connections ---------------------------------------------------
     async def _conn(self, language_id: str) -> _LspConnection:
@@ -1339,6 +1356,11 @@ class LspManager:
             language_id=registry.document_language_for_path(p),
             allow_pull=allow_pull)
 
+    async def settle(self, path) -> bool:
+        """See _LspConnection.settle; call it before a question that spans files."""
+        conn, _uri = await self._open_for(path)
+        return conn is None or await conn.settle()
+
     async def definition(self, path, line: int, character: int) -> list[dict]:
         conn, uri = await self._open_for(path)
         if conn is None or uri is None:
@@ -1389,11 +1411,18 @@ class LspManager:
         """workspace/symbol needs SOME server, not a document: prefer one
         that is already running, else start in preference order (python
         first - HiveMind's home turf - then the rest alphabetically)."""
+        self.last_workspace_complete = True
         conn = await self._conn_for_workspace_query()
         if conn is None:
             return []
-        result = await conn.request("workspace/symbol",
-                                    {"query": str(query or "")})
+        while True:
+            result = await conn.request("workspace/symbol",
+                                        {"query": str(query or "")})
+            # no document is open here, so there are no diagnostics to wait for
+            if result or conn._diag_gen or conn.loop.time() > conn.started_at + SETTLE_S:
+                break
+            await asyncio.sleep(0.25)
+        self.last_workspace_complete = bool(result) or await conn.settle()
         if not isinstance(result, list):
             return []
         return [_decode_uris(x) for x in result if isinstance(x, dict)]

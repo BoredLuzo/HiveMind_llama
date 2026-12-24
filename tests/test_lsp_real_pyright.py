@@ -59,6 +59,22 @@ async def _flow():
         out["python_path"] = ((getattr(py_conn, "config_settings", {}) or {}).get("python") or {}).get("pythonPath")
     finally:
         await mgr.close_all()
+    # R9/R10: the first question after a start has to cover the whole project, not just the open file
+    big_ws = Path(tempfile.mkdtemp(prefix="hm_lsp_pyright_big_"))
+    (big_ws / "lib.py").write_text("def helper(x):\n    return x\n", encoding="utf-8")
+    for i in range(60):
+        (big_ws / f"use{i}.py").write_text("from lib import helper\nv = helper(1)\n", encoding="utf-8")
+    for key in ("refs", "wsyms"):
+        cold = LspManager(big_ws, {"lsp_client_timeout_s": 30})
+        try:
+            if key == "refs":
+                out["settled"] = await cold.settle("lib.py")
+                out[key] = len(await cold.references("lib.py", 0, 4))
+            else:
+                await cold.start_language("python")
+                out[key] = len(await cold.workspace_symbols("helper"))
+        finally:
+            await cold.close_all()
     # R8: real vscode-css-language-server validates broken CSS with built-in css.validate=True
     if shutil.which("vscode-css-language-server") is not None:
         css_ws = Path(tempfile.mkdtemp(prefix="hm_lsp_css_"))
@@ -95,6 +111,9 @@ check("R6 newly created sibling module resolves after created=True watch notific
 check("R7 python LSP defaults python.pythonPath to active interpreter",
       bool(res.get("python_path")),
       f"({res.get('python_path')!r})")
+check("R9 references right after a start cover all files",
+      res["settled"] is True and res["refs"] == 121, f"({res['settled']}, {res['refs']})")
+check("R10 workspace symbols right after a start find the symbol", res["wsyms"] >= 1, f"({res['wsyms']})")
 if "css_started" in res:
     check("R8 real CSS LSP validates broken CSS and clears after fix",
           res["css_started"] is True

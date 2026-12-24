@@ -71,7 +71,7 @@ def _make_hooks():
         request_stop=lambda *a, **k: None,
         on_tool_result=None,
         is_aborted=lambda _c: False,
-        remember_insight=None,
+        note_fix=None,
     )
 
 
@@ -196,8 +196,7 @@ def test_4_verify_gate_closure() -> None:
           and UTOOL.run_bash_confirmed_exit_zero("[run_bash: exit 0]\nsaw [exit code: 1] in test"))
 
     r_ns = SimpleNamespace(verify_last_ok_serial=0, verify_mutation_serial=3,
-                           last_run_bash_failure=None, changed_since_failure=set(),
-                           last_learned_insight_sig="")
+                           last_run_bash_failure=None, changed_since_failure=set())
     for res in ("[run_bash: exit 1 — no matches found]", "[rm error]: x", "[DESTRUCTIVE GATE: DECLINED] nope"):
         asyncio.run(TEH._run_bash_fail_fix_pass_insight("run_bash", {"cmd": "x"}, res, r_ns, None, None, 0))
     check("4g _run_bash_fail_fix_pass_insight does not bump verify_last_ok_serial on non-zero/shim/declined",

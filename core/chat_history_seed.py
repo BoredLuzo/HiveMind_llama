@@ -25,6 +25,7 @@ class _ChatHistorySeedState:
     chat_id: str | None = None
     mode: str = ""
     duo_config: object = None
+    run_settings: dict | None = None
     _pipeline_mem_ctx: str = ""
     _pipeline_sess_msgs: list = dataclasses.field(default_factory=list)
     _pipeline_history: list = dataclasses.field(default_factory=list)
@@ -43,7 +44,11 @@ def history_turns(full: list, budget: int, cfg, sent: list | None = None) -> tup
     """
     if budget <= 0:
         return [], list(full or []), -1
-    pick = pick_turns(sent or full, budget, anchor=history_anchor(cfg, "direct"))
+    sent = sent or full or []
+    # the turns pick_turns counts; an empty one would shift what was left out
+    used = [i for i, m in enumerate(sent)
+            if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()]
+    pick = pick_turns([sent[i] for i in used], budget, anchor=history_anchor(cfg, "direct"))
     if not pick.dropped:
         return pick.anchor + pick.recent, [], -1
     marker = {
@@ -53,8 +58,8 @@ def history_turns(full: list, budget: int, cfg, sent: list | None = None) -> tup
     # the history must end with a reply: a trailing user turn is taken for
     # the new prompt and cut off (_normalize_seed) - with the anchor
     close = [] if pick.recent else [{"role": "assistant", "content": "Noted."}]
-    end = len(full) - len(pick.recent)
-    dropped = full[end - len(pick.dropped):end]
+    end = len(used) - len(pick.recent)
+    dropped = [full[i] for i in used[end - len(pick.dropped):end]]
     return pick.anchor + [marker] + close + pick.recent, dropped, len(pick.anchor)
 
 
@@ -136,16 +141,17 @@ async def _chat_history_seed(ps):
         _full = _state.memory.get_session_messages(
             limit=40, user_cap=8000, assistant_cap=8000,
         )
-    _budget = _history_budget_tokens(settings)
+    _cfg = ps.run_settings if isinstance(ps.run_settings, dict) else settings
+    _budget = _history_budget_tokens(_cfg)
     # the left-out turns are summarized later, on the direct path only
     # (direct_runner): here the route is not decided yet, and an agentic
     # run must not load the direct model for a summary it never reads
     from context.chat import with_sent_text
     _pipeline_sess_msgs, _dropped, _marker = history_turns(
-        _full, _budget, settings, sent=with_sent_text(chat_id or "", _full))
+        _full, _budget, _cfg, sent=with_sent_text(chat_id or "", _full))
     _logger.info("[SESSION-WINDOW] chat=%d kept=%d left_out=%d budget=%d",
                  len(_full), len(_pipeline_sess_msgs), len(_dropped), _budget)
-    _sess_compress_threshold = int(settings.get("session_compress_threshold", SESSION_COMPRESS_THRESHOLD))
+    _sess_compress_threshold = int(_cfg.get("session_compress_threshold", SESSION_COMPRESS_THRESHOLD))
 
 
     # Natural agent routing is controlled by the Intent-Agent toggle.

@@ -145,7 +145,7 @@
     _push('soul', 'Skills (import, write, toggle)', null, 'Skills',
       function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
       'skills skill import write toggle claude skill.md .hivemind');
-    _push('soul', 'Learn from Code runs (Insights)', null, 'Skills',
+    _push('soul', 'Keep project notes', null, 'Skills',
       function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
       'soul_skill_distillation learn notes insights code runs project lernen notizen');
     _push('soul', 'Write skills from repeated notes', null, 'Skills',
@@ -160,11 +160,11 @@
     _push('soul', 'Skills thinking (notes & skills)', null, 'Skills',
       function() { if (typeof openSkillsPage === 'function') openSkillsPage(); },
       'skills_thinking thinking reasoning denkbudget notes skills write skill');
-    _push('soul', 'Soul — Insights (learned project notes)', null, 'Soul tab',
+    _push('soul', 'Soul — Notes (learned project notes)', null, 'Soul tab',
       function() {
         _switchPanel('soul');
         var btn = Array.from(document.querySelectorAll('#soul-sub-tabs button'))
-          .find(function(b) { return b.textContent.trim() === 'Insights'; });
+          .find(function(b) { return b.textContent.trim() === 'Notes'; });
         if (btn && typeof setSoulTab === 'function') setSoulTab('insights', btn);
       },
       'insights learned notes project notizen lernen');

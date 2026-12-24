@@ -30,7 +30,9 @@ _idle_lock = threading.Lock()
 _idle_timer: threading.Timer | None = None
 _last_activity_ts: float = 0.0
 _browser_gen: int = 0
-_DEFAULT_IDLE_CLOSE_S = 30.0
+# The end of a run closes the browser, this timer only catches a forgotten one. It must outlast the thinking of a
+# local model: at 30 s the page was gone before the next call of the same run (live 2026-12-23).
+_DEFAULT_IDLE_CLOSE_S = 600.0
 _PW_EXC_CACHE: tuple[type[BaseException], ...] | None = None
 
 
@@ -742,6 +744,10 @@ def _dispatch_action(
     workspace_lock,
     was_paused: bool,
 ) -> str:
+    if action != "navigate" and getattr(page, "url", "") == "about:blank":
+        # a new browser after an idle close, a crash or a timeout: never let a result of the empty page look real
+        return ("[browser error] no page is open: the browser was just started, an earlier page and its state are "
+                "gone. Call action='navigate' first.")
     if action == "navigate":
         url = str(args.get("url", "")).strip()
         if not url:

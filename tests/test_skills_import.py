@@ -75,6 +75,10 @@ with tempfile.TemporaryDirectory(prefix="hm_skills_") as _td:
               [s["name"] for s in SK.match_skills(SK.load_skills(ws), "fill the form with pdf tools")] == ["pdf-tools"]
               and SK.match_skills(SK.load_skills(ws), "fix the login page") == []
               and SK.match_skills([dict(sk, trigger_keywords=["ui"])], "build the parser") == [])
+        _by_hand = [dict(sk, auto=False, trigger_keywords=["x-ray"])]
+        check("1c /name picks it by hand, also with auto off; a path does not",
+              all(SK.match_skills(_by_hand, t) == _by_hand for t in ("/pdf-tools fill it", "please use /pdf-tools."))
+              and not any(SK.match_skills(_by_hand, t) for t in ("see /pdf-tools/docs", "a/pdf-tools", "/pdf-tools.md", "pdf-tools")))
         check("3b switching on twice is still ok", SK.set_skill_flag(sk["_path"], "enabled", True))
 
         name2, err2 = SK.import_skill(src, "project", ws)

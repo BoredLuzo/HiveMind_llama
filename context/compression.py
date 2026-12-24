@@ -1083,12 +1083,13 @@ async def _compress_tool_context(
         _room = int(target_tokens or 0) // 2 - _estimate_ctx_tokens(_compressed)
         for _i, _m in reversed(list(enumerate(_recent_tail_msgs))):
             _toks = _estimate_ctx_tokens([_m])
+            if _m.get("role") != "tool":
+                _room -= _toks
+                continue
             if _toks <= _room:
                 _room -= _toks
                 continue
             _room -= min(_toks, _cap // 3)  # what stays of it
-            if _m.get("role") != "tool":
-                continue
             _c = _m.get("content") or ""
             if isinstance(_c, str) and len(_c) > _cap:
                 # KEEP-THE-END (Audit 30.10): test/build errors, tracebacks

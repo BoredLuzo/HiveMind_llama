@@ -209,7 +209,7 @@ async def _chat_route_decision(ps):
         complexity = "code_duo"
         _complexity_source = "judge"
         if len(_state.memory.get_session_messages()) > _sess_compress_threshold:
-            _hb = _history_budget_tokens(settings)
+            _hb = _history_budget_tokens(_run_settings if isinstance(_run_settings, dict) else settings)
             _pipeline_sess_msgs = window_by_budget(
                 _state.memory.get_session_messages(
                     limit=40, user_cap=8000, assistant_cap=8000,

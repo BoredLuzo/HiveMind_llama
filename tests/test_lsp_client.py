@@ -319,6 +319,26 @@ check("4g a server with diagnosticProvider answers via pull",
       f"({_pull['diag'][0]['message'] if _pull['diag'] else '[]'})")
 
 
+# ── 4g2. a server that has just started is still reading the project ───
+async def _settle_flow(mode):
+    ws, _sample = new_ws()
+    mgr = LC.LspManager(ws, settings=make_settings(mode))
+    try:
+        await mgr.start_language("python")
+        return await mgr.settle("sample.py"), mgr.has_diagnostics("sample.py")
+    finally:
+        await mgr.close_all()
+
+
+check("4g2 settle waits for the first diagnostics of a new server",
+      asyncio.run(_settle_flow("slowdiag")) == (True, True))
+_orig_settle_s = LC.SETTLE_S
+LC.SETTLE_S = 0.3
+check("4g3 a server that stays silent ends the wait and is not called complete",
+      asyncio.run(_settle_flow("pullonly")) == (False, False))
+LC.SETTLE_S = _orig_settle_s
+
+
 # ── 4h. idle reaper closes unused servers ──────────────────────────────
 async def _idle_flow():
     ws, sample = new_ws()
@@ -552,6 +572,35 @@ check("9b a missing server returns False without raising",
       ok9 is False, f"({ok9})")
 check("9c the status row reports the missing override",
       rust9["found"] is False and rust9["command"] == "definitely_missing_xyz_42")
+
+
+async def _wsym_unsettled():
+    from types import SimpleNamespace
+    ws, _sample = new_ws()
+    mgr = LC.LspManager(ws, settings=make_settings("normal"))
+    fake_conn = SimpleNamespace(
+        dead=False,
+        _diag_gen={},
+        started_at=80.0,
+        loop=SimpleNamespace(time=lambda: 100.0),
+    )
+
+    async def _empty(_method, _params):
+        return []
+
+    async def _conn_q():
+        return fake_conn
+
+    fake_conn.request = _empty
+    fake_conn.settle = lambda: LC._LspConnection.settle(fake_conn)  # type: ignore[arg-type]
+    mgr._conn_for_workspace_query = _conn_q
+    syms = await mgr.workspace_symbols("MySym")
+    return syms, mgr.last_workspace_complete
+
+
+syms9d, complete9d = asyncio.run(_wsym_unsettled())
+check("9d workspace_symbols marks last_workspace_complete=False when unsettled",
+      syms9d == [] and complete9d is False, f"({syms9d}, {complete9d})")
 
 print()
 print(f"SUMMARY lsp_client: {passed} passed, {failed} failed")

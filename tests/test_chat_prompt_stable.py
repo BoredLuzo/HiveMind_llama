@@ -154,6 +154,39 @@ try:
     check("left-out turns reach the summary without notes",
           len(left_out) > 4 and not any("[System note" in m["content"] for m in left_out),
           str(left_out)[:300])
+
+    # an empty turn in full must not shift the dropped slice into kept turns
+    from core.chat_history_seed import history_turns
+    mixed = [
+        {"role": "user", "content": "anchor question " + "a" * 80},
+        {"role": "assistant", "content": "anchor reply " + "b" * 80},
+        {"role": "user", "content": "DROP_ONE " + "c" * 300},
+        {"role": "assistant", "content": "DROP_ONE_R " + "d" * 300},
+        {"role": "user", "content": "DROP_TWO " + "e" * 300},
+        {"role": "assistant", "content": "DROP_TWO_R " + "f" * 300},
+        {"role": "user", "content": "KEEP_LAST " + "g" * 100},
+        {"role": "assistant", "content": ""},
+    ]
+    kept_m, drop_m, _ = history_turns(mixed, budget=250, cfg={})
+    check("empty turns do not misalign dropped vs kept turns",
+          any("DROP_ONE" in m["content"] for m in drop_m)
+          and not any("KEEP_LAST" in m["content"] for m in drop_m)
+          and any("KEEP_LAST" in m["content"] for m in kept_m),
+          ([m["content"][:15] for m in kept_m], [m["content"][:15] for m in drop_m]))
+    as_sent = [dict(m) for m in mixed]
+    as_sent[-1]["content"] = "sent although the saved turn is empty"
+    kept_m, drop_m, _ = history_turns(mixed, budget=250, cfg={}, sent=as_sent)
+    check("... and neither does a turn that is only empty in the saved chat",
+          [m["content"][:10] for m in drop_m][:1] == ["DROP_ONE c"]
+          and not any("KEEP_LAST" in m["content"] for m in drop_m), [m["content"][:15] for m in drop_m])
+
+    # an aborted/empty run does not overwrite an earlier turn's remembered sent text
+    before_fail = ask("ok", "First ok answer.")
+    _ = ask("ok", "")  # empty answer (failed/aborted)
+    del turns[-2:]     # aborted turn is not persisted to chat transcript
+    after_fail = ask("next", "Next answer.")
+    check("empty/aborted run does not overwrite earlier remembered sent text",
+          grows(before_fail, after_fail, "First ok answer."))
 finally:
     shutil.rmtree(WS, ignore_errors=True)
 

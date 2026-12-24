@@ -77,7 +77,9 @@ def _append_bg_line(handle: str, line: str) -> bool:
         entry = _REGISTRY.get(handle)
         if entry is None:
             return False
-        entry["buf"] = (entry["buf"] + line)[-_MAX_OUTPUT_CHARS:]
+        buf = entry["buf"] + line
+        entry["dropped"] = entry.get("dropped", 0) + max(0, len(buf) - _MAX_OUTPUT_CHARS)
+        entry["buf"] = buf[-_MAX_OUTPUT_CHARS:]
         return True
 
 
@@ -310,8 +312,9 @@ def get_background_output(handle: str) -> str:
         entry["reader"].join(timeout=1.0)  # its last lines
     status = "running" if running else f"exited (code {proc.returncode})"
     with _LOCK:
-        buf = entry["buf"]
-    return f"[background {handle} {status}]\n{buf or '(no output yet)'}"
+        buf, dropped = entry["buf"], entry.get("dropped", 0)
+    cut = f"[the first {dropped} characters are gone, only the newest {_MAX_OUTPUT_CHARS} are kept]\n" if dropped else ""
+    return f"[background {handle} {status}]\n{cut}{buf or '(no output yet)'}"
 
 
 def stop_background(handle: str) -> bool:

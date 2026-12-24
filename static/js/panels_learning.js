@@ -754,61 +754,85 @@ async function setSoulTab(tab, btn) {
   }
 }
 
-// ── Insights Viewer ────────────────────────────────────────────────────────
+// ── Project notes ──────────────────────────────────────────────────────────
+// One note, in the Notes tab and in the chat after a run.
+function _noteRow(n) {
+  const row = document.createElement('div');
+  row.className = 'note-row' + (n.state === 'removed' ? ' removed' : '');
+  const when = String(n.saved_at || '').slice(0, 16).replace('T', ' ');
+  const runs = Number(n.merge_count) || 0;
+  const meta = [n.state, runs > 1 ? 'came up in ' + runs + ' runs' : '', when, n.trigger_path].filter(Boolean).join(' \u00b7 ');
+  row.innerHTML = '<div><div class="note-text">' + esc(n.insight || '') + '</div>' +
+    '<div class="skill-meta">' + esc(meta) + '</div></div>' +
+    (n.state === 'removed' ? '' : '<button type="button" class="ghost note-del" title="Delete this note">\u2715</button>');
+  const del = row.querySelector('.note-del');
+  if (del) del.addEventListener('click', async function() {
+    try {
+      const r = await fetch('/soul/insights/forget', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({workspace: n.workspace || '', insight: n.insight})});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      row.remove();
+    } catch (e) { showInfo('\u26A0 Note not deleted: ' + e.message); }
+  });
+  return row;
+}
+
 async function loadSoulInsights() {
+  const listEl = document.getElementById('insights-list');
   try {
-    const res = await fetch('/soul/insights');
-    const data = await res.json();
-    const totalEl = document.getElementById('insights-total');
-    const listEl = document.getElementById('insights-list');
-
-    totalEl.textContent = (data.total || 0) + ' insights stored';
-
-    if (!data.insights || !data.insights.length) {
-      listEl.innerHTML = '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:#7a8fa8;padding:8px">No insights available. They are generated automatically after agentic loops.</div>';
-      return;
-    }
-
+    const data = await (await fetch('/soul/insights')).json();
+    const notes = data.insights || [];
+    document.getElementById('insights-total').textContent = notes.length ? (data.total + ' note(s)')
+      : 'No notes yet. Turn on "Keep project notes" in Skills: after a Code run the model writes down what the next run should know.';
     // One group per project, the project with the newest note first;
     // inside a group the newest note first (the server sends them that way).
-    const groups = [];
-    const byWs = Object.create(null);
-    data.insights.forEach(function(ins) {
-      const ws = String(ins.workspace || '');
-      if (!byWs[ws]) { byWs[ws] = []; groups.push(ws); }
-      byWs[ws].push(ins);
+    const groups = new Map();
+    notes.forEach(function(n) {
+      const ws = String(n.workspace || '');
+      if (!groups.has(ws)) groups.set(ws, []);
+      groups.get(ws).push(n);
     });
-    const mono = 'font-family:\'IBM Plex Mono\',monospace;';
-    listEl.innerHTML = groups.map(function(ws, gi) {
-      const label = ws ? ('\uD83D\uDCC1 ' + esc(_fmtWorkspaceLabel(ws))) : 'No project (older notes)';
-      const rows = byWs[ws].map(function(ins) {
-        const scoreColor = ins.relevance_score > 0.7 ? 'var(--green)' : ins.relevance_score > 0.4 ? 'var(--amber)' : '#7a8fa8';
-        const when = String(ins.saved_at || '').slice(0, 16).replace('T', ' ');
-        return '<div class="insight-row" style="border-bottom:1px solid #1e2a38;padding:5px 2px">' +
-          '<span style="' + mono + 'font-size:10px;color:' + scoreColor + ';font-weight:600">' + ins.relevance_score.toFixed(2) + '</span>' +
-          '<span style="' + mono + 'font-size:9px;color:#7a8fa8;margin-left:4px">\u00d7' + (Number(ins.merge_count) || 1) + ' \u00b7 ' + esc(ins.source) +
-            (when ? ' \u00b7 ' + esc(when) : '') + '</span>' +
-          '<div style="' + mono + 'font-size:9px;color:#c8d8e8;margin-top:2px">' + esc((ins.insight || '').slice(0, 100)) + '</div>' +
-          (ins.trigger_path ? '<div style="' + mono + 'font-size:8px;color:#5a6a7a;margin-top:1px">' + esc(ins.trigger_path) + '</div>' : '') +
-        '</div>';
-      }).join('');
-      return '<details class="insight-group"' + (gi === 0 ? ' open' : '') + ' style="margin:0 0 6px">' +
-        '<summary title="' + esc(ws) + '" style="' + mono + 'font-size:10px;color:#c8d4e0;cursor:pointer;padding:3px 0">' +
-          label + ' <span style="color:#5a6a7a">(' + byWs[ws].length + ')</span></summary>' +
-        rows + '</details>';
-    }).join('');
-  } catch(e) {
-    const listEl = document.getElementById('insights-list');
-    if (listEl) listEl.innerHTML = '<div style="font-family:\'IBM Plex Mono\',monospace;font-size:10px;color:#c05050;padding:8px">Error: ' + esc(e.message) + '</div>';
+    listEl.innerHTML = '';
+    groups.forEach(function(rows, ws) {
+      const group = document.createElement('details');
+      group.className = 'insight-group';
+      group.open = !listEl.children.length;
+      group.innerHTML = '<summary title="' + esc(ws) + '">' +
+        (ws ? '\uD83D\uDCC1 ' + esc(_fmtWorkspaceLabel(ws)) : 'No project (older notes)') + ' (' + rows.length + ')</summary>';
+      rows.forEach(function(n) { group.appendChild(_noteRow(n)); });
+      listEl.appendChild(group);
+    });
+  } catch (e) {
+    listEl.textContent = 'Failed to load notes: ' + e.message;
   }
 }
 
 async function resetInsights() {
-  if (!confirm('Reset all insights? This deletes all learned patterns.')) return;
+  if (!confirm('Delete the notes of all projects?')) return;
   try {
     await fetch('/soul/insights', {method: 'DELETE'});
     await loadSoulInsights();
   } catch(e) { alert('Error: ' + e.message); }
+}
+
+// A line of the run that stays in the chat: the skill it used, the notes that
+// changed (the line opens to show them), or a new skill with its switch.
+function addRunNote(d) {
+  const notes = d.notes || [];
+  const box = document.createElement(notes.length ? 'details' : 'div');
+  box.className = 'msg run-note';
+  const line = document.createElement(notes.length ? 'summary' : 'div');
+  line.textContent = d.content || '';
+  box.appendChild(line);
+  notes.forEach(function(n) { box.appendChild(_noteRow(n)); });
+  document.getElementById('chat').appendChild(box);
+  scrollBtmIfNearBottom(60);
+  if (!d.skill) return;
+  refreshAllSkillsUIs();
+  _fetchSkills().then(function(skills) {
+    const sk = skills.find(function(s) { return s.name === d.skill; });
+    if (sk) { box.appendChild(_skillRow(sk)); scrollBtmIfNearBottom(120); }
+  }).catch(function() { /* the line names the skill; the Skills list has it too */ });
 }
 
 function updateLspHint() {
@@ -1240,7 +1264,7 @@ function _skillRow(sk) {
   const item = document.createElement('details');
   item.className = 'skill-item' + (sk.enabled ? '' : ' off');
   const trig = sk.derived_triggers
-    ? 'its name: "' + esc((sk.trigger_keywords || [])[0] || sk.name) + '"'
+    ? 'its name (' + esc((sk.trigger_keywords || [])[0] || sk.name) + ')'
     : [(sk.trigger_keywords || []).join(', '), (sk.trigger_paths || []).join(', ')].filter(Boolean).map(esc).join(' \u00b7 ');
   const sw = function(cls, on, label, title) {
     return '<span class="skill-sw ' + cls + '" title="' + title + '"><span>' + label + '</span>' +
@@ -1256,10 +1280,14 @@ function _skillRow(sk) {
     '</summary>' +
     '<div class="skill-detail">' +
       '<div>' + esc(sk.description || '(no description)') + '</div>' +
-      '<div class="skill-meta">Trigger: ' + (trig || '-') +
-        (sk.model_pick === false ? ' \u00b7 its author wants it used only when you name it' : '') + '</div>' +
-      '<div class="skill-meta path">' + esc(sk.path || '') + '</div>' +
+      '<div class="skill-meta">Used when it is on and<br>' +
+        '\u2022 you write /' + esc(sk.name) + ' in your message<br>' +
+        '\u2022 auto: your message has ' + (trig || '-') + '<br>' +
+        '\u2022 Model picks skills: ' + (sk.model_pick === false ? 'never, its author does not want that' : 'the model finds it fitting') + '</div>' +
+      '<div class="skill-meta path">' + esc(sk.path || '') + ' \u00b7 about ' +
+        Math.ceil((sk.body_chars != null ? sk.body_chars : (sk.body || '').length) / 4) + ' tokens when used</div>' +
       '<pre class="skill-body"></pre>' +
+      '<button type="button" class="ghost skill-use">Use in message</button>' +
       (sk.foreign ? '' : '<button type="button" class="ghost skill-del">Delete skill</button>') +
     '</div>';
   item.querySelector('.skill-body').textContent = sk.body || '';
@@ -1267,9 +1295,17 @@ function _skillRow(sk) {
     item.classList.toggle('off', !this.checked);
     toggleSkill(this, sk.name, 'enabled');
   });
+  item.querySelector('.skill-use').addEventListener('click', function() {
+    const inp = document.getElementById('input');
+    inp.value = '/' + sk.name + ' ' + inp.value;
+    inp.dispatchEvent(new Event('input', {bubbles: true}));
+    inp.focus();
+  });
   if (!sk.foreign) {
     item.querySelector('.skill-auto input').addEventListener('change', function() { toggleSkill(this, sk.name, 'auto'); });
-    item.querySelector('.skill-del').addEventListener('click', function() { deleteSkill(sk); });
+    item.querySelector('.skill-del').addEventListener('click', async function() {
+      if (await deleteSkill(sk)) item.remove();
+    });
   }
   // the switches must not open or close the row
   item.querySelectorAll('.skill-sw').forEach(function(l) { l.addEventListener('click', function(e) { e.stopPropagation(); }); });
@@ -1369,14 +1405,17 @@ function _skillHead(listId, settings) {
   const box = document.createElement('div');
   box.className = 'skill-head';
   // Same names as in Quick Start; every place shows all of them.
-  box.appendChild(_skillSetting('soul_skill_distillation', 'Learn from Code runs',
-    'After each finished Code run the skills model notes what it learned about the project (Insights). The coder sees up to two matching notes of the same project later.', settings));
+  box.appendChild(_skillSetting('soul_skill_distillation', 'Keep project notes',
+    'After a Code run the model updates a short list of notes about the project: only what cost time or would trip the next run. Later Code runs read it. You see each change in the chat and all notes under Notes.', settings));
   box.appendChild(_skillSetting('soul_skill_writing', 'Write skills from repeated notes',
-    'A note that keeps coming back becomes a skill of the project, switched off until you turn it on. Also learns from runs, like the switch above.', settings));
+    'A lesson that came up in three runs becomes a skill of the project, switched off until you turn it on. Needs the notes, so it keeps them too.', settings));
   box.appendChild(_skillSetting('skills_model_select', 'Model picks skills',
     'Like Claude: the model sees name and description of every switched-on skill and reads the one it needs. In Code, and in Direct when it may read files. About 130 tokens per skill.', settings));
-  box.appendChild(_skillModelSetting(settings));
-  box.appendChild(_skillThinkingSetting(settings));
+  const worker = document.createElement('details');
+  worker.className = 'skill-worker';
+  worker.innerHTML = '<summary>Which model writes notes and skills</summary>';
+  worker.append(_skillModelSetting(settings), _skillThinkingSetting(settings));
+  box.appendChild(worker);
   const tools = document.createElement('div');
   tools.className = 'skill-tools';
   tools.innerHTML =
@@ -1523,10 +1562,12 @@ async function deleteSkill(sk) {
     });
     const d = await r.json();
     if (!d.ok) showInfo('\u26A0 ' + (d.error || 'Skill not deleted'));
+    return d.ok === true;
   } catch (e) {
     showInfo('\u26A0 Network error while deleting the skill');
+  } finally {
+    refreshAllSkillsUIs();
   }
-  refreshAllSkillsUIs();
 }
 
 async function resumeWithAnswer() {

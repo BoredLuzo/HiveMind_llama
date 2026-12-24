@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**325 settings keys.**
+**323 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -126,8 +126,6 @@ its comment) in either file, then re-run the generator.
 | `duo_pyright_path` | str | `` | yes | Full path of pyright when HiveMind does not find it by itself. |
 | `duo_read_timeout` | int | `390` | yes | Longest wait in seconds for the next piece of model output during coder tool rounds. |
 | `duo_repo_memory_enabled` | bool | `True` | yes | Show the coder notes from earlier runs in the same project. |
-| `duo_repo_memory_min_score` | float | `0.12` | yes | How well a note must match the task (0 to 1). |
-| `duo_repo_memory_top_k` | int | `2` | yes | How many of these notes (1 to 4). |
 | `duo_rounds_balanced_cap` | int | `3` | yes | Most coder and critic rounds in Critic-Duo with the balanced profile. |
 | `duo_run_bash_build_timeout_s` | int | `600` | yes | Time limit in seconds for build and install commands in run_bash. |
 | `duo_run_timeout_critical_seconds` | int | `900` | yes | Time limit in seconds of a run with the critical profile. |
@@ -249,7 +247,7 @@ its comment) in either file, then re-run the generator.
 | `routing_decider_model` | str | `fastino/GLiNER2.5-Decide` | yes | Decider model: a Hugging Face name or a local folder. |
 | `routing_decider_threshold` | float | `0.55` | yes | Below this confidence the decision is marked uncertain (and goes to the judge when active). Calibrated on the multi-label action labels: hits were 0.49-0.92 (median 0.72) - 0.85 would have escalated almost everything. |
 | `routing_judge` | str | `on` | yes | Judge model that routes Auto messages the rules and the decider leave open: off, shadow (log only) or on. |
-| `routing_planner` | str | `auto` | yes | Who decides whether a planner is needed? auto = decider when running, otherwise judge (avoids the GPU hit) decider \| judge = fixed always \| never = planner always / never |
+| `routing_planner` | str | `auto` | yes | Who decides whether a run gets the planner? A planner that is switched off stays off. auto = decider when running, otherwise judge (avoids the GPU hit) decider \| judge = fixed always \| never = planner always / never |
 | `run_bash_shell` | str | `auto` | yes | run_bash shell on Windows: "auto" = Git Bash when present (small models emit POSIX bash; powershell chokes on every line), else powershell. "bash"/"powershell" force one. |
 | `safe_profile_matrix_file` | str | `model_configs/safe_profile_matrix.json` | - |  |
 | `safe_profile_policy` | str | `default_8gb_v1` | - |  |
@@ -261,13 +259,13 @@ its comment) in either file, then re-run the generator.
 | `session_history_budget_tokens` | int | `0` | yes | Fixed token budget for the direct-mode chat history; 0 (default) uses history_reinject_pct_direct instead. |
 | `skills_foreign_on` | list | `[]` | yes | Skills of other agents (.agents/skills, .claude/skills) that are on: the paths of their SKILL.md. Set by the switches in the Skills list. |
 | `skills_model` | str | `` | yes | Model that writes notes and skills: empty = same/loaded model (default), "coder" = the coder model, or a model name. |
-| `skills_model_select` | bool | `True` | yes | The model sees name and description of every skill that is on and reads the one it needs (Code, and Direct with file tools). |
+| `skills_model_select` | bool | `False` | yes | The model sees name and description of every skill that is on and reads the one it needs (Code, and Direct with file tools). |
 | `skills_thinking` | str | `off` | yes | Thinking for insight extraction, skill distillation and Write skill: off (default, fast JSON), low, medium, high. |
 | `smart_preload_enabled` | bool | `False` | yes | OFF by default: prefetch/keep-warm loads the NEXT agent's model while the current one works - great on a big card, but on a tight VRAM budget it can evict the model that is actually answering. Opt in when the card has room. |
 | `smart_preload_keep_alive` | str | `10m` | yes | How long models stay loaded after a Code or Pipeline run releases them. |
 | `soul_evolve_agent` | object | `{...}` | yes | Model that rewrites the SOUL text from what was learned. |
-| `soul_skill_distillation` | bool | `False` | yes | After a Code run, note what was learned about the project; old notes lose weight, similar ones merge. |
-| `soul_skill_writing` | bool | `False` | yes | Turn a recurring note into a skill file in the project's .hivemind/skills/ (off until enabled). |
+| `soul_skill_distillation` | bool | `False` | yes | After a Code run the model keeps a short list of notes about the project (12 at most): what cost time or would trip the next coder. |
+| `soul_skill_writing` | bool | `False` | yes | Turn a lesson that came up in three runs into a skill file in the project's .hivemind/skills/ (off until enabled). Keeps notes as well. |
 | `spec_decode_mode` | str | `auto` | yes | Speculative decoding mode ("auto" or "off"). |
 | `startup_preload_enabled` | bool | `False` | yes | Load the planner model when HiveMind starts. Needs an own planner model. |
 | `stt_custom_model` | str | `` | yes | Model name sent to the custom speech-to-text server. Empty = whisper-1. |

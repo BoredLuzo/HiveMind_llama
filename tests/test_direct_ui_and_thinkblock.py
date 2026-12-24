@@ -65,6 +65,7 @@ if _node:
 
     _js_bundle = "\n\n".join([
         _extract_fn(_app_js, "function _syncAgentModelState(key, model, sel)"),
+        _extract_fn(_app_js, "function _fmtRunTime(s)"),
         _extract_fn(_app_js, "function _fmtStatsLine(stats)"),
         _extract_fn(_app_js, "function startAgent(name, model, role, isRepair)"),
         _extract_fn(_app_js, "function _attachLoadTimer(hdr, tid, baseColor)"),

@@ -261,7 +261,7 @@ def _run_all() -> None:
         emit=lambda ev: asyncio.sleep(0),
         is_aborted=lambda cid: False,
         on_tool_result=lambda n, a, r: asyncio.sleep(0),
-        remember_insight=lambda *a, **k: asyncio.sleep(0),
+        note_fix=lambda *a, **k: asyncio.sleep(0),
         evict_model=lambda m: asyncio.sleep(0),
     )
     tc_calls = [{"id": "tc1", "function": {"name": "task_complete", "arguments": '{"summary":"done"}'}}]

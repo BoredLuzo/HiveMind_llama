@@ -27,7 +27,6 @@ from backend import llama_models as LM  # noqa: E402
 from core import model_sampling as MS  # noqa: E402
 from core import tool_executor as TE  # noqa: E402
 from deploy import _common as DCOM  # noqa: E402
-from hive_functions.memory import Memory  # noqa: E402
 from hivemind_gateway import bridge as GWB  # noqa: E402
 from hivemind_gateway.bridge_commands import _BridgeCommandsMixin  # noqa: E402
 from hivemind_gateway.bridge_relay import _BridgeRelayMixin  # noqa: E402
@@ -79,22 +78,6 @@ check("child_env._clean_path_entries caches hits",
 
 check("tools.sandbox._k32 uses maxsize=1 lru_cache",
       hasattr(SBX._k32, "cache_info") and SBX._k32.cache_info().maxsize == 1)
-
-mem = Memory()
-rec_a = {"insight": "alpha beta shader compilation cache"}
-rec_b = {"insight": "gamma delta vulkan queue sync"}
-snap1 = [rec_a, rec_b]
-r1 = mem._fts_rank_cached("alpha shader", snap1, 5)
-conn1 = mem._fts_conn
-r2 = mem._fts_rank_cached("gamma vulkan", snap1, 5)
-conn2 = mem._fts_conn
-check("Memory._fts_rank_cached reuses SQLite FTS conn on unchanged snapshot",
-      conn1 is not None and conn1 is conn2 and r1 and r1[0][0] == 0 and r2 and r2[0][0] == 1)
-rec_c = {"insight": "epsilon router extraction helper"}
-snap2 = [rec_a, rec_b, rec_c]
-r3 = mem._fts_rank_cached("epsilon router", snap2, 5)
-check("Memory._fts_rank_cached rebuilds index when snapshot changes",
-      r3 and r3[0][0] == 2)
 
 
 # ── Phase 2: Shared helpers & deduplication ─────────────────────────────────

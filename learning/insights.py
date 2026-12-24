@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio, ctypes, json, logging, re, sys
 from contextlib import nullcontext
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
 from utils.file import project_key
@@ -25,11 +26,21 @@ class _PipelineLike(Protocol):
 class _InsightMemory(Protocol):
     """Subset of hive_functions.memory.Memory used here."""
 
-    def remember_repo_insight(self, insight: str, trigger_path: str = "",
-                              source: str = "critic",
-                              relevance_score: float = 1.0,
-                              workspace: str = "") -> bool: ...
+    _insights: list[dict]
+    _insight_lock: Any
 
+    def project_notes(self, workspace: str) -> list[dict]: ...
+
+    def update_project_notes(self, workspace: str, new: list[dict],
+                             repeated: set[str], outdated: set[str]) -> None: ...
+
+    def _persist_insights(self) -> None: ...
+
+
+# New notes one run may add, and how many runs must have come across a lesson
+# before it becomes a skill.
+MAX_NEW_NOTES = 2
+SKILL_AFTER_RUNS = 3
 
 _bg_insight_sem: asyncio.Semaphore | None = None
 _registry_get: Callable[[str], str] | None = None
@@ -79,7 +90,7 @@ def _available_ram_gb() -> float | None:
 
 
 _SKILLS_THINKING_TIMEOUTS: dict[str, float] = {
-    "off": 30.0,
+    "off": 60.0,
     "low": 90.0,
     "medium": 180.0,
     "high": 330.0,
@@ -236,51 +247,77 @@ def init_insights(insight_sem=None, registry_get_fn=None, pipeline_obj=None, mem
         _memory = memory_obj
 
 
-async def _run_insight_extractor(
-    task: str,
-    written_files: list[str],
-    critic_verdict: str,
-    critic_issues: list[str],
-    workspace: str,
-    changes: str = "",
-    preferred_model: str = "",
-) -> tuple[int, str, str]:
-    """Extract structured insights from a completed agentic loop and save them.
+def run_report(task: str, files: list[str], answer: str = "", fixes: list[str] | None = None,
+               issues: list[str] | None = None, changes: str = "") -> str:
+    """What a run did, for the model that keeps the notes and writes skills."""
+    parts = [f"Task: {task[:1000]}"]
+    if answer:
+        parts.append(f"The coder's closing answer:\n{answer[:2500]}")
+    if fixes:
+        parts.append("Failed first, worked after a change:\n" + "\n".join(f"- {f}" for f in fixes[-5:]))
+    if issues:
+        parts.append("Found by the reviewer:\n" + "\n".join(f"- {i}" for i in issues[:5]))
+    parts.append("Files changed:\n" + "\n".join(f"- {f}" for f in files[:20]))
+    if changes:
+        parts.append(f"Changes (excerpts):\n{changes}")
+    return "\n\n".join(parts)
 
-    Returns (saved_count, model_used, issue). issue is '' on normal completion.
+
+def _read_note_answer(raw: str, shown: list[dict], workspace: str) -> tuple[list[dict], set[str], set[str]]:
+    """(new notes, texts of repeated ones, texts of outdated ones) from the model's answer."""
+    known = {n["insight"] for n in shown}
+    seen_new: set[str] = set()
+    new: list[dict] = []
+    marked: dict[str, set[str]] = {"same_as": set(), "outdated": set()}
+    for entry in _parse_insight_list(raw):
+        if not isinstance(entry, dict):
+            continue
+        key = next((k for k in marked if entry.get(k) is not None), "")
+        if key:
+            number = str(entry[key])
+            if number.isdecimal() and 1 <= int(number) <= len(shown):
+                marked[key].add(shown[int(number) - 1]["insight"])
+            continue
+        text = str(entry.get("insight") or "").strip()[:400]
+        if text in known:
+            marked["same_as"].add(text)
+        elif text not in seen_new and len(text) >= 10 and len(new) < MAX_NEW_NOTES:
+            seen_new.add(text)
+            path = str(entry.get("trigger_path") or "").strip()
+            new.append({"insight": text, "trigger_path": path if path and (Path(workspace) / path).is_file() else ""})
+    return new, marked["same_as"] - marked["outdated"], marked["outdated"]
+
+
+async def _run_insight_extractor(report: str, workspace: str, preferred_model: str = "") -> tuple[list[dict], str, str]:
+    """Let the model bring the project's notes up to date after a run.
+
+    Returns (the notes that changed, each with its `state`: new, confirmed or
+    removed; model_used; issue). issue is '' on normal completion.
     """
-    if not written_files or not task:
-        return 0, "", ""
     # Use own semaphore — independent from peer ratings
     _sem = _bg_insight_sem
     if _sem is None or _sem.locked():
-        return 0, "", "busy"
+        return [], "", "busy"
     # POST-RUN-GUARD: no new model load into scarce RAM (240 s stall otherwise)
     if _low_ram_skip():
-        return 0, "", "low RAM"
+        return [], "", "low RAM"
 
     try:
         from hive_functions.prompts import INSIGHT_EXTRACTOR
     except ImportError:
-        return 0, "", "missing prompt"
+        return [], "", "missing prompt"
 
-    # Build context for the insight extractor
-    _files_str = "\n".join(f"  - {f}" for f in written_files[:20])
-    _issues_str = "; ".join(critic_issues[:5]) if critic_issues else "none"
-    _verdict_str = (critic_verdict or "completed")[:200]
-
-    _user_msg = (
-        f"Task: {task[:500]}\n\n"
-        f"Files changed:\n{_files_str}\n\n"
-        f"Critic verdict: {_verdict_str}\n"
-        f"Issues: {_issues_str}\n"
-        + (f"\nChanges (diff excerpts):\n{changes[:4000]}\n" if changes else "")
-    )
+    _mem = _memory
+    if _mem is None:
+        return [], "", "memory unavailable"
+    _shown = await asyncio.to_thread(_mem.project_notes, workspace)
+    _notes = "\n".join(f"{i}. {n['insight']}" for i, n in enumerate(_shown, 1)) or "(none yet)"
+    _user_msg = f"{report}\n\nNotes so far:\n{_notes}"
 
     # POST-RUN-WORKER: same/warm model first, judge only as last resort
     _extractor_model = _post_run_worker_model(preferred_model) if preferred_model else _post_run_worker_model()
     if not _extractor_model:
-        return 0, "", "no model available"
+        return [], "", "no model available"
     # POST-RUN-GUARD: with scarce RAM keep using the loaded (warm) model
     # instead of loading a new one (avoids the 240 s stall).
     _avail_gb = _available_ram_gb()
@@ -292,7 +329,7 @@ async def _run_insight_extractor(
 
     _pipe = _pipeline
     if _pipe is None:
-        return 0, "", "no model available"  # deps not injected (init_insights)
+        return [], "", "no model available"  # deps not injected (init_insights)
     _timeout_s = _post_run_worker_timeout()
     _think, _tbudget, _max_toks = resolve_skills_thinking(base_max_tokens=1000)
     async with _sem:
@@ -317,59 +354,23 @@ async def _run_insight_extractor(
             )
             _raw = _raw.strip()
             if not _raw:
-                return 0, _extractor_model, "empty answer"
+                return [], _extractor_model, "empty answer"
 
-            _insights_data = _parse_insight_list(_raw)
-            if not _insights_data:
-                return 0, _extractor_model, ""
-
-            # Save each valid insight
-            _saved_count = 0
-            for _ie in _insights_data:
-                if not isinstance(_ie, dict):
-                    continue
-                _insight_text = str(_ie.get("insight", "")).strip()
-                if not _insight_text or len(_insight_text) < 10:
-                    continue
-                _trigger_path = str(_ie.get("trigger_path", "")).strip()
-                _source = f"insight_extractor:{_ie.get('type', 'unknown')}"
-                try:
-                    _confidence = float(_ie.get("confidence", 0.5))
-                except (TypeError, ValueError):
-                    _confidence = 0.5
-
-                # Only save insights with reasonable confidence.
-                # Threshold 0.5 matches the INSIGHT_EXTRACTOR prompt spec (0.5-1.0).
-                # Lower values would bypass the Grace Period (which requires score >= 0.5).
-                if _confidence < 0.5:
-                    continue
-
-                # BUG-4 FIX: Seed relevance_score with extractor confidence
-                # instead of always 1.0 — low-confidence insights decay faster.
-                _mem = _memory
-                if _mem is None:
-                    return 0, _extractor_model, "memory unavailable"
-                _saved = _mem.remember_repo_insight(
-                    _insight_text[:400],
-                    trigger_path=_trigger_path,
-                    source=_source[:40],
-                    relevance_score=_confidence,
-                    workspace=workspace,
-                )
-                if _saved:
-                    _saved_count += 1
-
-            if _saved_count:
-                logger.info("[InsightExtractor] Saved %d structured insights from agentic loop (model=%s)",
-                            _saved_count, _extractor_model)
-            return _saved_count, _extractor_model, ""
+            _new, _repeated, _outdated = _read_note_answer(_raw, _shown, workspace)
+            if _new or _repeated or _outdated:
+                await asyncio.to_thread(_mem.update_project_notes, workspace, _new, _repeated, _outdated)
+            _changed = [{"state": "new", "insight": n["insight"], "workspace": workspace} for n in _new] + [
+                {"state": state, "insight": text, "workspace": workspace}
+                for state, group in (("confirmed", _repeated), ("removed", _outdated)) for text in sorted(group)]
+            logger.info("[InsightExtractor] %d note(s) changed (model=%s)", len(_changed), _extractor_model)
+            return _changed, _extractor_model, ""
 
         except asyncio.TimeoutError:
             logger.warning("[InsightExtractor] Timeout (%.0fs) — skipping", _timeout_s)
-            return 0, _extractor_model, f"timed out after {int(_timeout_s)}s"
+            return [], _extractor_model, f"timed out after {int(_timeout_s)}s"
         except Exception as _ie_err:
             logger.warning("[InsightExtractor] Failed: %s", _ie_err)
-            return 0, _extractor_model, f"error: {type(_ie_err).__name__}"
+            return [], _extractor_model, f"error: {type(_ie_err).__name__}"
 
 
 def _parse_insight_list(raw: str) -> list:
@@ -385,14 +386,14 @@ def _parse_insight_list(raw: str) -> list:
     return []
 
 
-def changes_excerpt(files: list[str], workspace: str, tx=None, max_chars: int = 4000) -> str:
+def changes_excerpt(files: list[str], workspace: str, tx=None, max_chars: int = 10000) -> str:
     """What a run changed, for the extractor: per file a unified diff against
     the state the run found (when *tx* saw the file), else its first lines."""
-    from pathlib import Path
     _MAX_EXCERPT_FILE_BYTES = 256 * 1024
     parts: list[str] = []
     room = max_chars
-    for f in files[:8]:
+    files = files[:8]
+    for i, f in enumerate(files):
         p = Path(f) if Path(f).is_absolute() or not workspace else Path(workspace) / f
         saw_file = bool(
             tx is not None and (
@@ -416,9 +417,7 @@ def changes_excerpt(files: list[str], workspace: str, tx=None, max_chars: int = 
             except OSError:
                 continue
             text = f"--- {f} (as it is now, first lines)\n" + "\n".join(head)
-        if room < 200:
-            break
-        parts.append(text[:room])
+        parts.append(text[:room // (len(files) - i)])  # a big file leaves room for the next ones
         room -= len(parts[-1])
     return "\n\n".join(parts)
 
@@ -462,6 +461,7 @@ def _parse_skill_json(raw: str) -> dict | None:
 async def _run_skill_distillation(
     workspace: str,
     *,
+    report: str = "",
     preferred_model: str = "",
     errors_out: list[str] | None = None,
 ) -> str:
@@ -484,25 +484,14 @@ async def _run_skill_distillation(
         if errors_out is not None:
             errors_out.append("low RAM")
         return ""
-    from hive_functions.skills import select_skill_candidates, skill_file_exists, write_skill_md
+    from hive_functions.skills import skill_file_exists, write_skill_md
     try:
         from hive_functions.prompts import SKILL_DISTILLER
     except ImportError:
         return ""
 
-    try:
-        _lock = getattr(_memory, "_insight_lock", None)
-        if _lock:
-            _lock.acquire()
-        try:
-            _insights = list(getattr(_memory, "_insights", []) or [])
-        finally:
-            if _lock:
-                _lock.release()
-    except Exception:
-        _insights = list(getattr(_memory, "_insights", []) or [])
-
-    _candidates = select_skill_candidates(_insights, max_candidates=3, workspace=workspace)
+    _candidates = [n for n in await asyncio.to_thread(_memory.project_notes, workspace)
+                   if n.get("merge_count", 1) >= SKILL_AFTER_RUNS and not n.get("distilled_skill")]
     if not _candidates:
         return ""
 
@@ -530,10 +519,10 @@ async def _run_skill_distillation(
                 _mark_insight_distilled(_cand, _slug)
                 continue
 
-            _paths = [str(p) for p in (_cand.get("trigger_paths") or [_cand.get("trigger_path", "")]) if str(p).strip()]
             _user_msg = (
-                f"Insight: {_cand.get('insight', '')}\n"
-                f"Trigger paths: {', '.join(_paths) if _paths else '(none)'}\n"
+                f"Insight: {_cand['insight']}\n"
+                f"File: {_cand.get('trigger_path') or '(none)'}\n\n"
+                f"One run it came up in:\n{report or '(not available)'}"
             )
             import httpx as _httpx
             try:
@@ -598,21 +587,15 @@ async def _run_skill_distillation(
 
 
 def _mark_insight_distilled(insight: dict, skill_name: str) -> None:
-    """Mark the note as distilled (no second distillation). By its text: the
-    stored notes are replaced by copies whenever a learning pass runs."""
+    """Mark the note as distilled (no second distillation)."""
     if not _memory:
         return
-    _key = (insight.get("insight"), project_key(insight.get("workspace")))
-    with getattr(_memory, "_insight_lock", None) or nullcontext():
-        for _note in getattr(_memory, "_insights", []):
+    _key = (insight["insight"], project_key(insight.get("workspace")))
+    with _memory._insight_lock:
+        for _note in _memory._insights:
             if (_note.get("insight"), project_key(_note.get("workspace"))) == _key:
                 _note["distilled_skill"] = skill_name
-        _persist = getattr(_memory, "_persist_insights", None)
-        if _persist:
-            try:
-                _persist()
-            except OSError as _e:
-                logger.warning("[SkillDistillation] Failed to persist distilled mark: %s", _e)
+        _memory._persist_insights()
 
 # ── Runtime VRAM Planner Override ─────────────────────────────
 

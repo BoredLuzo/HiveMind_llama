@@ -501,6 +501,9 @@ class Gateway:
         self.pairing = gw_auth.PairingManager()
         self.limiter = RateLimiter(cfg.rate_limit_per_min)
         self.owner_id: int | None = state.owner_telegram_id
+        # HiveMind loads its preset at every start and with it a mode. That is no
+        # choice in the browser: the phone keeps its mode, the next run notes the new one.
+        state.data["mode_engine_seen"] = ""
         _env_tok = os.environ.get(TOKEN_ENV_VAR, "")
         self._redaction = attach_redaction_to_root([_env_tok])
         gw_render.register_secret(_env_tok)
@@ -591,9 +594,43 @@ class Gateway:
             await self.reply(p.chat_id, f"🔌 HiveMind unreachable: {exc}",
                              reply_to_message_id=p.message_id)
             return
-        self._pending_cmd = {"name": name, "ts": time.time(), "number": True}
+        self._await_number(name)
         await self.reply(p.chat_id, text, reply_to_message_id=p.message_id,
                          reply_markup=keyboard)
+
+    def _await_number(self, view: str) -> None:
+        """The next message may be just the number for the list that is shown now."""
+        name, _, role = view.partition("_")
+        self._pending_cmd = None if view in ("setup", "web") else {
+            "name": name, "prefix": f"{role} " if role else "", "ts": time.time(), "number": True}
+
+    async def _setup_command(self, p, name: str, arg: str) -> None:
+        """/planner off, /ctx 32k, /setModel 3: apply it, answer with what is set now."""
+        try:
+            note = await self.bridge.setup_change(name, arg)
+            text, keyboard = await self.bridge.picker("setup")
+        except (HiveUnreachable, HTTPError, OSError) as exc:
+            await self.reply(p.chat_id, f"🔌 HiveMind unreachable: {exc}",
+                             reply_to_message_id=p.message_id)
+            return
+        await self.reply(p.chat_id, f"{note}\n\n{text}", reply_to_message_id=p.message_id,
+                         reply_markup=keyboard)
+
+    async def _setup_tap(self, p, name: str, value: str) -> None:
+        """A tap on the /setup card: open a list or set a value, in the same message."""
+        opens = name == "setup" and value != "browser"
+        view = (value or "setup") if opens else "setup"
+        try:
+            note = "Settings" if opens else await self.bridge.setup_change(name, value)
+            text, keyboard = await self.bridge.picker(view)
+        except (HiveUnreachable, HTTPError, OSError) as exc:
+            return await self._toast(p, f"🔌 HiveMind unreachable: {exc}")
+        self._await_number(view)
+        await self._toast(p, note.splitlines()[0])
+        try:
+            await self.edit_message(int(p.message_id or 0), text, reply_markup=keyboard)
+        except (TelegramApiError, OSError) as exc:  # e.g. "message is not modified"
+            log.debug("[SETUP] card edit failed: %s", exc)
 
     async def handle_run_callback(self, p: gw_auth.ParsedUpdate) -> None:
         """A tap on a value button: the same as typing "/name value"."""
@@ -602,6 +639,8 @@ class Gateway:
             log.info("[BUTTON] unknown command callback %r", p.text)
             return
         self._pending_clear()
+        if name in gw_commands.SETUP_COMMANDS:
+            return await self._setup_tap(p, name, value)
         await self._toast(p, f"/{name} {value}")
         await self._dispatch_named(p, name, value)
 
@@ -670,7 +709,7 @@ class Gateway:
             await self.reply(p.chat_id, "🛑 Cancelled.",
                              reply_to_message_id=p.message_id)
             return True
-        await self._dispatch_named(p, str(pend["name"]), value)
+        await self._dispatch_named(p, str(pend["name"]), pend.get("prefix", "") + value)
         return True
 
 
@@ -726,6 +765,8 @@ class Gateway:
             name = "setmodel"
         if not arg and name in gw_commands.PICKERS:
             return await self._show_picker(p, name)
+        if name in gw_commands.SETUP_COMMANDS:
+            return await self._setup_command(p, name, arg)
         if not arg and gw_commands.wants_arg_first(name):
             # ASK-BACK (2026-10-21): never run a command that needs a value
             # with an empty one - ask, then take the value as the next message.
@@ -948,18 +989,6 @@ class Gateway:
                              await self.bridge.git_text(arg),
                              reply_to_message_id=p.message_id,
                              reply_markup=gw_commands.fixed_keyboard(name, arg))
-        elif name == "ctx":
-            await self.reply(p.chat_id,
-                             await self.bridge.ctx_text(arg),
-                             reply_to_message_id=p.message_id)
-        elif name == "preset":
-            await self.reply(p.chat_id,
-                             await self.bridge.preset_text(arg),
-                             reply_to_message_id=p.message_id)
-        elif name == "planner":
-            await self.reply(p.chat_id,
-                             await self.bridge.planner_text(arg),
-                             reply_to_message_id=p.message_id)
         elif name == "effort":
             _target = {"": "coder", "planner": "planner", "plan": "planner"}.get(arg.lower())
             if _target:
@@ -999,11 +1028,6 @@ class Gateway:
                 "The phone never changes chats by itself.",
                 reply_to_message_id=p.message_id,
                 reply_markup=gw_commands.fixed_keyboard(name, arg))
-        elif name == "setmodel":
-            await self._owner_bridge_call(p, self.bridge.set_model(arg))
-        elif name == "cancel":
-            await self.reply(p.chat_id, self.bridge.reset_overrides(),
-                             reply_to_message_id=p.message_id)
         elif name == "lock":
             await self.reply(p.chat_id,
                              "/lock ships with WP6 (kill switch).",
@@ -1612,6 +1636,24 @@ def _is_stale(p: gw_auth.ParsedUpdate, max_age_s: int) -> bool:
     return time.time() - p.date > max_age_s
 
 
+async def announce_start(gw: Gateway, skipped: bool) -> None:
+    """Tell the owner that the phone works now, with the settings of the next run.
+
+    skipped: messages that came while the gateway was off were dropped (replay
+    protection), which would look like a dead bot without a word about it."""
+    if gw.owner_id is None:
+        return
+    note = "🟢 The Telegram gateway is running."
+    if skipped:
+        note += "\n⚠️ What you sent while it was off was skipped. Please send it again."
+    try:
+        text, keyboard = await gw.bridge.picker("setup")
+        await gw.reply(gw.owner_id, f"{note}\n\n{text}", reply_markup=keyboard)
+        log.info("[STARTUP] start note sent to the owner")
+    except (TelegramApiError, HiveUnreachable, HTTPError, OSError) as exc:
+        log.warning("[STARTUP] start note failed: %s", exc)
+
+
 async def recover_orphan_run(gw: Gateway) -> None:
     """Restart with a running run (brief: SECURITY/Operations): check
     run_active against the server, deny persisted open approvals, and ask
@@ -2058,20 +2100,7 @@ async def run() -> int:
             state.save()
             log.info("backlog dropped: starting at offset %s", state.offset)
 
-            # SILENT-LOSS FIX (2026-10-18): replay protection discards everything that
-            # arrived while the gateway was down - correct, but it looked like a dead
-            # bot (a voice note sent during a restart vanished without a word). One
-            # short note, only when the owner is already known.
-            if gw.owner_id is not None:
-                try:
-                    await gw.reply(
-                        gw.owner_id,
-                        "\u26a0\ufe0f The gateway restarted and skipped the message(s) "
-                        "that arrived while it was offline (replay protection). "
-                        "Please send it again - text or voice.")
-                except (TelegramApiError, HiveUnreachable, HTTPError, OSError) as _bl:
-                    log.info("backlog notice failed: %s", _bl)
-
+        await announce_start(gw, skipped=bool(newest))
         await recover_orphan_run(gw)
 
         mirror_task = asyncio.create_task(_mirror_loop(gw))

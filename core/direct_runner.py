@@ -329,6 +329,15 @@ def _append_direct_capability_trail(
         )
 
 
+def _announce_added_tool(messages: list, names: list[str], added: str) -> None:
+    """Put a tool that joined after the prompt was built into this turn's tool lists (system prompt and trail)."""
+    old, new = _direct_tool_summary(names), _direct_tool_summary([*names, added])
+    for m in messages:
+        text = m.get("content")
+        if (m.get("role") == "system" or m is messages[-1]) and isinstance(text, str) and new not in text:
+            m["content"] = text.replace(old, new)
+
+
 def _clamp_direct_budgets(
     est_tokens: int, ctx_tokens: int, max_tokens: int, thinking: bool, budget: int
 ) -> tuple[int, int]:
@@ -371,6 +380,7 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
     the loop outcome (for persistence and the abort/round-cap fallback).
     """
     _said = False
+    _held = False
     try:
         from backend.llama_client import manager as _mgr
         from core.tool_loop import ToolLoop, ToolLoopConfig
@@ -430,6 +440,12 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                 if getattr(_dt_s, "port", None) == _port:
                     _dt_slot_vision = getattr(_dt_s, "vision_active", None)
                     _dt_slot_audio = getattr(_dt_s, "audio_active", None)
+                    # Keep the model for the whole run, as Code does: the loop posts to the port itself, so
+                    # the idle unload (10 min) hit it in the middle of an answer or of a long command.
+                    # Not pin=True above: that would reload a slot which runs with a smaller context.
+                    if not _dt_s.pinned:
+                        _dt_s.set_pinned(True)
+                        _held = True
                     break
         except (AttributeError, TypeError, ValueError):
             _dt_slot_vision = None
@@ -453,17 +469,10 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             model_has_mmproj=_dt_has_mmproj(model),
         )
         if _dt_allow_view_image:
-            # added on top, not refitted: update the system prompt note so it
-            # matches the sent schema ("Never call a tool that is not listed above").
+            # only known once the model is loaded, the prompt is already written
             from tools.definitions import _VIEW_IMAGE_TOOL
+            _announce_added_tool(msgs, _tool_names(_tools), "view_image")
             _tools = [*_tools, _VIEW_IMAGE_TOOL]
-            if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
-                _s0 = str(msgs[0].get("content") or "")
-                if "view_image" not in _s0:
-                    msgs = [
-                        {**msgs[0], "content": _s0 + "\nExtra tool available: view_image (inspect an image file)."},
-                        *msgs[1:],
-                    ]
         _budget = int(_resolved_budget or 0)
         _base_tok = int(getattr(_agent, "max_tokens", 4096) or 4096)
         _max_tokens = _base_tok + (_budget if _think and _budget > 0 else 0)
@@ -634,6 +643,9 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
             raise  # half an answer is on screen: starting over would print it twice
         yield {"type": "status", "content":
                f"⚠ Tools failed, answering without them. {explain_error(_e).splitlines()[0]}"}
+    finally:
+        if _held:
+            _mgr.clear_pin(model)
 
 
 async def _direct_websearch_tool_round(ctx, model: str, msgs: list, num_ctx: int,
@@ -1120,7 +1132,7 @@ async def _run_direct_inner(ctx):
                     # from the temp folder the project's files cannot be read
                     _dir_menu, _dir_note = await asyncio.to_thread(
                         skills_for_chat, "" if _direct_ws_mode == "temp" else _dir_project, _direct_ws,
-                        _dir_skill_choice, ctx.user_input, bool(ctx.settings.get("skills_model_select", True)))
+                        _dir_skill_choice, ctx.user_input, bool(ctx.settings.get("skills_model_select")))
                     if _dir_menu:
                         sys_p += "\n\n" + _dir_menu
                     direct_input = _dir_note + direct_input
@@ -1269,6 +1281,8 @@ async def _run_direct_inner(ctx):
             messages, int(_direct_ctx_cap),
             reserve_tokens=min(int(_direct_tokens), int(_direct_ctx_cap) // 3),
         )
+        if messages and messages[-1].get("role") == "user":
+            _sent_turn = messages[-1]
         if _fit_note:
             yield await ctx.emit({"type": "status", "content": "\u26a0 Context full: " + _fit_note})
         from core.model_sampling import (
@@ -1553,7 +1567,7 @@ async def _run_direct_inner(ctx):
                 from context.chat import _mutate_chat_context, remember_sent
 
                 def _persist_direct_session(cdict):
-                    if isinstance(_sent_turn.get("content"), str) and str(ctx.user_input or "").strip():
+                    if content and isinstance(_sent_turn.get("content"), str) and str(ctx.user_input or "").strip():
                         remember_sent(cdict, str(ctx.user_input), _sent_turn["content"])
                     cdict["session"] = ctx.memory.get_session_messages(
                         limit=40, user_cap=10**6, assistant_cap=10**6,

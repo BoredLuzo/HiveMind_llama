@@ -1580,7 +1580,7 @@ async def _duo_exec_round_task(
     ctx, state, ps: _DuoExecRoundState, *,
     _dr_tcs, _dtool_msgs, _duo_state, _tool_exec_hooks, _tool_ctx_lru,
     _verify_mutation_serial, _verify_last_ok_serial, _last_run_bash_failure,
-    _changed_since_failure, _last_learned_insight_sig, _last_too_large_ref,
+    _changed_since_failure, _last_too_large_ref,
     _wedge_state, _tool_error_retries, _call_sigs,
     _recent_focus_paths, _file_changes, _duo_seen_web_queries,
     _task_complete_blocked, _total_tool_errors_ref,
@@ -1648,7 +1648,6 @@ async def _duo_exec_round_task(
             verify_last_ok_serial=_verify_last_ok_serial,
             last_run_bash_failure=_last_run_bash_failure,
             changed_since_failure=_changed_since_failure,
-            last_learned_insight_sig=_last_learned_insight_sig,
             last_too_large_path=_last_too_large_ref,
             wedge_state=_wedge_state,
             tool_error_retries=_tool_error_retries,
@@ -2335,36 +2334,14 @@ async def _duo_build_preloop_hints(
     """Build repo-memory, symbol-ref, project-rules, and skill hints before the coder loop."""
     _coder_dyn_hints = ""
     _repo_mem_enabled = bool(ctx.settings.get("duo_repo_memory_enabled", True))
-    _repo_mem_top_k = max(1, min(4, int(ctx.settings.get("duo_repo_memory_top_k", 2) or 2)))
-    _repo_mem_hits: list[dict] = []
-    if _repo_mem_enabled:
-        yield await ctx.emit({"type": "status", "content": "🧠 Searching repository memory for insights…"})
-        try:
-            _repo_mem_hits = ctx.memory.query_repo_insights(
-                ctx.user_input,
-                trigger_path=_ws_str,
-                top_k=_repo_mem_top_k,
-                min_score=float(ctx.settings.get("duo_repo_memory_min_score", 0.12) or 0.12),
-                workspace=_ws_str,
-            )
-        except Exception as _e:
-            if isinstance(_e, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
-                raise
-            _repo_mem_hits = []
-    if _repo_mem_hits:
-        _hint_lines = [f'- {h.get("insight", "")}' for h in _repo_mem_hits if h.get("insight")]
-        if _hint_lines:
-            _coder_dyn_hints += (
-                "\n\n[Memory: Relevant learned repo insights]\n"
-                + "\n".join(_hint_lines[:_repo_mem_top_k])
-                + "\n[End ctx.memory]\n"
-            )
-            logger.info("[REPO-MEMORY] %d note(s) shown to the coder",
-                        min(len(_hint_lines), _repo_mem_top_k))
-            yield await ctx.emit({
-                "type": "status",
-                "content": f"🧠 Loaded {min(len(_hint_lines), _repo_mem_top_k)} learned repo insight(s) for this task.",
-            })
+    _notes = await asyncio.to_thread(ctx.memory.project_notes, _ws_str) if _repo_mem_enabled and _ws_str else []
+    if _notes:
+        _coder_dyn_hints += (
+            "\n\n[Notes from earlier runs on this project. If the code says otherwise, the code is right.]\n"
+            + "\n".join(f'- {n["insight"]}' for n in _notes) + "\n[End of notes]\n"
+        )
+        logger.info("[REPO-MEMORY] %d note(s) shown to the coder", len(_notes))
+        yield await ctx.emit({"type": "status", "content": f"🧠 {len(_notes)} project note(s) loaded."})
 
     _symbol_hint_enabled = bool(ctx.settings.get("duo_symbol_ref_enabled", True))
     _symbol_hint_top_k = max(1, min(4, int(ctx.settings.get("duo_symbol_ref_top_k", 2) or 2)))
@@ -2440,9 +2417,10 @@ async def _duo_build_preloop_hints(
                 _coder_dyn_hints += "\n\n" + "\n\n".join(_skills_lines) + "\n[End skills]\n"
                 yield await ctx.emit({
                     "type": "status",
-                    "content": f"🧩 Loaded {len(_matched_skills)} skill(s).",
+                    "content": "🧩 Skill for this run: " + ", ".join(s["name"] for s in _matched_skills),
+                    "keep": True,
                 })
-            if ctx.settings.get("skills_model_select", True):
+            if ctx.settings.get("skills_model_select"):
                 from hive_functions.skills import format_skill_menu
                 _menu = format_skill_menu([s for s in _skills_loaded if s not in _matched_skills], _ws_str)
                 if _menu:
@@ -4085,7 +4063,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         _auto_tool_promote_notified = False
         _last_run_bash_failure: dict | None = None
         _changed_since_failure: set[str] = set()
-        _last_learned_insight_sig = ""
         _verify_mutation_serial = 0
         _verify_last_ok_serial = 0
         _task_complete_blocked = [0]
@@ -4880,7 +4857,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         emit=_coder_emit_fn,
                         is_aborted=lambda cid: bool(is_ctx_aborted(ctx) or (cid and ctx.is_aborted_chat(cid))),
                         on_tool_result=_stuck_handler,
-                        remember_insight=partial(ctx.memory.remember_repo_insight, workspace=_ws_str),
+                        note_fix=ctx.fixes.append,
                         evict_model=partial(evict_model_handler, ctx),
                     )
                     # Dynamic bound: honors in-loop replan bonuses to _max_tool_rounds
@@ -5412,7 +5389,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _verify_last_ok_serial=_verify_last_ok_serial,
                                 _last_run_bash_failure=_last_run_bash_failure,
                                 _changed_since_failure=_changed_since_failure,
-                                _last_learned_insight_sig=_last_learned_insight_sig,
                                 _last_too_large_ref=_last_too_large_ref,
                                 _wedge_state=_wedge_state,
                                 _tool_error_retries=_tool_error_retries,
@@ -5483,7 +5459,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _verify_last_ok_serial = _exec_result.verify_last_ok_serial
                         _last_run_bash_failure = _exec_result.last_run_bash_failure
                         _changed_since_failure = _exec_result.changed_since_failure
-                        _last_learned_insight_sig = _exec_result.last_learned_insight_sig
                         _file_changes = _exec_result.file_changes
                         _recent_focus_paths = _exec_result.recent_focus_paths_updated
                         _total_edit_lines += _duo_adopt_exec_result_outputs(
@@ -6148,6 +6123,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 "exec_mdl": exec_mdl,
                 "final_verdict": final_verdict,
                 "critic_issues": critic_issues,
+                "answer": _last_task_complete_summary,
                 "_recent_focus_paths": _recent_focus_paths,
                 "_drop_names": _drop_names,
                 "_dr_dropped_tool_retries": _dr_dropped_tool_retries,

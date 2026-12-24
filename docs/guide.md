@@ -450,9 +450,11 @@ All of these are optional. Each has its own page:
 
 - **Memory:** say "remember that ..." and HiveMind keeps it in a local database
   and uses it when it fits the topic.
-- **Project notes:** after a Code run HiveMind can write down what it learned about
-  the project (`soul_skill_distillation`, off by default). The next Code run on that
-  project gets the notes that fit the task. They are listed under **Insights**.
+- **Project notes:** after a Code run HiveMind can keep a short list of notes about
+  the project (`soul_skill_distillation`, off by default): what cost time or would trip
+  the next run. Most runs add nothing. Notes that turn out wrong are removed, 12 stay
+  at most, and every later Code run on that project reads them. The chat shows
+  each change after the run; all of them are under **Notes**, where you can delete one.
 - **Skills:** see below.
 - **Soul** *(experimental)*: adapts the assistant's style over time.
 
@@ -480,16 +482,19 @@ model write one from a description, or delete one. Each skill has two switches:
   file it is meant for. With Auto off, only the model or you pick it. A skill from
   another agent has no keywords; its name in the prompt picks it.
 
+To pick a skill yourself, write `/skill-name` in your message, or click **Use in
+message** in its row. The skill has to be on. With all skills off, a run is the
+same as without skills.
+
 More options under **Learning & Skills**:
 
-- **Model picks skills** (`skills_model_select`, on by default): the model sees name and
+- **Model picks skills** (`skills_model_select`, off by default): the model sees name and
   description of every skill that is on and reads the one it needs, with its scripts
   and other files. Costs about 130 tokens per skill, so turn on only what you use.
   This works in Code, and in Direct from the tool level **Research** up. If Direct
   works in the temp folder, it sees the skills of your home folder only.
-- **Write skills from repeated notes** (`soul_skill_writing`): a note that comes up
-  again becomes a skill. It stays off until you turn it on. This is still rare,
-  because the same lesson in other words is not always recognized.
+- **Write skills from repeated notes** (`soul_skill_writing`, off by default): a lesson
+  that came up in three runs becomes a skill. It stays off until you turn it on.
 - **Model** and **Thinking for notes & skills** (`skills_model`, `skills_thinking`).
 
 Automations have their own choice: by trigger, chosen skills only, or off. Read a

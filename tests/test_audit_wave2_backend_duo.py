@@ -660,7 +660,6 @@ def test_write_tools_statuses_and_stub_echo():
             verify_last_ok_serial=0,
             last_run_bash_failure=None,
             changed_since_failure=set(),
-            last_learned_insight_sig="",
             last_too_large_path=[None],
             tool_error_retries={},
             call_sigs=[],

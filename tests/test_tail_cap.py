@@ -122,4 +122,23 @@ for notice in (False, True):
     check(f"small context, {after}: one that does not fit keeps its end and may be read again",
           last_read(28000, 20500, 60000, notice) == ("cut", True), last_read(28000, 20500, 60000, notice))
 
+# an uncapped large non-tool message counts its full tokens against half-target room
+_mixed_msgs = [
+    {"role": "system", "content": "sys"},
+    {"role": "user", "content": "task"},
+    {"role": "assistant", "content": "starting"},
+    {"role": "user", "content": "continue"},
+    {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "m1.txt"}'}}]},
+    {"role": "tool", "name": "read_file", "tool_call_id": "c1", "content": "OLD_HEAD\n" + "x" * 12000 + "\nOLD_END"},
+    {"role": "assistant", "content": "y" * 28000},
+]
+_mixed_out, _, _ = asyncio.run(_compress_tool_context(
+    messages=_mixed_msgs, model="x", port=0, client=_NoClient(), system_prompt="sys",
+    original_task="t", written_files=[], done_tasks=[], keep_recent_msgs=18, ctx_tokens=32000,
+    compression_mode="full", local_only=True, tail_tool_max_chars=4000, target_tokens=20000))
+_mixed_tool = next((str(m.get("content") or "") for m in _mixed_out if m.get("role") == "tool"), "")
+check("large non-tool tail message still causes older tool output to be capped",
+      "OLD_HEAD" not in _mixed_tool and "OLD_END" in _mixed_tool, _mixed_tool[:120])
+
 sys.exit(h.finish("tail_cap"))

@@ -350,13 +350,14 @@ async def t_models_flow():
 
     out, kb = await br.picker("setmodel")
     check("models: buttons with number and abilities, none chosen yet",
-          _buttons(kb) == [("✓ Same as in the browser", "run:setmodel:off"), ("1. m-a 💭", "run:setmodel:m-a"),
-                           ("2. m-b", "run:setmodel:m-b"), ("3. m-c 💭 👁", "run:setmodel:m-c")], repr(_buttons(kb)))
+          _buttons(kb)[:-1] == [("✓ Same as in the browser", "run:setmodel:browser"), ("1. m-a 💭", "run:setmodel:m-a"),
+                                ("2. m-b", "run:setmodel:m-b"), ("3. m-c 💭 👁", "run:setmodel:m-c")], repr(_buttons(kb)))
     _, kb = await br.picker("preset")
     check("presets are listed the same way",
-          _buttons(kb) == [("1. code", "run:preset:code"), ("2. write", "run:preset:write")], repr(_buttons(kb)))
+          _buttons(kb)[:-1] == [("1. code", "run:preset:code"), ("2. write", "run:preset:write")], repr(_buttons(kb)))
     _, kb = await br.picker("ctx")
-    check("ctx sizes as buttons", ("32k", "run:ctx:32768") in _buttons(kb) and ("Engine default", "run:ctx:off") in _buttons(kb))
+    check("ctx sizes as buttons", ("32k", "run:ctx:coder 32768") in _buttons(kb)
+          and ("✓ As in the browser", "run:ctx:coder off") in _buttons(kb))
     check("a typed 32k is understood", "32768" in await br.ctx_text("32k") and st.data["run_overrides"]["coder_ctx"] == 32768)
     await br.ctx_text("16")
     check("a bare 16 means 16k, not 16 tokens", st.data["run_overrides"]["coder_ctx"] == 16384)
@@ -382,7 +383,7 @@ async def t_models_flow():
     check("a name that is too long is sent by its number", _buttons(kb)[1][1] == "run:planner:1")
     await br.planner_text("1")
     check("and picks the same model", st.data["run_overrides"].get("planner_model") == "y" * 80)
-    await br.planner_text("off")
+    await br.planner_text("browser")
     hive.get_models = small
     await br.set_model("m-c")  # a button from an older list: the name decides, not the position
     check("a button means its model", st.data["run_overrides"]["model"] == "m-c")
@@ -393,8 +394,6 @@ async def t_models_flow():
     out = await br.set_model("2")
     check("setmodel applies model", "m-b" in out
           and st.data["run_overrides"].get("model") == "m-b")
-    check("setmodel points at /ctx and /preset",
-          "/ctx" in out and "/preset" in out)
     out = await br.set_model("99")
     check("setmodel range error", "No model '99'" in out)
     out = await br.set_model("abc")
@@ -452,10 +451,10 @@ async def t_models_flow():
     check("ctx rides the body", ov.get("duo_coder_ctx_agentic") == 16384
           and ov.get("duo_planner_ctx_target") == 16384)
     out = await br.ctx_text("0")
-    check("ctx off clears", "cleared" in out
+    check("ctx off clears", "as in the browser" in out
           and "coder_ctx" not in st.data["run_overrides"])
 
-    # /planner: separate planner model (duo), off = inherit coder
+    # /planner: separate planner model (duo), browser = no own choice
     out = await br.planner_text("3")
     check("planner override set", "m-c" in out
           and st.data["run_overrides"].get("planner_model") == "m-c")
@@ -463,8 +462,8 @@ async def t_models_flow():
     ov = hive.stream_bodies[-1]["overrides"]
     check("planner model rides the body",
           ov.get("duo_planner_model") == "m-c")
-    out = await br.planner_text("off")
-    check("planner off clears", "cleared" in out
+    out = await br.planner_text("browser")
+    check("planner browser clears", "planner_on" not in st.data["run_overrides"]
           and "planner_model" not in st.data["run_overrides"])
 
     # /preset: global load
@@ -1196,6 +1195,7 @@ async def t_audit_fixes():
     # P9: with a /setModel override, simple runs carry direct_model and
     # the info note shows the override instead of the engine default
     st_m.data["run_overrides"] = {"model": "gemma-x"}
+    br_m._invalidate_chat_runconf()  # as every command does
     await br_m.start_text_run("q2")
     check("P9: simple body carries direct_model override",
           br_m.hive.stream_bodies[-1]["overrides"].get(
@@ -1205,7 +1205,7 @@ async def t_audit_fixes():
           "model: gemma-x" in note2)
     check("resolved: unrestricted omits the restrict line",
           "restricted:" not in note1)
-    st_m.data["run_overrides"] = {}
+    br_m.reset_overrides()
     hive_m.settings_body = {
         "mode": "auto",
         "duo_planner_enabled": True,
@@ -1421,6 +1421,18 @@ async def t_audit_fixes():
     check("tool relay: repeats and later calls join the same message",
           any("echo eins</code> ×2\n📝 Write <code>x.txt</code>" in t for _, t in ms_t.edits), str(ms_t.edits))
 
+    # the count belongs to its message: a later message does not start with the calls of the earlier ones
+    call = {"type": "tool_call", "name": "run_bash", "extra": {"cmd": "echo eins"}}
+    br_c, _, ms_c = _mk("gwbr_count_", FakeHive([
+        {"type": "run_id", "run_id": "r-c"}, call, call, call,
+        {"type": "token", "content": "Next step."}, call, call,
+        {"type": "token", "content": "fertig"}, {"type": "done", "stop_reason": "completed"}]))
+    await br_c.start_text_run("q")
+    check("tool relay: every message counts its own calls",
+          [t.rsplit("×", 1)[-1] for _, t in ms_c.edits if "×" in t][-1] == "2"
+          and any(t.endswith("×3") for _, t in ms_c.edits) and "×5" not in str(ms_c.edits + ms_c.messages),
+          str((ms_c.messages, ms_c.edits)))
+
     # mirror side: journal tool_call frames relayed the same way
     hive_tm = FakeHive()
     hive_tm.settings_body = {"telegram_mirror_enabled": True}
@@ -1560,7 +1572,7 @@ async def t_relay_hardening():
               if "Mirror run completed" in m) == 1)
 
     # 4) CATCH-UP DEDUPE: a repeat loop already running before adoption
-    #    is pre-counted, so the first post-adoption repeat does not flood.
+    #    does not flood with the first repeat after it.
     loop_frames = ['data: {"type": "run_id", "run_id": "loop-1"}']
     for _ in range(3):
         loop_frames.append('data: {"type": "tool_call", "tool": "web_fetch",'
@@ -1571,11 +1583,7 @@ async def t_relay_hardening():
                           "ts": time.time(), "n": 4, "frames": loop_frames}
     br3, st3, ms3 = _mk("gwbr_loop_", hive3)
     hive3.journal_body["ts"] = time.time()
-    await br3.mirror_tick()  # adoption with pre-counted tool_relay_seen
-    m3 = br3._mirror()
-    check("R6 catch-up pre-counted repeats",
-          sum(m3["tool_relay_seen"].values()) == 3
-          and len(m3["tool_relay_seen"]) == 1)
+    await br3.mirror_tick()
     before = len(ms3.messages)
     hive3.journal_body["frames"] = loop_frames + [
         'data: {"type": "tool_call", "tool": "web_fetch",'
@@ -2078,17 +2086,17 @@ async def t_review_fixes():
     ov_p = br_p._stream_overrides()
     check("REVIEW: /ctx sets duo_planner_ctx_target without forcing duo_planner=True",
           ov_p.get("duo_planner_ctx_target") == 60000 and "duo_planner" not in ov_p, str(ov_p))
-    # /planner Off (mixed case) clears planner_model
+    # /planner Off (mixed case) switches the planner off, its model stays chosen
     st_p.data["run_overrides"]["planner_model"] = "p-old"
     _pl_note = await br_p.planner_text("Off")
-    check("REVIEW: /planner Off clears planner_model",
-          "planner_model" not in st_p.data["run_overrides"] and "cleared" in _pl_note.lower(), _pl_note)
+    check("REVIEW: /planner Off switches the planner off",
+          br_p._stream_overrides().get("duo_planner") is False and "off" in _pl_note, _pl_note)
     # /ctx 0k clears ctx overrides instead of storing 0
     _ctx_note = await br_p.ctx_text("0k")
     check("REVIEW: /ctx 0k clears ctx overrides",
           "coder_ctx" not in st_p.data["run_overrides"]
           and "planner_ctx" not in st_p.data["run_overrides"]
-          and "cleared" in _ctx_note.lower(), _ctx_note)
+          and "as in the browser" in _ctx_note, _ctx_note)
     # Unicode superscript digit must not raise ValueError in /ctx or /chat
     _ctx_u = await br_p.ctx_text("²")
     _chat_u = await br_p.chat_text("²")
@@ -2108,10 +2116,11 @@ async def t_review_fixes():
     check("REVIEW: start note omits planner when duo_planner_enabled is False",
           bool(_start_note) and "planner" not in _start_note.lower(), _start_note)
     st_np.data["run_overrides"] = {"model": "ov-m"}
+    br_np._invalidate_chat_runconf()
     await br_np.start_text_run("build it again")
     _start_note2 = next((m for m in ms_np.messages if "ov-m" in m), "")
     check("REVIEW: start note with /model omits planner when disabled",
-          "ov-m (coder)" in _start_note2 and "planner" not in _start_note2.lower(), _start_note2)
+          "coder: ov-m" in _start_note2 and "planner" not in _start_note2.lower(), _start_note2)
 
 
 asyncio.run(_main())

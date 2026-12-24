@@ -16,6 +16,7 @@ import os
 import sys
 import types
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -313,6 +314,53 @@ try:
           and "[System note: current active tools for this turn =" in _turn2_msgs[-1]["content"]
           and "web_search, web_fetch" in _turn2_msgs[-1]["content"]
           and "Ignore earlier history" in _turn2_msgs[-1]["content"])
+
+    # -- 8) view_image joins once the model is loaded: every tool list of the turn has to name it ----
+    from backend.llama_slots import ModelSlot
+    from backend.manager_evict import LlamaEvictMixin
+    _slot = ModelSlot(0)
+    _slot.port, _slot.model, _slot._idle_timeout, _slot._orphan_port = 8101, "m:9b", 600.0, 8101
+    _slot.vision_active = True
+    _fake_mgr._slots = [_slot]
+    _fake_mgr.clear_pin = types.MethodType(LlamaEvictMixin.clear_pin, _fake_mgr)
+    _names8 = _dr._tool_names(_dr._direct_tool_list(_ctx, "m:9b", "direct_full"))
+    _msgs8 = [
+        {"role": "system", "content": "SYS" + _dr._direct_tools_note(_names8)},
+        {"role": "user", "content": "Build it"},
+        {"role": "assistant", "content": "Done."},
+        {"role": "system", "content": "[SYSTEM DATE REMINDER]"},
+        {"role": "user", "content": "Look at check.png"},
+    ]
+    _dr._append_direct_capability_trail(_msgs8, names=_names8, ws_ok=True)
+    _sent8 = _msgs8[-1]
+    _, _res8 = asyncio.run(_run_direct_tools_collect(_ctx, "m:9b", _msgs8, "direct_full"))
+    check("view_image is in the schema and in all three tool lists of the turn",
+          "view_image" in _dr._tool_names(_captured_configs[-1].tools)
+          and all(_res8.final_msgs[i]["content"].count("view_image") == 1 for i in (0, -2, -1)),
+          str([m["content"].count("view_image") for m in _res8.final_msgs]))
+    check("the turn is remembered as it was sent", _sent8["content"] == _res8.final_msgs[-1]["content"])
+
+    # -- 9) the idle unload must not take the model away in the middle of a run ----
+    from backend.manager_health import _idle_evictable
+
+    def _held_run():
+        """(unloadable 20 minutes into the run, pinned after it)"""
+        seen = []
+
+        async def _long_answer(self, msgs):
+            seen.append(_idle_evictable(_slot, _slot.last_used + 1200))
+            self.state = _tl.ToolLoopState()
+            self.state.content_parts = ["done"]
+            yield {"type": "token", "content": "done"}
+
+        with mock.patch.object(_FakeLoop, "run", _long_answer):
+            asyncio.run(_run_direct_tools_collect(_ctx, "m:9b", [{"role": "user", "content": "hi"}], "direct_full"))
+        return seen[0], _slot.pinned
+
+    check("the model is held during the run and free again after it", _held_run() == (False, False))
+    check("after the run the idle time counts again", _idle_evictable(_slot, _slot.last_used + 1200))
+    _slot.set_pinned(True)
+    check("a model that was pinned before stays pinned", _held_run() == (False, True))
 finally:
     _lc.manager = _orig_mgr
     _tl.ToolLoop = _orig_loop

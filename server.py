@@ -506,10 +506,6 @@ async def _shutdown():
     except (ImportError, RuntimeError, OSError, ValueError, AttributeError,
             TypeError) as _auto_stop_exc:
         _logger.debug("[AUTOMATION] scheduler stop failed: %s", _auto_stop_exc)
-    # notes are written at most every few seconds: save the last ones
-    _notes_mem = getattr(_state.pipeline, "memory", None)
-    if _notes_mem is not None:
-        await asyncio.to_thread(_notes_mem.flush_insights_if_dirty)
     if _force_kill_all:
         try:
             _fk = _force_kill_all()
@@ -1350,6 +1346,7 @@ async def stream(req: Request):
     for _bool_key in (
         "direct_tools_enabled", "duo_websearch_enabled", "pipeline_websearch_enabled", "subagent_lite_enabled",
         "lsp_auto_diagnostics", "lsp_auto_warm_on_write", "smoke_test", "headless",
+        "duo_planner_use_coder_ctx",   # false: a phone run has its own planner context
         "vram_preflight_gate",   # sent as false by "Try anyway" on the chat's run check
     ):
         if _bool_key in body:
@@ -1413,6 +1410,12 @@ async def stream(req: Request):
     _source_tag = str(body.get("source") or "").strip()
     if _source_tag in ("telegram", "telegram-voice"):
         _model_overrides["source"] = _source_tag
+        if _model_overrides.get("duo_coder_ctx_agentic"):
+            # /ctx, like the model above: a context saved for the card or the
+            # model would win. The page only repeats what its field says.
+            _model_overrides["ctx_overrides"] = {
+                **(settings.get("ctx_overrides") or {}),
+                "duo_coder": _model_overrides["duo_coder_ctx_agentic"]}
 
     _duo_tool_rounds_raw = body.get("duo_tool_rounds", None)
     if _duo_tool_rounds_raw is None:

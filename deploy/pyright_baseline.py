@@ -159,7 +159,6 @@ TARGETS = [
     "hive_functions/project_rules.py",
     "hive_functions/prompts.py",
     "hive_functions/safe_profile_policy.py",
-    "hive_functions/skill_distiller.py",
     "hive_functions/skills.py",
     "hive_functions/soul_engine.py",
     "hive_functions/static_repomap.py",

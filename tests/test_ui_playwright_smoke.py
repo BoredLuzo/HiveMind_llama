@@ -1789,8 +1789,8 @@ def main() -> int:
                       repr(chat_cards))
                 insight_groups = page.evaluate("""async () => {
                     const keep = window.fetch;
-                    const n = (t, ws, at) => ({insight: t, workspace: ws, saved_at: at, relevance_score: 0.5,
-                                              merge_count: 1, source: 'insight_extractor:pattern', trigger_path: ''});
+                    const n = (t, ws, at) => ({insight: t, workspace: ws, saved_at: at,
+                                              merge_count: 1, source: 'run', trigger_path: ''});
                     window.fetch = async (u, o) => String(u).startsWith('/soul/insights')
                         ? new Response(JSON.stringify({total: 3, insights: [
                             n('newest b', 'C:/work/b', '2026-12-20T10:00:00'),
@@ -1801,7 +1801,7 @@ def main() -> int:
                     window.fetch = keep;
                     return [...document.querySelectorAll('#insights-list .insight-group')].map(g => ({
                         title: g.querySelector('summary').title, open: g.open,
-                        rows: [...g.querySelectorAll('.insight-row')].map(r => r.textContent.includes('2026-12')
+                        rows: [...g.querySelectorAll('.note-row')].map(r => r.textContent.includes('2026-12')
                             ? r.textContent.match(/(newest b|newer a|older a)/)[0] : '?')}));
                 }""")
                 check("8j7. insights grouped by project, the newest group open, newest note first",
@@ -1917,7 +1917,8 @@ def main() -> int:
                     // New Chat leaves the old chat's project: the skills follow
                     let asked = 0;
                     window.fetch = async (u, o) => {
-                        if (String(u).startsWith('/skills')) { asked++; return new Response('{"skills":[]}'); }
+                        if (String(u).startsWith('/skills')) { asked++; return new Response('{"skills":[{"name":"other"}]}'); }
+                        if (u === '/soul/insights/forget') return new Response('{"ok":true}');
                         if (String(u).startsWith('/memory/clear_session')) return new Response('{"ok":true}');
                         if (String(u).startsWith('/workspace/placeholder')) return new Response('{"count":0}');
                         return keep(u, o);
@@ -1925,10 +1926,29 @@ def main() -> int:
                     await newChat();
                     await new Promise(r => setTimeout(r, 50));
                     res.newChatAsked = asked > 0;
-                    // [Learning] status renders a persistent .msg.divider
-                    EVENT_HANDLERS['status']({content: '[Learning] Saved 2 project insight(s) (coder:warm).'});
-                    res.learningDivider = [...document.querySelectorAll('#chat .msg.divider')]
-                        .some(el => el.textContent.includes('[Learning] Saved 2 project insight(s)'));
+                    // a step goes away again; a kept line stays and opens to its
+                    // notes; a new skill comes with its own switch
+                    const chat = document.getElementById('chat');
+                    const say = (d) => EVENT_HANDLERS['status'](d);
+                    say({content: 'Updating notes'});
+                    say({content: 'Project notes: 1 new, 1 removed', keep: true, notes: [
+                        {state: 'new', insight: '<b>Call</b> saveSlots() first', workspace: 'C:/w'},
+                        {state: 'removed', insight: 'gone', workspace: 'C:/w'}]});
+                    say({content: 'New skill: other', keep: true, skill: 'other'});
+                    await new Promise(r => setTimeout(r, 100));
+                    const line = chat.querySelector('details.run-note');
+                    res.runNotes = {step: !!document.getElementById('status-el'),
+                        lines: chat.querySelectorAll('.run-note').length,
+                        text: line.querySelector('.note-text').textContent};
+                    line.querySelector('.note-del').click();
+                    await new Promise(r => setTimeout(r, 50));
+                    res.runNotes.left = [...line.querySelectorAll('.note-text')].map(n => n.textContent);
+                    const newSkill = chat.querySelector('.run-note .skill-item');
+                    res.runNotes.sw = newSkill.querySelectorAll('.skill-on input').length;
+                    newSkill.querySelector('.skill-use').click();
+                    res.runNotes.input = document.getElementById('input').value;
+                    document.getElementById('input').value = '';
+                    res.runTime = _fmtRunTime(913.6) + ' / ' + _fmtRunTime(8.25);
                     // skills_thinking stays in sync across panels
                     const st1 = document.querySelector('#skills-list select[data-setting="skills_thinking"]');
                     const st2 = document.querySelector('#skills-list-soul select[data-setting="skills_thinking"]');
@@ -1971,9 +1991,11 @@ def main() -> int:
                           "agents": {"direct": {"model": "b", "temperature": 1}, "judge": {"model": "j"}},
                           "x": 2, "git_token_saved": True}
                       and skill_rows["newChatAsked"]
-                      and skill_rows["learningDivider"]
+                      and skill_rows["runNotes"] == {"step": False, "lines": 2, "left": ["gone"], "sw": 1,
+                                                     "text": "<b>Call</b> saveSlots() first", "input": "/other "}
+                      and skill_rows["runTime"] == "15m 14s / 8.3s"
                       and skill_rows["thinkSynced"],
-                      repr({k: skill_rows[k] for k in ("goneShown", "afterUntick", "refused", "merged", "newChatAsked")}))
+                      repr({k: skill_rows[k] for k in ("goneShown", "afterUntick", "refused", "merged", "newChatAsked", "runNotes")}))
                 _layout_js = """() => {
                     const r = (s) => document.querySelector(s).getBoundingClientRect();
                     return {chatH: Math.round(r('.chat-col').height), sbLeft: Math.round(r('#sidebar').left),

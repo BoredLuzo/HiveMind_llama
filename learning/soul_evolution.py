@@ -63,9 +63,6 @@ async def _maybe_trigger_soul_evolution_forced(run_count: int):
             "evolution_count":            new_soul.get("evolution_count", 0),
             "selbstverstaendnis_preview": new_soul.get("selbstverstaendnis", "")[:100],
         })
-    # NOTE: run_soul_cycle() is no longer called here ─ it now runs after
-    # every completed Duo loop. Calling it here too caused double-decay:
-    # insights lost 0.16 instead of 0.08 per cycle.
 
 
 async def _maybe_trigger_soul_evolution(run_count: int):
@@ -95,5 +92,3 @@ async def _maybe_trigger_soul_evolution(run_count: int):
             "evolution_count":            new_soul.get("evolution_count", 0),
             "selbstverstaendnis_preview": new_soul.get("selbstverstaendnis", "")[:100],
         })
-    # NOTE: run_soul_cycle() removed here ─ runs after every Duo loop now.
-    # Previously caused double-decay when soul evolution + duo completion coincided.

@@ -2534,6 +2534,18 @@ textarea.fld-input{resize:vertical;line-height:1.5}
 .skill-detail{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx);line-height:1.5;padding:0 0 8px 15px}
 .skill-meta{font-size:9px;color:var(--tx2)}
 .skill-meta.path{word-break:break-all;opacity:.75}
+.skill-use{height:24px;font-size:10px;padding:0 8px;margin-top:6px}
+.skill-item.off .skill-use{display:none}
+.skill-worker summary,.insight-group summary{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx);cursor:pointer;padding:4px 0}
+.note-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:5px 0 5px 15px;
+  border-top:1px solid var(--b);font-family:'IBM Plex Mono',monospace}
+.note-text{font-size:11px;color:var(--tx);line-height:1.5}
+.note-row.removed .note-text{text-decoration:line-through;color:var(--tx2)}
+.note-del{height:20px;font-size:9px;padding:0 6px;flex-shrink:0}
+/* what a run used or learned: a quiet line in the chat */
+.run-note{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);width:100%;max-width:640px}
+.run-note summary{cursor:pointer}
+.run-note .skill-item{margin-top:6px}
 .skill-del{height:24px;font-size:10px;padding:0 8px;margin-top:6px;border-color:rgba(192,96,96,.4);color:#c06060}
 .skill-del:hover{border-color:#d07070;color:#d07070}
 .skill-body{white-space:pre-wrap;max-height:220px;overflow:auto;margin:6px 0 0;padding:6px 8px;background:var(--bg);

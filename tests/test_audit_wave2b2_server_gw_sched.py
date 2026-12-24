@@ -304,10 +304,6 @@ def test_learning_safe_parse_and_locks() -> None:
     finally:
         LI._memory = orig_mem
 
-    li_src = (ROOT / "learning" / "insights.py").read_text(encoding="utf-8")
-    check("insights guards float(confidence) against invalid strings",
-          '_confidence = float(_ie.get("confidence", 0.5))\n                except (TypeError, ValueError):' in li_src)
-
 
 # ── 5. hivemind_gateway/bridge.py & main.py ────────────────────────────────
 

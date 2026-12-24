@@ -10,7 +10,6 @@ of this path; the runner yields this generator last.
 from __future__ import annotations
 
 import dataclasses
-import inspect
 from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from typing import TYPE_CHECKING
@@ -29,21 +28,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger("hivemind.duo")
 
 
-def _accepts_kwarg(fn, name: str) -> bool:
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return False
-    if name in sig.parameters:
-        return True
-    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-
-
-_ABORTED_LEARNING = object()
-
-
 async def _await_with_abort(coro, abort_check: Callable[[], bool], poll_s: float = 0.25):
-    """Await *coro*, cancelling it promptly when *abort_check()* turns True."""
+    """Await *coro*, cancelling it promptly when *abort_check()* turns True: None then."""
     task = asyncio.ensure_future(coro)
     try:
         while not task.done():
@@ -51,7 +37,7 @@ async def _await_with_abort(coro, abort_check: Callable[[], bool], poll_s: float
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
-                return _ABORTED_LEARNING
+                return None
             await asyncio.wait({task}, timeout=poll_s)
         return task.result()
     except asyncio.CancelledError:
@@ -62,80 +48,56 @@ async def _await_with_abort(coro, abort_check: Callable[[], bool], poll_s: float
 
 
 async def _learn_from_run_stream(
-    ctx, *, workspace: str, files: list[str], verdict, issues: list[str],
-    focus: list[str], tx, preferred_model: str = "",
+    ctx, *, workspace: str, files: list[str], issues: list[str],
+    tx, answer: str = "", preferred_model: str = "",
 ) -> AsyncIterator[dict]:
-    """New notes, then merge and save them, then at most one skill from the
-    repeated ones: each step works on what the last one stored and reports
-    visible [Learning] status events before the run ends."""
-    from learning.insights import changes_excerpt
+    """Bring the project's notes up to date, then write at most one skill from
+    a lesson that came up in several runs. Its results stay in the chat
+    (`keep`), with the notes and the skill for the UI to show."""
+    from learning.insights import changes_excerpt, run_report
+
+    if not files:
+        return
 
     def _aborted() -> bool:
         return bool(getattr(ctx, "run_id", None) and is_ctx_aborted(ctx))
 
-    if files and not _aborted():
-        yield {"type": "status", "content": "[Learning] Extracting project insights…"}
-        try:
-            changes = await asyncio.to_thread(changes_excerpt, files, workspace, tx)
-        except (OSError, ValueError, RuntimeError) as _ce_err:
-            logger.warning("[Learning] changes_excerpt failed: %s", _ce_err)
-            changes = ""
-        _ie_kwargs: dict = dict(
-            task=ctx.user_input, written_files=files, critic_verdict=verdict,
-            critic_issues=issues, workspace=workspace, changes=changes,
-        )
-        if preferred_model and _accepts_kwarg(ctx.run_insight_extractor, "preferred_model"):
-            _ie_kwargs["preferred_model"] = preferred_model
-        _ie_res = await _await_with_abort(ctx.run_insight_extractor(**_ie_kwargs), _aborted)
-        if _ie_res is _ABORTED_LEARNING:
-            yield {"type": "status", "content": "[Learning] Stopped."}
-            return
-        if isinstance(_ie_res, tuple) and len(_ie_res) in (2, 3):
-            _saved_n = _ie_res[0]
-            _used_mdl = _ie_res[1]
-            _issue = _ie_res[2] if len(_ie_res) == 3 else ""
-            _mdl_sfx = f" ({_used_mdl})" if _used_mdl else ""
-            if _saved_n > 0:
-                yield {"type": "status", "content": f"[Learning] Saved {_saved_n} project insight(s){_mdl_sfx}."}
-            elif _issue in ("low RAM", "busy", "no model available"):
-                yield {"type": "status", "content": f"[Learning] Insight extraction skipped ({_issue})."}
-            elif _issue:
-                yield {"type": "status", "content": f"[Learning] Insight extraction failed — {_issue}{_mdl_sfx}."}
-            else:
-                yield {"type": "status", "content": "[Learning] No new project insights."}
-    if not ctx.pipeline.memory or _aborted():
+    def _result(text: str, **shown) -> dict:
+        return {"type": "status", "content": text, "keep": True, **shown}
+
+    if _aborted():
         return
-    await asyncio.to_thread(
-        ctx.run_soul_cycle, ctx.pipeline.memory, ctx.settings, focus, workspace=workspace)
+    yield {"type": "status", "content": "🧠 Updating project notes…"}
+    try:
+        changes = await asyncio.to_thread(changes_excerpt, files, workspace, tx)
+    except (OSError, ValueError, RuntimeError) as _ce_err:
+        logger.warning("[Learning] changes_excerpt failed: %s", _ce_err)
+        changes = ""
+    report = run_report(ctx.user_input, files, answer, list(dict.fromkeys(ctx.fixes)), issues, changes)
+    _ie_res = await _await_with_abort(
+        ctx.run_insight_extractor(report, workspace, preferred_model=preferred_model), _aborted)
+    if _ie_res is None:
+        return
+    _notes, _used_mdl, _issue = _ie_res
+    if _notes:
+        _states = [n["state"] for n in _notes]
+        _counts = ", ".join(f"{_states.count(s)} {s}" for s in dict.fromkeys(_states))
+        yield _result(f"🧠 Project notes: {_counts}", notes=_notes)
+    elif _issue in ("low RAM", "busy", "no model available"):
+        yield _result(f"🧠 Project notes skipped ({_issue})")
+    elif _issue:
+        yield _result(f"🧠 Project notes failed: {_issue} ({_used_mdl})")
     if ctx.settings.get("soul_skill_writing", False) and not _aborted():
-        yield {"type": "status", "content": "[Learning] Checking repeated notes for a new skill…"}
-        _sd_kwargs: dict = {}
-        if preferred_model and _accepts_kwarg(ctx.run_skill_distillation, "preferred_model"):
-            _sd_kwargs["preferred_model"] = preferred_model
+        yield {"type": "status", "content": "🧩 Checking repeated notes for a new skill…"}
         _sd_errors: list[str] = []
-        if _accepts_kwarg(ctx.run_skill_distillation, "errors_out"):
-            _sd_kwargs["errors_out"] = _sd_errors
-        _created = await _await_with_abort(ctx.run_skill_distillation(workspace, **_sd_kwargs), _aborted)
-        if _created is _ABORTED_LEARNING:
-            yield {"type": "status", "content": "[Learning] Stopped."}
+        _created = await _await_with_abort(ctx.run_skill_distillation(
+            workspace, report=report, preferred_model=preferred_model, errors_out=_sd_errors), _aborted)
+        if _created is None:
             return
         if isinstance(_created, str) and _created:
-            yield {
-                "type": "status",
-                "content": f"[Learning] Created skill '{_created}' (disabled — turn on in Skills).",
-            }
+            yield _result(f"🧩 New skill from a repeated note: {_created}. It is off until you turn it on.", skill=_created)
         elif _sd_errors:
-            yield {"type": "status", "content": f"[Learning] Skill writing skipped — {_sd_errors[-1]}."}
-
-
-async def _learn_from_run(ctx, *, workspace: str, files: list[str], verdict, issues: list[str],
-                          focus: list[str], tx, preferred_model: str = "") -> None:
-    """Drain _learn_from_run_stream() for non-streaming callers/tests."""
-    async for _ev in _learn_from_run_stream(
-        ctx, workspace=workspace, files=files, verdict=verdict,
-        issues=issues, focus=focus, tx=tx, preferred_model=preferred_model,
-    ):
-        pass
+            yield _result(f"🧩 Skill writing skipped: {_sd_errors[-1]}")
 
 
 async def _duo_run_finalize(ctx, ps):
@@ -308,7 +270,7 @@ async def _duo_run_finalize(ctx, ps):
             })
     # ── Insight Extractor + Skill Distillation: part of the run ──────────
     # Runs BEFORE done_event and BEFORE _duo_final_cleanup evicts the coder
-    # so the warm model stays loaded and the UI shows [Learning] progress.
+    # so the warm model stays loaded and the UI shows the progress.
     _distill_on = bool(
         ctx.settings.get("soul_skill_distillation", False)
         or ctx.settings.get("soul_skill_writing", False)
@@ -317,10 +279,9 @@ async def _duo_run_finalize(ctx, ps):
         from tools.workspace import get_transaction
         async for _lev in _learn_from_run_stream(
             ctx, workspace=ps._ws_str, files=list(ps._written_files),
-            verdict=ps.carry.get("final_verdict"),
             issues=list(ps.carry.get("critic_issues") or []),
-            focus=list(ps.carry.get("_recent_focus_paths") or []),
             tx=get_transaction(),
+            answer=str(ps.carry.get("answer") or ""),
             preferred_model=str(ps.carry.get("exec_mdl") or ""),
         ):
             yield await ctx.emit(_lev)
@@ -350,9 +311,6 @@ async def _duo_run_finalize(ctx, ps):
             spawn(ps.carry["_warm_workers_fn"](list(_wk_slots_run),
                                                ps.carry["exec_mdl"], pin=True))
     spawn(_refresh_judge_keepalive())
-    if (ctx.pipeline.memory
-            and hasattr(ctx.pipeline.memory, "flush_insights_if_dirty")):
-        spawn(asyncio.to_thread(ctx.pipeline.memory.flush_insights_if_dirty))
     # Keep the vision slot warm
     _vis_mdl = ctx.vision_cfg.get("model", "") if ctx.vision_cfg.get("enabled") else ""
     if _vis_mdl:

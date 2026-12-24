@@ -329,12 +329,12 @@ from hivemind_gateway import main as GW_MAIN  # noqa: E402
 _hl = GW_RENDER.mark_commands_html(
     "• /mode agentic - thorough\n"
     "• /mode chat - web only\n"
-    "/ctx <number> asks, /restrict on|off, /cron add every 10m\n"
+    "/ctx <number> asks, /ctx coder 32k, /restrict on|off, /cron add every 10m\n"
     "Bare /mode and /help stay clickable. Ignore /usr/bin/git and /gate off!"
 )
 check("only complete commands become copyable; placeholders and bare commands stay tappable",
       re.findall("<code>(.*?)</code>", _hl) == ["/mode agentic", "/mode chat", "/gate off"]
-      and "/ctx &lt;number&gt;" in _hl, repr(_hl))
+      and "/ctx &lt;number&gt;" in _hl and "<code>/ctx coder</code>" not in _hl, repr(_hl))
 _help = GW_RENDER.mark_commands_html(GW_CMD.HELP_TEXT)
 check("/help keeps every command tappable",
       all(f"\n{s['usage'].split(' ')[0]}" in _help for s in GW_CMD.COMMAND_SPEC.values()) and "<code>/mode chat</code>" in _help)

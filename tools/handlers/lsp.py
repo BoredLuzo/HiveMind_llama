@@ -774,6 +774,10 @@ async def _inline_tool_lsp_definition(args: dict, workspace: Path,
                           empty=f"(no definition found at {display})")
 
 
+_STILL_READING = ("\n(INCOMPLETE: the language server has just started and is still reading the project - "
+                  "ask again in a moment before you rely on this list)")
+
+
 async def _inline_tool_lsp_references(args: dict, workspace: Path,
                                       workspace_lock) -> str:
     tool = "lsp_references"
@@ -786,11 +790,13 @@ async def _inline_tool_lsp_references(args: dict, workspace: Path,
     except _ArgError as exc:
         return _tool_error_response("INVALID_ARGUMENT", str(exc), tool=tool)
     try:
+        complete = await mgr.settle(p)
         locs = await mgr.references(p, line - 1, char - 1)
     except _lsp.LspError as exc:
         return _err_failed(tool, exc)
     cap = _coerce_int(_lsp_settings().get("lsp_max_results"), 50, 1, 500)
-    return _fmt_locations(workspace, locs, cap, empty="(no references found)")
+    return (_fmt_locations(workspace, locs, cap, empty="(no references found)")
+            + ("" if complete else _STILL_READING))
 
 
 async def _inline_tool_lsp_hover(args: dict, workspace: Path,
@@ -853,7 +859,8 @@ async def _inline_tool_lsp_workspace_symbols(args: dict, workspace: Path,
     except _lsp.LspError as exc:
         return _err_failed(tool, exc)
     cap = _coerce_int(_lsp_settings().get("lsp_max_results"), 50, 1, 500)
-    return _fmt_workspace_symbols(workspace, syms, cap, query)
+    complete = bool(getattr(mgr, "last_workspace_complete", True))
+    return _fmt_workspace_symbols(workspace, syms, cap, query) + ("" if complete else _STILL_READING)
 
 
 async def _inline_tool_lsp_code_actions(args: dict, workspace: Path,
@@ -898,6 +905,7 @@ async def _inline_tool_lsp_rename(args: dict, workspace: Path,
     except _ArgError as exc:
         return _tool_error_response("INVALID_ARGUMENT", str(exc), tool=tool)
     try:
+        complete = await mgr.settle(p)
         edit = await mgr.rename(p, line - 1, char - 1, new_name)
     except _lsp.LspError as exc:
         return _err_failed(tool, exc)
@@ -905,7 +913,7 @@ async def _inline_tool_lsp_rename(args: dict, workspace: Path,
         return (f"(no symbol to rename at {_rel(workspace, p)}:"
                 f"{line}:{char} - the server refused the rename; "
                 f"nothing was changed)")
-    return _summarize_rename(workspace, edit, new_name)
+    return _summarize_rename(workspace, edit, new_name) + ("" if complete else _STILL_READING)
 
 
 # ── lsp_format (2026-10-31, P2): server-driven formatting ────────────────────

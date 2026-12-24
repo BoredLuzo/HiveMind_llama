@@ -468,15 +468,18 @@ function renderImgPreview() {
 
 
 // -- Chat History ----------------------------------------------
+function _fmtRunTime(s) {
+  var whole = Math.round(s);
+  return whole >= 60 ? Math.floor(whole / 60) + 'm ' + whole % 60 + 's' : Math.round(s * 10) / 10 + 's';
+}
+
 // RUN-STATS LINE (2026-10-23): one muted line under the final answer —
 // DeepSeek-style: small by default, the full detail (model, prompt, requests)
 // on hover. Persisted with the chat as msg.stats so a reloaded chat shows it.
 function _fmtStatsLine(stats) {
   var bits = [];
   var s = parseFloat(stats.elapsed) || 0;
-  var whole = Math.round(s);
-  if (whole >= 60) bits.push(Math.floor(whole / 60) + 'm ' + whole % 60 + 's');
-  else if (s > 0) bits.push(Math.round(s * 10) / 10 + 's');
+  if (s > 0) bits.push(_fmtRunTime(s));
   if (stats.out > 0) bits.push(_fmtTokens(stats.out) + ' tok');
   if (stats.cached > 0) bits.push(_fmtTokens(stats.cached) + ' cached');
   if (stats.tps > 0) bits.push((Math.round(stats.tps * 10) / 10) + ' t/s');

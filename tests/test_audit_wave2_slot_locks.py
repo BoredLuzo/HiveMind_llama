@@ -634,6 +634,22 @@ async def test_port_lock_released_during_recovery_and_sleep():
         f" (post={lc_post_locks} rec={lc_recover_locks} sleep={lc_sleep_locks})",
     )
 
+    # (a2) a long plain answer counts as use of its model, chunk by chunk
+    slot_lt = ModelSlot(0)
+    client_lt = LC.LlamaClient()
+    await client_lt._client.aclose()
+    client_lt._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(
+        200, text=sse_ok, headers={"content-type": "text/event-stream"}, request=request)))
+    used_during: list[float] = []
+    try:
+        with mock.patch.object(LC.manager, "ensure_loaded", new=_fake_ensure_loaded), \
+             mock.patch.object(client_lt, "_acquire_slot", new=lambda _port: slot_lt):
+            async for _tok in client_lt.chat_stream("test:1b", [{"role": "user", "content": "hi"}], ctx=2048):
+                used_during.append(slot_lt.last_used)
+    finally:
+        await client_lt._client.aclose()
+    check("a streamed chunk refreshes the idle time of its model", used_during and used_during[0] > 0.0)
+
     # (b) stream_chat_chunks: 503 -> sleep -> 200 SSE
     port_sc = 19102
     lock_sc = T.get_port_lock(port_sc)

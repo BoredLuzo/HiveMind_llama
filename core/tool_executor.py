@@ -160,7 +160,7 @@ class ToolExecHooks:
     on_tool_result: Callable[[str, dict, str], Awaitable[bool | str | None]] | None = None
     # ^ (tool_name, args, result) -> True ends the run (stuck detection), a
     #   string is a hint for the model and the run goes on
-    remember_insight: Callable[..., Awaitable] | None = None
+    note_fix: Callable[[str], None] | None = None  # what failed first and worked after a change
     evict_model: Callable[[str], Awaitable] | None = None
 
 
@@ -177,7 +177,6 @@ class ToolExecResult:
     verify_last_ok_serial: int = 0
     last_run_bash_failure: dict | None = None
     changed_since_failure: set = field(default_factory=set)
-    last_learned_insight_sig: str = ""
     recent_focus_paths_updated: list = field(default_factory=list)
     last_tool_name: str = ""       # for plan tracker
     last_tool_result: str = ""     # for plan tracker
@@ -1220,8 +1219,7 @@ async def _execute_tool_round_impl(
         verify_mutation_serial=trs.verify_mutation_serial,
         verify_last_ok_serial=trs.verify_last_ok_serial,
         last_run_bash_failure=trs.last_run_bash_failure,
-        changed_since_failure=trs.changed_since_failure,
-        last_learned_insight_sig=trs.last_learned_insight_sig)
+        changed_since_failure=trs.changed_since_failure)
     _dname = _dresult = ""
     # LADDER-PERSIST (2026-09-09): ladder counters live in trs across rounds.
     if trs.total_tool_errors is None:

@@ -282,6 +282,44 @@ def _test_quality_filters():
               offsite_out.startswith("[web_search: No results")
               and "wikipedia.org" not in offsite_out,
               offsite_out[:120])
+
+        # Every engine blocked (rescue included): a failed search, not an empty result
+        class _BlockedClient:
+            async def get(self, url, params=None, **kw):
+                return _FakeResp({"results": [], "unresponsive_engines": [
+                    ["google", "CAPTCHA"], ["bing", "too many requests"]]})
+
+        async def _blocked_client():
+            return _BlockedClient()
+
+        websearch._get_client_async = _blocked_client
+        websearch._SEARCH_CACHE.clear()
+        blocked_out = asyncio.run(websearch.web_search("widgets site:example.org", 3))
+        check("all engines blocked: says the search failed and names them",
+              "FAILED" in blocked_out and "google: CAPTCHA" in blocked_out and "bing" in blocked_out
+              and "No results" not in blocked_out,
+              blocked_out[:200])
+
+        # One slow/blocked engine when other engines still responded -> No results, not FAILED
+        class _PartialClient:
+            async def get(self, url, params=None, **kw):
+                return _FakeResp({
+                    "results": [
+                        {"title": "Unrelated", "url": "https://other.invalid/x",
+                         "content": "Nothing here", "engine": "yahoo", "score": 1.0}
+                    ],
+                    "unresponsive_engines": [["qwant", "timeout"]],
+                })
+
+        async def _partial_client():
+            return _PartialClient()
+
+        websearch._get_client_async = _partial_client
+        websearch._SEARCH_CACHE.clear()
+        partial_out = asyncio.run(websearch.web_search("widgets site:example.org", 3))
+        check("single engine timeout while others answered: No results, not FAILED",
+              partial_out.startswith("[web_search: No results") and "FAILED" not in partial_out,
+              partial_out[:200])
     finally:
         websearch._get_client_async = orig_client
         websearch.configure(host=orig_host, enabled=orig_en,

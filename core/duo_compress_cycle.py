@@ -643,7 +643,7 @@ async def _duo_compress_cycle(ctx, ps):
         _masked_n = 0
         if hasattr(_tool_ctx_lru, "candidates") and hasattr(_tool_ctx_lru, "mark_evicted"):
             _lru_evicted_before = {
-                id(_e): bool(getattr(_e, "evicted", False))
+                id(_e): bool(_e.get("evicted"))
                 for _e in (getattr(_tool_ctx_lru, "_entries", None) or [])
             }
             _masked_n = _evict_stale_tool_outputs(
@@ -663,7 +663,7 @@ async def _duo_compress_cycle(ctx, ps):
         else:
             for _e in (getattr(_tool_ctx_lru, "_entries", None) or []):
                 if id(_e) in _lru_evicted_before:
-                    _e.evicted = _lru_evicted_before[id(_e)]
+                    _e["evicted"] = _lru_evicted_before[id(_e)]
             _rule_msgs, _rule_evicted = _compress_rule_based(
                 messages=_msgs_before_compress,
                 target_tokens=_mask_target,

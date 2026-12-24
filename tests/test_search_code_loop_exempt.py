@@ -73,7 +73,7 @@ class _Hooks:
     async def on_tool_result(self, name, args, result):
         return None
 
-    async def remember_insight(self, *a, **k):
+    async def note_fix(self, *a, **k):
         pass
 
     async def evict_model(self, model):
@@ -86,7 +86,7 @@ def _fresh_state():
         duo_deadline_at=time.monotonic() + 60,
         verify_mutation_serial=0, verify_last_ok_serial=0,
         last_run_bash_failure=None, changed_since_failure=set(),
-        last_learned_insight_sig="", last_too_large_path=[None],
+        last_too_large_path=[None],
         tool_error_retries={}, call_sigs=[],
         recent_focus_paths=[], file_changes={}, duo_seen_web_queries=set(),
         cached_coder_port=[None], task_complete_blocked_count=None,

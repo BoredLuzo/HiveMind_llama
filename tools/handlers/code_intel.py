@@ -248,11 +248,21 @@ def _lstat_regular_nonlink(fp: Path) -> bool:
     return stat.S_ISREG(st.st_mode)
 
 
+def _path_missing(tool: str, path: Path) -> str:
+    """A mistyped path must not read like a finished search without a match."""
+    what = "is a file, not a folder" if path.is_file() else "does not exist"
+    return _tool_error_response(
+        "PATH_NOT_FOUND", f"'{path}' {what}. Nothing was searched. Use list_dir to see what is there.",
+        tool=tool)
+
+
 async def _inline_tool_find_files(args: dict, workspace: Path, workspace_lock: str | None) -> str:
     pattern = args.get("pattern", "**/*")
     base = _inline_resolve_path(workspace, args.get("path", "."))
     if err := _inline_check_workspace(base, workspace_lock, "find_files"):
         return err
+    if not base.is_dir():
+        return _path_missing("find_files", base)
     try:
         offset = max(0, int(args.get("offset") or 0))
     except (TypeError, ValueError):
@@ -429,6 +439,8 @@ async def _inline_tool_search_code(args: dict, workspace: Path, _workspace_lock:
         _sc_p = _sc_raw
     if err := _inline_check_workspace(_sc_p, _workspace_lock, "search_code"):
         return err
+    if not _sc_p.exists():
+        return _path_missing("search_code", _sc_p)
     path = str(_sc_p)
     _is_dir = _sc_p.is_dir()
     _is_win = sys.platform == "win32"
@@ -539,7 +551,8 @@ async def _inline_tool_search_code(args: dict, workspace: Path, _workspace_lock:
                 _r = _r[:7960] + "\n... (output truncated)"
             return f"[search_code: {pattern}]\n{_r}"
         if _backend_completed:
-            return "(no matches — search completed, nothing found)"
+            return "(no matches — search completed, nothing found" + (
+                "; hidden files and files in .gitignore are not searched)" if _is_dir and _argv[0] == "rg" else ")")
 
     # PYTHON-FALLBACK (3rd backend): original pattern, ReDoS- and time-bounded
     _fb_error = False
@@ -579,18 +592,39 @@ def _python_content_search(
         )
     try:
         rx = re.compile(pattern)
+        as_text = False
     except re.error:
         rx = re.compile(re.escape(pattern))
+        as_text = True
     try:
         _abs_root = root.resolve()
     except (OSError, ValueError):
         return None
+    hits: list[str] = []
+    too_big: list[str] = []
+    more_files = False
+
+    def _answer(stopped: str = "") -> str | None:
+        """The hits plus what was NOT searched. None: everything was searched and nothing matched."""
+        missed = [stopped] if stopped else []
+        if too_big:
+            missed.append(f"files over {max_file_bytes // 1000} KB ({', '.join(too_big[:3])}"
+                          + (f" and {len(too_big) - 3} more)" if len(too_big) > 3 else ")"))
+        if more_files:
+            missed.append(f"everything after the first {max_files} files")
+        notes = [f"... (NOT searched: {'; '.join(missed)} - pass a narrower path)"] if missed else []
+        if as_text:
+            notes.append("... (not a valid regex, searched as plain text)")
+        return "\n".join((hits or ["(no matches in what was searched)"]) + notes) if hits or notes else None
+
     if root.is_file():
         if root.is_symlink() or _is_junction(root) or is_secret_path(root, root.parent):
             return None
+        max_file_bytes *= 40  # one file named on purpose, the time limit still holds
         try:
             if root.stat().st_size > max_file_bytes:
-                return None
+                too_big.append(root.name)
+                return _answer()
         except OSError:
             return None
         files = [root]
@@ -609,6 +643,7 @@ def _python_content_search(
             dns[:] = _kept_dirs
             for fn in sorted(fns):
                 if len(files) >= max_files:
+                    more_files = True
                     break
                 p = dp_path / fn
                 if p.is_symlink() or _is_junction(p):
@@ -621,20 +656,18 @@ def _python_content_search(
                     continue
                 try:
                     if p.stat().st_size > max_file_bytes:
+                        too_big.append(p.relative_to(root).as_posix())
                         continue
                 except OSError:
                     continue
                 files.append(p)
-            if len(files) >= max_files:
+            if more_files:
                 break
     deadline = time.monotonic() + max_seconds
-    hits: list[str] = []
+    timed_out = f"the rest after {max_seconds:.0f} s (search timed out)"
     for fp in files:
         if time.monotonic() > deadline:
-            if hits:
-                hits.append("... (search timed out)")
-                return "\n".join(hits)
-            return None
+            return _answer(timed_out)
         try:
             data = fp.read_bytes()
         except OSError:
@@ -647,13 +680,10 @@ def _python_content_search(
             text = data.decode("latin-1", errors="replace")
         for ln, line in enumerate(text.splitlines(), 1):
             if (ln & 255) == 0 and time.monotonic() > deadline:
-                if hits:
-                    hits.append("... (search timed out)")
-                    return "\n".join(hits)
-                return None
+                return _answer(timed_out)
             if rx.search(line[:max_line_chars]):
                 hits.append(f"{fp}:{ln}: {line.strip()[:200]}")
                 if len(hits) >= max_results:
                     hits.append("... (truncated)")
                     return "\n".join(hits)
-    return "\n".join(hits) if hits else None
+    return _answer()

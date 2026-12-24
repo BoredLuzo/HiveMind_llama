@@ -203,6 +203,8 @@ def find_references_report(path_or_root: str | Path, symbol: str, max_items: int
 
     if hits == 0:
         out.append("(no references found)")
+    if len(files) >= max_files:
+        out.append(f"(NOT searched: everything after the first {max_files} files - pass a narrower path)")
     out.append(f"[summary] files_scanned={scanned} hits={hits}")
     return "\n".join(out)
 

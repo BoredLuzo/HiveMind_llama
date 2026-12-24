@@ -267,12 +267,8 @@ class _BridgeRelayMixin:
                     # what comes after it
                     if _cev.get("name") != "task_complete":
                         m["answer_sent_upto"] = len(m["answer_parts"])
-                    # pre-count so a repeat loop already running before
-                    # the adoption dedupes instead of re-flooding
                     _tl = self._tool_line(_cev)
                     if _tl:
-                        _saw = m.setdefault("tool_relay_seen", {})
-                        _saw[_tl] = _saw.get(_tl, 0) + 1
                         # CATCHUP-TOOL-DIGEST (2026-10-11): tool calls made
                         # before the mirror bound were relayed never (user request,
                         # translated: "all tool calls, not only write/read"). The last

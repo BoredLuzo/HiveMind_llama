@@ -37,6 +37,8 @@ COMMAND_SPEC: dict[str, dict] = {
                            "/mode agentic - duo + agentic loop (thorough, slower)",
                            "/mode chat - quick talk + web only, NO file tools",
                            "/mode browser - no own mode, use the one set in the browser")},
+    "setup":    {"usage": "/setup", "group": "model",
+                 "desc": "mode, model, planner, context, web search: see and change it on one card"},
     "new":      {"usage": "/new", "group": "steer",
                  "desc": "start a fresh HiveMind chat (clears default_workspace)"},
     "chat":     {"usage": "/chat [number|id|auto]", "group": "steer",
@@ -63,11 +65,18 @@ COMMAND_SPEC: dict[str, dict] = {
     "setmodel": {"usage": "/setModel <number>", "group": "model",
                  "desc": "the same with the number right away"},
     "cancel":   {"usage": "/cancel", "group": "model",
-                 "desc": "clear model/ctx overrides for phone runs"},
-    "ctx":      {"usage": "/ctx <number|off>", "group": "model",
-                 "desc": "context size for duo runs (bare = buttons)"},
-    "planner":  {"usage": "/planner <number|off>", "group": "model",
-                 "desc": "separate planner model for duo runs (bare = buttons)"},
+                 "desc": "everything on /setup as in the browser again"},
+    "ctx":      {"usage": "/ctx [coder|planner] <number|off>", "group": "model",
+                 "desc": "context size for phone runs (bare = buttons)",
+                 "extra": ("/ctx 32k - chat, coder and planner",
+                           "/ctx planner 32k - only the planner (coder = chat and coder)",
+                           "/ctx off - as in the browser")},
+    "planner":  {"usage": "/planner <on|off|browser|number>", "group": "model",
+                 "desc": "planner on or off for phone runs, and its model (bare = buttons)",
+                 "extra": ("/planner <number> - use this model and switch the planner on",
+                           "/planner browser - as in the browser")},
+    "web":      {"usage": "/web <on|off|browser>", "group": "model",
+                 "desc": "web search for phone runs"},
     "effort":   {"usage": "/effort [auto|off|low|medium|high|max|0.85]", "group": "model",
                  "desc": "thinking effort for phone runs (bare = buttons)",
                  "extra": ("/effort <level> - Direct/Coder thinking effort, also a number like 0.85",
@@ -111,15 +120,22 @@ COMMAND_SPEC: dict[str, dict] = {
 COMMAND_WHITELIST: dict[str, str] = {k: v["desc"] for k, v in COMMAND_SPEC.items()}
 
 
+_PLACEHOLDER_WORDS = frozenset({"number", "id", "path", "seconds", "code"})
+
+
 def _ready_command_re() -> re.Pattern[str]:
     """Commands that can be sent as they stand ("/mode chat"), from the choices
     in the usage strings. No placeholders ("/ctx <number>") and no choice lists
     ("/gate on|off"): copied, those would do nothing."""
     parts = []
     for name, spec in COMMAND_SPEC.items():
-        choices = re.search(r"[<\[](.+)[>\]]", spec["usage"])
-        if choices:
-            parts.append(f"{name} +(?:{'|'.join(map(re.escape, choices.group(1).split('|')))})")
+        groups = re.findall(r"[<\[]([^>\]]+)[>\]]", spec["usage"])
+        if not groups:
+            continue
+        vals = [v for v in groups[-1].split("|")
+                if v and v not in _PLACEHOLDER_WORDS and "…" not in v]
+        if vals:
+            parts.append(f"{name} +(?:{'|'.join(map(re.escape, vals))})")
     return re.compile(rf"(?<![\w/])/(?:{'|'.join(parts)})(?![\w|])", re.IGNORECASE)
 
 
@@ -187,6 +203,8 @@ def help_keyboard() -> dict:
     return {"inline_keyboard": rows}
 
 
+BACK_TO_SETUP = {"text": "‹ All settings", "callback_data": "run:setup:"}
+
 EFFORT_LEVELS = ("auto", "off", "low", "medium", "high", "max")
 
 
@@ -197,7 +215,7 @@ def effort_keyboard(target: str, current: str) -> dict:
                 "callback_data": f"effort:{target}:{lvl}"} for lvl in EFFORT_LEVELS]
     other = ("planner", "Planner effort …") if target == "coder" else ("coder", "Coder effort …")
     return {"inline_keyboard": [buttons[:3], buttons[3:], [
-        {"text": other[1], "callback_data": f"effort:{other[0]}:"}]]}
+        {"text": other[1], "callback_data": f"effort:{other[0]}:"}], [BACK_TO_SETUP]]}
 
 
 def mode_keyboard(current: str) -> dict:
@@ -207,12 +225,15 @@ def mode_keyboard(current: str) -> dict:
 
     return {"inline_keyboard": [
         [button(m, f"/mode {m}") for m in ("auto", "agentic", "chat")],
-        [button("pipeline", "/mode pipeline"), button("browser", "Same as in the browser")]]}
+        [button("pipeline", "/mode pipeline"), button("browser", "Same as in the browser")],
+        [BACK_TO_SETUP]]}
 
 
 # Commands that list something to pick from when sent without a value. The
 # next message may be just the number.
-PICKERS = ("setmodel", "planner", "preset", "ctx", "chat")
+PICKERS = ("setup", "web", "setmodel", "planner", "preset", "ctx", "chat")
+# Commands whose value is part of the /setup card: the answer is that card.
+SETUP_COMMANDS = ("setup", "web", "setmodel", "planner", "preset", "ctx", "cancel")
 # Commands with a few fixed values: shown as buttons below the current state.
 _FIXED_CHOICES = {"follow": ("on", "off"), "decider": ("on", "off", "shadow"),
                   "tools": ("off", "websearch", "research", "mcp", "python", "full", "browser"),

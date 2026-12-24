@@ -71,7 +71,7 @@ from utils.math import percentile_float as _percentile_float
 from tools.websearch import _safe_web_search
 from hive_functions.prompts import VISION_AGENT_PROMPT
 from hive_functions.soul_engine import (
-    build_soul_prompt_layer, load_soul, run_soul_cycle,
+    build_soul_prompt_layer, load_soul,
 )
 
 logger = logging.getLogger("hivemind.chat_run")
@@ -329,7 +329,8 @@ async def _run_stream_locked(
         except (AttributeError, TypeError):
             _d.details["judge_verdict"] = {}
         if _d.route == "agentic":
-            duo_config.planner = bool(_d.planner)
+            # Auto may skip the planner, it never turns on one that is switched off
+            _d.planner = duo_config.planner = bool(_d.planner and duo_config.planner)
         logger.info(
             "[DECIDER] route=%s planner=%s source=%s conf=%.2f escalated=%s latency=%.0fms",
             _d.route, _d.planner, _d.source, _d.confidence, _d.escalated, _d.latency_ms)
@@ -649,8 +650,7 @@ async def _run_stream_locked(
         if stop_reason == "completed":
             try:
                 from infra.notify import notify_run_completed
-                _cmsg = str(extra.get("phase_summary", "") if extra else "") or "Run completed successfully"
-                notify_run_completed(_cmsg)
+                notify_run_completed(float(elapsed))
             except Exception as _e:
                 logger.debug("[CHAT-RUN] run_completed notify skipped: %s", _e)
         elif stop_reason not in ("graceful_stop",):
@@ -1071,6 +1071,7 @@ async def _run_stream_locked(
     # _chat_history_seed().
     _hs_ps = _ChatHistorySeedState(
         chat_id=chat_id, mode=mode, duo_config=duo_config,
+        run_settings=_run_settings,
     )
     await _chat_history_seed(_hs_ps)
     _pipeline_mem_ctx = _hs_ps._pipeline_mem_ctx
@@ -1312,7 +1313,6 @@ async def _run_stream_locked(
             registry_get=registry_get,
             get_effective_prompt_with_override=get_effective_prompt_with_override,
             run_peer_ratings=run_peer_ratings,
-            run_soul_cycle=run_soul_cycle,
             get_effective_config=get_effective_config,
             is_aborted_global=_aborted,
             is_aborted_chat=_is_aborted,

@@ -237,8 +237,9 @@ var EVENT_HANDLERS = {
         'CRITICAL STALL':  { icon: '\u2716', color: '#c04040', border: 'rgba(200,64,64,.4)' },
         'GRACE ROUND':     { icon: '\u23F1', color: '#808080', border: 'rgba(128,128,128,.35)' },
         '[CTX':            { icon: '\uD83D\uDCE6', color: '#808080', border: 'rgba(128,128,128,.3)' },
-        '[Learning]':      { icon: '\uD83E\uDDE0', color: '#64a8d8', border: 'rgba(100,168,216,.35)' },
       };
+      // the skill of a run and what it learned: a line that stays
+      if (d.keep) { rmEl('status-el'); addRunNote(d); return; }
       for (var _stKw in _stKeywords) {
         if (_sc.indexOf(_stKw) !== -1) {
           var _stCfg = _stKeywords[_stKw];
@@ -248,9 +249,6 @@ var EVENT_HANDLERS = {
           _stDiv.textContent = _stCfg.icon + ' ' + _sc;
           document.getElementById('chat').appendChild(_stDiv);
           scrollBtmIfNearBottom(60);
-          if (_sc.indexOf('[Learning] Created skill') !== -1 && typeof refreshAllSkillsUIs === 'function') {
-            refreshAllSkillsUIs();
-          }
           return;
         }
       }
@@ -2006,6 +2004,7 @@ var EVENT_HANDLERS = {
   'done': function(d) {
     S._sawDoneEvent = true;
     _toolGenDone();
+    rmEl('status-el');
     try { sessionStorage.removeItem('hm_run_id'); } catch (e) {}
     _cleanupLoadTimers();
     _perfOnDone(d);
@@ -2141,7 +2140,7 @@ var EVENT_HANDLERS = {
     if (d.elapsed) {
       const el = document.getElementById('h-elapsed');
       const val = document.getElementById('h-elapsed-val');
-      var _elapsedTxt = d.elapsed + 's';
+      var _elapsedTxt = _fmtRunTime(parseFloat(d.elapsed) || 0);
       // TOKEN-TRACKER UI (2026-08-25): prefer the server totals (real
       // eval_counts), fallback to the frontend usage_meta accumulation.
       var _genTok = parseInt(d.tokens_generated, 10) || 0;

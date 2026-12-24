@@ -518,6 +518,23 @@ def _test_duo_compress_mode_wiring() -> None:
               and ps_m._est_tokens < 5000 and len(lru_m.evicted_idx) > 0,
               f"calls={llm_spy.await_count} est={ps_m._est_tokens} evicted={len(lru_m.evicted_idx)}")
 
+        # 5a2: masking frees too little, because all files but the first are being edited
+        from hive_functions.memory import ToolContextLRU
+        for n, size, result, expected in ((10, 1, "the oldest outputs go", (6, 0)),
+                                          (5, 3, "only recent ones, so nothing changes", (4, 5))):
+            msgs_e, lru_e = _mk_msgs(n), ToolContextLRU()
+            for i in range(n):
+                msgs_e[3 + 2 * i]["content"] *= size
+                lru_e.register(3 + 2 * i, path=f"C:/ws/f_{i}.py", kind="read_file")
+            msgs_e[3]["content"] = "reading C:/ws/f_0.py"
+            ps_e = _mk_ps(msgs_e, lru=lru_e)
+            ps_e._written_files = [f"C:/ws/f_{i}.py" for i in range(1, n)]
+            asyncio.run(_drain(dcc._duo_compress_cycle(ctx_m, ps_e)))
+            whole = sum("x = 1" in str(m["content"]) for m in ps_e._dtool_msgs if m["role"] == "tool")
+            alive = len(lru_e.candidates())
+            check(f"5a2 {n} outputs, masking frees too little: {result}",
+                  not ps_e.stop and (whole, alive) == expected, f"whole={whole} alive={alive}")
+
         # 5b: partial mode forces partial even when _partial_compression=False
         captured_modes.clear()
         ps_p = _mk_ps(_mk_msgs(8), partial_compression=False)

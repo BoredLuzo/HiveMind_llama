@@ -16,6 +16,7 @@ class RunContext:
     user_input: str = ""
     images: list = field(default_factory=list)
     audio: list = field(default_factory=list)
+    fixes: list[str] = field(default_factory=list)  # commands that failed first and worked after a change
     mode: str = "auto"
     iterations: int = 2
     active_preset: str = ""
@@ -146,7 +147,6 @@ class RunContext:
     registry_get: Callable = lambda *a: ""
     get_effective_prompt_with_override: Callable = lambda *a, **kw: ""
     run_peer_ratings: Callable | None = None
-    run_soul_cycle: Callable = lambda *a, **kw: None
     get_effective_config: Callable = lambda *a, **kw: {}
     is_aborted_global: Callable = lambda *a: False
     clear_resume_block: Callable = lambda *a: None

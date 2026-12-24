@@ -244,7 +244,7 @@ async def _test_handler() -> None:
         async def on_tool_result(self, _n, _a, _r):
             return None
 
-        async def remember_insight(self, *a, **k):
+        async def note_fix(self, *a, **k):
             pass
 
         async def evict_model(self, _m):

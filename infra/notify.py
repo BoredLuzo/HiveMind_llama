@@ -142,5 +142,7 @@ def notify_run_stopped(stop_reason: str, summary: str) -> None:
     notify(f"HiveMind — run finished ({stop_reason})", summary[:200], dedup_sig=f"stop:{stop_reason}")
 
 
-def notify_run_completed(summary: str) -> None:
-    notify("HiveMind — run completed", summary[:200], dedup_sig="stop:completed")
+def notify_run_completed(elapsed_s: float) -> None:
+    """The whole run's time, the same number as under the answer."""
+    m, s = divmod(round(elapsed_s), 60)
+    notify("HiveMind — run completed", f"Finished in {f'{m}m ' if m else ''}{s}s", dedup_sig="stop:completed")

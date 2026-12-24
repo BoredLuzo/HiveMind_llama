@@ -205,8 +205,7 @@ async def get_soul_insights():
         "total": len(snapshot),
         "insights": [
             {
-                "insight": ins.get("insight", "")[:120],
-                "relevance_score": round(float(ins.get("relevance_score", 0)), 3),
+                "insight": ins.get("insight", ""),
                 "source": ins.get("source", "?"),
                 "trigger_path": ins.get("trigger_path", ""),
                 "merge_count": ins.get("merge_count", 1),
@@ -216,6 +215,19 @@ async def get_soul_insights():
             for ins in snapshot[:500]
         ],
     }
+
+
+@router.post("/insights/forget")
+async def forget_insight(req: Request):
+    try:
+        body = await req.json()
+    except (ValueError, RuntimeError):
+        body = None
+    if not isinstance(body, dict) or not _state.pipeline or not _state.pipeline.memory:
+        return JSONResponse({"ok": False, "error": "No such note."}, status_code=400)
+    found = await asyncio.to_thread(_state.pipeline.memory.forget_note,
+                                    str(body.get("workspace") or ""), str(body.get("insight") or ""))
+    return {"ok": found}
 
 
 @router.delete("/insights")

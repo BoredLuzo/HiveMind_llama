@@ -95,6 +95,34 @@ async def _run_all() -> None:
             f"got={len(ff_all_lines)}",
         )
 
+        # ── 1b. An answer never claims more than was searched ──
+        for _tool, _args in (("find_files", {"pattern": "**/*.py", "path": "pkg_99"}),
+                             ("search_code", {"pattern": "Service1", "path": "pkg_99"})):
+            _out = await _run_inline_tool(_tool, _args, workspace_lock=str(ws), tool_mode="duo_core")
+            check(f"{_tool}: a folder that does not exist is an error, not 'no matches'",
+                  "PATH_NOT_FOUND" in _out and "no matches" not in _out, _out[:160])
+        from hive_functions.hivemind_feature.ast_tools import find_references_report
+        from tools.handlers.code_intel import _python_content_search
+        _few = _python_content_search(ws, "Service419", max_files=100) or ""
+        check("search_code says when it stopped at the file limit",
+              "no matches in what was searched" in _few and "after the first 100 files" in _few, _few[:200])
+        (ws / "pkg_00" / "big.log").write_text("x" * 3000 + "\nNEEDLE\n", encoding="utf-8")
+        _big = _python_content_search(ws, "NEEDLE", max_file_bytes=2000) or ""
+        check("search_code names the files it left out for their size", "pkg_00/big.log" in _big, _big[:200])
+        check("the same file named directly is searched",
+              "NEEDLE" in (_python_content_search(ws / "pkg_00" / "big.log", "NEEDLE", max_file_bytes=2000) or ""))
+        (ws / "pkg_00" / "big.log").unlink()
+        _late = _python_content_search(ws, "Service1", max_seconds=-1) or ""
+        check("search_code says when its time was up before the first match", "timed out" in _late, _late[:200])
+        _bad = _python_content_search(ws, "Service1(") or ""
+        check("a broken regex is searched as text and says so", "not a valid regex" in _bad, _bad[:200])
+        check("a complete search without a match stays a plain 'nothing found'",
+              _python_content_search(ws, "NoSuchName") is None)
+        _refs = find_references_report(ws, "Service419", max_files=100)
+        check("find_references says when it stopped at the file limit", "after the first 100 files" in _refs, _refs[-200:])
+        check("find_references over everything has no such note",
+              "NOT searched" not in find_references_report(ws, "Service419"))
+
         # ── 2. Directory get_signatures paginates cleanly across all 420 files ──
         offset = 0
         pages = 0

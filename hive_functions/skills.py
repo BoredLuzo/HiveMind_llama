@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from utils.file import (
-    OTHER_SKILL_FOLDERS, _is_junction, is_link, is_secret_path, project_key, safe_skills_dir,
+    OTHER_SKILL_FOLDERS, _is_junction, is_link, is_secret_path, safe_skills_dir,
 )
 
 logger = logging.getLogger("hivemind.skills")
@@ -47,15 +47,22 @@ def _default_skill() -> dict:
 
 
 def _load_frontmatter(raw: str):
-    """YAML, or the same with the values quoted: other agents accept
-    `description: Use this when: ...`, which is no valid YAML."""
+    """YAML, or the same with the lines quoted that are none on their own:
+    other agents accept `description: Use this when: ...`. The rest stays as
+    it is, or `enabled: false` would become a text and count as on."""
     import yaml as _yaml
+
+    def _quoted(m: re.Match) -> str:
+        try:
+            _yaml.safe_load(m[0])
+            return m[0]
+        except _yaml.YAMLError:
+            return f"{m[1]}: {json.dumps(m[2], ensure_ascii=False)}"
+
     try:
         return _yaml.safe_load(raw)
     except _yaml.YAMLError:
-        quoted = re.sub(r"(?m)^([\w-]+):[ \t]+(?![\"'\[{|>])(.*\S)[ \t]*\r?$",
-                        lambda m: f"{m[1]}: {json.dumps(m[2], ensure_ascii=False)}", raw)
-        return _yaml.safe_load(quoted)
+        return _yaml.safe_load(re.sub(r"(?m)^([\w-]+):[ \t]+(?![\"'\[{|>])(.*\S)[ \t]*\r?$", _quoted, raw))
 
 
 def parse_skill(text: str, path: str = "") -> dict | None:
@@ -125,7 +132,8 @@ def foreign_skill_key(path: str | Path) -> str:
 def load_skills(workspace_root: str | Path, include_disabled: bool = False) -> list[dict]:
     """HiveMind's own skills, then those of other agents. A skill of another
     agent is off until the user turns it on; that is kept in the settings, its
-    files are never changed. Of two skills with one name the first one counts."""
+    files are never changed. Of two skills with one name the first one counts, but one
+    that is off does not hide another agent's that is on."""
     from core.state import settings
     foreign_on = set(settings.get("skills_foreign_on") or [])
     skills: dict[str, dict] = {}
@@ -154,7 +162,8 @@ def load_skills(workspace_root: str | Path, include_disabled: bool = False) -> l
             if _foreign:
                 _skill.update(foreign=True, source=_d.parent.name, auto=True,
                               enabled=foreign_skill_key(_f) in foreign_on)
-            if _skill["name"] not in skills:
+            _first = skills.get(_skill["name"])
+            if _first is None or (_first["foreign"] and _skill["enabled"] and not _first["enabled"]):
                 skills[_skill["name"]] = _skill
     if include_disabled:
         return list(skills.values())
@@ -213,11 +222,16 @@ def _files_named_in(user_input: str, workspace_root: str | Path) -> list[str]:
 
 
 def match_skills(skills: list[dict], user_input: str, accessed_paths: list[str] | None = None) -> list[dict]:
-    """Deterministic matching: keywords against the prompt, paths against accessed files."""
+    """Deterministic matching: keywords against the prompt, paths against accessed
+    files. `/name` in the prompt picks a skill by hand, also with `auto` off."""
     accessed = [str(p) for p in (accessed_paths or [])]
     user_low = (user_input or "").lower()
     matched: list[dict] = []
+    called: list[dict] = []
     for s in skills:
+        if re.search(r"(?<!\S)/" + re.escape(s["name"].lower()) + r"(?![\w/-]|\.\w)", user_low):
+            called.append(s)
+            continue
         if not s.get("auto", True):
             continue
         if s.get("derived_triggers"):  # a bare name: whole words only ("ui" not in "build")
@@ -232,7 +246,7 @@ def match_skills(skills: list[dict], user_input: str, accessed_paths: list[str] 
         if _kw_hit or _path_hit:
             matched.append(s)
     matched.sort(key=lambda s: s.get("priority", 5), reverse=True)
-    return matched
+    return called + matched
 
 
 SKILL_BODY_MAX_CHARS = 6000
@@ -515,42 +529,6 @@ def import_skill(source: str | Path, scope: str, workspace_root: str | Path) -> 
             target.unlink(missing_ok=True)
         return "", "could not disable the imported skill; import cancelled"
     return slug, ""
-
-
-# ── Phase 2: Distillation from success patterns ────────────────────────────────
-
-
-def select_skill_candidates(insights: list[dict], max_candidates: int = 3,
-                            workspace: str = "") -> list[dict]:
-    """Recurring, confident insights of this project (workspace) not yet made into a skill."""
-    _project = project_key(workspace)
-
-
-    candidates: list[dict] = []
-    for ins in insights:
-        if not isinstance(ins, dict):
-            continue
-        if ins.get("distilled_skill") or project_key(ins.get("workspace")) != _project:
-            continue
-        src = str(ins.get("source", ""))
-        if src == "critic_fail_fix_loop":
-            continue
-        try:
-            score = float(ins.get("relevance_score", 0) or 0)
-        except (AttributeError, TypeError, ValueError, KeyError):
-            score = 0.0
-        try:
-            merge_count = int(ins.get("merge_count", 1) or 1)
-        except (AttributeError, TypeError, ValueError, KeyError):
-            merge_count = 1
-        # one run's note is not a habit yet, whatever type the model gave it
-        if merge_count >= 2 and score >= 0.7:
-            candidates.append(ins)
-    candidates.sort(
-        key=lambda i: (int(i.get("merge_count", 1) or 1), float(i.get("relevance_score", 0) or 0)),
-        reverse=True,
-    )
-    return candidates[:max_candidates]
 
 
 def _safe_skill_slug(name: str) -> str:

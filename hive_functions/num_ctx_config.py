@@ -115,16 +115,17 @@ _ROLE_TO_OVERRIDE_KEY = {
 
 
 def _live_ctx_override(model_name: str, role: str) -> int | None:
-    """Read the user's per-agent/per-model context override from the running
-    settings. RESOLVER-ONE (2026-10-28, audit): this was a full copy of the
-    ctx_overrides lookup; the canonical one lives in
-    core.ctx_overrides._ctx_override_lookup (legacy flat + nested shapes,
-    '#' suffix handling). Only the duo-role -> override-key mapping stays
-    here."""
+    """Read the user's per-agent/per-model context override from the run's own
+    settings (outside a run: the saved ones). RESOLVER-ONE (2026-10-28,
+    audit): this was a full copy of the ctx_overrides lookup; the canonical
+    one lives in core.ctx_overrides._ctx_override_lookup (legacy flat +
+    nested shapes, '#' suffix handling). Only the duo-role -> override-key
+    mapping stays here."""
     try:
         from core.ctx_overrides import _ctx_override_lookup
         from core import state as _st
-        ov = getattr(_st, "settings", None)
+        from tools.runner import _run_settings_snapshot
+        ov = _run_settings_snapshot.get() or getattr(_st, "settings", None)
         if not isinstance(ov, dict):
             return None
         ov = ov.get("ctx_overrides")

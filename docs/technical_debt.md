@@ -115,18 +115,16 @@ rounds, 2,637 tool calls):
 
 ## 3. Knowledge harness
 
-- [ ] **K1 · P1 — The same lesson is not recognized twice**
-  - **Where:** `hive_functions/skill_distiller.py` (`MERGE_THRESHOLD = 0.72`),
-    `hive_functions/memory.py::_hash_embedding`, `learning/insights.py`
-  - **Issue:** notes merge by word overlap. Four of five reworded pairs score
-    0.36–0.60 and stay separate. An automatic skill needs a note that was
-    learned twice, so it practically never happens. A lower threshold is no way
-    out: different notes about one file score about the same.
-  - **Direction:** show the extractor the project's existing notes, numbered. It
-    answers with new notes and with the numbers this run confirmed. A confirmed
-    note gains weight and counts as repeated. No second model, no vector store.
-  - **Done when:** a test with a reworded lesson raises the count, and a real
-    project gets its first skill after repeated runs.
+- [ ] **K1 · P1 — Do the project notes help?**
+  - **Where:** `learning/insights.py`, `INSIGHT_EXTRACTOR` in
+    `hive_functions/prompts.py`
+  - **State:** the model keeps the list itself: new notes, repeated ones,
+    outdated ones (`tests/test_insights_per_project.py`). Before, 33 notes of a
+    real install held no recognized repeat, and the word search gave the coder
+    notes that did not fit. Off by default.
+  - **Open:** not measured with a real model: how many notes are useful, whether
+    it recognizes a repeat, and whether a run with notes does better.
+  - **Done when:** a series of runs on one project shows it. Otherwise remove it.
 
 - [ ] **K6 · P2 — Skills: what is still missing**
   - **Where:** `hive_functions/skills.py`, `skills_for_chat` in Direct
@@ -140,10 +138,9 @@ rounds, 2,637 tool calls):
   - **Open:** a task that starts with "first read these files" is the weak spot: the
     skill was found in 19 of 25 runs, without the reminder next to the task in 14
     of 28. Only one model was measured. Skills inside Claude plugins
-    (`~/.claude/plugins/…`) are not listed, they can be imported. There is no
-    `/skill-name` in the chat, and the list shows no token cost.
-  - **Done when:** `/skill-name` works, so the user can name the skill, and the
-    list shows what each skill costs.
+    (`~/.claude/plugins/…`) are not listed, they can be imported. The user can
+    pick one with `/skill-name`, and its row shows what it costs.
+  - **Done when:** the numbers hold on a second model.
 
 - [ ] **K7 · P3 — Does the model use the file that survives a compression?**
   - **Where:** `_compress_tool_context` (`context/compression.py`)
@@ -153,20 +150,12 @@ rounds, 2,637 tool calls):
   - **Open:** old and new code have not been compared with a real model.
   - **Done when:** a long task needs fewer re-reads after a compression.
 
-- [ ] **K2 · P2 — Good notes fade within about ten runs**
-  - **Where:** `SkillDistiller._decay` (`-0.08` per run in the project)
-  - **Issue:** a note survives only while runs edit its file. A rule such as
-    "call A after B" is just as true when nobody touched the file for ten runs.
-  - **Direction:** notes of type `contract` and `gotcha` rest instead of fading,
-    or fade only when their file changed and the note was not confirmed (`K1`).
-
-- [ ] **K3 · P2 — Notes reach the coder only, and only two of them**
+- [ ] **K3 · P2 — Notes reach the coder only**
   - **Where:** `core/duo_runner.py::_duo_build_preloop_hints`
-    (`duo_repo_memory_top_k`, default 2)
   - **Issue:** the planner, the direct chat and automations without a coder run
     never see them. A question about the project in chat starts from zero.
-  - **Direction:** offer the notes to the planner and to direct chat with a
-    project folder. `[REPO-MEMORY]` in the log now counts what was shown.
+  - **Direction:** once `K1` shows that notes help, offer them to the planner and
+    to direct chat with a project folder.
 
 - [ ] **K4 · P3 — Memory depends on being asked**
   - "Remember that …" is the only way into the personal memory. After more than

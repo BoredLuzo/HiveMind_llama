@@ -181,6 +181,20 @@ finally:
     _tb._reset_state()
 
 
+# A new browser has no page: its empty result must not look like one of the page the model opened before
+_fp_blank = _FakePage()
+_fp_blank.url = "about:blank"
+with _mock.patch.object(_tb, "_ensure_page", return_value=_fp_blank):
+    _blank = [_tb._dispatch({"action": a, "js": "1", "selector": "b"}, Path("."), None)
+              for a in ("evaluate", "snapshot", "screenshot", "click", "console")]
+    _fp_blank.url = "http://127.0.0.1:1/index.html"
+    _opened = _tb._dispatch({"action": "evaluate", "js": "1"}, Path("."), None)
+_tb._reset_state()
+check("without an open page every action says to navigate first",
+      all(r.startswith("[browser error] no page is open") and "navigate" in r for r in _blank), str(_blank))
+check("with an open page evaluate runs", _opened.endswith("ok"), _opened)
+check("the browser outlasts the thinking of a local model", _tb._DEFAULT_IDLE_CLOSE_S >= 300)
+
 # Generation guard prevents stale idle shutdown from closing a newer browser
 _fb2 = _FakeBrowser()
 _fpw2 = _FakePW()

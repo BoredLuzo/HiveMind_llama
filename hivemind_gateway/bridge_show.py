@@ -53,7 +53,7 @@ _THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.S)
 def new_view() -> dict:
     return {"answer_parts": [], "answer_sent_upto": 0, "last_text": "",
             "tick_think": "", "planner_think": "", "last_phase": "",
-            "tool_relay_seen": {}, "tool_block": None,
+            "tool_block": None,
             "ctx_marks": set(), "ctx_compression_noted": False}
 
 
@@ -245,7 +245,7 @@ class _BridgeShowMixin:
             if not text or not self.verbose or not await self._may_show():
                 continue
             if len(text) > 1200:
-                text = "…" + text[-1199:]
+                text = "…" + text[-1199:].split(" ", 1)[-1]  # not from the middle of a word
             await self._end_block(view)
             await self._send_html(f"💭 <b>{title}</b>\n<blockquote expandable>{escape(text, quote=False)}"
                                   "</blockquote>", f"💭 {title}\n{text}")
@@ -270,10 +270,8 @@ class _BridgeShowMixin:
         main, note = tool_detail(ev)
         html = (f"{escape(tool_title(name), quote=False)} <code>{escape(_short_path(main), quote=False)}</code>"
                 + (f" {escape(note, quote=False)}" if note else ""))
-        seen = view["tool_relay_seen"]
-        seen[line] = seen.get(line, 0) + 1
         await self._block_line(view, {"name": name, "key": line, "html": html, "plain": line,
-                                      "times": seen[line], "failed": ""})
+                                      "times": 1, "failed": ""})
 
     @staticmethod
     def _tool_line(ev: dict) -> str | None:
@@ -316,7 +314,7 @@ class _BridgeShowMixin:
         block = view["tool_block"]
         same = next((x for x in (block or {}).get("lines", []) if x["key"] == line["key"]), None)
         if same:
-            same.update(times=line["times"], failed="")
+            same.update(times=same["times"] + 1, failed="")
         elif block and len(block["lines"]) < _BLOCK_LINES \
                 and len(self._block_text(block["lines"] + [line])[0]) <= _BLOCK_CHARS:
             block["lines"].append(line)

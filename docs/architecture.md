@@ -202,7 +202,7 @@ deterministically.
 | Source | Written by | Reaches the coder |
 |---|---|---|
 | Rules (`HIVEMIND.md`, `AGENTS.md`, …; `hive_functions/project_rules.py`) | the user | first turn of a chat, complete if the window has room |
-| Notes (`learning_logs/memories_db.json`, `hive_functions/memory.py`) | the extractor after a run (`learning/insights.py`) | the best `duo_repo_memory_top_k` for the task, same project only |
+| Notes (`learning_logs/memories_db.json`, `hive_functions/memory.py`) | the model after a run (`learning/insights.py`) | the whole list of the project, 12 at most, without those about deleted files |
 | Skills (`.hivemind/skills/` in the project or the home folder, `hive_functions/skills.py`) | the user, an import, *Write skill*, or a repeated note | from a list the model picks from, by keyword or file, or as chosen for an automation |
 | Skills of other agents (`.claude/skills/`, `.agents/skills/`) | other agents; HiveMind only reads them | the same, once the user turned them on (`skills_foreign_on`) |
 
@@ -213,10 +213,12 @@ that the model can read it again. In Direct the list needs a tool level with
 
 `_duo_build_preloop_hints()` (`core/duo_runner.py`) puts them into the coder's
 first message. After a run, `_learn_from_run_stream()` (`core/duo_finalize.py`)
-extracts notes, lets old ones fade and merges similar ones
-(`hive_functions/skill_distiller.py`), then turns at most one note that was
-learned twice into a skill, switched off. Known limits: `K1`–`K3` in
-[technical_debt.md](technical_debt.md).
+shows the model what the run did (task, closing answer, commands that failed
+first, diff excerpts) and the project's notes with numbers. The model answers
+with at most two new notes and the numbers of those that came up again or are
+wrong now. It alone decides what is the same lesson: there is no word search and
+no similarity score. A lesson that came up in three runs becomes a skill,
+switched off. Known limits: section 3 of [technical_debt.md](technical_debt.md).
 
 ## 7. Compression
 

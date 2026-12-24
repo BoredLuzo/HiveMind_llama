@@ -75,7 +75,7 @@ class _Hooks:
     async def on_tool_result(self, name, args, result):
         return None
 
-    async def remember_insight(self, *a, **k):
+    async def note_fix(self, *a, **k):
         pass
 
     async def evict_model(self, model):

@@ -262,6 +262,14 @@ try:
     check("buffered output is returned under the status header",
           bg.get_background_output("h_buf") ==
           "[background h_buf exited (code 7)]\nsome output\n")
+    check("nothing is said about a cut while nothing was cut",
+          bg._append_bg_line("h_buf", "x" * 100) and "are gone" not in bg.get_background_output("h_buf"))
+    for _i in range(30):
+        bg._append_bg_line("h_buf", f"line {_i} " + "y" * 1000 + "\n")
+    _long = bg.get_background_output("h_buf")
+    check("output that lost its beginning says so, before the text",
+          "characters are gone" in _long.splitlines()[1] and "line 0 " not in _long and "line 29 " in _long,
+          _long[:200])
 
     # --- list_background ----------------------------------------------------
     _clear_registry()

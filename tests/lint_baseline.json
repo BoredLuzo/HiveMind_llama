@@ -883,10 +883,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "hive_functions/skill_distiller.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "hive_functions/skills.py": {
   "broad_except": 4,
   "except_pass": 0
@@ -2309,10 +2305,6 @@
  },
  "tests/test_mem_watch.py": {
   "broad_except": 0,
-  "except_pass": 0
- },
- "tests/test_memory_fts.py": {
-  "broad_except": 1,
   "except_pass": 0
  },
  "tests/test_memory_request_detector.py": {

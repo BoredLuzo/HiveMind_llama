@@ -52,6 +52,17 @@ with mock.patch.object(S, "registry_get", return_value=""), \
 check("history budget: no model uses the 16k default",
       no_model == fallback, f" ({no_model})")
 
+check("history budget: direct_ctx_target (phone /ctx) overrides model ctx",
+      L._history_budget_tokens({"direct_ctx_target": 65536}) == int(65536 * 0.35))
+
+_seen_role_calls = []
+with mock.patch.object(S, "registry_get", return_value="browser_m"), \
+     mock.patch.object(S, "_get_num_ctx", side_effect=lambda m, role=None: (_seen_role_calls.append((m, role)), 40000)[1]):
+    phone_m_budget = L._history_budget_tokens({"direct_model": "phone_m"})
+check("history budget: uses direct_model override and passes role='direct'",
+      phone_m_budget == int(40000 * 0.35) and _seen_role_calls == [("phone_m", "direct")],
+      f" ({phone_m_budget}, {_seen_role_calls})")
+
 # ── approval_gate_force ────────────────────────────────────────────────────
 check("approval gate: no overrides -> False", C.approval_gate_force(None) is False)
 check("approval gate: empty overrides -> False", C.approval_gate_force({}) is False)

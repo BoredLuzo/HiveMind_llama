@@ -2769,13 +2769,13 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       <div class="soul-stat-row"><span class="soul-stat-label">Last Reason</span><span class="soul-stat-val" id="soul-reason" style="font-size:9px;max-width:160px;text-align:right;word-break:break-word">&#8212;</span></div>
     </div>
 
-    <!-- Tabs: View / Edit / History / Skills / Insights / Tokens -->
+    <!-- Tabs: View / Edit / History / Skills / Notes / Tokens -->
     <div style="display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap" id="soul-sub-tabs">
       <button onclick="setSoulTab('view',this)" class="ghost on" style="flex:1;font-size:10px">View</button>
       <button onclick="setSoulTab('edit',this)" class="ghost" style="flex:1;font-size:10px;color:var(--purple)" id="soul-edit-btn">Edit</button>
       <button onclick="setSoulTab('history',this)" class="ghost" style="flex:1;font-size:10px">History</button>
       <button onclick="setSoulTab('skills',this)" class="ghost" style="flex:1;font-size:10px;color:#20b0a0">Skills</button>
-      <button onclick="setSoulTab('insights',this)" class="ghost" style="flex:1;font-size:10px;color:#e09030">Insights</button>
+      <button onclick="setSoulTab('insights',this)" class="ghost" style="flex:1;font-size:10px;color:#e09030">Notes</button>
       <button onclick="setSoulTab('tokens',this)" class="ghost" style="flex:1;font-size:10px;color:#60a0e0">Tokens</button>
     </div>
     <!-- Force Evolution Button -->
@@ -2821,13 +2821,13 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       <div id="skills-list-soul" style="display:flex;flex-direction:column;gap:4px;padding:4px 0"></div>
     </div>
 
-    <!-- Insights -->
+    <!-- Notes -->
     <div id="soul-tab-insights" class="soul-tab-content" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-        <span style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:#e09030">Repo Insights</span>
+        <span style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:#e09030">Project notes</span>
         <div style="display:flex;gap:4px">
           <button onclick="loadSoulInsights()" class="ghost" style="font-size:9px;padding:2px 8px">&#8635;</button>
-          <button onclick="resetInsights()" class="ghost" style="font-size:9px;padding:2px 8px;color:#c06060;border-color:rgba(192,96,96,.3)">&#10060; Reset</button>
+          <button onclick="resetInsights()" class="ghost" style="font-size:9px;padding:2px 8px;color:#c06060;border-color:rgba(192,96,96,.3)">&#10060; Delete all</button>
         </div>
       </div>
       <div id="insights-total" style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2);margin-bottom:6px"></div>
@@ -3465,11 +3465,11 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div class="qs-check-stack">
             <label class="qs-check-row">
               <input id="qs-learn-notes" type="checkbox">
-              <span><b>Learn from Code runs:</b> after each finished run a small model notes what it learned about the project; the coder sees matching notes later. One extra model call per run.</span>
+              <span><b>Keep project notes:</b> after a Code run the model updates a short list of what cost time or would trip the next run; later runs read it. One extra model call per run.</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-skill-writing" type="checkbox">
-              <span><b>Write skills from repeated notes:</b> a note that keeps coming back becomes a skill of the project, switched off until you turn it on.</span>
+              <span><b>Write skills from repeated notes:</b> a lesson that came up in three runs becomes a skill of the project, switched off until you turn it on.</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-skills-model-select" type="checkbox">

@@ -196,24 +196,26 @@ class LlamaClient:
             return fn(port)
         return None
 
+    @staticmethod
+    def _touch_slot(slot) -> None:
+        touch_fn = getattr(slot, "touch", None)
+        if callable(touch_fn):
+            touch_fn()
+
     @classmethod
     def _acquire_slot(cls, port: int):
         slot = cls._slot_for_port(port)
         if slot is not None:
-            touch_fn = getattr(slot, "touch", None)
-            if callable(touch_fn):
-                touch_fn()
+            cls._touch_slot(slot)
             mark_fn = getattr(slot, "mark_in_flight", None)
             if callable(mark_fn):
                 mark_fn()
         return slot
 
-    @staticmethod
-    def _release_slot(slot) -> None:
+    @classmethod
+    def _release_slot(cls, slot) -> None:
         if slot is not None:
-            touch_fn = getattr(slot, "touch", None)
-            if callable(touch_fn):
-                touch_fn()
+            cls._touch_slot(slot)
             clear_fn = getattr(slot, "clear_in_flight", None)
             if callable(clear_fn):
                 clear_fn()
@@ -542,6 +544,7 @@ class LlamaClient:
                                 err_info = item
                                 break
                             chunk = item
+                            self._touch_slot(_slot_ref[0])  # an answer may take longer than the idle time
                             if usage_out is not None:
                                 _u = chunk.get("usage")
                                 if isinstance(_u, dict) and _u:

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hivemind_gateway import bridge_voice  # noqa: E402
+from hivemind_gateway import main as gw_main  # noqa: E402
 from hivemind_gateway.bridge_followup import CONTINUE_PROMPT  # noqa: E402
 from tests._gateway_phone import DONE, OWNER, Engine, Phone  # noqa: E402
 from tests._harness import Harness  # noqa: E402
@@ -256,6 +257,129 @@ async def effort_buttons():
           p.gw.state.data["run_overrides"]["reasoning_effort"] == "low")
 
 
+async def settings_card():
+    eng = Engine()
+    eng.conf = {"mode": "code_duo", "duo_agentic_mode": True, "duo_planner_enabled": True,
+                "duo_planner_model": "plan-x", "duo_planner_use_coder_ctx": False, "duo_planner_ctx_target": 35000,
+                "agents": {"duo_coder": {"model": "code-x"}, "direct": {"model": "chat-x"}},
+                "duo_coder_ctx_agentic": 70000, "ctx_overrides": {"roles": {"direct": 31744}}}
+    p = Phone(eng)
+
+    async def run_with() -> dict:
+        await p.text("go")
+        await p.idle()
+        return eng.runs[-1]["overrides"]
+
+    def card() -> str:
+        return next(e["text"] for e in reversed(p.tg.edits) if e["text"].startswith("⚙️"))
+
+    await p.text("/setup")
+    text = p.tg.sent[-1]["text"]
+    check("/setup shows what a run uses now", all(line in text for line in (
+        "Chat: chat-x · 31k context", "Coder: code-x · 70k context", "Planner: on · plan-x · 35k context",
+        "Web search: off")), repr(text))
+    await p.tap("run:planner:off")
+    check("a tap switches the planner off in the same message", "Planner: off 📱" in card() and len(p.tg.sent) == 1)
+    ov = await run_with()
+    note = next(m["text"] for m in p.tg.sent if m["text"].startswith("ℹ️ Run"))
+    check("the run has no planner and its start note names none",
+          ov.get("duo_planner") is False and "planner" not in note, f"{ov} {note!r}")
+
+    await p.tap("run:setup:planner")
+    check("the models open in the same message", "2. m-b" in str(p.tg.edits[-1]["markup"]))
+    await p.tap("run:planner:m-b")
+    ov = await run_with()
+    check("picking a planner model switches the planner on",
+          "Planner: on · m-b" in card() and (ov.get("duo_planner"), ov.get("duo_planner_model")) == (True, "m-b"), str(ov))
+
+    await p.tap("run:setup:ctx_planner")
+    await p.text("32k")
+    ov = await run_with()
+    check("the planner has its own context, typed as a number", (
+        ov.get("duo_planner_ctx_target"), ov.get("duo_planner_use_coder_ctx"), ov.get("duo_coder_ctx_agentic"))
+        == (32768, False, None) and len(eng.runs) == 3, str(ov))
+    await p.tap("run:ctx:coder 65536")
+    ov = await run_with()
+    check("the context also counts for the chat", ov.get("direct_ctx_target") == ov.get("duo_coder_ctx_agentic") == 65536
+          and "Chat: chat-x · 64k context 📱" in card(), str(ov))
+
+    eng.conf["pipeline_websearch_enabled"] = True  # another switch, only for pipeline runs
+    await p.tap("run:setup:")
+    check("the card names the web search of this mode", "Web search: off" in card())
+    eng.searxng = False
+    await p.tap("run:web:on")
+    check("web search on without SearXNG says so", "does not answer" in p.tg.toasts[-1] and "Web search: on 📱" in card())
+    eng.searxng = True
+    check("web search from the phone reaches the run", (await run_with()).get("duo_websearch_enabled") is True)
+
+    await p.tap("mode:chat")
+    await p.tap("run:setup:")
+    check("the card says what does not count in chat mode", "Mode: chat 📱" in card() and "chat model only" in card())
+    await p.text("/planner off")
+    check("a typed command answers with the card, too",
+          p.tg.sent[-1]["text"].startswith("✅ Planner: off") and "Coder: code-x" in p.tg.sent[-1]["text"])
+    await p.tap("run:setup:browser")
+    left = {"duo_planner", "duo_planner_model", "direct_ctx_target", "duo_websearch_enabled"} & set(await run_with())
+    check("everything as in the browser again", card().count("📱") == 1 and not left
+          and "Planner: on · plan-x" in card(), f"{left} {card()!r}")
+
+
+async def setup_edge_cases():
+    from hivemind_gateway.hive_client import HiveUnreachable
+    eng = Engine()
+    eng.conf = {"mode": "code_duo", "duo_planner_enabled": True}
+    p = Phone(eng)
+    await p.text("/setup")
+    await p.tap("mode:chat")
+    await p.tap("run:setup:")
+    await p.tap("run:planner:off")
+    await p.text("/setup status")
+    check("/setup with an extra word does not wipe overrides",
+          p.gw.state.data.get("mode") == "simple" and p.gw.state.data["run_overrides"].get("planner_on") is False)
+    await p.text("/ctx 256k")
+    check("/ctx clamps above 128k so /setup matches the run",
+          p.gw.state.data["run_overrides"].get("coder_ctx") == 131072
+          and "128k context" in p.tg.sent[-1]["text"], p.tg.sent[-1]["text"])
+    orig_ws_up = p.gw.hive.web_search_up
+
+    async def _ws_offline():
+        raise HiveUnreachable("offline")
+
+    p.gw.hive.web_search_up = _ws_offline
+    try:
+        await p.tap("run:web:on")
+        last_card = next(e["text"] for e in reversed(p.tg.edits) if e["text"].startswith("⚙️"))
+        check("web on while HiveMind is unreachable saves and updates the card",
+              p.gw.state.data["run_overrides"].get("web") is True and "Web search: on 📱" in last_card,
+              (p.gw.state.data["run_overrides"], p.tg.toasts[-1]))
+    finally:
+        p.gw.hive.web_search_up = orig_ws_up
+
+
+async def after_a_restart():
+    """HiveMind loads its preset at every start, which may bring another mode."""
+    eng = Engine()
+    eng.conf = {"mode": "code_duo"}
+    p = Phone(eng, mode="direct", mode_engine_seen="direct")
+    await p.text("/setup")
+    check("direct is called chat, as in /mode", "Mode: chat 📱" in p.tg.sent[-1]["text"], p.tg.sent[-1]["text"][:80])
+    card = p.tg.sent[-1]
+    await gw_main.announce_start(p.gw, skipped=False)
+    note = p.tg.sent[-1]
+    check("the phone hears that the gateway runs, with the settings card and its buttons",
+          "gateway is running" in note["text"] and "Mode: chat 📱" in note["text"]
+          and note["markup"] == card["markup"], str(note)[:300])
+    await p.text("hi")
+    await p.idle()
+    check("the phone keeps its mode after a restart", eng.runs[-1]["mode"] == "direct", str(eng.runs[-1]))
+    eng.conf["mode"] = "auto"
+    await p.text("hi again")
+    await p.idle()
+    check("a mode picked in the browser later still takes over",
+          p.gw.bridge.effective_phone_mode(eng.conf) == ("auto", "frontend")
+          and eng.runs[-1]["mode"] == "", str(eng.runs[-1]))
+
+
 async def without_a_network():
     bridge_voice.RETRY_AFTER_S = 0.05
     look = {"type": "tool_call", "name": "read_file", "extra": {"path": "a.py"}}
@@ -318,8 +442,8 @@ async def the_closing_answer():
 
 
 async def main():
-    for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons,
-                 without_a_network, the_closing_answer):
+    for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons, settings_card,
+                 setup_edge_cases, after_a_restart, without_a_network, the_closing_answer):
         await asyncio.wait_for(part(), 60)
 
 asyncio.run(main())

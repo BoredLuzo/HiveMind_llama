@@ -69,7 +69,7 @@ class _Hooks:
     async def on_tool_result(self, name, args, result):
         return None
 
-    def remember_insight(self, text, **k):
+    def note_fix(self, text, **k):
         self.events.append({"type": "note", "content": text})
 
     async def evict_model(self, model):
@@ -84,7 +84,7 @@ def run_round(tool_calls, dtool_msgs=None, round_state=None, **over):
         duo_deadline_at=time.monotonic() + 60,
         verify_mutation_serial=0, verify_last_ok_serial=0,
         last_run_bash_failure=None, changed_since_failure=set(),
-        last_learned_insight_sig="", last_too_large_path=[None],
+        last_too_large_path=[None],
         tool_error_retries={}, call_sigs=[],
         recent_focus_paths=[], file_changes={}, duo_seen_web_queries=set(),
         cached_coder_port=[None], task_complete_blocked_count=None, total_tool_errors=None,
@@ -114,7 +114,7 @@ def _slot_defs_base():
         tool_ctx_lru=_LRU(), duo_deadline_at=time.monotonic() + 60,
         verify_mutation_serial=0, verify_last_ok_serial=0,
         last_run_bash_failure=None, changed_since_failure=set(),
-        last_learned_insight_sig="", last_too_large_path=[None],
+        last_too_large_path=[None],
         tool_error_retries={}, call_sigs=[],
         recent_focus_paths=[], file_changes={}, duo_seen_web_queries=set(),
         cached_coder_port=[None], task_complete_blocked_count=[0], total_tool_errors=None,
@@ -223,8 +223,8 @@ res, hooks, msgs, rs, seen, ltl = run_round([tc("run_bash", {"cmd": "x"})], roun
 check("reactive think activated", rs.reactive_think_activated is True)
 check("reactive think runtime on", rs.think_runtime is True)
 
-# fail -> edit -> pass leaves a note, unless the command only ran too long
-for _code, _notes in (("RUN_BASH_NONZERO", 1), ("RUN_BASH_TIMEOUT", 0)):
+# fail -> edit -> pass leaves a note, unless the command ran too long or was refused
+for _code, _notes in (("RUN_BASH_NONZERO", 1), ("RUN_BASH_TIMEOUT", 0), (" SHELL_CHAIN_UNSUPPORTED", 0)):
     _HANDLERS["run_bash"] = "2 passed\n---\n[exit code: 0]"
     res, hooks, *_ = run_round(
         [tc("run_bash", {"cmd": "pytest"})], changed_since_failure={"a.py"},
@@ -470,7 +470,7 @@ _slot_defs = dict(
     tool_ctx_lru=_LRU(), duo_deadline_at=time.monotonic() + 60,
     verify_mutation_serial=0, verify_last_ok_serial=0,
     last_run_bash_failure=None, changed_since_failure=set(),
-    last_learned_insight_sig="", last_too_large_path=[None],
+    last_too_large_path=[None],
     tool_error_retries={}, call_sigs=[],
     recent_focus_paths=[], file_changes={}, duo_seen_web_queries=set(),
     cached_coder_port=[None], task_complete_blocked_count=None, total_tool_errors=None,

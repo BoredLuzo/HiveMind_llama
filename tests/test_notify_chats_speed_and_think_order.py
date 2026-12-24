@@ -40,6 +40,11 @@ try:
          mock.patch.object(NTF, "_notifications_enabled", return_value=True), \
          mock.patch.object(NTF.threading, "Thread", side_effect=lambda *a, **kw: _thread_calls.append(a) or mock.Mock()):
         _suppressed = NTF.notify("Test Title", "Test Body", dedup_sig="")
+    with mock.patch.object(NTF, "notify") as _toast:
+        NTF.notify_run_completed(913.6)
+        NTF.notify_run_completed(8.2)
+    check("the toast shows the run's whole time like the chat",
+          [c.args[1] for c in _toast.call_args_list] == ["Finished in 15m 14s", "Finished in 8s"])
     check("HIVEMIND_NO_NOTIFY=1 suppresses desktop notifications without spawning thread", _suppressed is False and len(_thread_calls) == 0)
 
     os.environ.pop("HIVEMIND_NO_NOTIFY", None)

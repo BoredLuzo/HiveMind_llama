@@ -341,13 +341,10 @@ finally:
     _sig_log.removeHandler(_sig_cap)
     _sig_log.setLevel(_sig_old)
 
-import inspect  # noqa: E402
 import json as _json_hyg  # noqa: E402
 import tempfile as _tf_hyg  # noqa: E402
 from pathlib import Path as _Path_hyg  # noqa: E402
 import tools.runner as _tr_hyg  # noqa: E402
-from hive_functions.skill_distiller import SkillDistiller as _SD_hyg  # noqa: E402
-from hive_functions.soul_engine import run_soul_cycle as _rsc_hyg  # noqa: E402
 import vision.preprocess as _vp_hyg  # noqa: E402
 import core.budgets as _cb_hyg  # noqa: E402
 
@@ -365,10 +362,6 @@ try:
 finally:
     _tr_hyg._approval_memory.clear()
     _tr_hyg._approval_memory.update(_orig_am)
-
-check("mutable list defaults replaced with None on SkillDistiller.run and run_soul_cycle",
-      inspect.signature(_SD_hyg.run).parameters["focus_paths"].default is None
-      and inspect.signature(_rsc_hyg).parameters["focus_paths"].default is None)
 
 with _tf_hyg.TemporaryDirectory(ignore_cleanup_errors=True) as _td_hyg:
     _tdp = _Path_hyg(_td_hyg)

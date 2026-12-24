@@ -197,7 +197,7 @@ DEFAULT_SETTINGS = {
     #   auto (on when the decider is installed) | off | shadow | on
     "routing_decider":          "auto",
     "routing_judge":            "on",  # Judge model that routes Auto messages the rules and the decider leave open: off, shadow (log only) or on.
-    # Who decides whether a planner is needed?
+    # Who decides whether a run gets the planner? A planner that is switched off stays off.
     #   auto    = decider when running, otherwise judge (avoids the GPU hit)
     #   decider | judge = fixed
     #   always | never  = planner always / never
@@ -322,8 +322,6 @@ DEFAULT_SETTINGS = {
     "duo_pre_explore_max_files_est": 15,  # File count assumed when the exploration time limit is estimated.
     "duo_pre_explore_timeout_per_file_s": 20,  # Seconds added to the exploration time limit per file.
     "duo_repo_memory_enabled": True,  # Show the coder notes from earlier runs in the same project.
-    "duo_repo_memory_top_k":   2,  # How many of these notes (1 to 4).
-    "duo_repo_memory_min_score": 0.12,  # How well a note must match the task (0 to 1).
     "duo_symbol_ref_enabled":  True,  # Show the coder where the functions it will touch are used.
     "duo_symbol_ref_top_k":    2,  # How many of these hints (1 to 4).
     "duo_symbol_ref_max_items": 120,  # Most symbols searched for these hints (40 to 400).
@@ -704,12 +702,12 @@ DEFAULT_SETTINGS = {
     # DEFAULT OFF: the distiller spends one extra LLM call after a run. It is
     # useful, but a fresh install should not grow background model work
     # nobody asked for - switch it on in the SOUL tab.
-    "soul_skill_distillation": False,  # After a Code run, note what was learned about the project; old notes lose weight, similar ones merge.
+    "soul_skill_distillation": False,  # After a Code run the model keeps a short list of notes about the project (12 at most): what cost time or would trip the next coder.
     "skills_model":            "",     # Model that writes notes and skills: empty = same/loaded model (default), "coder" = the coder model, or a model name.
     "skills_thinking":         "off",  # Thinking for insight extraction, skill distillation and Write skill: off (default, fast JSON), low, medium, high.
-    "skills_model_select":     True,   # The model sees name and description of every skill that is on and reads the one it needs (Code, and Direct with file tools).
+    "skills_model_select":     False,  # The model sees name and description of every skill that is on and reads the one it needs (Code, and Direct with file tools).
     "skills_foreign_on":       [],     # Skills of other agents (.agents/skills, .claude/skills) that are on: the paths of their SKILL.md. Set by the switches in the Skills list.
-    "soul_skill_writing":      False,  # Turn a recurring note into a skill file in the project's .hivemind/skills/ (off until enabled).
+    "soul_skill_writing":      False,  # Turn a lesson that came up in three runs into a skill file in the project's .hivemind/skills/ (off until enabled). Keeps notes as well.
     "learning_preset_mode":    False,  # Use the learned SOUL text instead of the normal one.
 
     # ════════════════════════════════════════════════════════════════════════

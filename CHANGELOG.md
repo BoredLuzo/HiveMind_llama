@@ -3,24 +3,50 @@
 ### Added
 - **The coder waits for background processes:** `get_background_output` has a `wait_s` option. It answers as soon as the process ends, at the latest after 240 seconds. Stop, pause and a new message from you end the wait at once. Until now the coder guessed with `sleep`: 4.0 of 5.6 shell hours in ten days.
 - **Skills of other agents:** `.claude/skills` and `.agents/skills`, in the project and in your home folder, appear in the Skills list. They stay off until you turn them on, and HiveMind never changes their files.
+- **Pick a skill yourself:** write `/skill-name` in the message, or click "Use in message" in its row.
+- **`/setup` in Telegram:** one card shows what the next phone run uses (mode, models, planner, context, web search, effort). Buttons change it in the same message, so you always see the current state. The planner has its own model and context, and web search can be switched for the phone alone (`/web`).
+- **Telegram says when the gateway is running:** one message after every start, with the `/setup` card and its buttons. Until now a start was silent, so you could not tell from the phone whether it had worked.
 - **Skills in Direct:** when Direct may read files, the model sees the skills that are on. From the temp folder these are the ones in your home folder.
 
 ### Changed
-- **The model picks the skill** (`skills_model_select`, now on by default; a saved "off" stays): it sees every skill that is on, with its whole description instead of 200 characters and without the limit of 20. When it reads one, it also gets the folder and the files next to it, so scripts are found. A short line next to the task reminds it of the list, and a skill that is already shown in full is not read a second time.
+- **The model picks the skill** (`skills_model_select`, off by default): it sees every skill that is on, with its whole description instead of 200 characters and without the limit of 20. When it reads one, it also gets the folder and the files next to it, so scripts are found. A short line next to the task reminds it of the list, and a skill that is already shown in full is not read a second time.
 - **Long skills are no longer cut** at 6,000 characters. The model gets the path and reads them itself.
 - **`trigger_paths` of a skill** fires when the prompt names such a file, not whenever the project contains one.
 - **After a compression** the model is told which skill it was working by, so that it can read it again.
+- **Project notes are fewer and smarter** (`soul_skill_distillation`, off by default): the model sees what the run did, what failed first and the notes so far. It adds at most 2 notes, confirms the ones that came up again and removes the ones that are wrong now. A project keeps 12, and the coder reads all of them. Before, up to 8 notes per run piled up, a word search picked two that often did not fit, and the same lesson in other words was never recognized.
+- **A skill is written from a lesson of three runs** (`soul_skill_writing`, off by default), with the report of the run as its source.
+- **What a run learned is visible in the chat:** one quiet line that opens to the notes themselves, each with a button to delete it, and no line when nothing changed. A new skill comes with its switch, so you can read it and turn it on right there. A skill that a run used is named above the answer.
+- **Insights are called Notes everywhere.** The tab shows them in full instead of the first 100 characters.
+- **A skill's row says when it is used** and about how many tokens it costs.
+
+### Removed
+- `duo_repo_memory_top_k` and `duo_repo_memory_min_score`: there is no search left to tune. The automatic "Fix applied after ..." notes are gone, also from existing lists.
 
 ### Fixed
+- **Planner off means off.** In Auto the route decision switched the planner on again for bigger tasks. On the phone `/planner off` only cleared the planner's model, there was no way to turn the planner off.
+- **The phone keeps its mode after a restart.** The preset HiveMind loads at every start counted as a mode picked in the browser and dropped the one set with `/mode`.
+- **A mode picked in the browser reaches every phone chat.** A chat that had started with its own `/mode` kept running in it, although the bot already showed the browser's mode.
+- **`/ctx` and `/models` on the phone also count for the chat.** The context reached only the coder, and in Auto a chat answer kept the browser's model.
+- **`/ctx` on the phone beats a context saved in the browser** for the coder or the model. The phone showed the new number, but Code runs kept the saved one. Without `/ctx`, `/setup` now shows the context the model really gets.
 - **Chat follow-ups are read faster:** the date, tool and search notes of a message stay in the chat history exactly as they were sent. They used to be dropped with the next message, so an engine that keeps the prompt had to read the last turns again. The chat itself still shows only what you typed. After an answer that used tools, the last turn is still read again.
 - **Long runs lose less time near the context limit:** old tool outputs are masked only when that frees enough room. A masking that ended just below the limit made the engine read almost the whole prompt again and was followed by the next one a few rounds later; now the context is compressed right away, with the tool outputs intact. The repeated masking could also end a run with "context cannot be reduced".
 - **Long chats answer sooner:** once a chat was over its history budget, every message pushed one more old turn out, so the engine read the whole history again each time. Old turns now leave in larger steps, and a summary of them is kept for several messages.
 - **Pre-explore keeps the chat's data:** saving what was explored replaced the chat's whole side file, so the results of earlier test runs and the notes on the last run were lost.
-- **No notes from timeouts:** a command that only ran too long was noted as "fixed" by the next edit.
+- **Your skill stays when a project brings one of the same name:** a switched-off skill of another agent in the project hid the one you had turned on.
+- **One time per run:** the Windows notification showed only the coder's part (14m29s) while the chat showed the whole run (15m 14s). The notification, the header and the line under the answer now show the same time.
 - **The file read last survives a compression.** It was cut to its last 8,000 characters at any context size, or lost as a whole when a notice followed it. The newest tool outputs stay whole now as long as the result fills at most half of the compression threshold.
 - **The project map leaves out `.claude`, `.agents` and `.hivemind`.** It counted the files of every skill there as project files: 20 skills took 61 of 200 places, and project files were missing.
 - **Skill files with a colon in the description** or a byte order mark load instead of disappearing, and `disable-model-invocation` is respected.
+- **The browser keeps its page during a run.** It closed after 30 seconds without a call, a local model often thinks longer, and the next call then read an empty page as if it were the real one. It now stays open until the run ends (at most 10 minutes without a call), and on an empty page every action says to navigate first.
+- **`view_image` is named wherever Direct lists its tools.** The note at the end of the chat left it out and told the model to trust only that list, so it hesitated to look at its own screenshots.
+- **Telegram counts calls per message:** `×10` stood behind a single call because the count ran through the whole run. Shortened thinking no longer starts in the middle of a word.
+- **Code navigation right after a start is complete:** a language server closes after 10 quiet minutes, and the first question after its restart was answered from one file: 1 reference instead of 241, a rename plan for one file of 121. References, rename and symbol search now wait until the project is read, at most 15 seconds, and say so when it takes longer.
+- **Code search says what it did not search.** Files over 512 KB, everything after the first 2,000 files (1,200 for `find_references`) and a time-out used to end in "search completed, nothing found". A folder that does not exist is an error now, and a large file is searched when it is named directly.
+- **Direct keeps its model for the whole run.** With tools on, the model looked unused and could be unloaded 10 minutes after it was loaded, in the middle of an answer or a long command.
+- **A blocked web search says so.** When every search engine refused, the model was told that there were no results.
+- **Long background output says that its beginning is gone** instead of starting in the middle of a line.
 - **Presets load without a warning** about an internal marker, and the telemetry names the error code of a failed tool call.
+- **`duo_compress_mode: mask_only` no longer ends a Code run with an error** when masking alone frees too little room.
 
 ## [1.8.7] - 2026-12-22
 

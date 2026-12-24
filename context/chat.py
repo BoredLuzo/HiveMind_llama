@@ -91,9 +91,18 @@ def history_seed_provenance(chat_id: str, limit: int = 40) -> tuple:
     return [], "none"
 
 
+_SENT_KEEP = 200
+
+
 def remember_sent(ctx: dict, user_text: str, sent: str) -> None:
     """Keep a direct user turn as the model got it (date, tools, rules)."""
-    ctx.setdefault("sent", []).append([" ".join(user_text.split()), sent])
+    entries = ctx.get("sent")
+    if not isinstance(entries, list):
+        entries = []
+        ctx["sent"] = entries
+    entries.append([" ".join(user_text.split()), sent])
+    if len(entries) > _SENT_KEEP:
+        del entries[:-_SENT_KEEP]
 
 
 def with_sent_text(chat_id: str, turns: list) -> list:

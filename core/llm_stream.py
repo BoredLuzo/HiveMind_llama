@@ -30,11 +30,19 @@ def _history_budget_tokens(settings) -> int:
     if _ov > 0:
         return _ov
     try:
-        _ref = registry_get("direct") or registry_get("analyst") or ""
-        _nctx = int(_get_num_ctx(_ref) or 0) if _ref else 0
-    except (OSError, RuntimeError, ValueError, TypeError, LookupError,
-            AttributeError, ImportError):
-        _nctx = 0
+        _dir_ctx = int(settings.get("direct_ctx_target", 0) or 0)
+    except (TypeError, ValueError):
+        _dir_ctx = 0
+    if _dir_ctx > 0:
+        _nctx = _dir_ctx
+    else:
+        try:
+            _ref = (str(settings.get("direct_model") or "").strip()
+                    or registry_get("direct") or registry_get("analyst") or "")
+            _nctx = int(_get_num_ctx(_ref, "direct") or 0) if _ref else 0
+        except (OSError, RuntimeError, ValueError, TypeError, LookupError,
+                AttributeError, ImportError):
+            _nctx = 0
     # NOTE: with llama-server parallel slots the per-slot ctx is
     # n_ctx / n_parallel - divide here if parallel slots ever get enabled
     # (the current config runs one slot, default n_parallel=1).

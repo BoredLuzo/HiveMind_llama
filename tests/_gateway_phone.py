@@ -40,6 +40,7 @@ class Engine:
         self.queue: list[dict] = []
         self.chats = {"tg": {"title": "[TG] phone", "messages": [], "age": 0}}
         self.conf: dict = {}
+        self.searxng = True
         self.journal_body: dict = {"active": False}
         self.go = asyncio.Event()
         self.waiting = asyncio.Event()
@@ -49,7 +50,7 @@ class Engine:
         self.decided = asyncio.Event()
 
     async def stream(self, q, chat_id, images=None, mode="", overrides=None, workspace=""):
-        self.runs.append({"q": q, "chat": chat_id, "images": images, "overrides": overrides or {}})
+        self.runs.append({"q": q, "chat": chat_id, "images": images, "mode": mode, "overrides": overrides or {}})
         rid = f"run-{len(self.runs)}"
         self.queue.clear()
         for ev in self.scripts.pop(0) if self.scripts else [{"type": "token", "content": "ok"}, DONE]:
@@ -98,6 +99,12 @@ class Engine:
     async def set_setting(self, key, value):
         self.conf[key] = value
         return Resp(200)
+
+    async def get_models(self):
+        return {"models": ["m-a", "m-b", "m-c"], "profiles": []}
+
+    async def web_search_up(self):
+        return self.searxng
 
     async def get_chats(self):
         return [{"id": cid, "title": c["title"], "msg_count": 2, "updated_at": time.time() - c["age"]}

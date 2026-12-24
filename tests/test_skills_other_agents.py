@@ -78,7 +78,7 @@ def direct_prompt(text: str, ws: Path, tier: str, **cfg) -> tuple[str, str]:
     async def _run():
         ctx = _Ctx("r1", "c1", _FakeStream([]), _recorder([]))
         ctx.user_input, ctx.workspace = text, str(ws)
-        ctx.settings.update(direct_tools_enabled=True, direct_tools_tier=tier, **cfg)
+        ctx.settings.update({"direct_tools_enabled": True, "direct_tools_tier": tier, "skills_model_select": True, **cfg})
         ctx.make_messages = lambda _p, sys_p, user, *_a, **_k: [
             {"role": "system", "content": sys_p}, {"role": "user", "content": user}]
         async for _ in DR.run_direct(ctx):
@@ -185,12 +185,50 @@ def main(tmp: Path):
     check("the project map leaves the skill folders out",
           "app.py" in mapped and not any("skills/" in p.replace("\\", "/") for p in mapped), mapped)
 
-    # 8. after a compression
+    # 8. a new install learns nothing and picks nothing until the user says so
+    check("everything about skills and notes is off by default",
+          not any(settings_file.DEFAULT_SETTINGS[k] for k in ("skills_model_select", "skills_foreign_on",
+                                                "soul_skill_distillation", "soul_skill_writing")))
+
+    # 9. a cloned project brings a skill of the same name, off like all of them
+    home_one = add(home / ".agents/skills", "same-name", "The user's own copy.", files={"a.txt": "x"})
+    state.settings["skills_foreign_on"] = [SK.foreign_skill_key(home_one)]
+    add(ws / ".claude/skills", "same-name", "The project's copy.", files={"a.txt": "x"})
+    check("a switched-off skill of the project does not hide the switched-on one",
+          [s["description"] for s in SK.load_skills(ws) if s["name"] == "same-name"] == ["The user's own copy."])
+
+    # 10. after a compression
     note = build_context_freed_notice(9000, 3000, 16000, [f"{folder}/SKILL.md", "c:/ws/api.py"])
     check("the note names the skill to read again, not other files",
           f"{folder}/SKILL.md" in note and "read them again" in note and "api.py" not in note, note)
     check("... and says nothing without a skill",
           "Exception" not in build_context_freed_notice(9000, 3000, 16000, ["c:/ws/api.py"]))
+
+    # 11. colon fallback keeps boolean fields intact, and GET /skills reports full body_chars
+    colon_bools = SK.parse_skill(
+        "---\nname: safe-deploy\ndescription: Use this when: deploying\n"
+        "enabled: false\nauto: false\ndisable-model-invocation: true\n---\nBody.\n",
+        "safe-deploy.md",
+    )
+    check("colon fallback keeps enabled/auto/disable-model-invocation as booleans",
+          colon_bools is not None and colon_bools["enabled"] is False
+          and colon_bools["auto"] is False and colon_bools["model_pick"] is False, colon_bools)
+    other_words = SK.parse_skill(
+        "---\nname: safe-deploy\ndescription: Use this when: deploying\n"
+        "enabled: off\nauto: false  # by hand\ndisable-model-invocation: on\n---\nBody.\n", "safe-deploy.md")
+    check("... also written as off/on or with a comment, and the description stays whole",
+          other_words is not None and other_words["enabled"] is False and other_words["auto"] is False
+          and other_words["model_pick"] is False
+          and other_words["description"] == "Use this when: deploying", other_words)
+    big_dir = ws / ".hivemind" / "skills"
+    big_dir.mkdir(parents=True, exist_ok=True)
+    (big_dir / "big-skill.md").write_text(
+        "---\nname: big-skill\ndescription: Large skill\n---\n" + "A" * 10000 + "\n", encoding="utf-8")
+    listed = asyncio.run(API.list_skills(workspace=str(ws)))["skills"]
+    big_row = next(s for s in listed if s["name"] == "big-skill")
+    check("GET /skills reports full body_chars beyond the 4000-char body preview",
+          len(big_row["body"]) == 4000 and big_row["body_chars"] == 10000,
+          (len(big_row["body"]), big_row.get("body_chars")))
 
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as _tmp:

@@ -1010,18 +1010,15 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
             self.state.data["mode_engine_seen"] = str(
                 (_s or {}).get("mode") or "")
             self.state.save()
-        _web_off = await self._web_search_down(q, _s)
         _appr_mode = self._effective_approval_mode(_s)
         # CHAT-RUNCONF: this chat answers with the parameters it started
         # with (see _chat_runconf). sel_mode below comes from the pin, not
         # from the live phone mode.
         _conf = self._chat_runconf(chat_id, _s)
         sel_mode = _conf.get("mode", "")
-        _agents = (_s.get("agents") or {}) if isinstance(_s, dict) else {}
-        _coder_mdl = (_agents.get("duo_coder") or {}).get("model") or ""
-        _planner_mdl = _s.get("duo_planner_model") or _coder_mdl
-        _direct_mdl = (_agents.get("direct") or {}).get("model") or ""
-        _ov_model = (self.state.data.get("run_overrides") or {}).get("model")
+        _use = self._phone_setup(_s, _conf.get("run_overrides"))
+        _ov_model = (_conf.get("run_overrides") or {}).get("model")
+        _web_off = await self._web_search_down(q, _use["web"])
         _eff = _eff_mode
         # VOICE-KEEPS-MODE: a spoken note used to be
         # forced to "auto" even when the UI sat in chat mode, so a voice message
@@ -1041,21 +1038,14 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                           else "auto (HiveMind decides)")
         if from_voice and not _sel and not _ov_model:
             _model_line = ("model: follows the route "
-                           f"(direct: {_direct_mdl or 'engine default'} / "
-                           f"agentic: {_coder_mdl or 'engine default'})")
+                           f"(direct: {_use['chat'] or 'engine default'} / "
+                           f"agentic: {_use['coder'] or 'engine default'})")
         elif _eff in ("simple", "chat", "direct"):
-            _model_line = f"model: {_ov_model or _direct_mdl or 'engine default'}"
-        elif _ov_model:
-            _planner_on = (bool(_s.get("duo_planner_enabled", False)) if isinstance(_s, dict) else False)
-            _model_line = (f"model: {_ov_model} (planner + coder)"
-                           if _planner_on else f"model: {_ov_model} (coder)")
+            _model_line = f"model: {_use['chat'] or 'engine default'}"
         else:
-            _planner_on = (bool(_s.get("duo_planner_enabled", False)) if isinstance(_s, dict) else False)
-            if _planner_on:
-                _model_line = (f"planner: {_planner_mdl or 'engine default'}\n"
-                               f"coder: {_coder_mdl or 'engine default'}")
-            else:
-                _model_line = f"coder: {_coder_mdl or 'engine default'}"
+            _model_line = f"coder: {_use['coder'] or 'engine default'}"
+            if _use["planner_on"]:
+                _model_line = f"planner: {_use['planner'] or 'engine default'}\n{_model_line}"
         if _restricted:
             _model_line += (f"\nlimited: can {'only' if _web_off else 'search the web and'} answer - no "
                             "shell, no file changes (turn off 'Restrict "
@@ -1134,10 +1124,6 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                 ov["phone_restricted"] = True
             if _appr_mode in ("ask", "deny"):
                 ov["duo_action_approval_enabled"] = True
-            if _eff in ("simple", "chat", "direct") and _ov_model:
-                # P9 (2026-10-05): the phone model selection now applies
-                # to simple/direct runs too (engine lifts direct_model).
-                ov["direct_model"] = _ov_model
             # sel_mode comes from the chat pin (see _chat_runconf)
             stream_mode = sel_mode
             if sel_mode == "agentic":

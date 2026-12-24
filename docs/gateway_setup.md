@@ -109,8 +109,10 @@ token; stop that other instance and start again.
   and the switch in the browser also work for a run that has already started.
 - **A run that did not finish** shows a **Continue** button. The chat keeps the
   files it changed and its last steps, so the next run knows where to go on.
+- **After a start** the bot writes that it is running, with the `/setup` card. If HiveMind itself is not reachable yet, the card says so.
 - **Chat & control:** `/new` (fresh chat), `/chat` (switch/list chats), `/follow <on|off>` (button for the last PC chat, default `on`), `/stop`, `/status`, `/verbose`, `/workspace <path>`, `/send <path>`, `/cron` (automations), `/purge`, `/shutdown`.
-- **Mode & models:** `/mode <auto|agentic|chat|pipeline|browser>` (bare `/mode` shows buttons; `browser` = no own mode, use the one set in the browser), `/effort` (buttons from auto to max or an own value like `/effort 0.85`, applies from the next run), `/models` (tap a model or send just its number), `/preset`, `/ctx` and `/planner` (the same), `/setModel <nr>`, `/cancel` (clears phone model/ctx overrides), `/decider`.
+- **Settings of phone runs:** `/setup` shows what the next run uses (mode, chat and coder model, planner, context, web search, effort) and changes it with buttons, in the same message. 📱 marks what is set on the phone; everything else is as in the browser. The commands below answer with the same card.
+- **Mode & models:** `/mode <auto|agentic|chat|pipeline|browser>` (bare `/mode` shows buttons; `browser` = no own mode, use the one set in the browser), `/effort` (buttons from auto to max or an own value like `/effort 0.85`, applies from the next run), `/models` (tap a model or send just its number), `/preset` (the same), `/planner <on|off|browser|nr>`, `/ctx 32k` or `/ctx planner 32k`, `/web <on|off|browser>`, `/setModel <nr>`, `/cancel` (everything as in the browser again), `/decider`.
 - **Web search:** if it is switched on but SearXNG does not answer (Docker not running), a phone run starts without the web tools and the start note says so. A message with a link keeps them.
 - **Security & approvals:** `/restrict <on|off>`, `/gate <on|ask|deny|off>`, `/tools`, `/lock`, `/help`.
 - **Single run queue:** HiveMind runs one thing at a time. While a browser run works and mirroring is off, the bot asks you to wait.

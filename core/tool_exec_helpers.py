@@ -853,25 +853,13 @@ async def _run_bash_fail_fix_pass_insight(_dname, _dargs, _dresult, result, hook
     elif _run_bash_confirmed_exit_zero(_dresult):
         result.verify_last_ok_serial = max(result.verify_last_ok_serial, result.verify_mutation_serial)
         if result.last_run_bash_failure and result.changed_since_failure:
-            _files_for_hint = sorted(result.changed_since_failure)[:3]
-            from utils.text import build_fix_insight_sentence as _bfis
-            _insight = _bfis(
-                result.last_run_bash_failure.get("cmd", "run_bash"),
-                result.last_run_bash_failure.get("err", ""),
-                _files_for_hint)
-            _insight_sig = _insight.lower()
-            # a command that only ran too long was not fixed by the edit
-            _timed_out = "RUN_BASH_TIMEOUT" in result.last_run_bash_failure.get("err", "")
-            if _insight_sig and not _timed_out and _insight_sig != result.last_learned_insight_sig:
-                _insight_path = _files_for_hint[0] if _files_for_hint else workspace_lock
-                if hooks.remember_insight:
-                    # ~4 decay cycles (0.08/cycle) evict it (MIN 0.10).
-                    hooks.remember_insight(_insight, trigger_path=_insight_path, source="critic_fail_fix_loop", relevance_score=0.4)
-                result.last_learned_insight_sig = _insight_sig
-                await hooks.emit({
-                    "type": "status",
-                    "content": "🧠 Learned insight saved from fail→fix→pass cycle.",
-                })
+            # a command that ran too long or was refused was not fixed by the edit
+            _err = result.last_run_bash_failure.get("err", "")
+            _err_code = re.search(r"\[TOOL_ERROR:\s*(\w+)", _err)
+            if hooks.note_fix and (_err_code is None or _err_code[1] == "RUN_BASH_NONZERO"):
+                from utils.text import build_fix_sentence
+                hooks.note_fix(build_fix_sentence(
+                    result.last_run_bash_failure.get("cmd", ""), _err, sorted(result.changed_since_failure)))
             result.last_run_bash_failure = None
             result.changed_since_failure = set()
 
@@ -1414,7 +1402,6 @@ class ToolRoundState:
     verify_last_ok_serial: int = 0
     last_run_bash_failure: dict | None = None
     changed_since_failure: set = field(default_factory=set)
-    last_learned_insight_sig: str = ""
     last_too_large_path: list = field(default_factory=lambda: [None])
     # WEDGE-HANDOFF (2026-09-17): per-chunk detection state from duo_runner
     # (same object every round). None = feature off.
