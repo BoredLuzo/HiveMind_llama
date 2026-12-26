@@ -47,6 +47,9 @@ class _FakeResult:
     def is_clean(self):
         return self.success and self.failure_count == 0
 
+    def no_tests_ran(self):
+        return not self.success and self.failure_count == 0
+
 
 class _FakeSuite:
     """Call recorder shared with the async fake injected below."""

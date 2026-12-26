@@ -39,9 +39,15 @@ class TestResult:
     error_lines: list[str]
     raw_output: str
     inject_msg: str = ""
+    runner_error: bool = False  # the test command could not be started
 
     def is_clean(self) -> bool:
         return self.success and self.failure_count == 0
+
+    def no_tests_ran(self) -> bool:
+        """Nothing to judge by. Every other result that is not clean is red."""
+        return not self.success and self.failure_count == 0 and (
+            self.runner_error or not self.command or found_no_tests(self.raw_output))
 
     def summary(self) -> str:
         if self.is_clean():
@@ -138,7 +144,16 @@ def _parse_failures(output: str, language: str) -> tuple[int, list[str]]:
 # which needs the same classification for full-suite runs.
 NO_TESTS_RE = re.compile(
     r"no tests found|no test files found|nothing to (?:run|test)"
-    r"|no tests ran|collected 0 items", re.IGNORECASE)
+    r"|no tests ran|collected 0 items|missing script|no test specified"
+    r"|no module named pytest\b", re.IGNORECASE)
+# pytest also says "no tests ran" when a test file does not even import
+_RUN_ERRORS_RE = re.compile(r"\b[1-9]\d* errors?\b", re.IGNORECASE)
+
+
+def found_no_tests(raw: str) -> bool:
+    raw = raw or ""
+    return bool(NO_TESTS_RE.search(raw)) and not _RUN_ERRORS_RE.search(raw)
+
 
 _MAX_SCOPED_PATHS = 8
 
@@ -329,7 +344,7 @@ async def run_tests(
                 failure_count=0,
                 error_lines=[f"Test command timed out after {timeout}s"],
                 raw_output="TIMEOUT",
-                inject_msg=f"⚠️ Test timeout ({timeout}s) — command: {cmd}"
+                inject_msg=f"[TEST-RESULT] ❌ Test timeout ({timeout}s) — command: {cmd}"
             )
 
         success = returncode == 0
@@ -341,7 +356,7 @@ async def run_tests(
         # TESTMAP FALLBACK: the scoped command matched no test at all
         # (renamed test file, npm script that ignores extra args) — that is
         # "nothing to verify", not "failing". Re-run the full suite once.
-        if scoped_template and paths and not success and NO_TESTS_RE.search(raw):
+        if scoped_template and paths and not success and found_no_tests(raw):
             _logger.info("[TESTMAP] scoped run matched nothing — falling back to full suite")
             cmd = _full_cmd
             _run_argv = _full_argv
@@ -353,7 +368,7 @@ async def run_tests(
                     failure_count=0,
                     error_lines=[f"Test command timed out after {timeout}s"],
                     raw_output="TIMEOUT",
-                    inject_msg=f"⚠️ Test timeout ({timeout}s) — command: {cmd}"
+                    inject_msg=f"[TEST-RESULT] ❌ Test timeout ({timeout}s) — command: {cmd}"
                 )
             success = returncode == 0
             failure_count, error_lines = _parse_failures(raw, lang)
@@ -434,8 +449,13 @@ async def run_tests(
         return TestResult(
             success=False, language=lang or "unknown", command=cmd or "",
             failure_count=0, error_lines=[str(e)],
-            raw_output="", inject_msg=f"⚠️ Test runner error: {e}"
+            raw_output="", inject_msg=f"⚠️ Test runner error: {e}",
+            runner_error=True,
         )
+
+
+def failure_headline(failure_count: int) -> str:
+    return f"{failure_count} test failure(s)" if failure_count else "The test run failed"
 
 
 def _build_inject_message(
@@ -451,14 +471,14 @@ def _build_inject_message(
     if success:
         return f"[TEST-RESULT] ✅ All tests passed ({lang}). Command: {cmd}"
 
-    if failure_count == 0 and NO_TESTS_RE.search(raw or ""):
+    if failure_count == 0 and found_no_tests(raw):
         tail = (raw or "")[-400:].strip()
         return (
             f"[TEST-RESULT] ⚠️ No tests found ({lang}). Command: {cmd}"
             + (f"\n{tail}" if tail else "")
         )
 
-    header = f"[TEST-RESULT] ❌ {failure_count} test failure(s) ({lang})\nCommand: {cmd}\n"
+    header = f"[TEST-RESULT] ❌ {failure_headline(failure_count)} ({lang})\nCommand: {cmd}\n"
 
     if error_lines:
         errors = "\n".join(f"  {l}" for l in error_lines)

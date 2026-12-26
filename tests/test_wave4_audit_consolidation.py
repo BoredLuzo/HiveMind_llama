@@ -33,7 +33,6 @@ from hive_functions.memory import ToolContextLRU  # noqa: E402
 from settings import DEFAULT_SETTINGS  # noqa: E402
 from tools import background as BG  # noqa: E402
 from tools import errors as ERR  # noqa: E402
-from tools import patch_2_fuzzy_edit as P2  # noqa: E402
 from tools import runner as TR  # noqa: E402
 from tools import taint as TAINT  # noqa: E402
 from tools.handlers import code_intel as CI  # noqa: E402
@@ -226,18 +225,6 @@ try:
           _evicted == 1 and _c_msgs[1]["content"] == "fresh body" and "c:/ws/a.py" in TR._files_seen_in_run.get())
 finally:
     TR._files_seen_in_run.reset(seen_tok5)
-
-
-# ── 6. fuzzy_replace CRLF + form-feed safety ────────────────────────────────
-_crlf_src = "def a():\r\n    return 1\r\n\r\ndef b():\r\n    return 2\r\n"
-_crlf_out = P2.fuzzy_replace(_crlf_src, "def a():\r\n    return 1\r\n", "def a():\r\n    return 9\r\n")
-_crlf_lf_new = P2.fuzzy_replace(_crlf_src, "def a():\n    return 1\n", "def a():\n    x = 1\n    return 9\n")
-_ff_src = "alpha\x0cbeta\nkeep\nreplace_me\n"
-_ff_out = P2.fuzzy_replace(_ff_src, "replace_me\n", "replaced\n")
-check("6 fuzzy_replace preserves pure CRLF interior newlines and avoids \\x0c desync",
-      _crlf_out is not None and "\n" not in _crlf_out.replace("\r\n", "")
-      and _crlf_lf_new is not None and "\n" not in _crlf_lf_new.replace("\r\n", "")
-      and _ff_out == "alpha\x0cbeta\nkeep\nreplaced\n")
 
 
 # ── 7. exec_tools & background ──────────────────────────────────────────────

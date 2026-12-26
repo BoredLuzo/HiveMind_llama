@@ -202,20 +202,20 @@ def test_4_read_guard_no_existence_oracle() -> None:
 
         with patch.object(tr, "_read_guard_enabled", return_value=True), \
              patch.object(tr, "_write_guard_enabled", return_value=True):
-            err_out, _ = tr._enforce_read_write_guards(
+            err_out = tr._enforce_read_write_guards(
                 "edit_file", {"path": str(outside)}, ws, "direct_full",
                 set(), set(), set(), workspace_lock=str(ws),
             )
-            err_sec, _ = tr._enforce_read_write_guards(
+            err_sec = tr._enforce_read_write_guards(
                 "write_file", {"path": ".env"}, ws, "duo_full",
                 set(), set(), set(), workspace_lock=str(ws),
             )
-            err_in, _ = tr._enforce_read_write_guards(
+            err_in = tr._enforce_read_write_guards(
                 "edit_file", {"path": "inside_exists.txt"}, ws, "direct_full",
                 set(), set(), set(), workspace_lock=str(ws),
             )
             patch_txt = "--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-API_KEY=1\n+API_KEY=2\n"
-            err_ap, _ = tr._enforce_read_write_guards(
+            err_ap = tr._enforce_read_write_guards(
                 "apply_patch", {"patch": patch_txt}, ws, "direct_full",
                 set(), set(), set(), workspace_lock=str(ws),
             )

@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -81,7 +83,7 @@ with tempfile.TemporaryDirectory() as td:
     head_after = _git(str(repo), "rev-parse", "HEAD").stdout.strip()
     count_after = int(_git(str(repo), "rev-list", "--count", "HEAD").stdout.strip())
     refs_out = _git(str(repo), "for-each-ref", "refs/hivemind/checkpoints").stdout.strip()
-    cp_hash = asyncio.run(GT.get_last_checkpoint(str(repo)))
+    cp_hash = asyncio.run(GT.list_checkpoints(str(repo)))[0]["hash"]
 
     check("hidden checkpoint succeeds", cp_msg.startswith("[checkpoint") and bool(cp_hash), f" ({cp_msg}, {cp_hash})")
     check("hidden checkpoint does NOT advance HEAD", head_after == head_before and count_after == count_before)
@@ -99,11 +101,10 @@ with tempfile.TemporaryDirectory() as td:
             for _i in range(4):
                 (_r2 / "app.py").write_text(f"print({_i})\n", encoding="utf-8")
                 _made.append(asyncio.run(GT.exec_git_checkpoint(f"round {_i}", workspace=str(_r2))))
-        _last = asyncio.run(GT.get_last_checkpoint(str(_r2))) or ""
         _listed = [c["hash"][:7] for c in asyncio.run(GT.list_checkpoints(workspace=str(_r2)))]
         _want = [m.split()[1].rstrip(":") for m in _made]
-        check("rapid checkpoints keep their order (last = newest)",
-              _last[:7] == _want[-1] and _listed == _want[::-1], f" ({_want} last={_last[:7]} listed={_listed})")
+        check("rapid checkpoints keep their order (newest first)",
+              _listed == _want[::-1], f" ({_want} listed={_listed})")
 
     (repo / "app.py").write_text("print('v3-broken')\n", encoding="utf-8")
     msg_r = asyncio.run(GT.exec_git_restore_checkpoint(str(repo), cp_hash))
@@ -113,11 +114,26 @@ with tempfile.TemporaryDirectory() as td:
     check("restore keeps HEAD unchanged",
           _git(str(repo), "rev-parse", "HEAD").stdout.strip() == head_before)
 
-    (repo / "app.py").write_text("print('v4-broken')\n", encoding="utf-8")
-    msg_u = asyncio.run(GT.exec_git_undo_full(workspace=str(repo)))
-    check("exec_git_undo_full restores hidden checkpoint", "restored" in msg_u.lower() or "undo" in msg_u.lower() or "✅" in msg_u, f" ({msg_u})")
-    check("undo_full restores tracked content",
-          (repo / "app.py").read_text(encoding="utf-8") == "print('v2-dirty')\n")
+
+    # nothing may be overwritten when the current state cannot be saved first
+    # (an open merge conflict: git refuses to make a snapshot)
+    _git(str(repo), "checkout", "-q", "-f", "main")
+    _git(str(repo), "checkout", "-q", "-b", "other")
+    (repo / "app.py").write_text("print('theirs')\n", encoding="utf-8")
+    _git(str(repo), "commit", "-qam", "theirs")
+    _git(str(repo), "checkout", "-q", "main")
+    (repo / "app.py").write_text("print('ours')\n", encoding="utf-8")
+    _git(str(repo), "commit", "-qam", "ours")
+    subprocess.run(["git", "merge", "other"], cwd=repo, capture_output=True)
+    (repo / "app.py").write_text("print('half merged by hand')\n", encoding="utf-8")
+    _n = len(asyncio.run(GT.list_checkpoints(str(repo))))
+    with mock.patch.object(GT, "_panel_git_identity", return_value=("Test", "t@e.com")):
+        msg_c = asyncio.run(GT.exec_git_checkpoint("in a merge", workspace=str(repo)))
+    check("no checkpoint without the current changes in it", "skipped" in msg_c
+          and len(asyncio.run(GT.list_checkpoints(str(repo)))) == _n, f" ({msg_c})")
+    msg_r = asyncio.run(GT.exec_git_restore_checkpoint(str(repo), cp_hash))
+    check("a restore that cannot save the current state changes nothing", msg_r.startswith("❌")
+          and (repo / "app.py").read_text(encoding="utf-8") == "print('half merged by hand')\n", f" ({msg_r})")
 
 
 # ── 2. Per-workspace origin remote resolution (no multi-repo cross-push) ────
@@ -158,6 +174,31 @@ with tempfile.TemporaryDirectory() as td:
 
     redacted = GT._redact_token("fatal: https://user:ghp_SECRET123@github.com/a/b.git", "ghp_SECRET123")
     check("_redact_token scrubs token and URL creds", "ghp_SECRET123" not in redacted and "***" in redacted)
+
+
+# a server that takes the connection and never answers
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, socket.create_server(("127.0.0.1", 0)) as _silent:
+    ws = Path(td)
+    _init_repo(ws)
+    _url = f"http://127.0.0.1:{_silent.getsockname()[1]}/o/r.git"
+    _git(str(ws), "remote", "add", "origin", _url)
+    _run = GT._git_run
+
+    async def _impatient(workspace, *cmd, timeout=None):
+        return await _run(workspace, *cmd, timeout=2 if "push" in cmd else timeout)
+
+    _t0 = time.monotonic()
+    with mock.patch.object(GT, "_load_settings", return_value={
+            "git_repo_url": _url, "git_username": "tester", "git_token": "ghp_SECRET", "git_email": "t@e.com"}), \
+            mock.patch.object(GT, "_build_auth_url", return_value=_url.replace("//", "//tester:ghp_SECRET@")), \
+            mock.patch.object(GT, "_git_run", _impatient):
+        try:
+            _out = asyncio.run(GT.exec_git_push(str(ws)))
+        except (OSError, subprocess.SubprocessError) as _e:
+            _out = f"raised {type(_e).__name__}: {_e}"
+    check("a push to a silent server ends at the time limit", _out.startswith("❌") and time.monotonic() - _t0 < 15,
+          f" ({time.monotonic() - _t0:.1f}s, {_out[:60]})")
+    check("the message names no token", "SECRET" not in _out)
 
 
 # ── 3. Model tools: git_status, git_branch, git_push, git_repo ──────────────

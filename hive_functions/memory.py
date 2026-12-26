@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import time
 from pathlib import Path
 
-from utils.file import norm_rel_path, paths_match, project_key, write_json_atomic
+from utils.file import norm_rel_path, paths_match, project_key, read_json_state, write_json_atomic
 
 logger = logging.getLogger("hivemind.memory")
 
@@ -203,24 +202,25 @@ class Memory:
             self._path = persist_path if hasattr(persist_path, 'read_text') else Path(persist_path)
             if self._path.exists():
                 try:
-                    data = json.loads(self._path.read_text(encoding='utf-8'))
+                    data = read_json_state(self._path, {})
                     raw  = data.get('memories', {})
                     for k, v in raw.items():
                         if isinstance(v, dict):
                             self._store[k] = v
                         else:
                             self._store[k] = {'value': str(v), 'saved_at': ''}
-                except (OSError, ValueError, TypeError, AttributeError) as exc:
-                    logger.debug("memory store not loaded from %s: %s", self._path, exc)
+                except OSError as exc:
+                    logger.error("%s is locked: nothing is stored there until the next start (%s)", self._path, exc)
+                    self._path = None
+                except (ValueError, TypeError, AttributeError) as exc:
+                    logger.warning("memory store not loaded from %s: %s", self._path, exc)
             try:
-                self._insight_path = self._path.parent / 'learning_logs' / 'memories_db.json'
-                if self._insight_path.exists():
-                    raw_db = json.loads(self._insight_path.read_text(encoding='utf-8'))
-                    if isinstance(raw_db, list):
-                        self._insights = [_clean_note(x) for x in raw_db if isinstance(x, dict)
-                                          and x.get('source') != 'critic_fail_fix_loop']
-            except Exception:
-                self._insights = []
+                _db = Path(persist_path).parent / 'learning_logs' / 'memories_db.json'
+                self._insights = [_clean_note(x) for x in read_json_state(_db, []) if isinstance(x, dict)
+                                  and x.get('source') != 'critic_fail_fix_loop']
+                self._insight_path = _db
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                logger.error("project notes not loaded, none are stored until the next start: %s", exc)
 
     def project_notes(self, workspace: str) -> list[dict]:
         """What earlier runs noted about this project, the most often confirmed

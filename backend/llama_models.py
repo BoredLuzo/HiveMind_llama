@@ -11,6 +11,7 @@ import re
 import time as _time_module
 from pathlib import Path
 
+from utils.file import read_json_state
 from .llama_config import MODELS_DIR
 
 _logger = logging.getLogger("llama_models")
@@ -615,7 +616,7 @@ def _resolve_ollama_blob(model_name: str) -> Path | None:
     return None
 
 
-def _load_overrides() -> dict[str, str]:
+def _load_overrides(for_write: bool = False) -> dict[str, str]:
     global _overrides_cache, _overrides_stamp
     try:
         st = _MODELS_JSON.stat()
@@ -627,8 +628,10 @@ def _load_overrides() -> dict[str, str]:
     if _overrides_cache is not None and _overrides_stamp == stamp:
         return dict(_overrides_cache)
     try:
-        data = json.loads(_MODELS_JSON.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError, AttributeError):
+        data = read_json_state(_MODELS_JSON, {})
+    except OSError:
+        if for_write:
+            raise
         return {}
     out: dict[str, str] = {}
     for k, v in data.items():
@@ -1028,7 +1031,7 @@ def save_model_mapping(model_name: str, gguf_path: str):
             "[MODELS-JSON] refusing to register slot id '%s' (load the "
             "model under its registry name instead)", model)
         return
-    data = _load_overrides()
+    data = _load_overrides(for_write=True)
     data[model] = str(gguf_path)
     payload = {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
     # ATOMIC (2026-11-05 audit): a crash mid-write truncated the registry

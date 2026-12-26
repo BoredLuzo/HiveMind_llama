@@ -1525,9 +1525,7 @@ async def _duo_final_test(ctx, state, _cs, _n_items, *, _eff_run_ws):
                 raw_output="", inject_msg=f"\u26a0\ufe0f Final test runner error: {_fte}"
             )
         _no_suite_found = (
-            not _final_test_result.is_clean()
-            and not _final_test_result.command
-            and _final_test_result.failure_count == 0
+            _final_test_result.no_tests_ran()
             and not str(_final_test_result.inject_msg or "").startswith("\u26a0\ufe0f Final test runner error:")
         )
         if _no_suite_found:
@@ -3565,6 +3563,8 @@ async def _duo_drain_round_steer(
         })
     if _round_steer:
         for _st in _round_steer:
+            if str(_st["text"] or "").strip():
+                ctx.owner_steers.append(str(_st["text"]).strip())
             if _st["images"] and not _r_steer_allowed:
                 yield await ctx.emit({
                     "type": "status",
@@ -4868,8 +4868,26 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _round_t0 = time.monotonic()
                         if is_ctx_aborted(ctx) or _loop_detected:
                             break
-                        if _dr >= _max_tool_rounds and not _grace_round_active:
-                            break
+                        if (_total_tool_rounds >= _max_tool_rounds
+                                or (_dr >= _max_tool_rounds and not _grace_round_active)):
+                            # Rounds without a tool call spend the budget too (_dr).
+                            _mr = _max_rounds_gate(
+                                total_tool_rounds=max(_dr, _total_tool_rounds),
+                                max_tool_rounds=_max_tool_rounds,
+                                grace_round_active=_grace_round_active,
+                                verify_mutation_serial=_verify_mutation_serial,
+                                verify_last_ok_serial=_verify_last_ok_serial,
+                                file_changes=_file_changes,
+                            )
+                            _dtool_msgs.extend(_mr.messages)
+                            for _mr_ev in _mr.events:
+                                yield await ctx.emit(_mr_ev)
+                            _grace_round_active = _mr.grace_round_active
+                            _max_tool_rounds = _mr.max_tool_rounds
+                            if _mr.chunk_budget_exhausted:
+                                _chunk_budget_exhausted = True
+                            if _mr.action == "break":
+                                break
                         if time.monotonic() >= _duo_deadline_at:
                             _duo_timed_out = True
                             logger.warning("[RUN-STOP] run deadline reached")
@@ -5653,29 +5671,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _pt_action = _pt_ps.action
                             if _pt_action == "continue":
                                 continue
-                        if (not _loop_detected and not ctx.aborted()
-                                and _total_tool_rounds >= _max_tool_rounds):
-                            # MAX-ROUNDS GATE (F13, 2026-11-08): policy moved
-                            # verbatim into core/duo_round_gate.py
-                            # (_max_rounds_gate); loop control (the guard
-                            # above and this break) stays here.
-                            _mr = _max_rounds_gate(
-                                total_tool_rounds=_total_tool_rounds,
-                                max_tool_rounds=_max_tool_rounds,
-                                grace_round_active=_grace_round_active,
-                                verify_mutation_serial=_verify_mutation_serial,
-                                verify_last_ok_serial=_verify_last_ok_serial,
-                                file_changes=_file_changes,
-                            )
-                            _dtool_msgs.extend(_mr.messages)
-                            for _mr_ev in _mr.events:
-                                yield await ctx.emit(_mr_ev)
-                            _grace_round_active = _mr.grace_round_active
-                            _max_tool_rounds = _mr.max_tool_rounds
-                            if _mr.chunk_budget_exhausted:
-                                _chunk_budget_exhausted = True
-                            if _mr.action == "break":
-                                break
+                    else:
+                        _chunk_budget_exhausted = True  # the wrap-up round brought no task_complete
                 except Exception as _dce:
                     if isinstance(_dce, (
                         GeneratorExit,
@@ -5817,6 +5814,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         "content": f"⏭ Chunk {_di+1} ended (tool budget exhausted) — moving to chunk {_di+2}/{_n_items}"})
                     _advance_chunk()
                     continue
+                _loop_detected = True  # nobody said the work is done: not "completed"
                 yield await ctx.emit({"type": "status",
                     "content": "⏹ Tool budget exhausted — last chunk ended."})
                 break
@@ -6003,12 +6001,12 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 # Rollback/override policy moved verbatim into
                 # core/duo_finish_round.py; the runner keeps the emit loop
                 # and the fall-through to the next round (no _di bump).
-                _rf = _finish_round_verification_blocked(ctx, _cs, _subtask)
+                _rf = _finish_round_verification_blocked(_cs, _subtask)
                 for _ev in _rf.events:
                     yield await ctx.emit(_ev)
             elif _subtask and not _approved:
                 _rf = _finish_round_critic_rejected(
-                    ctx, _cs, _subtask, _di, _n_items, critic_issues)
+                    _cs, _subtask, _di, _n_items, critic_issues)
                 for _ev in _rf.events:
                     yield await ctx.emit(_ev)
                 critic_issues = _rf.critic_issues  # cleared by set_critic_fix_override

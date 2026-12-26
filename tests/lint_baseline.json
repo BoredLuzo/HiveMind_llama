@@ -2011,10 +2011,6 @@
   "broad_except": 0,
   "except_pass": 0
  },
- "tests/test_git_undo_untracked.py": {
-  "broad_except": 0,
-  "except_pass": 0
- },
  "tests/test_git_ws_guard_and_init.py": {
   "broad_except": 0,
   "except_pass": 0

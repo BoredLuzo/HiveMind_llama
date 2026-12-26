@@ -43,6 +43,7 @@ from backend.llama_models import (  # noqa: E402
     is_non_model_gguf,
     save_model_mapping,
 )
+from deploy._common import change_settings, persist_models_dir as _persist_models_dir  # noqa: E402
 from model_configs.models_registry import save_profile  # noqa: E402
 
 AGENT_ROLES = [
@@ -122,17 +123,6 @@ def find_models_dir(arg_dir: str) -> Path:
     except Exception:
         pass
     return (ROOT / "models").resolve()
-
-
-def _persist_models_dir(mdir: Path) -> None:
-    try:
-        from settings import load_settings, save_settings
-        s = load_settings()
-        s["models_dir"] = str(mdir)
-        save_settings(s)
-        print(f"    models_dir persisted -> {mdir}")
-    except Exception as _e:
-        print(f"    [WARNING] could not persist models_dir: {_e}")
 
 
 def scan_ggufs(mdir: Path) -> list[Path]:
@@ -339,29 +329,24 @@ def assign_agent(canonical: str) -> None:
     if role not in AGENT_ROLES:
         print(f"    [WARN] Unknown role '{role}' - skipped.")
         return
+    own_key = {"duo_coder": "duo_coder_model", "duo_critic": "duo_critic_model"}.get(role)
+
+    def change(s: dict) -> None:
+        s.setdefault("agents", {}).setdefault(role, {})["model"] = canonical
+        s.setdefault("agents_user_model_choice", {})[role] = canonical
+        excluded = s.setdefault("automap_excluded", [])
+        if role not in excluded:
+            excluded.append(role)
+        if own_key:
+            s[own_key] = canonical
+
+    posts = [("/settings/agent", {"agent": role, "model": canonical})]
+    if own_key:
+        posts.append(("/settings", {own_key: canonical}))
     try:
-        from settings import load_settings, save_settings
-        s = load_settings()
-        agents = s.setdefault("agents", {})
-        ag = agents.setdefault(role, {})
-        if not isinstance(ag, dict):
-            ag = {}
-            agents[role] = ag
-        ag["model"] = canonical
-        mc = s.setdefault("agents_user_model_choice", {})
-        if isinstance(mc, dict):
-            mc[role] = canonical
-        excl = s.setdefault("automap_excluded", [])
-        if isinstance(excl, list) and role not in excl:
-            excl.append(role)
-        if role == "duo_coder":
-            s["duo_coder_model"] = canonical
-        elif role == "duo_critic":
-            s["duo_critic_model"] = canonical
-        save_settings(s)
-        print(f"    settings.json: agents[{role}].model = '{canonical}'")
-        print("    The model appears automatically in the agent cards (UI refresh).")
-    except Exception as e:
+        print(f"    {role} uses '{canonical}' ({change_settings(change, *posts)}).")
+        print("    An open HiveMind page shows it after a reload.")
+    except (OSError, ValueError) as e:
         print(f"    [WARN] Agent assignment failed: {e}")
 
 

@@ -5,9 +5,8 @@ from utils.messages import normalize_system_messages
 import asyncio
 import contextlib
 import json
-import json as _json_tc
 import logging
-import re as _re_tc
+import re
 import time
 from dataclasses import dataclass, field
 from typing import AsyncGenerator, Callable, Awaitable
@@ -53,48 +52,36 @@ def _final_stop_reason(stop_reason: str, rounds_used: int, max_rounds: int,
     return stop_reason
 
 
-# ── K1: Multi-Format Tool-Call Fallback Extraction ─────────────────────
+# ── K1: a tool call written as text ───────────────────────────────────
 
-_TC_FALLBACK_PATTERNS: list = [
-    _re_tc.compile(r'```(?:json)?\s*(\{[^`]+\})\s*```', _re_tc.DOTALL),
-    _re_tc.compile(r'(\{\s*"name"\s*:\s*"[a-z_]+"[^}]*\})', _re_tc.DOTALL),
-    _re_tc.compile(r'"tool_calls"\s*:\s*(\[[^\]]+\])', _re_tc.DOTALL),
-]
+_RE_CALL_WRAPPER = re.compile(r"(?:\s|```(?:json)?|</?tool_call>)*")
 
 
-def _fallback_extract_tool_calls(content: str) -> list[dict]:
-    for _pat in _TC_FALLBACK_PATTERNS:
-        for _match in _pat.finditer(content or ""):
-            _raw = _match.group(1)
-            try:
-                _parsed = _json_tc.loads(_raw)
-            except (_json_tc.JSONDecodeError, ValueError):
-                continue
-            if isinstance(_parsed, dict) and "name" in _parsed and isinstance(_parsed.get("arguments"), dict):
-                _name = _parsed["name"]
-                _args_str = _json_tc.dumps(_parsed["arguments"])
-                return [{"id": f"fb_{_name}", "type": "function", "function": {"name": _name, "arguments": _args_str}}]
-            if isinstance(_parsed, list):
-                _valid = []
-                for tc in _parsed:
-                    if not isinstance(tc, dict):
-                        continue
-                    if "function" in tc and isinstance(tc["function"], dict):
-                        _fn = tc["function"]
-                        _name = _fn.get("name", "")
-                        _args_raw = _fn.get("arguments", {})
-                    else:
-                        _name = tc.get("name", "")
-                        _args_raw = tc.get("arguments", {})
-                    if not _name:
-                        continue
-                    _args_str = _json_tc.dumps(_args_raw) if isinstance(_args_raw, dict) else str(_args_raw or "{}")
-                    _valid.append({"id": f"fb_{_name}", "type": "function", "function": {"name": _name, "arguments": _args_str}})
-                if _valid:
-                    return _valid
-                continue
-            continue
-    return []
+def _fallback_extract_tool_calls(content: str, tool_names) -> list[dict]:
+    """The calls of a model that writes them as text instead of calling.
+
+    Only when the text is nothing but calls of offered tools: an explanation
+    that shows an example call is an answer and must not run anything.
+    """
+    text = _RE_THINK_CLEANUP.sub("", content or "").strip()
+    calls, pos = [], 0
+    while (pos := _RE_CALL_WRAPPER.match(text, pos).end()) < len(text):
+        try:
+            parsed, pos = json.JSONDecoder().raw_decode(text, pos)
+        except ValueError:
+            return []
+        if isinstance(parsed, dict) and isinstance(parsed.get("tool_calls"), list):
+            parsed = parsed["tool_calls"]
+        for tc in parsed if isinstance(parsed, list) else [parsed]:
+            fn = tc.get("function", tc) if isinstance(tc, dict) else None
+            if not isinstance(fn, dict) or str(fn.get("name")) not in tool_names:
+                return []
+            args = fn.get("arguments")
+            if not isinstance(args, (dict, str)):
+                return []
+            calls.append({"id": f"fb_{len(calls)}_{fn['name']}", "type": "function", "function": {
+                "name": fn["name"], "arguments": args if isinstance(args, str) else json.dumps(args)}})
+    return calls
 
 
 # ── K2: Retry Feedback Injection ──────────────────────────────────────
@@ -624,7 +611,8 @@ class ToolLoop:
 
             # ── K1: Multi-Format Fallback Extraction ──
             if not _tool_calls and _content_text:
-                _fallback_tcs = _fallback_extract_tool_calls(_content_text)
+                _fallback_tcs = _fallback_extract_tool_calls(
+                    _content_text, {t.get("function", {}).get("name", "") for t in self.cfg.tools})
                 if _fallback_tcs:
                     logging.getLogger(__name__).debug(
                         "[TC_FALLBACK] Extracted %d tool call(s) from content text", len(_fallback_tcs)

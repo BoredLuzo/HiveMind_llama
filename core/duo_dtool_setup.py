@@ -541,6 +541,8 @@ async def _duo_dtool_setup(ctx, ps):
             f"do not lose track of it]\n{_goal_summary}"
         ),
     }
+    from context.compression import pin_steers
+    _goal_pin_msg = pin_steers(_goal_pin_msg, ctx.owner_steers)
     if _dtool_msgs and _goal_pin_msg:
         if len(_dtool_msgs) > 1 and _dtool_msgs[1].get("role") == "user":
             _existing_content = _dtool_msgs[1].get("content", "")
@@ -562,10 +564,10 @@ async def _duo_dtool_setup(ctx, ps):
                     if (_goal_summary and _goal_summary in str(_existing_content))
                     else _goal_pin_msg["content"]
                 )
-                _dtool_msgs[1] = {
+                _dtool_msgs[1] = pin_steers({
                     **_dtool_msgs[1],
                     "content": _pin_prefix + "\n\n" + str(_existing_content)
-                }
+                }, ctx.owner_steers)
         else:
             _dtool_msgs = (
                 [_dtool_msgs[0], _goal_pin_msg]

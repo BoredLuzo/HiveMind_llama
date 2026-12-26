@@ -321,6 +321,7 @@ async def _read_multiple_files_batch(
         _normalize_tool_path as _batch_ntp,
         _read_signatures as _batch_sigs,
         _record_read_file_stat as _batch_stat,
+        note_lines_read,
     )
 
     _last_batch_read_info.set(None)
@@ -414,7 +415,8 @@ async def _read_multiple_files_batch(
             e_clamped = min(e_idx, n_lines) if e_idx is not None else n_lines
             s_clamped = min(s_idx, max(0, n_lines))
             sliced = "".join(all_lns[s_clamped:e_clamped])
-            if len(sliced) > per_file_cap:
+            whole = len(sliced) <= per_file_cap
+            if not whole:
                 sliced = sliced[:per_file_cap] + "\n[TRUNCATED to fit batch cap]"
             shown_start = min(s_clamped + 1, max(1, n_lines))
             entry = f"=== [{fp} lines {shown_start}-{e_clamped} / {n_lines}] ===\n{sliced}"
@@ -426,6 +428,7 @@ async def _read_multiple_files_batch(
                 if isinstance(seen_set, set) and norm_k:
                     seen_set.add(norm_k)
                 if norm_k:
+                    note_lines_read(fp_res, norm_k, s_clamped + 1, e_clamped if whole else s_clamped, n_lines)
                     _batch_stat(norm_k, len(sliced))
                 read_records.append((req_path, str(fp_res), False))
             except OSError:
@@ -454,6 +457,8 @@ async def _read_multiple_files_batch(
             continue
         n_lines = len(full_text.splitlines())
         entry = f"=== [{fp} total lines: {n_lines}] ===\n{full_text}"
+        if "\ufffd" in full_text and await asyncio.to_thread(_not_utf8, fp):
+            entry += _NOT_UTF8_NOTE
         if not _append_or_defer(idx, entry):
             break
         try:
@@ -465,6 +470,7 @@ async def _read_multiple_files_batch(
             if isinstance(seen_set, set) and norm_k:
                 seen_set.add(norm_k)
             if norm_k:
+                note_lines_read(fp_res, norm_k, 1, n_lines, n_lines)
                 if norm_k not in _batch_sigs:
                     while len(_batch_sigs) >= 2048:
                         _batch_sigs.pop(next(iter(_batch_sigs)), None)
@@ -655,7 +661,8 @@ async def _inline_tool_read_file(args: dict, workspace: Path, workspace_lock: st
         _chunk = _skill_note + content[:_bgt.read_char_cap]
         if len(content) > _bgt.read_char_cap:
             _chunk += f"\n[TRUNCATED: {len(content)-_bgt.read_char_cap} more chars omitted — use start_line/end_line to read sections]"
-        return f"[{p} total lines: {len(lines)}]\n" + _chunk
+        _note = _NOT_UTF8_NOTE if "\ufffd" in _chunk and await asyncio.to_thread(_not_utf8, p) else ""
+        return f"[{p} total lines: {len(lines)}]\n" + _chunk + _note
     except Exception as e:
         return _tool_error_response(
             "FILE_READ_FAILED",
@@ -686,6 +693,8 @@ async def _inline_tool_write_file_append(args: dict, workspace: Path, workspace_
             "FILE_IS_DIRECTORY",
             f"write_file_append target '{p}' is a directory, not a file.",
             tool="write_file_append")
+    if await asyncio.to_thread(_not_utf8, p):
+        return _not_utf8_error(p, "write_file_append")
     content = str(args.get("content", ""))
 
     if not str(content or ""):
@@ -740,6 +749,28 @@ async def _inline_tool_write_file_append(args: dict, workspace: Path, workspace_
     lines = _count_text_lines(content)
     _lint = await _auto_lint_result(p, workspace)
     return f"[Appended: {p} (+{lines} lines, total {total} bytes)]{_boundary['note']}{_lint}"
+
+
+_NOT_UTF8_NOTE = ("\n[note: this file is not UTF-8, \ufffd stands for characters that could not be read. "
+                  "edit_file and write_file refuse it: use run_python with its real encoding.]")
+
+
+def _not_utf8(p: Path) -> bool:
+    try:
+        _read_utf8_strict(p)
+    except UnicodeDecodeError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _not_utf8_error(p: Path, tool: str) -> str:
+    return _tool_error_response(
+        "EDIT_FILE_NOT_UTF8",
+        f"'{p}' is not valid UTF-8; writing it as UTF-8 would damage its other characters. "
+        "The file was NOT modified. Use run_python and open it with its real encoding.",
+        tool=tool)
 
 
 def _read_utf8_strict(p: Path) -> str:
@@ -845,6 +876,8 @@ async def _inline_tool_write_file(args: dict, workspace: Path, workspace_lock: s
             "WRITE_FILE_IS_DIR",
             f"'{p}' is a directory, not a file.",
             tool="write_file")
+    if existed and await asyncio.to_thread(_not_utf8, p):
+        return _not_utf8_error(p, "write_file")
     _had_crlf = False
     _old_n = 0
     _old_total_n: int | None = None
@@ -1005,32 +1038,26 @@ def _tolerant_replace(
     new_n: str,
     args: dict,
     workspace: Path,
-) -> tuple[str | None, bool, str]:
+) -> tuple[str | None, str]:
     """Fallback replacement ladder when exact match fails:
-    trailing-WS rstrip -> STALE-GATE -> indent-strip WS -> fuzzy_replace.
-    Returns (new_text_or_None, used_fuzzy, stale_note).
+    trailing-WS rstrip -> STALE-GATE -> indent-strip WS. Only whitespace may
+    differ: a passage that is merely similar can be a different one.
+    Returns (new_text_or_None, stale_note).
     """
     ws_rep = _unique_ws_normalized_replace(
         working, old_n, new_n, allow_indent_strip=False)
     if ws_rep is not None:
-        return ws_rep, False, ""
+        return ws_rep, ""
     fuzzy_ok, stale_note = _can_fuzzy_edit(p, args, workspace)
     if not fuzzy_ok:
-        return None, False, stale_note
+        return None, stale_note
     ws_rep = _unique_ws_normalized_replace(
         working, old_n, new_n, allow_indent_strip=True)
-    if ws_rep is not None:
-        return ws_rep, False, stale_note
-    try:
-        from tools.patch_2_fuzzy_edit import fuzzy_replace as _p2_fzr
-        fzr = _p2_fzr(working, old_n, new_n)
-    except ImportError:
-        fzr = None
-    return fzr, (fzr is not None), stale_note
+    return ws_rep, stale_note
 
 
 def _can_fuzzy_edit(p: Path, args: dict, workspace: Path) -> tuple[bool, str]:
-    """Check STALE-GATE before allowing fuzzy fallback on edit_file."""
+    """Check STALE-GATE before edit_file may ignore a different indentation."""
     _fuzzy_ok = False
     _stale_note = ""
     try:
@@ -1187,16 +1214,15 @@ async def _inline_tool_edit_file(args: dict, workspace: Path, workspace_lock: st
     count = working.count(old_n)
     _first_hint = old_n.splitlines()[0][:80] if old_n.strip() else "(empty)"
     _ws_replaced: str | None = None
-    _used_fuzzy = False
     if count == 0:
-        _ws_replaced, _used_fuzzy, _stale_note = await asyncio.to_thread(
+        _ws_replaced, _stale_note = await asyncio.to_thread(
             _tolerant_replace, p, working, old_n, new_n, args, workspace)
         if _ws_replaced is None:
             _anchor = await asyncio.to_thread(
                 _build_edit_mismatch_anchor, p, working, old_n)
             return _tool_error_response(
                 "EDIT_FILE_OLD_TEXT_NOT_FOUND",
-                f"old_text not found in '{p}' (exact or fuzzy).\n"
+                f"old_text not found in '{p}'.\n"
                 f"  Looking for: {_first_hint!r}\n"
                 "  read_file the file and COPY the passage verbatim — check indentation "
                 "and whitespace; add surrounding lines to make it unique."
@@ -1239,8 +1265,6 @@ async def _inline_tool_edit_file(args: dict, workspace: Path, workspace_lock: st
     _new_lines_n = _count_text_lines(final)
     _delta = _new_lines_n - _old_lines_n
     _lint = await _auto_lint_result(p, workspace)
-    if _used_fuzzy:
-        return f"[edit_file: '{p}' edited via fuzzy match]{_lint}"
     result = f"[edit_file: '{p}' replaced ({_delta:+d} lines)]"
     if _delta == 0:
         # 0-LINES-CLARITY: same line count, different content — report the
@@ -1363,7 +1387,7 @@ async def _inline_tool_edit_file_batch(args: dict, p: Path, workspace: Path,
         count = working.count(old_n)
         _first_hint = old_n.splitlines()[0][:80] if old_n.strip() else "(empty)"
         if count == 0:
-            _rep, _, _stale_note = await asyncio.to_thread(
+            _rep, _stale_note = await asyncio.to_thread(
                 _tolerant_replace, p, working, old_n, new_n, args, workspace)
             if _rep is not None:
                 working = _rep
@@ -1439,40 +1463,11 @@ async def _inline_tool_replace_lines(args: dict, workspace: Path, workspace_lock
         tool="replace_lines")
 
 async def _inline_tool_undo_last(args: dict, workspace: Path, workspace_lock: str | None) -> str:
-
-
+    """Take back what the tools wrote, from their own snapshots. Never from a
+    git checkpoint: that would also take back what the user changed since."""
     from tools.workspace import get_transaction
 
     _path_arg = str(args.get("path", "") or "").strip()
-
-    if _shared._GIT_TOOLS_AVAILABLE:
-        try:
-            from hive_functions.git_tools import (
-                exec_git_undo_full as _g_undo_full,
-                exec_git_undo_file as _g_undo_file,
-                get_last_checkpoint as _g_last_cp,
-            )
-            _cp = await _g_last_cp(str(workspace))
-            if _cp:
-                if _path_arg:
-                    _rp = _inline_resolve_path(workspace, _path_arg)
-                    if err := _inline_check_workspace(_rp, workspace_lock, "undo_last"):
-                        return err
-                    _g_out = await _g_undo_file(str(workspace), str(_rp), allow_untracked_remove=False)
-                    if _g_out.startswith("❌"):
-                        return _tool_error_response(
-                            "UNDO_LAST_FAILED", _g_out, tool="undo_last")
-                    if _g_out:
-                        _lint = await _auto_lint_result(_rp, workspace)
-                        return f"[undo_last: {_g_out}]{_lint}"
-                else:
-                    _g_out = await _g_undo_full(str(workspace))
-                    if _g_out.startswith("❌"):
-                        return _tool_error_response(
-                            "UNDO_LAST_FAILED", _g_out, tool="undo_last")
-                    return f"[undo_last: {_g_out}]"
-        except Exception as _g_err:
-            pass
 
     _tx = get_transaction()
     if not _tx.has_changes:

@@ -448,8 +448,9 @@ def _make_handler(
                     })
                 else:
                     run = payloads.get("journal") or {"active": False}
-                    after = int((qs.get("after") or ["0"])[0])
-                    self._send_json({**run, "frames": run.get("frames", [])[after:], "n": len(run.get("frames", []))})
+                    base = run.get("base", 0)
+                    after = max(0, int((qs.get("after") or ["0"])[0]) - base)
+                    self._send_json({**run, "frames": run.get("frames", [])[after:], "n": base + len(run.get("frames", []))})
                 return
 
             if path.startswith("/approval/pending/"):

@@ -30,6 +30,7 @@ from context.compression import (
     _compress_rule_based,
     _compress_tool_context,
     _evict_stale_tool_outputs,
+    pin_steers,
 )
 from context.ctx_guard import (
     plan_partial_cut_index as _ctx_plan_partial_cut_index,
@@ -583,7 +584,7 @@ async def _duo_compress_cycle(ctx, ps):
         original_task=ctx.user_input,
         written_files=_written_files,
         done_tasks=_done_tasks,
-        goal_pin=_goal_pin_msg,
+        goal_pin=_goal_pin_msg and pin_steers(_goal_pin_msg, ctx.owner_steers),
         keep_recent_msgs=(18 if ctx.duo_config.until_finished else 12),
         ctx_tokens=int(_dtool_ctx or 0),
         tail_tool_max_chars=int(ctx.settings.get("duo_compress_tail_tool_max_chars", 8000) or 0),

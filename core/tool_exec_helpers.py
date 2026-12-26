@@ -1207,7 +1207,6 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
                 or re.search(r"\[(?:edit_file|write_file): '[^']+' applied (\d+) edits \(([+-]\d+) lines\)\]", _res_str)
             )
             _rp = None if _bl else re.search(r"\[(?:edit_file|write_file): '[^']+' replaced \(([+-]\d+) lines\)\]", _res_str)
-            _fz = None if (_bl or _rp) else re.search(r"\[edit_file: '[^']+' edited via fuzzy match\]", _res_str)
             if _cr:
                 _added = int(_cr.group(1))
                 _merge_file_change(file_changes, _fc_path, op="created", lines_added=_added, lines_removed=0)
@@ -1220,7 +1219,7 @@ async def _track_file_changes(_dname, _dargs, _dresult, result, file_changes,
                 await hooks.emit({"type": "file_change", "path": _fc_path,
                                   "op": "rewrote", "lines_added": _added, "lines_removed": _removed, "content": _fc_content})
             else:
-                _m = _bl if _bl is not None else (_rp if _rp is not None else _fz)
+                _m = _bl if _bl is not None else _rp
                 if _m is not None:
                     _applied = int(_bl.group(1)) if _bl is not None else 1
                     _exact = _compute_edit_args_diff(_dargs)

@@ -207,6 +207,41 @@ def main() -> int:
               and any(h.get("status") == "expired"
                       for h in zm.store.history(zomb["id"])))
 
+        # A once job has only one slot: busy means waiting, too late means visible.
+        om = SchedulerManager(Path(td) / "once.json", "http://127.0.0.1:1")
+        told, ran = [], []
+
+        async def _tell(job, answer, status, stop_reason, files=None):
+            told.append((job["id"], status))
+
+        async def _ran(job, ts, reason=""):
+            ran.append(job["id"])
+        om._deliver_telegram, om._fire = _tell, _ran
+        om.lane_busy = lambda: True
+        once = {"prompt": "x", "schedule": {"kind": "once", "interval_s": 1800}, "policy": "skip", "notify_telegram": True}
+        wait = om.store.add({**once, "name": "wait", "next_ts": now - 5})["id"]
+        asyncio.run(om.tick(now))
+        asyncio.run(om.tick(now + 5))
+        check("a once job waits while another run is active",
+              (om.store.get(wait) or {}).get("last_status") == "queued", repr(om.store.get(wait)))
+        om.lane_busy = lambda: False
+        asyncio.run(om.tick(now + 7200))
+        check("and runs as soon as the lane is free, however long that took", ran == [wait], repr(ran))
+        om.store.delete(wait)
+        late = om.store.add({**once, "name": "late", "next_ts": now - 3600})["id"]
+        asyncio.run(om.tick(now))
+        asyncio.run(om.tick(now + 5))
+        job = om.store.get(late) or {}
+        check("a missed once job stays in the list and is reported once",
+              job.get("last_status") == "missed" and job.get("enabled") is False
+              and told == [(late, "missed")] and ran == [wait], repr((job, told, ran)))
+        race = SchedulerManager(Path(td) / "race.json", "http://127.0.0.1:1")
+        race.lane_busy = lambda: True
+        rj = race.store.add({**once, "name": "race", "next_ts": now - 1})
+        asyncio.run(race._fire_locked(rj, now, "due"))
+        check("a chat that starts in the same moment does not swallow it",
+              bool((race.store.get(rj["id"]) or {}).get("pending_fire")), repr(race.store.get(rj["id"])))
+
         # Store caps and unique ids.
         from scheduler.store import MAX_JOBS as _MJ
         small = AutomationStore(Path(td) / "cap.json")

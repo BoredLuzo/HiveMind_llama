@@ -5,7 +5,7 @@ The module is pure stdlib, so every test runs against a throwaway temp
 workspace - nothing in the repo is touched. Covered: the is_test_file
 conventions (pytest layout, node layout, test-dir placement), the stem
 mapping, the edited-test self-mapping, the bounded python import probe,
-the skip-dir walk filter, the _MAX_RESULTS cap, path normalization
+the skip-dir walk filter, the _MAX_RESULTS limit, path normalization
 (absolute + backslash inputs) and the documented empty-input edges.
 
 Run: python tests/test_testmap_behavior.py
@@ -85,9 +85,7 @@ def main():
         td.cleanup()
 
     # ── import probe: name does not match, the import does ─────────────────
-    # The probe regex captures the first dotted component, so a bare-stem
-    # import matches, while a submodule import ("utils.token") only counts
-    # for its top-level package stem - both behaviors pinned here.
+    # Every part of a dotted name counts ("utils.token" covers token.py).
     td, ws = _mkws({
         "tests/custom_check.py": "from token_utils import window_by_budget\n",
         "src/token_utils.py": "",
@@ -105,7 +103,7 @@ def main():
     })
     try:
         got = map_edits_to_tests(ws, ["src/token.py"])
-        check("dotted import only counts top-level package", got == [],
+        check("dotted import counts for the submodule", got == ["tests/other_check.py"],
               f"got {got}")
     finally:
         td.cleanup()
@@ -123,7 +121,7 @@ def main():
     finally:
         td.cleanup()
 
-    # ── result cap: at most 8 matches, sorted ───────────────────────────────
+    # ── more than 8 matches: the full suite, no cut-off list ───────────────────────────────
     files = {"src/one.py": "",
              "tests/test_one.py": "",
              "test/test_one.py": "",
@@ -137,10 +135,7 @@ def main():
     td, ws = _mkws(files)
     try:
         got = map_edits_to_tests(ws, ["src/one.py"])
-        check("match list capped at 8", len(got) == 8, f"got {len(got)}: {got}")
-        check("matches are sorted", got == sorted(got), f"got {got}")
-        check("capped matches are real matches",
-              all(t in files for t in got), f"got {got}")
+        check("more than 8 matches means the full suite", got == [], f"got {len(got)}: {got}")
     finally:
         td.cleanup()
 

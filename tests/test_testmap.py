@@ -91,7 +91,15 @@ check("multi-edit maps to the union of covering tests",
 many = {f"mod{i}.py": f"v{i} = {i}\n" for i in range(12)}
 many.update({f"tests/test_mod{i}.py": f"import mod{i}\n" for i in range(12)})
 ws = _ws(many)
-check("result is capped at 8 test files",
-      len(map_edits_to_tests(ws, [f"mod{i}.py" for i in range(12)])) == 8)
+check("more than 8 test files run as the full suite",
+      map_edits_to_tests(ws, [f"mod{i}.py" for i in range(12)]) == [])
+check("one edited file without a test of its own means the full suite",
+      map_edits_to_tests(ws, ["mod1.py", "orphan.py"]) == [])
+check("a README next to it does not", map_edits_to_tests(ws, ["mod1.py", "README.md"]) == ["tests/test_mod1.py"])
+check("an edited conftest.py means the full suite",
+      map_edits_to_tests(ws, ["mod1.py", "tests/conftest.py"]) == [])
+ws = _ws({"src/cart.js": "", "src/tax.js": "", "tests/shop.test.js": "import { sum } from '../src/cart.js';\n"})
+check("a JS import counts as covering", map_edits_to_tests(ws, ["src/cart.js"]) == ["tests/shop.test.js"])
+check("a JS file nobody imports does not", map_edits_to_tests(ws, ["src/cart.js", "src/tax.js"]) == [])
 
 sys.exit(h.finish("testmap"))

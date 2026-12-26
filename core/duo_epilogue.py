@@ -27,7 +27,7 @@ _WHY = {
     "timeout_guard": "the time limit was reached",
     "tool_round_error": "the model or its server failed",
     "aborted": "it was stopped",
-    "loop_detected": "the model made no more progress",
+    "loop_detected": "the model made no more progress or used up its rounds",
 }
 
 

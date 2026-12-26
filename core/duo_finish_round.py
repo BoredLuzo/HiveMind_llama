@@ -13,18 +13,14 @@ its locals:
     critic-fix override and hand the (cleared) critic_issues back;
   - the no-subtask round-finish status string (``else:`` branch).
 
-Both failure branches share one rollback chunk: it only fires when the
-workspace transaction has snapshots; the AgentState.ROLLBACK transition
-and the rollback happen first, then the status event carries the
-restored-file count. Nothing here awaits - the events are returned for
+Neither failure branch takes files back: the next round is told to fix the code
+that is there, and a rollback also hit what the user had saved meanwhile.
+Nothing here awaits - the events are returned for
 the runner to emit in order (same convention as core/duo_round_gate.py).
 """
 from __future__ import annotations
 
 import dataclasses
-
-from hive_functions.loop_machine import AgentState
-from tools.workspace import get_transaction
 
 
 @dataclasses.dataclass
@@ -40,37 +36,15 @@ class _RoundFinishResult:
     critic_issues: list | None = None
 
 
-def _rollback_discard_events(ctx, *, reason: str) -> list:
-    """Discard pending workspace changes; return the rollback status event.
-
-    Shared verbatim chunk of both failure branches. ``reason`` is the
-    human-readable tail of the status line ("verification failed" /
-    "critic rejected"). No-op (empty list) when the transaction has no
-    snapshots - the ROLLBACK transition, the rollback and the status are
-    skipped together, exactly as the old inline code did.
-    """
-    events: list = []
-    if get_transaction().has_changes:
-        ctx.exec_ctrl.transition(AgentState.ROLLBACK)
-        _restored = get_transaction().rollback()
-        events.append({
-            "type": "status",
-            "content": f"\u23ea Rollback: changes discarded ({len(_restored)} file(s)), because {reason}.",
-        })
-    return events
-
-
-def _finish_round_verification_blocked(ctx, cs, subtask) -> _RoundFinishResult:
+def _finish_round_verification_blocked(cs, subtask) -> _RoundFinishResult:
     """``elif _verify_gate_blocked:`` branch of the round-finish gate.
 
-    Moved verbatim from run_code_duo: optional rollback (verification
-    failed), the hard verification-required status, and the
+    Moved verbatim from run_code_duo: the hard verification-required status, and the
     verification-fix override on the chunk state (only when a subtask is
     active). The runner falls through to the next round without touching
     ``_di`` - that control flow stays in run_code_duo.
     """
     res = _RoundFinishResult()
-    res.events.extend(_rollback_discard_events(ctx, reason="verification failed"))
     res.events.append({
         "type": "status",
         "content": "\u26d4 Verification required: run_bash must pass after the latest file changes.",
@@ -80,18 +54,16 @@ def _finish_round_verification_blocked(ctx, cs, subtask) -> _RoundFinishResult:
     return res
 
 
-def _finish_round_critic_rejected(ctx, cs, subtask, di, n_items,
+def _finish_round_critic_rejected(cs, subtask, di, n_items,
                                   critic_issues) -> _RoundFinishResult:
     """``elif _subtask and not _approved:`` branch of the round-finish gate.
 
-    Moved verbatim from run_code_duo: optional rollback (critic
-    rejected), the fix-round status, and the critic-fix override. The
+    Moved verbatim from run_code_duo: the fix-round status, and the critic-fix override. The
     override clears ``cs.critic_issues``; the cleared list is handed back
     so the runner rebinds ``critic_issues`` exactly where the old code
     did (right after set_critic_fix_override).
     """
     res = _RoundFinishResult()
-    res.events.extend(_rollback_discard_events(ctx, reason="critic rejected"))
     res.events.append({
         "type": "status",
         "content": f"\u21bb {di + 1}/{n_items}: {subtask[:50]} \u2014 issues found, fix round running\u2026",

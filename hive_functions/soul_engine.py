@@ -2,13 +2,12 @@
 
 
 import copy
-import json
 import time
 import logging
 from pathlib import Path
 from typing import Optional, Callable
 
-from utils.file import write_json_atomic
+from utils.file import read_json_state, write_json_atomic
 
 from settings import load_settings as _load_settings
 settings = _load_settings()  # Runtime settings dict
@@ -40,15 +39,10 @@ def _soul_path(base_path: Path) -> Path:
 
 def load_soul(base_path: Path) -> dict:
     p = _soul_path(base_path)
-    if p.exists():
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            for k, v in _SEED_SOUL.items():
-                data.setdefault(k, copy.deepcopy(v))
-            return data
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            _logger.debug("soul file not loaded from %s: %s", p, exc)
-    return copy.deepcopy(_SEED_SOUL)
+    data = read_json_state(p, {})
+    for k, v in _SEED_SOUL.items():
+        data.setdefault(k, copy.deepcopy(v))
+    return data
 
 
 def save_soul(base_path: Path, soul: dict):

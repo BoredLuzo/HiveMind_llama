@@ -50,9 +50,41 @@ class TestMemoryRouting(unittest.TestCase):
         ):
             self.assertTrue(self.p._is_memory_request(t), t)
 
+    def test_memory_needs_a_command(self):
+        for t in ("My editor is vim, remember that", "Ich mag Pizza, merk dir das.", "Bitte merke dir: wir nutzen pytest",
+                  "Notiere dir, dass der Port 8080 ist", "denke daran, dass ich Vegetarier bin", "speichere das: mein Editor ist vim",
+                  "hey remember my name is Alex", "store this", "behalte im Kopf, dass wir Tabs nutzen"):
+            self.assertTrue(self.p._is_memory_request(t), t)
+        for t in ("Do you remember the movie with the spinning top at the end?", "How do I store this in a dictionary in Python?",
+                  "I can't remember the git command to undo a commit", "I can't remember that", "How do I save this",
+                  "Write a function to store this", "Save this file as report.md", "store this in a database",
+                  "Behalte die alte Funktion bei", "Notiere die Ergebnisse in notes.md", "Fix the bug. Note: do not touch the tests",
+                  "Denke daran, die Tests laufen zu lassen", "Kannst du dir das merken?", "Add a remember me checkbox"):
+            self.assertFalse(self.p._is_memory_request(t), t)
+
+    def test_command_words_never_become_the_key(self):
+        from context.chat_util import _extract_memory, strip_memory_command_wrappers
+        for t, rest in (("merk dir: wir nutzen pytest", "wir nutzen pytest"), ("merk dir: Port ist 8080", "Port ist 8080"),
+                        ("Bitte merke dir, dass ich vim nutze", "ich vim nutze"), ("notiere: Demo am Freitag", "Demo am Freitag"),
+                        ("note: I prefer dark themes", "I prefer dark themes"), ("remember this: we use tabs", "we use tabs"),
+                        ("Ich mag Pizza, merk dir das", "Ich mag Pizza"), ("Please keep in mind that I use uv", "I use uv")):
+            self.assertEqual(strip_memory_command_wrappers(t), rest)
+            self.assertEqual(_extract_memory(t), (None, None), t)
+        self.assertEqual(_extract_memory("merk dir: Port = 8080"), ("port", "8080"))
+        self.assertEqual(_extract_memory("Remember that my editor is Vim"), ("editor", "Vim"))
+
     def test_short_forget_commands_still_match(self):
         for t in ("delete my name", "forget everything about my project", "remove herkunft"):
             self.assertTrue(self.p._is_forget_request(t), t)
+
+    def test_forget_needs_a_command(self):
+        for t in ("delete the theme from memory", "Please remove editor from my memory.",
+                  "Could you delete the name from memory?", "bitte lösche stadt aus dem memory", "vergiss mein alter"):
+            self.assertTrue(self.p._is_forget_request(t), t)
+        for t in ("How does my memory name work?", "Explain my memory", "Was kann mein Memory?",
+                  "Save to my memory that my name is Bob", "Why was my name removed from memory?",
+                  "remove the buffer from memory after each round"):
+            self.assertFalse(self.p._is_forget_request(t), t)
 
     def test_task_word_in_short_spec_beyond_window_is_ignored(self):
         # Trigger only appears deep inside a longer message -> no memory route.

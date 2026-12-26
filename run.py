@@ -114,10 +114,12 @@ try:
                 try:
                     now = _t2.monotonic()
                     active = _heartbeat_active_runs()
-                    if _should_write_heartbeat(now, last_write, active, last_active):
+                    port = os.environ.get("HIVEMIND_BOUND_PORT")
+                    if port and _should_write_heartbeat(now, last_write, active, last_active):
                         with open(os.path.join(_LOG_DIR_EARLY, "engine_heartbeat.json"),
                                   "w", encoding="utf-8") as _f:
                             _json.dump({"pid": os.getpid(),
+                                        "port": int(port),  # port_check.own_server reads it
                                         "ts": _t2.strftime("%Y-%m-%d %H:%M:%S"),
                                         "uptime_s": round(_t2.time() - _T0),
                                         "active_runs": active}, _f)

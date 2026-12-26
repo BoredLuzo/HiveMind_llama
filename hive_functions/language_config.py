@@ -66,7 +66,7 @@ LANGUAGE_RUNNERS: dict[str, dict] = {
     "docker": {
         "extensions":    [],
         "detect_files":  ["docker-compose.yml", "docker-compose.yaml", "Dockerfile"],
-        "test_cmd":      "docker compose up --build -d && docker compose ps && docker compose logs --tail=30",
+        "test_cmd":      None,  # starting containers proves nothing about the tests
         "run_cmd":       "docker compose up --build",
         "start_cmd":     "docker compose up -d",
         "lint_cmd":      "docker compose config 2>&1",
@@ -156,8 +156,6 @@ def detect_project_languages(workspace: str) -> list[str]:
                 if next(ws.glob(pattern), None):
                     found.append(lang)
                     break
-    if "docker" in found:
-        found = ["docker"] + [l for l in found if l != "docker"]
     return found
 
 
@@ -167,7 +165,7 @@ def build_test_hint(workspace: str) -> str:
     # outranked the "MUST run_tests" rule for small models — they copied the
     # example and the verify ladder then parsed echo-prone stdout heuristics
     # instead of the genuine [TEST-RESULT] marker.
-    langs = detect_project_languages(workspace)
+    langs = [l for l in detect_project_languages(workspace) if LANGUAGE_RUNNERS[l].get("test_cmd")]
     if not langs:
         return "Detect the test command from project files and run it with run_bash."
     hints = []

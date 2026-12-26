@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """CSRF/Origin guard (extracted from server.py).
 
-State-changing requests are same-origin only; the middleware registration
+State-changing requests are same-origin only, and another website can not
+even read (Sec-Fetch-Site, sent by every current browser); the middleware registration
 (``app.middleware("http")``) is done by the caller in server.py.
 
 G4 (full audit 2026-10-05): the Origin==Host check alone is NOT a DNS-
@@ -58,6 +59,15 @@ async def _csrf_origin_guard(request: Request, call_next):
         return JSONResponse(
             {"ok": False,
              "error": "Untrusted Host header (DNS-rebinding guard)."},
+            status_code=403,
+        )
+    # Another website may link to the start page and nothing else. Reads count
+    # too: a GET with a path in it makes the server open that path, and a
+    # network path (\\host\share) sends the Windows login hash to that host.
+    if ((request.headers.get("sec-fetch-site") or "").strip().lower() == "cross-site"
+            and request.url.path != "/"):
+        return JSONResponse(
+            {"ok": False, "error": "Cross-site request blocked (CSRF guard)."},
             status_code=403,
         )
     if _method not in _CSRF_SAFE_METHODS:

@@ -379,6 +379,35 @@ _RULE_NOTICE_MARKERS = (
 )
 
 
+# What the user writes while a run is working starts with this line.
+STEER_HEAD = "[OWNER STEER"
+
+
+def pin_steers(pin: dict, steers: list[str]) -> dict:
+    """*pin* plus the mid-run messages that are not in it yet. The goal block
+    is the one message that outlives compression and the change of chunk."""
+    new = [s for s in steers if s not in str(pin.get("content") or "")]
+    if not new:
+        return pin
+    return {**pin, "content": str(pin.get("content") or "")
+            + f"\n\n{STEER_HEAD}S so far, in this order - they still apply, the last one wins]\n"
+            + "\n".join(f"- {s}" for s in new)}
+
+
+def _append_message(out: list[dict], msg: dict) -> None:
+    """Append *msg*; two user messages in a row become one, no word is lost."""
+    if not (out and msg.get("role") == "user" and out[-1].get("role") == "user"):
+        out.append(msg)
+        return
+    a, b = out[-1].get("content"), msg.get("content")
+    if isinstance(a, list) or isinstance(b, list):
+        both: list | str = [part for c in (a, b) for part in (
+            c if isinstance(c, list) else [{"type": "text", "text": str(c or "")}])]
+    else:
+        both = f"{a or ''}\n\n{b or ''}"
+    out[-1] = {**out[-1], "content": both}
+
+
 def _drop_whole_oldest(
     messages: list,
     target_tokens: int,
@@ -404,7 +433,8 @@ def _drop_whole_oldest(
     # ids() returns int - keep the set explicitly typed so additions type-check.
     protected: set[int] = set(protected_ids or ())
     for _i, _m in enumerate(messages):
-        if _i < max(0, int(protect_prefix or 0)) or _m.get("role") == "system":
+        if (_i < max(0, int(protect_prefix or 0)) or _m.get("role") == "system"
+                or (_m.get("role") == "user" and STEER_HEAD in str(_m.get("content")))):
             protected.add(id(_m))
     if keep_recent and int(keep_recent) > 0:
         for _m in messages[-int(keep_recent):]:
@@ -423,22 +453,17 @@ def _drop_whole_oldest(
     # EOD-AUDIT P1-2 (2026-11-01): appending the remainder as one block can
     # join two user messages once the span between them was dropped —
     # strict-alternation templates reject user,user right after compression.
-    # The remainder is therefore appended one-by-one with a guard that skips
-    # a user message directly following another one (dropping MORE is always
-    # safe; a forbidden sequence is not).
+    # _append_message() therefore joins the two into one message.
     _i = 0
     while _i < len(messages):
         _m = messages[_i]
         if id(_m) in protected:
-            out.append(_m)
+            _append_message(out, _m)
             _i += 1
             continue
         if _est <= _target:
             for _rest in messages[_i:]:
-                if (_rest.get("role") == "user" and out
-                        and out[-1].get("role") == "user"):
-                    continue
-                out.append(_rest)
+                _append_message(out, _rest)
             break
         # A write/edit/read call and its results are one turn. DROP-INTEGRITY
         # (2026-10-31): deleting the assistant half alone leaves an orphaned

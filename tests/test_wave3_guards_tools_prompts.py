@@ -16,7 +16,7 @@ Covers:
   8. test_runner rejects leading '-' targets safely.
   9. _read_binary_error interpolates filename & respects Git Bash; write_file flags directories;
      edit_file keeps literal <<<<<<< SEARCH when new_text is non-empty; _unique_ws_normalized_replace
-     handles asymmetric newlines; fuzzy_replace keeps trailing blank lines and reindents uniformly.
+     handles asymmetric newlines.
  10. start_background evicts exited entries first; browser URL-encodes paths, isolates blocked state,
      and resolves screenshot None / POSIX paths; code_intel & web_tools reject non-int caps cleanly.
  11. core/send_files blocks gateway.toml/soul.json/memories_db.json/sessions/chats/logs/ADS.
@@ -61,7 +61,6 @@ from infra import run_control as RC  # noqa: E402
 from tools import background as BG  # noqa: E402
 from tools import browser as BR  # noqa: E402
 from tools import definitions as DEF  # noqa: E402
-from tools import patch_2_fuzzy_edit as P2  # noqa: E402
 from tools import runner as TR  # noqa: E402
 from tools.handlers import code_intel as CI  # noqa: E402
 from tools.handlers import exec_tools as ET  # noqa: E402
@@ -402,7 +401,7 @@ with tempfile.TemporaryDirectory(prefix="hm_w3_tr_") as td_tr:
           len(_blocked_targets) == 2 and _argv is not None and _argv[-1] == "test_ok.py")
 
 
-# ── 7. file_ops, fuzzy_replace, background, browser, code_intel, web_tools ──
+# ── 7. file_ops, background, browser, code_intel, web_tools ──
 with mock.patch("tools.handlers.exec_tools._run_bash_shell_mode", return_value="bash"):
     _bin_msg = FO._read_binary_error(Path("assets/logo.png"))
 check("7a _read_binary_error interpolates filename & avoids PowerShell hint in Git Bash",
@@ -440,16 +439,6 @@ _asym = FO._unique_ws_normalized_replace(
 )
 check("7d _unique_ws_normalized_replace preserves blank line on asymmetric newline",
       _asym == "def f():\n    x = 2\n\n    return x\n", f"got={_asym!r}")
-
-_fz_blank = P2.fuzzy_replace("foo\n\nbar\n", "foo\n\n", "baz\n")
-_fz_indent = P2.fuzzy_replace(
-    "class C:\n    def f(self, value):\n        total = value + 1\n        scaled = total * 2\n        checked = scaled - 1\n        return checked\n",
-    "def f(self, value):\n    total = value + 1\n    scaled = total * 2\n    checked = scaled - 9\n    return checked\n",
-    "def f(self, value):\n    total = value + 10\n    scaled = total * 2\n    checked = scaled - 9\n    return checked\n",
-)
-check("7e fuzzy_replace keeps trailing blank line and reindents shifted block",
-      _fz_blank == "baz\nbar\n" and _fz_indent is not None and "        total = value + 10" in _fz_indent,
-      f"blank={_fz_blank!r} indent={_fz_indent!r}")
 
 # start_background evicts exited before running via real BG.start_background()
 _live_p = SimpleNamespace(pid=101, poll=lambda: None, terminate=lambda: None, kill=lambda: None, wait=lambda timeout=None: None, stdout=iter([]))

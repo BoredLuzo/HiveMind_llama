@@ -106,38 +106,21 @@ def test_dispatch_still_works_old_sessions():
         fail("dispatch_old", r[:120])
 
 
-def test_margin_ambiguity():
-    # two candidate regions both over the 0.85 threshold with a narrow gap
-    # (near-tie) -> the matcher must reject as ambiguous, never pick one.
-    sys.path.insert(0, str(Path(__file__).parent.parent))
-    from tools.patch_2_fuzzy_edit import fuzzy_replace
-    # three near-identical handler regions; SEARCH matches all three
-    amb = (
-        "function handler() {\n    workOne();\n    return 1;\n}\n\n" * 3
-    )
-    amb_old = "function handler() {\n    workOne();\n    return 1;\n}"
-    r = fuzzy_replace(amb, amb_old, "REPLACED\n")
-    if r is None:
-        ok("Ambiguity: 3 identische Regionen -> reject (kein willkürlicher Ersatz)")
+def test_similar_text_is_not_edited():
+    # one word differs from what the model quotes: it can be another place
+    from tools.handlers.file_ops import _inline_tool_read_file, _inline_tool_edit_file
+    ws = Path(tempfile.mkdtemp(prefix="hvm_similar_"))
+    f = ws / "orders.py"
+    before = "def delete_order(order_id):\n    row = find(order_id)\n    db.remove(row)\n    return row\n"
+    old = "def archive_order(order_id):\n    row = find(order_id)\n    db.remove(row)\n    return row"
+    f.write_text(before, encoding="utf-8")
+    asyncio.run(_inline_tool_read_file({"path": "orders.py"}, ws, str(ws)))
+    r = asyncio.run(_inline_tool_edit_file(
+        {"path": "orders.py", "old_text": old, "new_text": old.replace("remove", "archive")}, ws, str(ws)))
+    if "EDIT_FILE_OLD_TEXT_NOT_FOUND" in r and f.read_text(encoding="utf-8") == before:
+        ok("similar text: refused, file unchanged")
     else:
-        fail("ambiguity_tie", "identische Regionen wurden nicht rejected")
-
-
-def test_margin_clear_winner():
-    # one true region 0.98, all others <= 0.2 -> clear winner must match
-    sys.path.insert(0, str(Path(__file__).parent.parent))
-    from tools.patch_2_fuzzy_edit import fuzzy_replace
-    content = (
-        "function setup() {\n    init();\n}\n\n" * 3
-        + "function target() {\n    doSpecialWork(17);\n    return true;\n}\n\n"
-        + "function teardown() {\n    cleanup();\n}\n\n" * 3
-    )
-    old = "function target() {\n    doSpecialWork(17);\n    return true;\n}"
-    r = fuzzy_replace(content, old, "REPLACED\n")
-    if r is not None and "REPLACED" in r and r.count("REPLACED") == 1:
-        ok("Clear Winner: eindeutige Region matcht trotz vieler Nachbarn")
-    else:
-        fail("clear_winner", f"r={bool(r)}")
+        fail("similar_text", r[:160])
 
 
 def test_stale_file_hard_fails():
@@ -231,8 +214,7 @@ if __name__ == "__main__":
     test_dispatch_consolidation_notice()
     test_advertising_consolidated()
     test_dispatch_still_works_old_sessions()
-    test_margin_ambiguity()
-    test_margin_clear_winner()
+    test_similar_text_is_not_edited()
     test_stale_file_hard_fails()
     print("\n" + "=" * 60)
     print(f"  {passed} passed, {failed} failed  (total {passed + failed})")

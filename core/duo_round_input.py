@@ -174,6 +174,8 @@ async def _duo_coder_round_input(ctx, ps):
                               "images": len(_st["images"] or [])})
     if _steer_items:
         for _st in _steer_items:
+            if str(_st["text"] or "").strip():
+                ctx.owner_steers.append(str(_st["text"]).strip())
             if _st["images"]:
                 _steer_img_items.append(_st)
             else:

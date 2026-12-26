@@ -73,7 +73,7 @@ def test_exec_tools() -> None:
 
 
 def test_fuzzy_edit_and_offload() -> None:
-    from tools.patch_2_fuzzy_edit import best_match_location, fuzzy_replace
+    from tools.patch_2_fuzzy_edit import best_match_location
 
     filler = [f"line_{i:04d} = {i} * 2  # padding payload" for i in range(1500)]
     block = [f"def target_block_{j}(x): return x + {j}" for j in range(40)]
@@ -90,20 +90,6 @@ def test_fuzzy_edit_and_offload() -> None:
         "2a best_match_location finds 40-line block in 1500-line doc rapidly",
         loc is not None and loc[0] == 700 and loc[1] > 0.90 and dt_loc < 1.0,
         f"(loc={loc}, dt={dt_loc:.3f}s)",
-    )
-
-    t1 = time.monotonic()
-    replaced = fuzzy_replace(content, old_str, "REPLACED_BLOCK = True")
-    dt_rep = time.monotonic() - t1
-    check(
-        "2b fuzzy_replace applies cleanly and fast",
-        replaced is not None and "REPLACED_BLOCK = True" in replaced and dt_rep < 1.0,
-        f"(dt={dt_rep:.3f}s)",
-    )
-
-    check(
-        "2c fuzzy_replace fail-safe returns None on max_seconds=0.0",
-        fuzzy_replace(content, old_str, "X", max_seconds=0.0) is None,
     )
 
     file_ops_src = (ROOT / "tools" / "handlers" / "file_ops.py").read_text(encoding="utf-8")

@@ -166,4 +166,56 @@ check("5f test hint prefers run_tests over concrete run_bash",
       "run_tests (full suite)" in _hint and "run_bash(cmd=" not in _hint)
 
 
+# ── 6. run_tests says what really happened (real pytest runs) ────────────
+import importlib  # noqa: E402
+importlib.reload(_lc)
+from hive_functions import test_runner as _tr  # noqa: E402
+from tools.handlers import _shared as _sh  # noqa: E402
+from tools.handlers.exec_tools import _inline_tool_run_tests  # noqa: E402
+_sh._run_test_suite = _tr.run_tests
+
+
+def _run_tests_in(files: dict, timeout: int = 60, written: list | None = None) -> str:
+    from tools.runner import _files_written_in_run as _run_written_files_ctx
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        for rel, body in files.items():
+            (Path(td) / rel).parent.mkdir(parents=True, exist_ok=True)
+            (Path(td) / rel).write_text(body, encoding="utf-8")
+        tok = _run_written_files_ctx.set({str(Path(td) / w) for w in written or []})
+        try:
+            return asyncio.run(_inline_tool_run_tests({"timeout": timeout}, Path(td), None))
+        finally:
+            _run_written_files_ctx.reset(tok)
+
+
+_OK = "def test_ok():\n    assert True\n"
+for _name, _body in (
+    ("import error", "import does_not_exist_xyz\n" + _OK),
+    ("syntax error", "def test_ok(:\n    pass\n"),
+    ("fixture error", "import pytest\n@pytest.fixture\ndef f():\n    raise RuntimeError('x')\ndef test_ok(f):\n    pass\n"),
+):
+    _out = _run_tests_in({"tests/test_a.py": _body})
+    check(f"6a {_name} is red", _out.startswith("[TEST-RESULT] ❌"), _out[:200])
+_out = _run_tests_in({"pytest.ini": "[pytest]\naddopts = -v\n", "tests/test_a.py": "import does_not_exist_xyz\n"})
+check("6a 'collected 0 items / 1 error' is red", _out.startswith("[TEST-RESULT] ❌"), _out[:200])
+_out = _run_tests_in({"requirements.txt": "", "app.py": "x = 1\n"})
+check("6b a project without tests stays neutral", _out.startswith("[TEST-RESULT] ⚠️ No tests found"), _out[:200])
+_out = _run_tests_in({"Dockerfile": "FROM x\n", "docker-compose.yml": "services: {}\n", "requirements.txt": "", "tests/test_a.py": _OK})
+check("6c a Dockerfile does not replace the tests",
+      _out.startswith("[TEST-RESULT] ✅") and "pytest" in _out, _out[:200])
+_out = _run_tests_in({
+    "shop/__init__.py": "", "shop/price.py": "def total():\n    return 1\n", "shop/export.py": "x = 1\n",
+    "tests/test_export.py": _OK,
+    "tests/test_checkout.py": "from shop.price import total\ndef test_total():\n    assert total() == 2\n",
+}, written=["shop/price.py", "shop/export.py"])
+check("6d a partial run never hides a red suite", _out.startswith("[TEST-RESULT] ❌"), _out[:200])
+_slow = asyncio.run(_tr.run_tests(str(ROOT), timeout=0, lang_override="python", paths=["tests/_harness.py"]))
+check("6e a timeout is red and says so",
+      not _slow.no_tests_ran() and "timeout" in _slow.inject_msg.lower(), _slow.inject_msg[:200])
+for _raw in ("npm error Missing script: \"test\"", "Error: no test specified", "python: No module named pytest",
+             "No test files found, exiting with code 1"):
+    check(f"6f neutral: {_raw[:28]}", _tr.found_no_tests(_raw))
+check("6g a missing pytest plugin is not 'no tests'", not _tr.found_no_tests("No module named pytest_asyncio"))
+
+
 sys.exit(h.finish("verification_honesty"))

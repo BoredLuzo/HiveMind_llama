@@ -799,6 +799,7 @@ const assert = require('assert');
       window: {},
       sessionStorage: { removeItem: () => {} },
       handleEvent: (ev) => events.push(ev),
+      _flushTokenQueueSync: () => {},
       _toolGenDone: () => {},
       _syncSpeakButtons: () => {},
       _cleanupLoadTimers: () => {},

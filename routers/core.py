@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from infra.run_control import (
     _step_skip_event, _abort_event,
-    abort_chat_run, set_user_answer, get_decision_id,
+    abort_chat_run, abort_unless_watched, set_user_answer, get_decision_id,
     request_graceful_stop, _run_abort_registry,
     request_pause_after_chunk, signal_resume, signal_abort_during_pause, pause_abort_signal_pending,
     is_pause_pending,
@@ -42,6 +42,9 @@ async def abort_stream(req: Request):
     chat_id = params.get("chat_id", "")
     silent = params.get("silent", "false").lower() == "true"
 
+    if run_id := params.get("left_run", ""):
+        abort_unless_watched(run_id)
+        return {"ok": True, "mode": "unless_reloaded"}
     if not chat_id:
         return JSONResponse({"error": "chat_id missing"}, status_code=400)
 

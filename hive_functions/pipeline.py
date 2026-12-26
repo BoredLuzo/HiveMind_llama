@@ -364,11 +364,11 @@ class Pipeline:
         re.IGNORECASE,
     )
     _FORGET_CMD_RE = re.compile(
-        r"^\s*(?:please\s+)?(?:(?:forget|vergiss)\b|"
+        # always starts with the command: "how does my memory work?" deletes nothing
+        r"^\s*(?:(?:please|bitte|can\s+you|could\s+you)\s+)*(?:(?:forget|vergiss)\b|"
         r"(?:delete|remove|lösche?)\s+(?:my|mein\w*|that|das|this|dies\w*|"
         r"name|herkunft|wohnort|beruf|alter|projekt|sprache|origin|city|job|age|project|language|editor|"
-        r"from\s+memory|aus\s+dem\s+memory|memory\b))"
-        r"|\b(?:from\s+memory|aus\s+dem\s+memory|my\s+memory|mein\s+memory)\b",
+        r"memory\b|.*\b(?:from|aus)\s+(?:(?:my|the|your|dem|mein\w*|dein\w*)\s+)?memory\s*[.!?]*\s*$))",
         re.IGNORECASE,
     )
     _LIST_MEM_Q_RE = re.compile(
@@ -385,14 +385,8 @@ class Pipeline:
             return False
         if Pipeline._REMEMBER_TASK_RE.search(t or ""):
             return False
-        # "note: ..." is a command form; "note.txt" is not (live 2026-11-03).
-        if re.search(r"\bnote\s*[:\-]\s*\S", (t or "").lower()):
-            return True
-        return _has_keyword(t,
-            ["remember", "remember that", "store this", "store that",
-             "save this", "keep in mind", "note that", "note down",
-             "note this down", "take a note", "merke dir", "merk dir",
-             "speichere das", "denke daran", "behalte", "notiere"])
+        from context.chat_util import is_memory_command
+        return is_memory_command(t)
 
     def _is_forget_request(self, t: str) -> bool:
         if len(t or "") > self._MEMORY_CMD_MAX_CHARS:

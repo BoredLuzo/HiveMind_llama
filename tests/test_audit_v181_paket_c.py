@@ -4,7 +4,6 @@ F-09, F-11, F-12, F-13, F-14, F-17, F-18, F-22, F-24, F-25, F-26, F-27, F-28, F-
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import subprocess
@@ -20,38 +19,6 @@ from tests._harness import Harness  # noqa: E402
 
 h = Harness()
 check = h.check
-
-
-# ── F-09: Branch-scoped hidden checkpoints ───────────────────────────────────
-from hive_functions.git_tools import exec_git_checkpoint, get_last_checkpoint  # noqa: E402
-
-
-async def _test_f09():
-    with tempfile.TemporaryDirectory(prefix="hm_f09_") as tmp:
-        ws = Path(tmp)
-        subprocess.run(["git", "init", "-b", "main"], cwd=ws, check=True, capture_output=True)
-        subprocess.run(["git", "config", "user.name", "Test"], cwd=ws, check=True, capture_output=True)
-        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=ws, check=True, capture_output=True)
-        (ws / "a.txt").write_text("main1\n", encoding="utf-8")
-        subprocess.run(["git", "add", "a.txt"], cwd=ws, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-m", "main init"], cwd=ws, check=True, capture_output=True)
-
-        subprocess.run(["git", "checkout", "-b", "feature"], cwd=ws, check=True, capture_output=True)
-        (ws / "b.txt").write_text("feat1\n", encoding="utf-8")
-        subprocess.run(["git", "add", "b.txt"], cwd=ws, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-m", "feat commit"], cwd=ws, check=True, capture_output=True)
-        (ws / "b.txt").write_text("feat2\n", encoding="utf-8")
-        with mock.patch("hive_functions.git_tools.auto_commit_block_reason", return_value=""), \
-                mock.patch("hive_functions.git_tools.ensure_commit_identity", new=mock.AsyncMock()):
-            await exec_git_checkpoint("feat-cp", str(ws))
-        cp_on_feat = await get_last_checkpoint(str(ws))
-        subprocess.run(["git", "checkout", "-f", "main"], cwd=ws, check=True, capture_output=True)
-        cp_on_main = await get_last_checkpoint(str(ws))
-        check("F-09: checkpoint on feature branch is NOT returned after switching to main",
-              bool(cp_on_feat) and cp_on_main is None, repr((cp_on_feat, cp_on_main)))
-
-
-asyncio.run(_test_f09())
 
 
 # ── F-11: Telegram slash-guard order & /workspace path acceptance ────────────

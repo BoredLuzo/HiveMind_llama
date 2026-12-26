@@ -30,6 +30,11 @@ def _now() -> float:
     return time.time()
 
 
+def _is_once(job: dict) -> bool:
+    """A once job has no next slot: skipping its only one would lose the job."""
+    return str((job.get("schedule") or {}).get("kind") or "") == "once"
+
+
 class SchedulerManager:
     def __init__(self, store_path: str | Path, base_url: str):
         self.store = AutomationStore(store_path)
@@ -130,7 +135,7 @@ class SchedulerManager:
             job = min(pending, key=lambda j: float(
                 (j.get("pending_fire") or {}).get("due_ts") or 0))
             p = job.get("pending_fire") or {}
-            if now - float(p.get("queued_ts") or now) > MAX_PENDING_S:
+            if now - float(p.get("queued_ts") or now) > MAX_PENDING_S and not _is_once(job):
                 self.store.update(str(job.get("id") or ""), {
                     "pending_fire": None,
                     "next_ts": spec.advance_fire_ts(
@@ -158,8 +163,7 @@ class SchedulerManager:
             schedule = job.get("schedule") or {}
             # ZOMBIE-ONCE (2026-11-05 audit): a once job whose slot was
             # missed while the engine was down has next_ts=None forever.
-            if (str(schedule.get("kind") or "") == "once"
-                    and job.get("next_ts") is None):
+            if _is_once(job) and job.get("next_ts") is None:
                 self.store.delete(str(job.get("id") or ""))
                 self.store.append_history({
                     "job_id": job.get("id"), "status": "expired", "ts": now})
@@ -168,17 +172,22 @@ class SchedulerManager:
             if due == "not_due":
                 continue
             if due == "missed":
+                # a once job stays in the list, paused: "Enable" starts it anew
                 self.store.update(str(job.get("id") or ""), {
-                    "next_ts": spec.advance_fire_ts(
-                        schedule, float(job.get("next_ts") or now), now,
-                        job.get("timezone") or ""),
-                    "last_status": "missed"})
+                    "last_status": "missed",
+                    **({"enabled": False} if _is_once(job) else {
+                        "next_ts": spec.advance_fire_ts(
+                            schedule, float(job.get("next_ts") or now), now,
+                            job.get("timezone") or "")})})
+                if _is_once(job) and job.get("notify_telegram"):
+                    await self._deliver_telegram(
+                        job, "HiveMind was not running at that time, so this did not run.", "missed", "missed")
                 self.store.append_history({
                     "job_id": job.get("id"), "status": "missed", "ts": now})
                 continue
             if self._scheduler_busy():
                 policy = str(job.get("policy") or "skip")
-                if policy == "queue" and not job.get("pending_fire"):
+                if policy == "queue" or _is_once(job):
                     self.store.update(str(job.get("id") or ""), {
                         "pending_fire": {"due_ts": job.get("next_ts"),
                                          "queued_ts": now},
@@ -251,9 +260,10 @@ class SchedulerManager:
             if self.lane_busy():
                 # Lost the race (run_now vs tick): re-queue if it came from pending_fire,
                 # otherwise record skipped_busy instead of silently dropping.
-                if reason == "queued" and job.get("pending_fire"):
+                if (reason == "queued" and job.get("pending_fire")) or (reason == "due" and _is_once(job)):
                     self.store.update(str(job.get("id") or ""), {
-                        "pending_fire": job.get("pending_fire"),
+                        "pending_fire": job.get("pending_fire") or {
+                            "due_ts": job.get("next_ts"), "queued_ts": now},
                         "last_status": "queued"})
                 else:
                     upd: dict = {"last_status": "skipped_busy"}
@@ -409,9 +419,7 @@ class SchedulerManager:
                 "duration_s": duration_s,
                 "started": started, "finished": _now(),
                 "reason": reason})
-            if (reason != "manual"
-                    and str((current.get("schedule") or {}).get("kind") or "")
-                    == "once"):
+            if reason != "manual" and _is_once(current):
                 self.store.delete(job_id)
 
     async def _run_stream(self, body: dict, max_runtime_s: int

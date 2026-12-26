@@ -621,6 +621,8 @@ and voice files are not touched.
   (including leftovers from an earlier `sudo ./update.sh`).
 - **From a file:** `update.bat --zip FILE` or `./update.sh --zip FILE`.
 - **Rollback:** copy the content of `update_backup_<version>` back into the folder.
+- **Git clone:** use `git pull`. The updater asks first there, because it writes the
+  release over your own changes.
 
 At startup HiveMind checks GitHub for a new version and asks before installing it.
 `HIVEMIND_NO_UPDATE_CHECK=1` turns the check off,

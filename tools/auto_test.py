@@ -94,8 +94,8 @@ def _note_for(result, mapped: list[str]) -> str:
         if result.is_clean():
             return (f"[AUTO-TEST] ✅ passed ({result.language}, "
                     f"cmd: {result.command[:80]}) — {label}")
-        if result.failure_count == 0 and not result.success:
-            # "no tests found" scoped run — treat as neutral, do not nag
+        if result.no_tests_ran():
+            # nothing to judge by — treat as neutral, do not nag
             return ""
         snippet = ""
         inject = str(result.inject_msg or "") or "\n".join(result.error_lines[:5])

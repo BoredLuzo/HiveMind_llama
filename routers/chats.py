@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from core.state import _chats_cache, _cache_lock, _cache_loaded
 import core.state as _state
 from context.chat import _load_chat_context
+from utils.file import read_json_state
 from utils.token import estimate_ctx_tokens
 
 logger = logging.getLogger("hivemind.server")
@@ -419,7 +420,7 @@ def _ensure_cache():
                 result[cid] = meta
                 index_dirty = True
             except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
-                logger.debug("chats cache: session %s skipped: %s", entry.name, exc)
+                logger.warning("[CHATS] %s cannot be read and is missing in the list: %s", entry.name, exc)
         if index_dirty or (old_entries and set(new_entries.keys()) != set(old_entries.keys())):
             _save_chats_index(_state._SESSIONS_DIR, new_entries)
         _chats_cache.clear()
@@ -523,7 +524,9 @@ def _save_chat(chat_id: str, chat: dict, base_rev: int | None = None) -> dict | 
                 _best, _best_rev = _existing[0], -1
                 for _cand in _existing:
                     try:
-                        _rv = int(json.loads(_cand.read_text(encoding="utf-8")).get("rev") or 0)
+                        # a damaged file is copied aside before it is replaced
+                        _old = read_json_state(_cand, {})
+                        _rv = int(_old.get("rev") or 0) if _old else -1
                     except (OSError, ValueError):
                         _rv = -1
                     if _rv > _best_rev:
@@ -871,8 +874,15 @@ async def persist_chat(req: Request):
                 chat = _load_chat_full(_cid_str)
                 if chat is None:
                     return False, None
+                full = msgs
+                if data.get("after_user"):
+                    # only what came after question number n, see _fitBeacon in the UI
+                    asked = [i for i, m in enumerate(chat.get("messages") or []) if m.get("role") == "user"]
+                    if len(asked) != data["after_user"]:
+                        return True, {"conflict": True, "rev": chat.get("rev")}
+                    full = chat["messages"][:asked[-1] + 1] + msgs
                 with _cache_lock:
-                    chat["messages"] = msgs
+                    chat["messages"] = full
                     if data.get("title"):
                         chat["title"] = data["title"]
                     # WS-GUARD (2026-10-25 audit): dead paths are dropped (logged), never stored.
@@ -887,7 +897,7 @@ async def persist_chat(req: Request):
                         elif _ws_exp is not None:
                             chat["workspace"] = str(_ws_exp)
                     chat["updated_at"] = now
-                    _refresh_meta(chat, msgs)
+                    _refresh_meta(chat, full)
                 return True, _save_chat(_cid_str, chat, data.get("base_rev"))
 
         _found, _saved = await asyncio.to_thread(_locked_persist_update)

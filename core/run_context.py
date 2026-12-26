@@ -16,6 +16,7 @@ class RunContext:
     user_input: str = ""
     images: list = field(default_factory=list)
     audio: list = field(default_factory=list)
+    owner_steers: list[str] = field(default_factory=list)  # what the user wrote while the run was working
     fixes: list[str] = field(default_factory=list)  # commands that failed first and worked after a change
     mode: str = "auto"
     iterations: int = 2

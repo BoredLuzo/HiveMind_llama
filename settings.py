@@ -89,6 +89,24 @@ def load_settings(*, strict: bool = False) -> dict:
         return data
 
 
+def load_settings_at_start(wait_s: float = 10.0) -> dict:
+    """The settings the server works with, and writes back, until it stops.
+
+    A file that is locked right now (backup, virus scanner, cloud sync) must
+    not turn into the defaults: the next save would replace the real ones."""
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            return load_settings(strict=True)
+        except OSError as exc:
+            if time.monotonic() >= end:
+                raise SystemExit(f"settings.json is locked by another program ({exc}). "
+                                 "Close that program and start HiveMind again.") from exc
+            time.sleep(0.25)
+        except (ValueError, TypeError, AttributeError, KeyError):
+            return load_settings()  # damaged: save_settings() keeps a copy first
+
+
 def wrong_type(key: str, value) -> str:
     """What is wrong with the type of a settings value, or "".
 
@@ -463,26 +481,18 @@ def mutate_settings(fn):
 
 # ── Presets (user config snapshots) ──────────────────────────────────────────
 def load_presets() -> dict:
-    if PRESETS_FILE.exists():
-        try:
-            # utf-8-sig: tolerate a UTF-8 BOM. External Windows editors add one;
-            # strict utf-8 json.loads then failed, load_presets() silently
-            # returned {} and every preset load 404'd.
-            data = json.loads(PRESETS_FILE.read_text(encoding="utf-8-sig"))
-            # PRESET-HYGIENE (2026-10-31, audit): old exports carry the apply
-            # bookkeeping; it is skipped on load but stays as stale dust in
-            # every re-export.
-            if isinstance(data, dict):
-                for _p in data.values():
-                    if isinstance(_p, dict):
-                        for _k in ("active_preset", "settings_saved_at",
-                                   "preset_applied_at", "git_token",
-                                   "models_dir", "_registry"):
-                            _p.pop(_k, None)
-            return data
-        except Exception:
-            pass
-    return dict(DEFAULT_PRESETS)
+    from utils.file import read_json_state
+    data = read_json_state(PRESETS_FILE, dict(DEFAULT_PRESETS))
+    # PRESET-HYGIENE (2026-10-31, audit): old exports carry the apply
+    # bookkeeping; it is skipped on load but stays as stale dust in
+    # every re-export.
+    for _p in data.values():
+        if isinstance(_p, dict):
+            for _k in ("active_preset", "settings_saved_at",
+                       "preset_applied_at", "git_token",
+                       "models_dir", "_registry"):
+                _p.pop(_k, None)
+    return data
 
 
 _presets_write_lock = threading.Lock()

@@ -187,15 +187,33 @@ def _extract_ws_query(user_input: str) -> str | None:
     return None
 
 
-_MEM_LEAD_RE = re.compile(
-    r'^(?:remember\s+(?:that\s+)?|note\s+(?:that\s+|this\s+down\s*)?|'
-    r'save\s+(?:this|that)\s*|store\s+(?:this|that)\s*|'
-    r'keep\s+(?:this\s+|that\s+)?in\s+mind\s*)[:,\-\s]*',
+# What counts as a memory command, and the words that are cut off before the
+# rest is stored. One list for both: a form that is accepted but not cut off
+# ends up as the key ("merk_dir"), and the next command overwrites it.
+_MEM_LEAD_RE = re.compile(r"""
+    ^(?:(?:please|bitte|hey|ok(?:ay)?)\s*,?\s+)*
+    (?:remember\b(?:\s+this(?=\s*(?:[:,]|$)))?
+      |note(?=\s*[:\-])                      # "note: x", but not "note.txt"
+      |note\s+(?:that|(?:(?:this|that)\s+)?down)\b
+      |take\s+a\s+note\b
+      |keep\s+(?:(?:this|that)\s+)?in\s+mind\b
+      |(?:save|store)\s+(?:this|that)(?=\s*(?:[:,\-.!]|$))
+      |merke?\s+dir\b(?:\s+(?:bitte|mal|folgendes|das(?=\s*(?:[:,.!]|$)))\b)*
+      |notiere?\s+dir\b
+      |(?:speichere?|notiere?|behalte?)(?:\s+(?:dir|das|dies|bitte))*(?=\s*(?:[:,.!]|$))
+      |behalte?\s+(?:(?:dir|das)\s+)*im\s+(?:kopf|hinterkopf|gedächtnis)\b
+      |denke?\s+daran(?=\s*(?:[:\-]|,?\s*dass\b)))
+    (?:[\s:,.\-]*(?:that|dass)\b)?[\s:,\-]*
+    """, re.I | re.X)
+_MEM_TRAIL_RE = re.compile(
+    r'[\s,;.\-]*\b(?:(?:please|bitte)\s+)?(?:remember\s+(?:that|this)|keep\s+(?:this|that)\s+in\s+mind|'
+    r'note\s+(?:that|this\s+down)|save\s+(?:this|that)|store\s+(?:this|that)|merke?\s+dir\s+(?:das|dies))\b[.!\s]*$',
     re.I,
 )
-_MEM_TRAIL_RE = re.compile(
-    r'[\s,;.\-]*\b(?:remember\s+(?:that|this)|keep\s+(?:this|that)\s+in\s+mind|'
-    r'note\s+(?:that|this\s+down)|save\s+(?:this|that)|store\s+(?:this|that))\b[.!\s]*$',
+# "I can't remember that", "a function to store this", "how do I save this"
+_MEM_NO_COMMAND_RE = re.compile(
+    r"^\s*(?:how|what|why|when|where|which|who|do|does|did|can|could|should|would|is|are|wie|was|warum|wo|wer|kann)\b|"
+    r"(?:n['’]t|\b(?:not|never|to|and|i|you|we|they|he|she|it|can|cannot|could|should|would|will|must|do|did))\s*$",
     re.I,
 )
 _MEM_NOTE_STOP = frozenset({
@@ -204,6 +222,17 @@ _MEM_NOTE_STOP = frozenset({
     "then", "this", "to", "with", "you", "your",
 })
 _MEM_BARE_FILLER_RE = re.compile(r'^(?:this|that|it|everything|all|das|es)$', re.I)
+
+
+def is_memory_command(text: str) -> bool:
+    """The user tells us to remember something: the command opens or closes the message."""
+    s = (text or "").strip()
+    if s.endswith("?"):
+        return False
+    if _MEM_LEAD_RE.match(s):
+        return True
+    tail = _MEM_TRAIL_RE.search(s)
+    return bool(tail) and not _MEM_NO_COMMAND_RE.search(s[:tail.start()])
 
 
 def strip_memory_command_wrappers(text: str) -> str:
@@ -231,8 +260,8 @@ def extract_memory_note_fallback(text: str) -> tuple[str | None, str | None]:
 
 _EX_MEM_FIXED = (
     (re.compile(r'my\s+name\s+is\s+(\S+(?:\s+\S+)?)'), 'name'),
-    (re.compile(r"(?:i\s+come\s+from|i'?m\s+from)\s+(\S+(?:\s+\S+))(?:\s+come)?\s*$"), 'herkunft'),
-    (re.compile(r"(?:i'?m|i\s+am)\s+(.{2,50}?)\s*$"), 'ich_bin'),
+    (re.compile(r"\b(?:i\s+come\s+from|i'?m\s+from)\s+(\S+(?:\s+\S+))(?:\s+come)?\s*$"), 'herkunft'),
+    (re.compile(r"\b(?:i['’]m|i\s+am)\s+(.{2,50}?)\s*$"), 'ich_bin'),
 )
 _EX_MEM_DYNA_1 = re.compile(r'^my\s+(\w+)\s+(.+?)\s+is\s*$')
 _EX_MEM_DYNA_2 = re.compile(r'^my\s+(\w[\w ]{0,20}?)\s*(?:\bis\b|=|:)\s*(.+)')

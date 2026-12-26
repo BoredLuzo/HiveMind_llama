@@ -2,7 +2,6 @@
 """Regression suite for Audit Wave 1 high-impact quick-win fixes.
 
 Covers all 12 verified Wave 1 fixes with zero live LLM / network calls:
-  1. tools/patch_2_fuzzy_edit.py: >=20-line match not at line 0 + order-independent near-tie rejection
   2. static/app.js: _cpSyntaxHighlight single-pass tokenizer (no broken HTML attrs on strings/comments)
   3. tools/runner.py: relative path existence + diff_for resolved against workspace, not CWD
   4. tools/definitions.py: fit_tools_to_budget preserves all 5 Tier-0 core tools under tight budgets
@@ -38,36 +37,6 @@ from tests._harness import Harness  # noqa: E402
 
 h = Harness(style="summary", pad=True)
 check = h.check
-
-
-# ── 1. fuzzy_replace >=20L + order-independent ambiguity ─────────────────────
-
-def test_fuzzy_replace_large_and_order() -> None:
-    from tools.patch_2_fuzzy_edit import fuzzy_replace
-
-    lines = [f"item_{i} = compute_step({i})" for i in range(60)]
-    content = "\n".join(lines) + "\n"
-    res0 = fuzzy_replace(content, "\n".join(lines[0:20]), "replaced_0 = True")
-    res10 = fuzzy_replace(content, "\n".join(lines[10:30]), "replaced_10 = True")
-    check("fuzzy_replace: 20-line match works at line 0 AND line 10",
-          res0 is not None and "replaced_0 = True" in res0
-          and res10 is not None and "replaced_10 = True" in res10
-          and "item_9 = compute_step(9)" in res10 and "item_30 = compute_step(30)" in res10,
-          f"res0={bool(res0)} res10={bool(res10)}")
-
-    # Order-independent near-tie check (<20 lines)
-    a = "def alpha_block():\n    step_one(1234567890)\n    return 1\n"
-    b = "def alpha_block():\n    step_one(1234567891)\n    return 1\n"
-    old_near = "def alpha_block():\n    step_one(1234567890)\n    return 2"
-    check("fuzzy_replace: near-tie ambiguity rejected in BOTH A->B and B->A order",
-          fuzzy_replace(a + "\n" + b, old_near, "X") is None
-          and fuzzy_replace(b + "\n" + a, old_near, "X") is None)
-
-    # Disjoint ambiguous >=20-line duplicates still rejected
-    dup20 = "\n".join(f"shared_{i} = {i}" for i in range(20))
-    doc_dup = dup20 + "\n\n# gap\n\n" + dup20 + "\n"
-    check("fuzzy_replace: disjoint duplicate 20-line blocks rejected",
-          fuzzy_replace(doc_dup, dup20, "REPLACED") is None)
 
 
 # ── 2. _cpSyntaxHighlight single-pass tokenizer ──────────────────────────────
@@ -658,7 +627,6 @@ def test_bench_timeouts_and_codex_cache() -> None:
 
 
 if __name__ == "__main__":
-    test_fuzzy_replace_large_and_order()
     test_cp_syntax_highlight()
     test_runner_workspace_diff_for()
     test_tier0_tools_preserved()

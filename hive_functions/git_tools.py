@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import os as _os
 import re as _re
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import logging
@@ -22,13 +25,67 @@ async def _git_run(workspace: str, *cmd: str,
     """THE one git subprocess runner (2026-11-03 audit): every helper in this
     module used to define its own identical `_git` closure (10 copies) or its
     own `to_thread(subprocess.run, ...)` inline (8 more). Same behavior:
-    non-blocking, captured output, utf-8 with replacement on decode errors."""
+    non-blocking, captured output, utf-8 with replacement on decode errors.
+    A timeout comes back as exit code 124: the exception text would show the
+    whole command, and with it the token in a push address."""
     import asyncio as _asyncio
-    return await _asyncio.to_thread(
-        subprocess.run, list(cmd),
-        cwd=workspace, capture_output=True,
-        text=True, encoding="utf-8", errors="replace", timeout=timeout,
-        env=_scrubbed_env())
+    return await _asyncio.to_thread(_git_run_sync, workspace, cmd, timeout)
+
+
+def _git_run_sync(workspace: str, cmd: tuple[str, ...],
+                  timeout: int | None) -> subprocess.CompletedProcess:
+    from tools.sandbox import kill_tree
+    # nobody can answer a prompt here: without a terminal git would just wait
+    proc = subprocess.Popen(
+        list(cmd), cwd=workspace, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace", start_new_session=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        env={**_scrubbed_env(), "GIT_TERMINAL_PROMPT": "0"})
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    except subprocess.TimeoutExpired:
+        # git starts helpers of its own (git-remote-https) that keep the pipes open
+        kill_tree(proc)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.communicate(timeout=5)
+        return subprocess.CompletedProcess(
+            cmd, 124, "", f"{' '.join(cmd[:2])} did not finish within {timeout}s and was stopped")
+
+
+async def _snapshot_changes(workspace: str, message: str) -> tuple[str, str]:
+    """(commit with the uncommitted changes of tracked files, error). Both
+    empty: there is nothing to save. Nothing in the worktree changes."""
+    r = await _git_run(workspace, "git", "stash", "create", message, timeout=60)
+    if r.returncode != 0:
+        lines = (r.stderr or r.stdout or "").strip().splitlines()
+        return "", (lines[-1] if lines else f"git stash create: exit code {r.returncode}")[:200]
+    return (r.stdout or "").strip(), ""
+
+
+async def _copy_untracked_in(workspace: str, target: str) -> tuple[str, str]:
+    """(folder with the copies, error) of the files that target would write
+    over although git does not track them now: a stash does not hold those."""
+    r = await _git_run(workspace, "git", "diff", "--cached", "--relative", "--no-renames",
+                       "--name-only", "--diff-filter=D", "-z", target, timeout=60)
+    if r.returncode != 0:
+        return "", (r.stderr or "").strip()[:200] or f"git diff: exit code {r.returncode}"
+    root = Path(workspace)
+    at_risk = [n for n in r.stdout.split("\0") if n and (root / n).is_file()]
+    if not at_risk:
+        return "", ""
+    where = await _git_run(workspace, "git", "rev-parse", "--git-path", "hive_restore_backup", timeout=15)
+    if where.returncode != 0:
+        return "", (where.stderr or "").strip()[:200]
+    folder = (root / where.stdout.strip() / time.strftime("%Y%m%d-%H%M%S")).resolve()
+    try:
+        for n in at_risk:
+            (folder / n).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / n, folder / n)
+    except OSError as e:
+        return "", str(e)[:200]
+    return str(folder), ""
 
 
 async def _paths_on_disk_or_head(
@@ -665,9 +722,8 @@ _last_cp_stamp = [""]
 
 
 def _checkpoint_stamp() -> str:
-    import time as _time
-    ns = _time.time_ns()
-    stamp = _time.strftime("%Y%m%d-%H%M%S", _time.localtime(ns // 1_000_000_000)) + f"-{ns % 1_000_000_000:09d}"
+    ns = time.time_ns()
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(ns // 1_000_000_000)) + f"-{ns % 1_000_000_000:09d}"
     if stamp <= _last_cp_stamp[0]:
         stamp = _last_cp_stamp[0][:-9] + f"{int(_last_cp_stamp[0][-9:]) + 1:09d}"
     _last_cp_stamp[0] = stamp
@@ -724,14 +780,11 @@ async def exec_git_checkpoint(label: str, workspace: str,
     if head.returncode != 0:
         return ""
     head_sha = (head.stdout or "").strip()
-    status = await _git_run(workspace, "git", "status", "--porcelain")
     msg = f"{_checkpoint_marker()} {label}"[:100]
 
-    snap_sha = ""
-    if (status.stdout or "").strip():
-        st = await _git_run(workspace, "git", "stash", "create", msg, timeout=30)
-        if st.returncode == 0 and (st.stdout or "").strip():
-            snap_sha = (st.stdout or "").strip()
+    snap_sha, err = await _snapshot_changes(workspace, msg)
+    if err:
+        return f"ℹ️ checkpoint skipped: the current changes could not be saved ({err})"
     if not snap_sha:
         ct = await _git_run(
             workspace, "git", "commit-tree", "HEAD^{tree}",
@@ -748,37 +801,6 @@ async def exec_git_checkpoint(label: str, workspace: str,
         return ""
     await _prune_hidden_checkpoints(workspace)
     return f"[checkpoint {snap_sha[:7]}: {label[:50]}]"
-
-
-async def get_last_checkpoint(workspace: str) -> str | None:
-    """Latest checkpoint hash (hidden snapshot ref first, then legacy HEAD commit)."""
-    r_ref = await _git_run(
-        workspace, "git", "for-each-ref",
-        _CP_SORT, "--format=%(objectname)", _CHECKPOINT_REF_PREFIX,
-        timeout=15,
-    )
-    if r_ref.returncode == 0:
-        for line in (r_ref.stdout or "").splitlines():
-            h = line.strip()
-            if h:
-                anc = await _git_run(
-                    workspace, "git", "merge-base", "--is-ancestor", f"{h}^1", "HEAD",
-                    timeout=10,
-                )
-                if anc.returncode == 0:
-                    return h
-    r = await _git_run(workspace, "git", "log", "--pretty=%H %s", "-n", "80",
-                       timeout=30)
-    if r.returncode != 0:
-        return None
-    marker = _checkpoint_marker().lower()
-    for line in r.stdout.strip().splitlines():
-        if not line:
-            continue
-        h, _, subj = line.partition(" ")
-        if subj.strip().lower().startswith(marker):
-            return h.strip()
-    return None
 
 
 async def list_checkpoints(workspace: str, limit: int = 20) -> list[dict]:
@@ -853,40 +875,41 @@ async def exec_git_restore_checkpoint(workspace: str, target: str) -> str:
     """Restore tracked files to a specific checkpoint (hidden snapshot ref or legacy commit).
 
     Only checkpoint targets are accepted. A safety stash snapshot is created
-    first so a restore can never silently destroy uncommitted tracked work;
-    untracked files are left in place (documented limitation).
+    first so a restore can never silently destroy uncommitted tracked work.
+    Untracked files stay in place; one that the checkpoint contains is copied
+    before it is written over.
     """
     tgt = str(target or "").strip()
     if not _SHA_RE.fullmatch(tgt):
         return "❌ restore: target must be a 7-40 character git hash"
     hidden_ref = await _is_hidden_checkpoint_hash(workspace, tgt)
+    if not hidden_ref:
+        subj = await _git_run(workspace, "git", "show", "-s", "--format=%s", tgt,
+                              timeout=15)
+        if subj.returncode != 0 or not _is_checkpoint_subject(subj.stdout):
+            return "❌ restore: target is not a checkpoint commit"
+    copies, err = await _copy_untracked_in(workspace, tgt)
+    safety_sha = ""
+    if not err:
+        safety_sha, err = await _snapshot_changes(workspace, "checkpoint restore safety snapshot")
+    if err:
+        return f"❌ restore: nothing was changed, the current state could not be saved first ({err})"
     if hidden_ref:
-        safety = await _git_run(workspace, "git", "stash", "create",
-                                "checkpoint restore safety snapshot", timeout=30)
-        safety_sha = safety.stdout.strip() if safety.returncode == 0 else ""
         co = await _git_run(workspace, "git", "checkout", tgt, "--", ".", timeout=60)
         if co.returncode != 0:
             return f"❌ restore: checkout failed: {co.stderr.strip()[:300]}"
         msg = f"restored to checkpoint [{tgt[:7]}] (branch history unchanged)"
-        if safety_sha:
-            msg += (f"; safety snapshot {safety_sha[:10]} "
-                    f"(recover with: git stash apply {safety_sha[:10]})")
-        return msg
-    subj = await _git_run(workspace, "git", "show", "-s", "--format=%s", tgt,
-                          timeout=15)
-    if subj.returncode != 0 or not _is_checkpoint_subject(subj.stdout):
-        return "❌ restore: target is not a checkpoint commit"
-    safety = await _git_run(workspace, "git", "stash", "create",
-                            "checkpoint restore safety snapshot", timeout=30)
-    safety_sha = safety.stdout.strip() if safety.returncode == 0 else ""
-    reset = await _git_run(workspace, "git", "reset", "--hard", tgt, timeout=60)
-    if reset.returncode != 0:
-        return f"❌ restore: reset failed: {reset.stderr.strip()[:300]}"
-    h = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
-    msg = f"restored to checkpoint [{h.stdout.strip()}]"
+    else:
+        reset = await _git_run(workspace, "git", "reset", "--hard", tgt, timeout=60)
+        if reset.returncode != 0:
+            return f"❌ restore: reset failed: {reset.stderr.strip()[:300]}"
+        h = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
+        msg = f"restored to checkpoint [{h.stdout.strip()}]"
     if safety_sha:
         msg += (f"; safety snapshot {safety_sha[:10]} "
                 f"(recover with: git stash apply {safety_sha[:10]})")
+    if copies:
+        msg += f"; files outside git that it replaced were copied to {copies}"
     return msg
 
 
@@ -1014,144 +1037,6 @@ async def exec_git_squash_checkpoints(message: str, workspace: str,
         return f"❌ squash-commit failed: {cc.stderr.strip()}"
     h = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
     return f"✅ Committed (checkpoints folded): [{h.stdout.strip()}] {message[:72]}"
-
-
-async def _files_new_since_cp(workspace: str, cp_hash: str) -> list[str]:
-    d = await _git_run(workspace, "git", "diff", "--name-only", cp_hash)
-    changed = {l for l in d.stdout.strip().splitlines() if l}
-    u = await _git_run(workspace, "git", "ls-files", "--others",
-                       "--exclude-standard")
-    untracked = {l for l in u.stdout.strip().splitlines() if l}
-
-    new_files = []
-    for rel in sorted(changed | untracked):
-        exists_at_cp = await _git_run(workspace, "git", "cat-file", "-e",
-                                      f"{cp_hash}:{rel}")
-        if exists_at_cp.returncode != 0:
-            new_files.append(rel)
-    return new_files
-
-
-async def file_changed_since(workspace: str, cp_hash: str, rel_path: str) -> bool:
-    r = await _git_run(workspace, "git", "diff", "--name-only", cp_hash,
-                       "--", rel_path)
-    return r.returncode == 0 and bool(r.stdout.strip())
-
-
-def _undo_backup_root(workspace: str) -> Path:
-    """Where undo_full moves untracked files (P1, deep audit 2026-11-03).
-
-    A linked worktree has `.git` as a FILE, so a backup under .git is not
-    possible there; fall back to the temp dir instead of deleting the file.
-    """
-    import tempfile as _tempfile
-    import time as _time
-    _stamp = _time.strftime("%Y%m%d-%H%M%S") + f"-{_os.getpid()}"
-    _git_dir = Path(workspace) / ".git"
-    if _git_dir.is_dir():
-        return _git_dir / "hive_undo_backup" / _stamp
-    return Path(_tempfile.gettempdir()) / "hivemind_undo_backup" / _stamp
-
-
-async def exec_git_undo_full(workspace: str) -> str:
-
-    cp = await get_last_checkpoint(workspace)
-    if not cp:
-        return ""
-    added = await _files_new_since_cp(workspace, cp)
-    # GIT-AUDIT P1-4 (2026-11-01): reset --hard destroyed ALL uncommitted
-    # work since the checkpoint, and undo_last is deliberately un-gated —
-    # a model could silently wipe the owner's uncommitted changes. Capture
-    # a stash snapshot first (dangling commit, working tree untouched);
-    # the result names it so the destruction is always recoverable.
-    _safety = await _git_run(workspace, "git", "stash", "create",
-                             "undo_last safety snapshot")
-    _safety_sha = _safety.stdout.strip() if _safety.returncode == 0 else ""
-    _is_hidden = bool(await _is_hidden_checkpoint_hash(workspace, cp))
-    if _is_hidden:
-        co = await _git_run(workspace, "git", "checkout", cp, "--", ".")
-        if co.returncode != 0:
-            return f"❌ undo: checkout failed: {co.stderr.strip()}"
-    else:
-        reset = await _git_run(workspace, "git", "reset", "--hard", cp)
-        if reset.returncode != 0:
-            return f"❌ undo: reset failed: {reset.stderr.strip()}"
-    # B5 (audit 2026-11-03): the untracked cleanup could not tell a file the
-    # run created from one the user had before it — stash create covers
-    # tracked changes only, so unlinking destroyed user data. Move them into
-    # .git/hive_undo_backup instead (outside the worktree, ignored by git).
-    _backup_root = _undo_backup_root(workspace)
-    _backed_up = 0
-    removed = []
-    for rel in added:
-        p = Path(workspace) / rel
-        try:
-            tracked = await _git_run(workspace, "git", "ls-files",
-                                     "--error-unmatch", "--", rel)
-            if p.is_file() and tracked.returncode != 0:
-                try:
-                    _dst = _backup_root / rel
-                    _dst.parent.mkdir(parents=True, exist_ok=True)
-                    p.replace(_dst)
-                    _backed_up += 1
-                except OSError:
-                    # Never delete: keep the content next to the original.
-                    try:
-                        p.rename(p.with_name(p.name + ".undo-bak"))
-                    except OSError:
-                        pass
-                removed.append(rel)
-        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, TypeError) as exc:
-            logger.debug("git undo: untracked file %s not backed up: %s", rel, exc)
-    h = await _git_run(workspace, "git", "rev-parse", "--short", "HEAD")
-    msg = f"restored to checkpoint [{h.stdout.strip()}]"
-    if _backed_up:
-        msg += (f"; {_backed_up} untracked file(s) backed up to "
-                f"{_backup_root}")
-    if removed:
-        msg += f"; removed new files: {', '.join(removed[:8])}"
-    if _safety_sha:
-        msg += (f"; safety snapshot {_safety_sha[:10]} "
-                f"(recover with: git stash apply {_safety_sha[:10]})")
-    return msg
-
-
-async def exec_git_undo_file(workspace: str, abs_path: str, *, allow_untracked_remove: bool = True) -> str:
-
-    cp = await get_last_checkpoint(workspace)
-    if not cp:
-        return ""
-    rel = _os.path.relpath(abs_path, workspace).replace("\\", "/")
-    tracked_changed = await file_changed_since(workspace, cp, rel)
-    untracked = await _git_run(workspace, "git", "ls-files", "--others",
-                               "--exclude-standard", "--", rel)
-    is_untracked = bool(untracked.stdout.strip())
-    if not tracked_changed and not is_untracked:
-        return ""
-    exists_at_cp = await _git_run(workspace, "git", "cat-file", "-e", f"{cp}:{rel}")
-    if exists_at_cp.returncode == 0:
-        co = await _git_run(workspace, "git", "checkout", cp, "--", rel)
-        if co.returncode != 0:
-            return f"❌ undo-file: checkout failed: {co.stderr.strip()}"
-        return f"restored '{rel}' from checkpoint"
-    if not allow_untracked_remove:
-        return ""
-    p = Path(abs_path)
-    if p.exists():
-        _backup_root = _undo_backup_root(workspace)
-        try:
-            _dst = _backup_root / rel
-            _dst.parent.mkdir(parents=True, exist_ok=True)
-            p.replace(_dst)
-            return f"moved untracked '{rel}' to backup ({_dst})"
-        except OSError:
-            _bak = p.with_name(p.name + ".undo-bak")
-            try:
-                p.rename(_bak)
-                return f"moved untracked '{rel}' to backup ({_bak})"
-            except OSError:
-                return ""
-    return ""
 
 
 # DEAD CODE REMOVED (2026-11-03 audit): get_git_diff_ctx(_async) and

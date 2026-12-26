@@ -67,7 +67,7 @@ check("F-10b: git_tools_enabled in _UI_REV_PROTECTED_KEYS and _PRESET_NEVER_KEYS
 
 
 # ── F-01: undo_last(path) never deletes pre-existing untracked files ─────────
-from hive_functions.git_tools import exec_git_checkpoint, exec_git_undo_file  # noqa: E402
+from hive_functions.git_tools import exec_git_checkpoint  # noqa: E402
 from tools.handlers.file_ops import _inline_tool_undo_last  # noqa: E402
 from tools.workspace import get_transaction  # noqa: E402
 
@@ -105,19 +105,11 @@ async def _test_f01():
                   notes.exists() and notes.read_text(encoding="utf-8") == "precious user notes\n",
                   repr((out, notes.exists(), notes.read_text(encoding="utf-8") if notes.exists() else None)))
 
-            # Direct exec_git_undo_file with allow_untracked_remove=True moves to backup instead of unlink
-            out_bak = await exec_git_undo_file(str(ws), str(notes), allow_untracked_remove=True)
-            bak_files = list((ws / ".git" / "hive_undo_backup").rglob("notes.md"))
-            check("F-01b: exec_git_undo_file moves untracked file to backup (never unlinks)",
-                  bool(bak_files) and bak_files[0].read_text(encoding="utf-8") == "precious user notes\n"
-                  and "backup" in out_bak.lower(),
-                  repr((out_bak, bak_files)))
-
-            # Tracked file still restores from checkpoint
+            # The user's own work on another file stays as it is
             tracked.write_text("v2\n", encoding="utf-8")
-            out_tr = await _inline_tool_undo_last({"path": "tracked.txt"}, ws, str(ws))
-            check("F-01c: undo_last(path) on tracked file still restores from checkpoint",
-                  tracked.read_text(encoding="utf-8") == "v1-pre\n", repr(out_tr))
+            out_tr = await _inline_tool_undo_last({}, ws, str(ws))
+            check("F-01c: undo_last never touches what the run did not write",
+                  tracked.read_text(encoding="utf-8") == "v2\n", repr(out_tr))
 
 
 asyncio.run(_test_f01())

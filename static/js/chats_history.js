@@ -806,6 +806,26 @@ function _startInlineChatRename(chatId, titleEl, currentTitle) {
   inp.addEventListener('blur', function() { _finish(true); });
 }
 
+// A beacon takes at most 64 KB and drops anything larger without a word. Then
+// only the answer that was being written goes out, as plain text: the question
+// and everything before it were saved when the run started.
+function _fitBeacon(payload) {
+  const size = function() { return new Blob([JSON.stringify(payload)]).size; };
+  if (size() <= 60000) return payload;
+  if (!S.streaming || !payload.chat_id) return null;  // nothing new since the last save
+  const users = payload.messages.filter(function(m) { return m.role === 'user'; });
+  const tail = payload.messages.slice(payload.messages.lastIndexOf(users[users.length - 1]) + 1);
+  if (!users.length || !tail.length) return null;
+  payload.after_user = users.length;
+  for (let cap = 50000; cap >= 100; cap /= 2) {
+    payload.messages = tail.map(function(m) {
+      return {role: m.role, agent: m.agent, part: m.part, ts: m.ts, content: String(m.content || '').slice(0, cap)};
+    });
+    if (size() <= 60000) return payload;
+  }
+  return null;
+}
+
 async function _persistCurrentChatNow(silent) {
   _autosaveChatMessage();
   if (!S.currentChatMessages.length) return false;
@@ -849,15 +869,16 @@ async function _persistCurrentChatNow(silent) {
           S._chatDomStaleFrom409 = true;
           showStatus('Chat changed elsewhere - will sync after this run.');
         }
-      } else if (_putRes.ok) {
-        var _pj = await _putRes.json().catch(function () { return {}; });
-        if (_pj.rev) S.currentRev = _pj.rev;
-        if (_titleChanged) {
-          var _tSaved = (_pj && _pj.title) ? String(_pj.title) : _customTitle;
-          S._savedChatTitle = _tSaved;
-          _syncChatTitleInput(_tSaved);
-          _updateLoadedDividerTitle(S.currentChatId, _tSaved);
-        }
+        return true;
+      }
+      var _pj = await _putRes.json().catch(function () { return {}; });
+      if (!_putRes.ok) throw new Error(_pj.error || 'the server answered ' + _putRes.status);
+      if (_pj.rev) S.currentRev = _pj.rev;
+      if (_titleChanged) {
+        var _tSaved = (_pj && _pj.title) ? String(_pj.title) : _customTitle;
+        S._savedChatTitle = _tSaved;
+        _syncChatTitleInput(_tSaved);
+        _updateLoadedDividerTitle(S.currentChatId, _tSaved);
       }
     } else {
       // Create new
@@ -865,16 +886,15 @@ async function _persistCurrentChatNow(silent) {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({title: title, messages: S.currentChatMessages, workspace: S.workspace || ''})
       })).json();
-      if (r && r.id) {
-        S.currentChatId = r.id;
-        S.currentRev = r.rev || 0;
-        S.currentChatWorkspace = S.workspace || '';
-        S._savedChatTitle = (r.chat && r.chat.title) ? String(r.chat.title) : title;
-        _syncChatTitleInput(S._savedChatTitle);
-      }
+      if (!r || !r.id) throw new Error((r && r.error) || 'the server did not accept it');
+      S.currentChatId = r.id;
+      S.currentRev = r.rev || 0;
+      S.currentChatWorkspace = S.workspace || '';
+      S._savedChatTitle = (r.chat && r.chat.title) ? String(r.chat.title) : title;
+      _syncChatTitleInput(S._savedChatTitle);
     }
   } catch(e) {
-    if (!silent) showStatus('Saving chat failed: ' + e.message);
+    showStatus('Saving chat failed: ' + e.message);
     return false;
   }
   if (!silent) {
@@ -1148,7 +1168,8 @@ async function loadChat(chatId, live) {
       if (S._chatSwitchEpoch !== _epoch) return;
       var _psData = await _psResp.json();
       if (S._chatSwitchEpoch !== _epoch) return;
-      if (_psData.active && _psData.run_id) {
+      // after a reload the journal brings the pause back, together with the answer
+      if (_psData.active && _psData.run_id && _psData.run_id !== (S._leftRun || {}).run) {
         S.currentRunId = _psData.run_id;
         S.streaming = true;
         setPauseBtnState('paused_manual');

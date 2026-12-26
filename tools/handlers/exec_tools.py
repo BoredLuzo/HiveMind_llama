@@ -1291,6 +1291,7 @@ def _rollup_test_failure(tr, original: str) -> str:
         return original
     try:
         from core.error_rollup import parse_errors, render_rollup
+        from hive_functions.test_runner import failure_headline
         _items = parse_errors(getattr(tr, "raw_output", None) or "")
     except Exception:
         return original
@@ -1305,7 +1306,7 @@ def _rollup_test_failure(tr, original: str) -> str:
     try:
         _lines = render_rollup(_res)
         _head = (
-            f"[TEST-RESULT] ❌ {getattr(tr, 'failure_count', 0)} test failure(s) "
+            f"[TEST-RESULT] ❌ {failure_headline(getattr(tr, 'failure_count', 0))} "
             f"({getattr(tr, 'language', '?')})\nCommand: {getattr(tr, 'command', '')}"
         )
         return _head + "\n\nErrors:\n" + "\n".join(_lines) + \
@@ -1474,9 +1475,9 @@ async def _inline_tool_run_tests(args: dict, _workspace: Path, workspace_lock: s
     if _tr.is_clean():
         _rollup_note_clean()
         return f"[TEST-RESULT] ✅ All tests passed ({_tr.language}). Command: {_tr.command}"
-    if _tr.failure_count == 0:
+    if _tr.no_tests_ran():
         _tail = (_tr.raw_output or "").strip()[-400:]
-        if not _tail and _tr.inject_msg and "0 test failure(s)" not in _tr.inject_msg:
+        if not _tail and _tr.inject_msg:
             _tail = _tr.inject_msg[:400]
         return (
             f"[TEST-RESULT] ⚠️ No tests found or no test command available "

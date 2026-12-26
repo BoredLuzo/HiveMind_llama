@@ -8,6 +8,7 @@ swallowed the error). utf-8-sig reads both variants.
 """
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -28,8 +29,9 @@ def main() -> int:
         "p2": {"duo_chunking": False},
     }
     orig = settings.PRESETS_FILE
+    folder = tempfile.TemporaryDirectory(prefix="hm_presets_bom_")
     try:
-        settings.PRESETS_FILE = orig.with_name(".presets_bom_test.json")
+        settings.PRESETS_FILE = Path(folder.name) / "presets.json"
 
         settings.PRESETS_FILE.write_bytes(b"\xef\xbb\xbf" + json.dumps(data).encode("utf-8"))
         loaded = settings.load_presets()
@@ -48,9 +50,8 @@ def main() -> int:
         loaded = settings.load_presets()
         _check("broken json -> defaults", isinstance(loaded, dict))
     finally:
-        if settings.PRESETS_FILE.exists():
-            settings.PRESETS_FILE.unlink()
         settings.PRESETS_FILE = orig
+        folder.cleanup()
 
     print("PASS" if _ok else "FAIL")
     return 0 if _ok else 1

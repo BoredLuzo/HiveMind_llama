@@ -180,6 +180,16 @@ def listener(port: int) -> tuple[int, str]:
         return 0, ""
 
 
+def own_server() -> str:
+    """Address of the HiveMind that runs from this folder, "" when none does."""
+    try:
+        note = json.loads((ROOT / "logs" / "engine_heartbeat.json").read_text(encoding="utf-8"))
+        port, pid = note["port"], note["pid"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return f"http://127.0.0.1:{port}" if listener(port)[0] == pid else ""
+
+
 def check(host: str, root: Path = ROOT) -> tuple[str, int, int]:
     """(state, port, pid) as described in the module docstring."""
     note = lambda text: print(f"  [WARN] {text}", file=sys.stderr)  # noqa: E731

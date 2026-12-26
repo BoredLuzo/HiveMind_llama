@@ -1,5 +1,32 @@
 ## [Unreleased]
 
+### Changed
+- **`undo_last` takes back only what the tools wrote.** It used to reset the whole project to the newest checkpoint, which could be days old, and moved files away that were yours. It now works from the copies kept for each write.
+- **A rejected round keeps its files.** When the reviewer rejected, failed or a test run was missing, HiveMind rolled files back and wrote over what you had typed meanwhile. The coder now gets the reasons and corrects the files.
+- **Reloading the page no longer stops a run.** The chat opens again and goes on with the running answer, also when the run is paused. Closing the tab still stops a working run, about 20 seconds later.
+- **`write_file` needs to know what it replaces:** it refuses when the file changed since the model read it, or when the model has seen only a part of it, and names the lines that are missing.
+- **A path that does not exist is an error.** `read_file`, `get_signatures` and `search_code` opened a file with a similar name instead. They now name it as a suggestion.
+- **The updater asks before it writes over a git clone.** Enter cancels, `git pull` is the usual way there.
+
+### Fixed
+- **Runs that were not finished say so:** a coder run that used up its rounds in the middle of the work ended as "completed".
+- **`run_tests` reports what really happened:** it called a run green when only some of the tests ran, when a test file did not even import, or when it had started Docker because of a Dockerfile.
+- **Your messages during a run survive a compression.** The newest one could be dropped before the model had seen it.
+- **`edit_file` no longer changes a similar place:** when the text is only roughly right and names other values, the edit is refused.
+- **Files in the old Windows encoding keep their umlauts** when the model writes them with `write_file`.
+- **Checkpoints that saved nothing are not reported as saved,** for example in the middle of a merge conflict. Restoring one first copies files that git no longer tracks, such as a local `config.json`, and says where they are.
+- **`git_push` ends at its time limit,** and the error no longer shows the GitHub token.
+- **More git commands ask first:** `git checkout .`, `git checkout -f`, `git switch --discard-changes` and similar ones throw away uncommitted changes and ran without a question.
+- **Other websites can no longer make HiveMind open paths.** A foreign page could send a request with a network path, which passes on the Windows login hash.
+- **Damaged files are kept:** a broken presets, memory, soul, models or chat file counted as empty and was written over by the next save. It is now copied to `<name>.corrupt-<time>` first. A `settings.json` that is locked for a moment at the start no longer leads to default values.
+- **Chats over 64 KB are saved when the tab closes,** including the answer that was just being written.
+- **"Chat saved." only when it is saved.** A refused save was reported as a success; now the message says why it failed.
+- **Questions about your memory delete and store nothing:** "what is in my memory" could delete entries, and short questions with "remember" or "save this" were stored instead of answered. "merk dir: ..." stores each note under its own name.
+- **An example call in an answer is not run.** A text counts as a tool call only when it is nothing else and names a tool that is on.
+- **`setup_models` works while HiveMind is running:** the model you assigned and the models folder were lost with the next save of the settings.
+- **A one-time automation is not lost** when another run is active at its time: it waits. One that was missed because the PC was asleep stays in the list as missed.
+- **The end of an answer is saved** when a run ends while the page is still drawing.
+
 ## [1.8.8] - 2026-12-24
 
 ### Added

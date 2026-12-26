@@ -207,6 +207,44 @@ async def amain():
           _no_orphans(out2) and _no_orphans(out))
     check("drop_whole: recent tail dropped before protected head",
           base[4] not in out2 and base[0] in out2)
+    # ── what the user wrote while the run was working ──────────────────────
+    talk = [base[0], base[1], tc_msg(2, "a1"), {"role": "tool", "tool_call_id": "a1", "content": "x " * 4000},
+            {"role": "user", "content": "[OWNER STEER - highest priority]\nuse tabs"}, *base[5:],
+            {"role": "user", "content": "keep the old API"}]
+    for label, target in (("a small cut", 200), ("the hardest cut", 0)):
+        kept, _, _ = _drop_whole_oldest(list(talk), target, keep_recent=1)
+        words = str([m.get("content") for m in kept if m["role"] == "user"])
+        check(f"drop_whole: {label} loses no word of the user",
+              all(w in words for w in ("first task", "use tabs", "keep the old API")), words[:200])
+        check(f"drop_whole: {label} leaves no two user messages in a row",
+              not any(a["role"] == b["role"] == "user" for a, b in zip(kept, kept[1:])))
+    check("drop_whole: the input messages stay as they were", base[1]["content"] == "first task")
+
+    # through the real drain into the goal block, which outlives compression and chunks
+    from types import SimpleNamespace as NS
+    from context.compression import pin_steers
+    from core.duo_runner import _duo_drain_round_steer
+    from core.run_context import RunContext
+    from unittest import mock
+
+    async def _emit(ev):
+        return ev
+
+    async def _drain():
+        ctx = RunContext(user_input="build it", run_id="steer-test", emit=_emit, settings={},
+                         duo_config=NS(until_finished=False))
+        msgs: list = []
+        with mock.patch("core.duo_runner.drain_steer_messages",
+                        return_value=[{"text": "use tabs", "images": []}, {"text": "no comments", "images": []}]):
+            async for _ in _duo_drain_round_steer(ctx, exec_mdl="m", dport=1, dtool_opts={}, dtool_msgs=msgs,
+                                                  allow_view_image=False, cs=NS(), out={}):
+                pass
+        return ctx.owner_steers
+
+    pin = pin_steers({"role": "user", "content": "[GOAL]\nbuild it"}, await _drain())
+    check("goal block: carries the mid-run messages in order",
+          0 < pin["content"].find("use tabs") < pin["content"].find("no comments"), pin["content"])
+    check("goal block: a second pass adds nothing twice", pin_steers(pin, ["use tabs"]) is pin)
     # NOTE: the target is int()-truncated, so it must EXCEED the estimate
     # to guarantee that nothing is dropped.
     out_full, dropped_full, _ = _drop_whole_oldest(

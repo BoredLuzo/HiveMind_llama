@@ -142,6 +142,12 @@ _read_signatures_var: _contextvars.ContextVar[dict | None] = _contextvars.Contex
     "_read_signatures_var", default=None
 )
 _read_signatures: dict = _ContextVarDict(_read_signatures_var)
+# path -> (signature, blocks of lines not seen yet) of every file the model read or wrote.
+# Survives a compression, unlike the read signatures.
+_known_files_var: _contextvars.ContextVar[dict | None] = _contextvars.ContextVar(
+    "_known_files_var", default=None
+)
+_known_files: dict = _ContextVarDict(_known_files_var)
 _files_in_context: _contextvars.ContextVar[set | None] = _contextvars.ContextVar(
     "_files_in_context", default=None
 )
@@ -353,6 +359,7 @@ def isolated_file_state():
     tok_written = _files_written_in_run.set(set())
     tok_inctx = _files_in_context.set(set())
     tok_sigs = _read_signatures_var.set({})
+    tok_known = _known_files_var.set({})
     try:
         yield
     finally:
@@ -361,6 +368,7 @@ def isolated_file_state():
         _files_written_in_run.reset(tok_written)
         _files_in_context.reset(tok_inctx)
         _read_signatures_var.reset(tok_sigs)
+        _known_files_var.reset(tok_known)
 
 
 def init_run_file_tracking(run_id: str | None = None, *, epoch: float | None = None) -> None:
@@ -368,8 +376,10 @@ def init_run_file_tracking(run_id: str | None = None, *, epoch: float | None = N
     if run_id is not None:
         _files_written_by_run.pop(str(run_id), None)
         _read_signatures_var.set({})
+        _known_files_var.set({})
     elif _read_signatures_var.get(None) is None:
         _read_signatures_var.set({})
+        _known_files_var.set({})
     if _files_read_in_run.get(None) is None:
         _files_read_in_run.set(set())
     if _files_seen_in_run.get(None) is None:
@@ -385,6 +395,7 @@ def init_run_budgets(*, run_id: str, pause_timeout_s: int) -> None:
     _pause_timeout_s.set(pause_timeout_s)
     if _read_signatures_var.get(None) is None:
         _read_signatures_var.set({})
+        _known_files_var.set({})
     _web_search_count.set([0])
     _web_fetch_count.set([0])
     _install_count.set([0])
@@ -1749,6 +1760,11 @@ _DESTRUCTIVE_BASH_PATTERNS = [
     r"\bgit\s+(?:-(?:[cC]|-git-dir|-work-tree|-namespace)\s+\S+\s+|-\S+\s+)*push\b[^|&;\n]*\s\+\S+",
     r"\bgit\s+(?:-(?:[cC]|-git-dir|-work-tree|-namespace)\s+\S+\s+|-\S+\s+)*clean\s+(?:[^|&;\n]*\s)?(?:-[a-z]*f[a-z]*|--force)\b",
     r"\bgit\s+(?:-(?:[cC]|-git-dir|-work-tree|-namespace)\s+\S+\s+|-\S+\s+)*checkout\s+(?:[^|&;\n]*\s)?--\s+\S",
+    r"\bgit\s+(?:-(?:[cC]|-git-dir|-work-tree|-namespace)\s+\S+\s+|-\S+\s+)*(?:checkout|switch)\s+(?:[^|&;\n]*\s)?(?:-f|--force|--discard-changes)(?=\s|$|[;|&])",
+    # without "--": a file, or a second name after the commit. New branches (-b, -t) lose nothing.
+    r"\bgit\s+(?:-(?:[cC]|-git-dir|-work-tree|-namespace)\s+\S+\s+|-\S+\s+)*checkout\s+(?!(?:[^|&;\n]*\s)?(?:-b|-t|--orphan|--track)\s)"
+    r"(?:(?:[^|&;\n]*\s)?(?:\.{1,2}[\\/]*|:/|[^\s|&;]*\.(?:[a-z]\w{1,5}|[chr]))(?=\s|$|[;|&])"
+    r"|[^\s|&;-]\S*[ \t]+(?!\d*[<>])[^\s|&;#-])",
     r"\bgit\s+(?:-(?:[cC]|-git-dir|-work-tree|-namespace)\s+\S+\s+|-\S+\s+)*restore\b(?![^|&;\n]*--staged\b)",
     r"\bgit\s+(?:-(?:[cC]|-git-dir|-work-tree|-namespace)\s+\S+\s+|-\S+\s+)*restore\b[^|&;\n]*--worktree\b",
     r"\bgit\s+(?:-(?:[cC]|-git-dir|-work-tree|-namespace)\s+\S+\s+|-\S+\s+)*stash\s+(?:drop|clear)\b",
@@ -2225,6 +2241,24 @@ def _prepare_inline_call(
     return None, _read_set, _any_read_set, _written_set
 
 
+def _signature(fp: Path) -> tuple[int, int] | None:
+    try:
+        st = fp.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def note_lines_read(fp: Path, key: str, first: int, last: int, total: int) -> None:
+    """The model saw these lines of the file as it is now."""
+    now = _signature(fp)
+    known, unseen = _known_files.get(key, (None, []))
+    if known != now:
+        unseen = [(1, total)]
+    _known_files[key] = now, [(a, b) for lo, hi in unseen
+                              for a, b in ((lo, min(hi, first - 1)), (max(lo, last + 1), hi)) if a <= b]
+
+
 def _enforce_read_write_guards(
     name: str,
     args: dict,
@@ -2234,14 +2268,12 @@ def _enforce_read_write_guards(
     _any_read_set: set,
     _written_set: set,
     workspace_lock: str | None = None,
-) -> tuple[str | None, str]:
-    """Enforce read-before-edit, redundant read, MCP-enable, dead-tool, and fuzzy path guards."""
+) -> str | None:
+    """Enforce read-before-edit, redundant read, MCP-enable, dead-tool, and missing path guards."""
     from utils.file import _inline_check_workspace as _ws_guard_check
-    _resolve_hint = ""     # fuzzy path resolution hint for edit tools
 
     if name in ("edit_file", "patch_file", "write_file", "write_file_append",
                 "replace_lines", "edit_ast", "lsp_format") and "path" in args:
-        _resolve_hint = ""
         raw_path = args["path"]
         # T5 (audit r2): build the probe via the SAME MSYS-stripping
         # resolver the handler uses - '/C:/x' used to probe a phantom
@@ -2256,7 +2288,7 @@ def _enforce_read_write_guards(
         # out-of-workspace or secret paths never leak existence via READ_REQUIRED.
         _ws_guard_err = _ws_guard_check(_fp_check, workspace_lock, name)
         if _ws_guard_err:
-            return _ws_guard_err, _resolve_hint
+            return _ws_guard_err
         _target = _normalize_tool_path(str(_fp_check), workspace)
         _ctx_set = _files_in_context.get(None)
         _in_context = bool(_ctx_set and _target in _ctx_set)
@@ -2276,13 +2308,36 @@ def _enforce_read_write_guards(
                     f"Fix: Call read_file('{raw_path}') first, then use edit_file to modify it.\n"
                     f"Note: This file already exists. write_file is only for creating "
                     f"NEW files — use edit_file (old_text/new_text) to modify it instead."
-                ), _resolve_hint
+                )
             return _normalize_meta_paths(
                 f"[TOOL_ERROR: READ_REQUIRED]\n"
                 f"Action: {name} BLOCKED on '{raw_path}'\n"
                 f"Reason: File has not been read in this session.\n"
                 f"Fix: Call read_file('{raw_path}') first, then retry {name}."
-            ), _resolve_hint
+            )
+        # A full rewrite would drop what changed after the model read the file
+        # (by the user, a formatter ...) and the lines it never saw.
+        # allow_overwrite does not lift this: it is about dropped symbols.
+        _rewrite_guard = name == "write_file" and _fp_check.exists() and (
+            _guard_active or ((tool_mode or "") in ("duo_full", "duo_core", "duo_lean")
+                              and _write_guard_enabled()))
+        _known, _unseen = _known_files.get(_target, (None, []))
+        if _rewrite_guard and _known and _known != _signature(_fp_check):
+            return _normalize_meta_paths(
+                f"[TOOL_ERROR: READ_REQUIRED]\n"
+                f"Action: write_file BLOCKED on '{raw_path}'\n"
+                f"Reason: The file has changed since you read it.\n"
+                f"Fix: Call read_file('{raw_path}') again and keep those changes."
+            )
+        if _rewrite_guard and _unseen and not _in_context:
+            _first, _last = _unseen[0]
+            return _normalize_meta_paths(
+                f"[TOOL_ERROR: READ_REQUIRED]\n"
+                f"Action: write_file BLOCKED on '{raw_path}'\n"
+                f"Reason: You have not seen lines {_first}-{_last} of this file, a full rewrite would drop them.\n"
+                f"Fix: Change the part you know with edit_file, or read the rest first: "
+                f"read_file('{raw_path}', start_line={_first}, end_line={_last})."
+            )
         # WRITE-GUARD duo_full (2026-09-06): re-enabled ONLY for the destructive
         # alias write_file on an existing file never seen in this run. The
         # original RELAX (2026-09-02) blocked write_file AND edit_file in
@@ -2316,7 +2371,7 @@ def _enforce_read_write_guards(
                 f"edit_file(path, old_text, new_text) or apply_patch.\n"
                 f"Note: write_file with full content is only for creating NEW files.\n"
                 f"      To disable this guard set duo_write_guard_enabled=false."
-            ), _resolve_hint
+            )
     elif name == "apply_patch" and (args.get("patch") or args.get("diff")):
         _guard_active_ap = (not _is_external_dispatch() and _read_guard_enabled()
                             and (tool_mode or "") not in ("duo_full", "duo_core", "duo_lean"))
@@ -2332,7 +2387,7 @@ def _enforce_read_write_guards(
                     _ap_fp = _ap_fp
                 _ap_ws_err = _ws_guard_check(_ap_fp, workspace_lock, "apply_patch")
                 if _ap_ws_err:
-                    return _ap_ws_err, _resolve_hint
+                    return _ap_ws_err
                 _ap_target = _normalize_tool_path(str(_ap_fp), workspace)
                 _ap_in_ctx = bool(_ctx_set_ap and _ap_target in _ctx_set_ap)
                 if (_ap_fp.exists() and _ap_target not in _read_set
@@ -2344,7 +2399,7 @@ def _enforce_read_write_guards(
                         f"Action: apply_patch BLOCKED on '{_ap_raw}'\n"
                         f"Reason: File has not been read in this session.\n"
                         f"Fix: Call read_file('{_ap_raw}') first, then retry apply_patch."
-                    ), _resolve_hint
+                    )
 
     _is_batch_read_post = False
     if name == "read_file" and isinstance(args.get("paths"), list) and len(args.get("paths") or []) > 0:
@@ -2382,7 +2437,7 @@ def _enforce_read_write_guards(
                     f"Use edit_file or write_file directly.]"
                 )
                 _record_read_file_stat(_rp_str, len(_skip_msg))
-                return _skip_msg, _resolve_hint
+                return _skip_msg
 
     # DEAD-NAME GUARD (audit 2026-10-17): a handler that exists but is offered by
     # NO mode (today: patch_file) was still reachable in the duo path - the model
@@ -2403,7 +2458,7 @@ def _enforce_read_write_guards(
                     f"Tool '{name}' belongs to an MCP server, but the MCP client "
                     f"is disabled (settings: mcp_client_enabled).",
                     tool=name)
-                return _err, _resolve_hint
+                return _err
         except (ImportError, AttributeError, TypeError):
             pass
     if name and name not in _OFFERED_TOOL_NAMES_UNION and not _is_mcp_tool:
@@ -2416,27 +2471,22 @@ def _enforce_read_write_guards(
             f"Unknown tool '{name}'. Use one of the tools that are available in "
             f"this run.",
             tool=name, mode=str(tool_mode or ""))
-        return _err, _resolve_hint
-    _path_based_tools = {"read_file", "get_signatures", "patch_file", "edit_file", "write_file", "replace_lines", "search_code"}
-    _WRITE_TOOLS_NO_FUZZY = {"patch_file", "edit_file", "write_file", "write_file_append", "replace_lines"}
-    if name in _path_based_tools and "path" in args and not _is_batch_read_post:
-        requested = args["path"]
+        return _err
+    # A path that does not exist is never replaced by a similar one: the model
+    # would work with the content of another file.
+    if name in ("read_file", "get_signatures", "search_code") and args.get("path") and not _is_batch_read_post:
+        requested = str(args["path"])
         try:
-            _req_exists = _inline_resolve_path(workspace, requested).exists()
+            _missing = not _inline_resolve_path(workspace, requested).exists()
         except (OSError, ValueError, TypeError):
-            _req_exists = False
-        if not _req_exists:
-            if name not in _WRITE_TOOLS_NO_FUZZY:
-                corrected = _fuzzy_resolve_path(requested, str(workspace))
-                if corrected:
-                    args["path"] = corrected
-                elif name == "read_file":
-                    if not requested.endswith(('.py', '.ts', '.js', '.jsx', '.tsx', '.json', '.yaml', '.yml', '.toml')):
-                        _with_ext = requested.rsplit('.', 1)[0] if '.' in Path(requested).name else requested + '.py'
-                        corrected_ext = _fuzzy_resolve_path(_with_ext, str(workspace))
-                        if corrected_ext:
-                            args["path"] = corrected_ext
-    return None, _resolve_hint
+            _missing = False
+        _similar = _fuzzy_resolve_path(requested, str(workspace)) if _missing else None
+        if _similar:
+            return _normalize_meta_paths(_tool_error_response(
+                "FILE_NOT_FOUND",
+                f"'{requested}' does not exist. Did you mean '{_similar}'?",
+                tool=name))
+    return None
 
 
 async def _post_dispatch_inline_hooks(
@@ -2446,7 +2496,6 @@ async def _post_dispatch_inline_hooks(
     workspace_lock: str | None,
     _result: str,
     _appr_note: str,
-    _resolve_hint: str,
     _write_existed_before: bool,
     _ap_existed_before: set[str],
     _read_set: set,
@@ -2491,6 +2540,10 @@ async def _post_dispatch_inline_hooks(
             # excluding _read_set skip when truncated) - a BINARY_FILE /
             # FILE_TOO_LARGE error used to arm the gates for unseen content.
             _any_read_set.add(_rp_ok)
+            _shown = re.match(r"\[.* (?:lines (\d+)-(\d+) /|total lines:) (\d+)\]", _result)
+            if _shown and (_shown[1] or not _is_truncated):
+                note_lines_read(_inline_resolve_path(workspace, args["path"]), _rp_ok,
+                                int(_shown[1] or 1), int(_shown[2] or _shown[3]), int(_shown[3]))
             _record_read_file_stat(_rp_ok, len(str(_result or "")))
             # T2 (audit r2): the signature block used to run on ANY
             # outcome at its own indent level - a FAILED re-read
@@ -2546,6 +2599,8 @@ async def _post_dispatch_inline_hooks(
         _norm_w = _normalize_tool_path(str(_w_fp), workspace)
         if _norm_w:
             _read_set.discard(_norm_w)
+            _known_files[_norm_w] = _signature(_w_fp), (
+                [] if name == "write_file" else _known_files.get(_norm_w, (None, []))[1])
             try:
                 _w_st = _w_fp.stat()
                 _read_signatures[_norm_w] = (_w_st.st_mtime_ns, _w_st.st_size)
@@ -2729,8 +2784,6 @@ async def _post_dispatch_inline_hooks(
             _ps.add_build_step("complete", None, _is_success,
                                _summary or "Task completed")
 
-    if _resolve_hint:
-        _result = _resolve_hint + _result
     return _normalize_meta_paths(_result)
 
 
@@ -2759,7 +2812,7 @@ async def _run_inline_tool(
     )
     if _prep_err is not None:
         return _prep_err
-    _guard_err, _resolve_hint = _enforce_read_write_guards(
+    _guard_err = _enforce_read_write_guards(
         name, args, workspace, tool_mode, _read_set, _any_read_set, _written_set,
         workspace_lock=workspace_lock,
     )
@@ -2812,8 +2865,6 @@ async def _run_inline_tool(
         # header is passed through unchanged as well.
         if _mcp_note:
             _mcp_result = f"{_mcp_result}\n[USER NOTE]: {_mcp_note}"
-        if _resolve_hint:
-            _mcp_result = _resolve_hint + _mcp_result
         # TAINT-MCP (2026-11-03): this branch returned before the wrap below,
         # so a poisoned MCP server could drive run_bash with no card.
         try:
@@ -2928,7 +2979,7 @@ async def _run_inline_tool(
 
         return await _post_dispatch_inline_hooks(
             name, args, workspace, workspace_lock, _result,
-            _appr_note, _resolve_hint, _write_existed_before,
+            _appr_note, _write_existed_before,
             _ap_existed_before, _read_set, _any_read_set, _written_set,
         )
     return _tool_error_response(

@@ -143,6 +143,14 @@ check_detection("git add", "git add file.py", False)
 check_detection("git commit", "git commit -m 'fix'", False)
 check_detection("git log", "git log --oneline", False)
 check_detection("git checkout", "git checkout -b new-branch", False)
+for _cmd in ("git checkout .", "git checkout ./", "git checkout HEAD .", "git checkout HEAD~1 a.py", "git checkout src/app.py",
+             "git checkout HEAD Makefile", "git checkout -f", "git checkout -f main", "cd x && git checkout .",
+             "git -C sub checkout .", "git switch --discard-changes main", "git switch -f main"):
+    check_detection("git discards changes", _cmd, True)
+for _cmd in ("git checkout main", "git checkout feature/login", "git checkout v1.8.8", "git checkout 2.x", "git checkout main 2>&1",
+             "git checkout main && ls -la", "git checkout main\nls src", "git checkout -b fix/app.py", "git checkout -t origin/dev",
+             "git checkout -", "git switch main", "git switch -c new"):
+    check_detection("git keeps changes", _cmd, False)
 check_detection("mkdir", "mkdir new_dir", False)
 check_detection("touch", "touch new_file.py", False)
 check_detection("echo", "echo hello", False)

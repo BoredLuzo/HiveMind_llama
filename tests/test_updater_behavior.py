@@ -121,17 +121,26 @@ def _arm_watchdog(base):
     _wd["arm"] += 1
 
 
-with mock.patch.object(U, "__file__", str(_fake / "deploy" / "updater.py")), \
-     mock.patch.object(U.shutil, "which", return_value="curl"), \
-     mock.patch.object(U, "port_listener", return_value=False), \
-     mock.patch.object(U, "_run_rc", side_effect=_fake_run_rc), \
-     mock.patch.object(U, "stop_watchdog", side_effect=_stop_watchdog), \
-     mock.patch.object(U, "arm_watchdog", side_effect=_arm_watchdog), \
-     mock.patch.object(U.time, "sleep", return_value=None), \
-     mock.patch.object(U, "run_prune", return_value=(0, False)), \
-     mock.patch.object(U, "refresh_deps", return_value=None), \
-     mock.patch.object(U, "refresh_uv_path", return_value=None):
-    _rc = U.main(["--zip", str(_zip)])
+def _update(answer=""):
+    with mock.patch.object(U, "__file__", str(_fake / "deploy" / "updater.py")), \
+         mock.patch.object(U.shutil, "which", return_value="curl"), \
+         mock.patch.object(U, "port_listener", return_value=False), \
+         mock.patch.object(U, "_run_rc", side_effect=_fake_run_rc), \
+         mock.patch.object(U, "stop_watchdog", side_effect=_stop_watchdog), \
+         mock.patch.object(U, "arm_watchdog", side_effect=_arm_watchdog), \
+         mock.patch.object(U.time, "sleep", return_value=None), \
+         mock.patch.object(U, "run_prune", return_value=(0, False)), \
+         mock.patch.object(U, "refresh_deps", return_value=None), \
+         mock.patch.object(U, "refresh_uv_path", return_value=None), \
+         mock.patch("builtins.input", side_effect=answer if callable(answer) else lambda *_a: answer):
+        return U.main(["--zip", str(_zip)])
+
+
+def _nobody(*_a):
+    raise EOFError
+
+
+_rc = _update()
 
 check("main(local zip) exits 0", _rc == 0, f" (rc={_rc})")
 check("backup before apply", len(_calls) >= 2
@@ -155,5 +164,15 @@ check("BUILD_INFO fallback written",
 check("watchdog stopped then re-armed", _wd["stop"] == 1 and _wd["arm"] == 1,
       f" ({_wd})")
 check("temp update dir cleaned", not (_fake / U.TMPDIR_NAME).exists())
+
+# ── 4. a git clone: nothing is written over it without a yes ───────────────
+(_fake / ".git").mkdir()
+for _name, _answer, _writes in (("Enter", "", False), ("nobody there", _nobody, False), ("y", "y", True)):
+    _calls.clear()
+    _old.write_text('HIVEMIND_VERSION = "1.0.0"  # my change\n', encoding="utf-8")
+    _rc = _update(_answer)
+    check(f"git clone, answer {_name}: {'updated' if _writes else 'left alone'}",
+          _rc == 0 and bool(_calls) is _writes and ("my change" in _old.read_text(encoding="utf-8")) is not _writes,
+          f" (rc={_rc}, {len(_calls)} copies)")
 
 sys.exit(h.finish("updater_behavior"))

@@ -361,7 +361,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as _td_ds:
         pipeline=types.SimpleNamespace(agents={"duo_coder": types.SimpleNamespace(max_tokens=2048)}),
         settings=_sentinel_settings,
         use_learned=False,
-        user_input="Update alpha function",
+        owner_steers=[], user_input="Update alpha function",
         chat_id="",
         emit=mock.AsyncMock(return_value={"type": "status"}),
     )
@@ -515,7 +515,6 @@ from tools.definitions import _filter_tools_for_mode  # noqa: E402
 from tools.handlers import code_intel as _ci_mod  # noqa: E402
 from tools.handlers.file_ops import _try_convert_json_edits  # noqa: E402
 from tools.handlers.lsp import merge_post_write_diagnostics  # noqa: E402
-from tools.patch_2_fuzzy_edit import fuzzy_replace  # noqa: E402
 from tools.patch_diff import patch_targets  # noqa: E402
 
 _st = [{"type": "function", "function": {"name": "read_file"}},
@@ -547,9 +546,6 @@ check("merge_post_write_diagnostics keeps [AUTO-TEST] and [Diff]",
 check("patch_targets excludes created-then-deleted path when include_delete=False",
       patch_targets("--- /dev/null\n+++ b/e.py\n@@ -0,0 +1 @@\n+x\n--- a/e.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n",
                     include_delete=False) == [])
-check("fuzzy_replace with empty new_str deletes cleanly",
-      fuzzy_replace("a\n    target_line_value = 123\n    second_line_item = 456\nb\n",
-                    "    target_line_value = 123\n    second_line_itm = 456", "") == "a\nb\n")
 check("_try_convert_json_edits keeps empty deletion replacement",
       "=======\n\n>>>>>>> REPLACE" in _try_convert_json_edits(json.dumps([{"old_str": "x", "new_str": ""}])))
 

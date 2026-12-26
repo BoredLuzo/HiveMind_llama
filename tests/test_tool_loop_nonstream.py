@@ -6,10 +6,15 @@ response inside `client.stream(...)`. Without `await resp.aread()` the
 parse raises httpx.ResponseNotRead and the whole route ends with
 stop_reason=error. This drives the REAL ToolLoop against a local fake
 server, no LLM.
+
+Also: an answer that explains a tool call with a JSON example used to run
+that example and lose the explanation; only a text that is nothing but calls
+of offered tools counts as one.
 """
 import asyncio
 import json
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,6 +40,9 @@ def check(name, cond, extra=""):
         print(f"  FAIL {name}{extra}")
 
 
+ANSWERS: list[str] = []
+
+
 class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -47,7 +55,7 @@ class _Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self.server.request_body = {}
         body = json.dumps({
-            "choices": [{"message": {"role": "assistant", "content": "OK"}}],
+            "choices": [{"message": {"role": "assistant", "content": ANSWERS.pop(0) if ANSWERS else "OK"}}],
             "usage": {"completion_tokens": 1, "prompt_tokens": 3},
         }).encode()
         self.send_response(200)
@@ -62,16 +70,16 @@ port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
-async def _drive():
+async def _drive(tools=(), workspace=""):
     events = []
     async with httpx.AsyncClient() as client:
         loop = ToolLoop(
             config=ToolLoopConfig(
-                stream=False, max_rounds=1, max_post_attempts=1,
-                model="fake:1b", tools=[], tool_mode="",
+                stream=False, max_rounds=2 if tools else 1, max_post_attempts=1,
+                model="fake:1b", tools=list(tools), tool_mode="",
                 require_tool_call=False,
             ),
-            http_client=client, port=port, workspace="",
+            http_client=client, port=port, workspace=workspace,
         )
         async for ev in loop.run([{"role": "user", "content": "hi"}]):
             events.append(ev)
@@ -92,6 +100,30 @@ try:
     check("prompt prefix cache is requested",
           getattr(srv, "request_body", {}).get("cache_prompt") is True,
           f" ({getattr(srv, 'request_body', {}).get('cache_prompt')})")
+
+    READ = [{"type": "function", "function": {"name": "read_file", "description": "Read a file.", "parameters": {
+        "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}]
+    CALL = json.dumps({"name": "read_file", "arguments": {"path": "a.txt"}})
+    ws = Path(tempfile.mkdtemp(prefix="hm_text_call_"))
+    (ws / "a.txt").write_text("inside the file\n", encoding="utf-8")
+    for name, answer, runs in (
+        ("a call written as text", CALL, True),
+        ("in a code block", f"```json\n{CALL}\n```", True),
+        ("in tool_call tags, after thinking", f"<think>I look.</think>\n<tool_call>\n{CALL}\n</tool_call>", True),
+        ("in a tool_calls list", json.dumps({"tool_calls": [{"function": json.loads(CALL)}]}), True),
+        ("an explanation with an example", f"This is how a call looks:\n```json\n{CALL}\n```\nIt reads a file.", False),
+        ("an example inside a sentence", f"Send {CALL} to read it.", False),
+        ("JSON data that names no offered tool", CALL.replace("read_file", "pandas"), False),
+        ("JSON data without arguments", '{"name": "read_file"}', False),
+    ):
+        ANSWERS[:] = [answer]
+        state, events = asyncio.run(_drive(READ, str(ws)))
+        ran = [e for e in events if e.get("type") == "tool_result"]
+        text = "".join(str(e.get("content", "")) for e in events if e.get("type") == "token")
+        if runs:
+            check(f"{name}: runs", len(ran) == 1 and "inside the file" in str(ran), f" ({ran} {text!r})")
+        else:
+            check(f"{name}: stays the answer", not ran and text.strip() == answer, f" ({ran} {text!r})")
 finally:
     srv.shutdown()
 

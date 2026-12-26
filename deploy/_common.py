@@ -9,6 +9,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from typing import Callable
+import urllib.request
 
 PROBE_ERRORS = (OSError, ValueError, TypeError, AttributeError, ImportError, subprocess.SubprocessError)
 
@@ -31,6 +33,38 @@ def load_json_dict(path: Path) -> dict:
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def change_settings(change: Callable[[dict], None], *posts: tuple[str, dict]) -> str:
+    """Change settings.json, or tell the HiveMind that runs from this folder.
+
+    A running HiveMind keeps the settings in memory and writes them back, so a
+    change in the file would be lost. Returns what to tell the user; raises
+    when the change did not work."""
+    from settings import load_settings, save_settings
+    from tools.port_check import own_server
+    base = own_server()
+    if not base:
+        s = load_settings(strict=True)
+        change(s)
+        save_settings(s)
+        return "saved in settings.json"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for path, body in posts:
+        req = urllib.request.Request(base + path, json.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
+        with opener.open(req, timeout=30):
+            pass
+    return "taken over by the running HiveMind"
+
+
+def persist_models_dir(mdir: Path) -> None:
+    """Remember a custom models folder, so the server finds it even WITHOUT
+    the HIVEMIND_MODELS_DIR env var (2026-09-01)."""
+    try:
+        how = change_settings(lambda s: s.update(models_dir=str(mdir)), ("/settings", {"models_dir": str(mdir)}))
+        print(f"    models_dir -> {mdir} ({how})")
+    except (OSError, ValueError) as _e:
+        print(f"    [WARNING] could not persist models_dir: {_e}")
 
 
 def probe_ram_gb() -> float:

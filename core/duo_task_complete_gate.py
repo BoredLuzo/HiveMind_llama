@@ -18,7 +18,7 @@ import subprocess
 import time
 
 from hive_functions.test_runner import (
-    run_tests as _run_test_suite, NO_TESTS_RE,
+    run_tests as _run_test_suite,
 )
 from core.tool_executor import ToolExecResult
 from core.duo.preflight import (
@@ -527,9 +527,7 @@ async def _duo_task_complete_gate(ctx, ps: _DuoTaskCompleteGateState):
                                 "[DEADLINE-GRACE] auto-verify "
                                 "succeeded, but the one allowed "
                                 "extension is spent - deadline stays")
-                elif _av_res is not None and (
-                        not _av_res.command
-                        or NO_TESTS_RE.search(str(_av_res.raw_output or ""))):
+                elif _av_res is not None and _av_res.no_tests_ran():
                     # AUDIT FIX (F2): "nothing ran" is broader than
                     # command=="" — a workspace WITH a manifest but
                     # zero tests also answers exit 5 / "no tests ran"

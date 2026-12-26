@@ -181,7 +181,6 @@ def list_base_configs(base_path: Path) -> dict:
 def get_learned_config(base_path: Path, model_name: str, agent: str) -> Optional[dict]:
     """Load a learned config for a model+agent combination. Returns None if not found."""
     safe_agent = _safe_segment(agent)
-    _ensure_dirs(base_path, model_name)
     p = _learned_dir(base_path, model_name) / f"{safe_agent}.json"
     _assert_within_configs(base_path, p)
     if p.exists():

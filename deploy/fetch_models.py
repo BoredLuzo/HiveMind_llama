@@ -135,16 +135,11 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 
 def _persist_models_dir(mdir: Path) -> None:
-    """Write the custom folder to settings.json "models_dir" so the server
-    finds it even WITHOUT the HIVEMIND_MODELS_DIR env var (2026-09-01)."""
     try:
-        from settings import load_settings, save_settings
-        s = load_settings()
-        s["models_dir"] = str(mdir)
-        save_settings(s)
-        print(f"    models_dir persisted -> {mdir}")
-    except Exception as _e:
-        print(f"    [WARNING] could not persist models_dir: {_e}")
+        from deploy._common import persist_models_dir
+    except ImportError:
+        from _common import persist_models_dir  # type: ignore[import-not-found]
+    persist_models_dir(mdir)
 
 # ── Download catalog (2026-09-11, user-curated) ──────────────────────────────
 # Exactly the models the installer offers. file_regex: list of patterns, first

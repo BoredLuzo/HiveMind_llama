@@ -1907,6 +1907,7 @@ async function sendMsg() {
 var _NO_SERVER = 'HiveMind does not answer. Check that its window is still open, or start it again, then reload this page.';
 
 function _finalizeStreamUi() {
+  _flushTokenQueueSync();  // the answer is read aloud and saved below
   if (typeof _toolGenDone === 'function') _toolGenDone();
   try {
     document.querySelectorAll('#chat .abody.live').forEach(function (b) { b.classList.remove('live'); });
@@ -2108,12 +2109,17 @@ function _journalApplyAttachSnapshot(j, _initEpoch) {
   if (j.chat_id && (!S.currentChatId || String(j.chat_id) !== String(S.currentChatId))) return;
   if (S._attachedRunId === j.run_id) return;
   S._attachedRunId = j.run_id;
-  if (j.done) return;
+  if (j.done && !S._leftRun) return;
+  if (S._leftRun && !j.base) _dropHalfAnswer();
+  S._leftRun = null;
   S._sseFrameSeq = 0; S._sseBuf = ''; S._sawDoneEvent = false;
   // A mirrored live run counts as streaming: the composer must not start
   // a second concurrent run on the same chat.
   S.streaming = true;
+  S.currentRunId = j.run_id;  // for Stop; the frame that names it may be cut off
   _journalNote('Attached to the running job (live).');
+  // of a very long run only the end is left: the frame that opens the answer is cut off
+  if (j.base) { _journalGapNote(j.base); startAgent('Answer', '', ''); }
   for (var i = 0; i < j.frames.length; i++) _sseFeedLines(j.frames[i]);
   // TG-AUDIT (2026-10-07): `n` is the LOGICAL frame count while the
   // window only holds the newest slice (20k cap) - tail polls must
@@ -2126,6 +2132,25 @@ function _journalApplyAttachSnapshot(j, _initEpoch) {
     _finalizeStreamUi();
     if (j.aborted && !S._sawDoneEvent) _journalNote('Run was interrupted (connection/tab). Send a message to resume.');
   }
+}
+
+// The run this tab was showing when it was reloaded; gone when the tab is closed.
+function _rememberLeftRun(left) {
+  try { sessionStorage.setItem('hm_left_run', JSON.stringify(left)); } catch (e) {}
+}
+function _takeLeftRun() {
+  try {
+    var left = JSON.parse(sessionStorage.getItem('hm_left_run'));
+    sessionStorage.removeItem('hm_left_run');
+    return left;
+  } catch (e) { return null; }
+}
+// The half answer saved while leaving is part of what the journal replays.
+function _dropHalfAnswer() {
+  var asked = document.querySelectorAll('#chat .msg-user');
+  var last = asked[asked.length - 1];
+  if (!last || asked.length !== S._leftRun.questions) return;
+  while (last.nextSibling) last.nextSibling.remove();
 }
 
 // The run on screen was started on the phone: this tab only watches it.
@@ -2167,15 +2192,15 @@ function _journalInitAttach() {
   if (S.streaming || S._journalTailing) return;
   var _initEpoch = S._chatSwitchEpoch || 0;
   // Meta-only idle peek avoids re-serializing up to 8 MB of frames every 10 s.
-  fetch('/run/journal?after=1000000000')
+  // It shows the newest run, after a reload the one this tab was showing.
+  fetch('/run/journal?after=1000000000' + (S._leftRun ? '&run_id=' + encodeURIComponent(S._leftRun.run) : ''))
     .then(function(r) { return r.json(); })
     .then(function(j) {
       if (S.streaming || S._journalTailing || (S._chatSwitchEpoch || 0) !== _initEpoch) return;
       var _here = !j || !j.chat_id || String(j.chat_id) === String(S.currentChatId || '');
       _showRunElsewhere(j && j.active && !j.done && !j.aborted && !_here ? String(j.chat_id) : '');
-      if (!j || !j.active) return;
+      if (!j || !j.active || (j.done && ((Date.now() / 1000) - (j.ts || 0)) > 300)) { S._leftRun = null; return; }
       if (!(Number(j.n || 0) > 0 || (j.frames && j.frames.length))) return;
-      if (j.done && ((Date.now() / 1000) - (j.ts || 0)) > 300) return;
       if (!_here) return;
       var _phone = j.chat_id && String(j.source || '').indexOf('telegram') === 0;
       if (_phone && (j.done || j.aborted)) {
@@ -2194,7 +2219,8 @@ function _journalInitAttach() {
       }
       // DONE-JOURNAL-SILENT (2026-10-11): a finished run's journal is fully
       // covered by the chat-transcript replay - feed no frames AND print no note.
-      if (j.done) { S._attachedRunId = j.run_id; return; }
+      // A run that ended while this tab was reloading has only its half in the chat.
+      if (j.done && !S._leftRun) { S._attachedRunId = j.run_id; return; }
       if (j.frames && j.frames.length) {
         _journalApplyAttachSnapshot(j, _initEpoch);
         return;

@@ -4,8 +4,10 @@ from __future__ import annotations
 import functools
 import hashlib as _hashlib
 import json
+import logging
 import os
 import tempfile
+import time
 from difflib import get_close_matches
 from pathlib import Path
 import re
@@ -302,6 +304,36 @@ def _is_protected_path(p: Path) -> bool:
     except ValueError:
         pass
     return False
+
+
+def read_json_state(path: Path, default: dict | list) -> dict | list:
+    """Read a JSON file that is written back later; *default* when there is none.
+
+    A damaged file is copied to <name>.corrupt-<time> first, so the next save
+    does not destroy the only copy. A file that stays locked raises OSError:
+    whoever went on with *default* would overwrite good data with it."""
+    if not path.exists():
+        return default
+    for attempt in range(6):
+        try:
+            raw = path.read_bytes()
+            break
+        except OSError:
+            if attempt == 5:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+        if isinstance(data, type(default)):
+            return data
+        why = f"expected {type(default).__name__}, got {type(data).__name__}"
+    except ValueError as exc:
+        why = str(exc)
+    copy = path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S', time.localtime(path.stat().st_mtime))}")
+    if not copy.exists():
+        copy.write_bytes(raw)
+        logging.getLogger("hivemind.state").error("%s is damaged (%s). It counts as empty, a copy is in %s", path.name, why, copy.name)
+    return default
 
 
 def write_json_atomic(path: Path, payload: dict | list):

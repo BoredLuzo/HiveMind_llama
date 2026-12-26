@@ -45,6 +45,33 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
     check("restore returns the file content at the checkpoint",
           (ws / "a.txt").read_text(encoding="utf-8") == "base\n")
 
+    # a file that was in git at the checkpoint and holds local values today
+    from hive_functions import git_tools
+    git_tools.auto_commit_block_reason = lambda _ws: ""  # as if the Git panel were filled in
+    for kind in ("commit", "hidden snapshot"):
+        name = f"sub/{kind} ü.json"
+        (ws / "sub").mkdir(exist_ok=True)
+        (ws / name).write_text("{}\n", encoding="utf-8")
+        _git(ws, "add", "-A")
+        _git(ws, "commit", "-q", "-m", f"add {kind}")
+        if kind == "commit":
+            _git(ws, "commit", "-q", "--allow-empty", "-m", "hivemind: checkpoint: with config")
+        else:
+            (ws / "a.txt").write_text("work in progress\n", encoding="utf-8")
+            asyncio.run(git_tools.exec_git_checkpoint("with config", str(ws)))
+        point = asyncio.run(list_checkpoints(str(ws), limit=1))[0]["hash"]
+        _git(ws, "rm", "-q", "--cached", name)
+        (ws / ".gitignore").write_text("*.json\n", encoding="utf-8")
+        _git(ws, "add", ".gitignore")
+        _git(ws, "commit", "-q", "-m", f"config stays local ({kind})")
+        (ws / name).write_text('{"mine": 1}\n', encoding="utf-8")
+        said = asyncio.run(exec_git_restore_checkpoint(str(ws), point))
+        copies = [p.read_text(encoding="utf-8") for p in (ws / ".git" / "hive_restore_backup").rglob(Path(name).name)] \
+            if (ws / ".git" / "hive_restore_backup").is_dir() else []
+        check(f"{kind}: a replaced file outside git is copied first, and the answer says where",
+              "restored to checkpoint" in said and (ws / name).read_text(encoding="utf-8") == "{}\n"
+              and copies == ['{"mine": 1}\n'] and "hive_restore_backup" in said, f"({said} {copies})")
+
     bad = asyncio.run(exec_git_restore_checkpoint(str(ws), "deadbeef"))
     check("restore rejects a non-checkpoint hash",
           "not a checkpoint" in bad, f"({bad})")

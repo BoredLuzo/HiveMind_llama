@@ -33,8 +33,9 @@ PORT = 1  # never a real one: 8101 may be the engine of a running HiveMind
 
 # ── the scripted llama-server ────────────────────────────────────────────
 _post_bodies: list[dict] = []
-# (text, with task_complete) per round, None: connection lost, empty: only task_complete
-_script: list[tuple[str, bool] | None] = []
+# (text, with task_complete or [other tool, arguments]) per round, None: connection lost,
+# empty: only task_complete
+_script: list[tuple[str, bool | list] | None] = []
 
 
 def _sse(*chunks: dict) -> bytes:
@@ -57,9 +58,12 @@ def _handler(request: httpx.Request) -> httpx.Response:  # noqa: F821 (import be
         if step is None:
             raise httpx.ReadError("connection lost")
         text, finish = step
+        call = _TASK_COMPLETE if finish is True else finish and {
+            "id": f"c{len(_post_bodies)}", "type": "function", "index": 0,
+            "function": {"name": finish[0], "arguments": json.dumps(finish[1])}}
         return httpx.Response(200, content=_sse(
             {"choices": [{"delta": {"content": text}}]},
-            {"choices": [{"delta": {"tool_calls": [_TASK_COMPLETE]} if finish else {}}]},
+            {"choices": [{"delta": {"tool_calls": [call]} if call else {}}]},
             {"choices": [{"delta": {}, "finish_reason": "tool_calls" if finish else "stop"}],
              "usage": {"completion_tokens": 42, "prompt_tokens": 500,
                        "prompt_tokens_details": {"cached_tokens": 300}},
@@ -213,13 +217,15 @@ def _build(monkey_events: list):
     return ctx
 
 
-async def _drive(model_problem=None, plain_coder=False, rounds=None):
+async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds=None):
     events: list = []
     from core.duo_runner import run_code_duo
     ctx = _build(events)
     ctx.model_problem = model_problem
     if rounds:
         ctx.iterations = rounds
+    if tool_rounds:
+        ctx.settings["duo_max_tool_rounds"] = tool_rounds
     if plain_coder:
         async def _answer(*_a, **_kw):
             yield "print('hi')"
@@ -253,11 +259,11 @@ async def _cannot_start(_models):
     return ModelNotReadyError("reason", "fix")
 
 
-def _scripted(*rounds):
+def _scripted(*rounds, tool_rounds=None):
     """Run the rounds, return what is shown and the requests the model got."""
     _script[:] = list(rounds)
     start = len(_post_bodies)
-    evs = [e for e in asyncio.run(_drive(rounds=1)) if isinstance(e, dict)]
+    evs = [e for e in asyncio.run(_drive(rounds=1, tool_rounds=tool_rounds)) if isinstance(e, dict)]
     asks = [b for b in _post_bodies[start:] if isinstance(b, dict) and b.get("messages")]
     _script.clear()
     return evs, asks
@@ -275,6 +281,9 @@ try:
     with mock.patch("asyncio.sleep", lambda s, *a: _sleep(min(s, 0.01), *a)):
         _shaky, _ = _scripted(*_out, *_out, ("one", False), *_out, *_out, ("two", False), *_out, ("", True))
         _dead, _dead_asks = _scripted(*_out * 9)
+    _work = [("", ["write_file", {"path": f"part_{i}.md", "content": f"Chapter {i}\n"}]) for i in range(40)]
+    _busy, _busy_asks = _scripted(*_work, tool_rounds=12)
+    _chatty, _chatty_asks = _scripted(*_work[:3], ("Let me look at this first and then go on.", False), *_work, tool_rounds=12)
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
     _verdict = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'},
@@ -330,6 +339,14 @@ _ends = [[e.get("stop_reason") for e in evs if e.get("type") == "done"] for evs 
 check("five outages with working rounds in between do not end a run, four in a row do",
       _ends[0] == ["completed"] and _ends[1] != ["completed"] and len(_dead_asks) == 12,
       f"({_ends}, {len(_dead_asks)} posts)")
+
+for _label, _evs, _asks in (("only tool rounds", _busy, _busy_asks), ("a text round in between", _chatty, _chatty_asks)):
+    _end = [e.get("stop_reason") for e in _evs if e.get("type") == "done"]
+    check(f"a run that uses up its rounds is not 'completed' ({_label})",
+          _end == ["loop_detected"], f"({_end}, {len(_asks)} posts)")
+    check(f"it gets one round to wrap up first ({_label})",
+          any("[GRACE ROUND] You have 1 final round" in str(m.get("content")) for b in _asks for m in b["messages"]),
+          f"({len(_asks)} posts)")
 
 _done = [e for e in _refused if isinstance(e, dict) and e.get("type") == "done"]
 check("a model that cannot start ends the run at once, with the reason",

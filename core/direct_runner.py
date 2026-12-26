@@ -32,6 +32,7 @@ from learning.peer_ratings import run_peer_ratings
 from vram.loader import _refresh_judge_keepalive
 from routing.model_picker import _pick_direct_model
 from vram.loader import _bk_pin
+from tools.workspace import new_transaction
 from utils.messages import normalize_system_messages
 from utils.httpx_utils import LOCAL_HTTP as _LOCAL_HTTP
 
@@ -1206,6 +1207,7 @@ async def _run_direct_inner(ctx):
         _dt_result = None
         if _direct_tools_active:
             _dt_result = _DirectToolsResult()
+            new_transaction().begin()  # undo_last works from the copies it keeps
             # LIVE-STREAM (2026-09-01): pass ToolLoop events through immediately —
             # previously _run_direct_tools collected all events and emitted them
             # only after the loop ended (UI showed nothing during the run).

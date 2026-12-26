@@ -102,16 +102,21 @@ function _wireAppEvents() {
     });
   });
 
-  // tab/window closes → silent kill, no resume block
+  // tab/window closes → the run stops. The browser cannot tell a reload from
+  // that, so the server waits some seconds for this tab to come back.
   window.addEventListener('beforeunload', function() {
-    if (S._pauseBtnState === 'paused_manual') return;
-    if (S._pauseBtnState === 'paused_by_throttle') return;
-    if (S._stopBtnState === 'graceful_pending') return;
     if (_isPhoneRun()) return;  // only watched here, the phone steers it
-    if (S.currentChatId && S.streaming) {
+    var left = S.currentRunId && S.streaming
+      ? {run: S.currentRunId, chat: S.currentChatId || '', questions: document.querySelectorAll('#chat .msg-user').length}
+      : S._leftRun;  // reloaded again before its chat was back
+    if (left) _rememberLeftRun(left);
+    // a pause waits for its user, and a requested stop comes by itself
+    if (S._pauseBtnState === 'paused_manual' || S._pauseBtnState === 'paused_by_throttle'
+        || S._stopBtnState === 'graceful_pending') return;
+    if (left) {
+      navigator.sendBeacon('/abort?left_run=' + left.run);
+    } else if (S.currentChatId && S.streaming) {
       navigator.sendBeacon('/abort?chat_id=' + S.currentChatId + '&silent=true');
-    } else if (S.currentRunId && S.streaming) {
-      navigator.sendBeacon('/abort/' + S.currentRunId);
     }
   });
 
@@ -123,21 +128,27 @@ function _wireAppEvents() {
     const firstUser = S.currentChatMessages.find(function(m){return m.role==='user';});
     const title = (S.currentChatTitle && S.currentChatTitle.trim())
       || (firstUser ? firstUser.content.slice(0, 48) : 'Chat ' + new Date().toLocaleTimeString());
-    const payload = {
+    const payload = _fitBeacon({
       chat_id: S.currentChatId || undefined,
       messages: S.currentChatMessages,
       // an old tab must not overwrite what the phone or another tab added since
       base_rev: S.currentChatId ? (S.currentRev || 0) : undefined,
       workspace: S.currentChatWorkspace || S.workspace || '',
       title: S.currentChatId ? undefined : title   // don't overwrite existing titles
-    };
+    });
+    if (!payload) return;
     try {
       navigator.sendBeacon('/chats/persist', new Blob([JSON.stringify(payload)], {type: 'application/json'}));
     } catch(e) {}
   });
 
   // Reattach shortly after page load (script sits at end of body, #chat exists).
-  setTimeout(_journalInitAttach, 1500);
+  // After a reload in the middle of a run its chat opens again, which docks on.
+  S._leftRun = _takeLeftRun();
+  setTimeout(function() {
+    if (S._leftRun && S._leftRun.chat && !S.currentChatId && !S.streaming) loadChat(S._leftRun.chat);
+    else _journalInitAttach();
+  }, 1500);
   // LIVE MIRROR (2026-10-06, owner): a run started on the PHONE (or another
   // tab) while this UI sits idle now appears here too - poll the journal
   // every 10 s and attach to any new active run.

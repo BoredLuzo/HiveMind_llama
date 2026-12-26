@@ -489,6 +489,36 @@ async def abort_chat_run(chat_id: str) -> str:
         return active_rid
 
 
+# -- A page that closes, or only reloads --
+# The browser does not say which of the two it is, so the stop waits: a
+# reloaded page asks for the journal of its run after 2 to 5 seconds, a closed
+# one never does.
+_PAGE_RELOAD_S = 20.0
+_left_runs: dict[str, asyncio.Task] = {}
+
+
+def abort_unless_watched(run_id: str) -> None:
+    """Stop this run in _PAGE_RELOAD_S seconds unless run_is_watched() comes first."""
+    async def _later() -> None:
+        await asyncio.sleep(_PAGE_RELOAD_S)
+        _left_runs.pop(run_id, None)
+        logger.info("[abort] run=%s: its page was closed", run_id)
+        for cid, rid in list(_chat_active_run.items()):
+            if rid == run_id:
+                await abort_chat_run(cid)
+        if ev := _run_abort_registry.get(run_id):
+            ev.set()
+
+    run_is_watched(run_id)
+    from utils.bg_tasks import spawn
+    _left_runs[run_id] = spawn(_later(), name=f"left-{run_id}")
+
+
+def run_is_watched(run_id: str) -> None:
+    if task := _left_runs.pop(run_id, None):
+        task.cancel()
+
+
 # -- Mid-run steering queue (per run_id; 2026-09-29) --
 # The frontend queues typed messages while a run streams (ZCode-style);
 # "steer" injects them at the next chunk/tool-round boundary, unsteered

@@ -1081,6 +1081,21 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"  Installed version : {current}")
 
+    # The release is copied over the files of this folder, so changes made in
+    # a clone would be gone from it (they are only in the backup).
+    if (base / ".git").exists():
+        print()
+        print("  [WARNING] This folder is a git clone. The update writes the release over")
+        print("            its files, your own changes included. The usual way to update")
+        print("            a clone is: git pull")
+        try:
+            ans = input("  Write the release over it anyway? [y/N]: ").strip().lower()
+        except EOFError:
+            ans = ""
+        if ans not in ("y", "yes"):
+            print("  Update cancelled. Nothing was changed.")
+            return 0
+
     tmpdir = base / TMPDIR_NAME
     if tmpdir.exists():
         shutil.rmtree(tmpdir, ignore_errors=True)

@@ -68,6 +68,7 @@ from infra.run_control import (
     init_run_control,
     _clear_abort_event,
     _is_aborted,
+    run_is_watched,
 )
 from infra.run_counter import init_run_counter
 from infra.token_stats import (
@@ -185,7 +186,7 @@ _MAX_TREE_DEPTH = 4
 _MAX_TREE_FILES = 200
 from hive_functions.language_config import LANGUAGE_RUNNERS as _LANGUAGE_RUNNERS, detect_language as _detect_language
 from settings import (
-    is_settings_file_corrupt, load_settings, save_settings
+    is_settings_file_corrupt, load_settings_at_start, save_settings
 )
 from model_configs import (
     init_base_configs, get_effective_config
@@ -262,7 +263,7 @@ memory   = Memory(THIS_FILE.parent / "memory.json")  # FIX: persistent
 # settings basis.
 settings = _state.settings
 settings.clear()
-settings.update(load_settings())
+settings.update(load_settings_at_start())
 _SESSIONS_DIR = Path(os.environ.get("HIVEMIND_SESSIONS_DIR", str(THIS_FILE.parent / "sessions"))).expanduser()
 _SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
 _state._SESSIONS_DIR = _SESSIONS_DIR
@@ -1773,6 +1774,7 @@ async def run_journal(run_id: str = "", after: int = 0):
                 _RUN_JOURNAL.pop(_k, None)
         reg = None
         if run_id:
+            run_is_watched(run_id)
             reg = _RUN_JOURNAL.get(run_id)
         else:
             for _k, _r in _RUN_JOURNAL.items():
