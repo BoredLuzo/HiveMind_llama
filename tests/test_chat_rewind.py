@@ -309,6 +309,21 @@ r = back(cid, 1000).json()
 check("6a. a file that is too large to copy is named", [f["keep"] for f in r["left"]] == ["too large, there is no copy"]
       and files()["mine.txt"] == "changed\n", repr(r))
 
+cid = ask("", 1000, "grows")
+(ws / "mine.txt").write_bytes(b"ab")
+run(cid, ("mine.txt", "much larger"))
+answer(cid, "a1")
+ask(cid, 2000, "shrinks")
+run(cid, ("mine.txt", "cd"))
+r = back(cid, 1000).json()
+check("6b. a file that was too large only in between comes back", files()["mine.txt"] == "ab" and not r["left"], repr(r))
+cid = ask("", 1000, "older list")
+run(cid, ("mine.txt", "cd"))
+runs = sessions / f"{cid}.blobs" / "rewind" / "runs.json"
+runs.write_text(re.sub(r'"before": "\w+"', '"before": null', runs.read_text("utf-8")), "utf-8")
+back(cid, 1000)
+check("6c. an entry without a copy never deletes a file", files().get("mine.txt") == "cd", repr(files()))
+
 SWITCH["on"] = False
 cid = ask("", 1000, "off")
 run(cid, ("mine.txt", "x\n"))

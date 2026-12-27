@@ -642,6 +642,17 @@ def _guard_every_hop(session, event: dict) -> None:
         logger.debug("[browser] a waiting request is gone: %s", _gone)
 
 
+def _unreachable_hosts() -> str:
+    """The closed addresses once more, as a rule for Chromium itself: it asks no
+    guard before it opens a WebSocket. A name that only DNS leads to the private
+    network is not known here."""
+    closed = [f"{host}:{port}" for port in sorted(_internal_loopback_ports())
+              for host in ("localhost", "*.localhost", "127.*.*.*", "[::1]")]
+    closed += ["10.*.*.*", "192.168.*.*", "169.254.*.*", "0.0.0.0", "[::]", "[fc*", "[fd*", "[fe80:*", "[::ffff:*",
+               *(f"172.{n}.*.*" for n in range(16, 32)), *(f"100.{n}.*.*" for n in range(64, 128))]
+    return "--host-resolver-rules=" + ", ".join(f"MAP {host} ~NOTFOUND" for host in closed)
+
+
 def _close_unexpected_popup(popup) -> None:
     if popup is None or popup is _page:
         return
@@ -681,6 +692,7 @@ def _ensure_page():
         "--disable-gpu-compositing",
         "--mute-audio",
         "--disable-dev-shm-usage",
+        _unreachable_hosts(),
     ]
     try:
         _browser = _playwright.chromium.launch(headless=True, args=_chromium_cpu_args)

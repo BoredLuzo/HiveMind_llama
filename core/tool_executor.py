@@ -1598,7 +1598,7 @@ async def _execute_tool_round_impl(
         )
 
         # Parse errors: decrement on successful write/patch
-        _note_successful_write(_dname, _dresult, result, round_state, _total_tool_errors)
+        _note_successful_write(_dname, _dresult, result, round_state, _total_tool_errors, str(_dargs.get("path") or ""))
         # ── File-change tracking ──
         await _track_file_changes(_dname, _dargs, _dresult, result, trs.file_changes,
                                    dtool_msgs, hooks, _is_git_repo, _ws_root)

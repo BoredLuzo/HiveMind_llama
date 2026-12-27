@@ -191,10 +191,14 @@ def _track_focus_path(dargs, dname, tool_ctx_lru, recent_focus_paths, max_focus_
     return _focus_path
 
 
-def _note_successful_write(dname, dresult, result, round_state, total_tool_errors) -> None:
+def _note_successful_write(dname, dresult, result, round_state, total_tool_errors, path: str = "") -> None:
     """Decrement parse errors on a successful write/patch (U5)."""
+    from core.duo.preflight import needs_test_verification
     if dname in ("patch_file", "edit_file", "write_file", "write_file_append",
                  "apply_patch", "replace_lines", "edit_ast") and not _tool_call_failed(dresult, dname):
+        # a text file or a picture counts as a write, but what was tested before stays tested
+        if path and not needs_test_verification([path]) and result.verify_last_ok_serial == result.verify_mutation_serial:
+            result.verify_last_ok_serial += 1
         result.verify_mutation_serial += 1
         round_state.parse_errors = max(0, round_state.parse_errors - 1)
         total_tool_errors[0] = 0

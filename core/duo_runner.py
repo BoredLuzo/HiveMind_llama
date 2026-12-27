@@ -5933,9 +5933,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 and not critic_issues
                 and _coder_lines < _auto_approve_limit    # short output
                 and _total_edit_lines <= _auto_approve_limit
-                # without parts this approval ends the run, so nothing may be open
-                and (_subtask or not verification_missing(
-                    ctx, _verify_mutation_serial, _verify_last_ok_serial, _written_files))
+                and not verification_missing(ctx, _verify_mutation_serial, _verify_last_ok_serial, _written_files)
             )
             if _auto_approve:
                 critic_issues = []

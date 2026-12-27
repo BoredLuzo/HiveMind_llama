@@ -81,9 +81,7 @@ def keep_run(chat_id: str, at: int, found: dict[str, bytes | None]) -> None:
             before = _digest(old)
             if now == before:
                 continue
-            if old is not None and len(old) > _MAX_FILE:
-                before = None
-            elif old is not None and not (folder / f"{before}.bin").exists():
+            if old is not None and len(old) <= _MAX_FILE and not (folder / f"{before}.bin").exists():
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / f"{before}.bin").write_bytes(old)
             files[path] = {"before": before, "after": now}
@@ -96,7 +94,7 @@ def keep_run(chat_id: str, at: int, found: dict[str, bytes | None]) -> None:
 def changed_files(chat_id: str, at: int) -> list[dict]:
     """The files that the runs from message *at* on changed, each with the
     copy that belongs to it and, if it has to stay as it is, the reason."""
-    first: dict[str, str | None] = {}
+    first: dict[str, str] = {}
     last: dict[str, str] = {}
     between: set[str] = set()
     for run in _load(chat_id):
@@ -116,7 +114,7 @@ def changed_files(chat_id: str, at: int) -> list[dict]:
         if now == before:
             continue
         keep = ""
-        if before is None:
+        if before != "" and not (_folder(chat_id) / f"{before}.bin").exists():
             keep = "too large, there is no copy"
         elif now != last[path]:
             keep = "changed since the run"

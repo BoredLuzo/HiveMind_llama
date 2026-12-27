@@ -14,12 +14,13 @@
 ### Fixed
 - **A mistake in a file of `model_configs/user/` stays with that file.** A wrong value, such as a list instead of an object or a port that is no number, is named by *Rescan GGUFs* and the file is left out. Files saved with a byte order mark work, and two files for one model are named. A file that cannot be read is no longer written over by a save, and on Linux an engine without the right to run is named with the command that helps.
 - **The closing text of a run in several parts is about the whole run.** The last part spoke only of itself and could end with "no changes needed" although an earlier part had changed files.
-- **A redirect no longer leads the browser tool to a blocked address,** such as the private network or HiveMind itself. The guard saw only the first address. Now every step is checked before anything is sent, also in frames, workers and scripts of a page. A link that is blocked says why, the open page stays.
+- **A redirect no longer leads the browser tool to a blocked address,** such as the private network or HiveMind itself. The guard saw only the first address. Now every step is checked before anything is sent, also in frames, workers and scripts of a page, and a WebSocket cannot open such an address either. A link that is blocked says why, the open page stays.
 - **"Do not modify the tests" no longer takes the coder's writing tools away.** Any "do not modify" or "read-only" in a task did that, unless one of ten verbs stood next to it. Now only a request that means everything ("do not modify anything", "read-only please", "no edits") does.
 - **The coder can read a file again when its content is no longer in front of it:** in the next part of a run, after the same prompt was sent once more, and after a compression. It was told that the content was in its context and had to guess.
 - **Critic without chunking: a rejection leads to a second round instead of an endless loop.** The coder now gets what the reviewer said, *Iterations* is the limit, and a result that was rejected to the end is not called completed. A short answer that needs no review ends the run instead of starting a round with made-up criticism.
 - **Critic with chunking: *Iterations* is the limit for each part.** A part could be rejected again and again until the time limit, with *Until Finished* for up to 24 hours. Now the run stops with the reason and can be resumed.
-- **Critic: a changed text or image file needs no green test,** as in agentic runs.
+- **Critic: a changed text or image file needs no green test,** as in agentic runs. In both, a readme changed after the tests no longer asks for them once more.
+- **Critic: a short first answer is no longer approved unseen while the test for its change is missing.**
 - **A fresh install does an agentic task once, with all its tool rounds.** It went through the whole task twice, with a few rounds each.
 - **Stop also ends the repair helper,** which could go on for up to 15 minutes.
 - **A stopped run without parts remembers its task.** The next run was told to go on with "None".

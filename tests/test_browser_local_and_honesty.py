@@ -201,7 +201,7 @@ def _real_browser() -> None:
              "/w.js": ask % "w" + ".then(postMessage)",
              "/worker": "<p id=o>-</p><script>new Worker('/w.js').onmessage = e => o.textContent = e.data</script>"}
     closed = serve(lambda path: (reached.append(path), ("http://127.0.0.1:%d/ok" % dev if path == "/back" else "", "SECRET"))[1])
-    dev = serve(lambda path: (f"http://127.0.0.1:{closed}/secret" if path.startswith("/away") else
+    dev = serve(lambda path: (pages.update(ws=1) if path == "/ws" else None) or (f"http://127.0.0.1:{closed}/secret" if path.startswith("/away") else
                               f"http://127.0.0.1:{closed}/back" if path == "/bounce" else "/ok" if path == "/moved" else "",
                               pages.get(path, "")))
 
@@ -227,6 +227,14 @@ def _real_browser() -> None:
             said = go(action="evaluate", script=ask % "e", js=ask % "e")
             check("nor one that a script of the page asks for", not reached and "SECRET" not in said, f"{reached} {said[:200]}")
             page = _B._page
+            socket = "new Promise(k => { const s = new WebSocket('ws://%s/ws'); s.onerror = s.onclose = () => k(1) })"
+            page.evaluate(socket % f"127.0.0.1:{dev}")
+            check("a WebSocket to the allowed server goes out", pages.pop("ws", 0))
+            for host in ("127.0.0.1", "localhost", "127.0.0.2"):
+                page.evaluate(socket % f"{host}:{closed}")
+            page.evaluate("s => new Promise(k => { new Worker(URL.createObjectURL(new Blob([s + '.then(postMessage)']))).onmessage = k })",
+                          socket % f"127.0.0.1:{closed}")
+            check("a WebSocket to a closed port does not, from a worker neither", not reached, repr(reached))
             go(action="navigate", url=base + "/ok")
             page.evaluate("u => { location.href = u }", f"http://127.0.0.1:{closed}/")
             page.wait_for_timeout(200)

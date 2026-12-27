@@ -428,15 +428,18 @@ try:
                               asks=[str(b) for b in _post_bodies[_from:] if isinstance(b, dict) and b.get("messages")])
     _parts = {}
     _no = NS(message={"content": '{"approved": false, "issues": ["still wrong"], "verdict": "no"}'}, usage=None, status_code=200, raw={})
-    for _name, _file, _answers in (("always rejected", "NOTES.md", [_no] * 6), ("never tested", "a.py", [_yes] * 6),
-                                   ("each rejected once", "NOTES.md", [_no, _yes, _no, _yes, _no, _no])):
-        _script[:] = [("", ["write_file", {"path": _file, "content": "print('hi')\n"}]), *[(_LONG, True)] * 60]
+    for _name, _file, _answers, _said in (
+            ("always rejected", "NOTES.md", [_no] * 6, _LONG), ("never tested", "a.py", [_yes] * 6, _LONG),
+            ("never tested, with a short answer", "a.py", [_yes] * 6, "Done."),
+            ("each rejected once", "NOTES.md", [_no, _yes, _no, _yes, _no, _no], _LONG)):
+        _script[:] = [("", ["write_file", {"path": _file, "content": "print('hi')\n"}]), *[(_said, True)] * 60]
         with mock.patch("core.llm_transport.post_chat_json", mock.AsyncMock(side_effect=[*_answers, _Endless])) as _critic:
             try:
                 _evs = asyncio.run(_two_parts())
             except _Endless:
                 _evs = []
-        _parts[_name] = (_critic.await_count, [f"{e.get('stop_reason')} {e.get('detail', '')}" for e in _evs if e.get("type") == "done"])
+        _parts[_name] = (_critic.await_count, [f"{e.get('stop_reason')} {e.get('detail', '')}" for e in _evs if e.get("type") == "done"],
+                         any("Chunk 2/2: file" in str(e.get("content")) for e in _evs))
     _script.clear()
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
@@ -564,11 +567,12 @@ for _name in ("a long answer", "a short answer"):
           any("Verification missing" in a for a in _u.asks) and _u.critic <= 2 and len(_u.end) == 1
           and _u.end[0].get("stop_reason") == "hard_stop" and "Verification missing" in str(_u.end),
           f"{_u.critic} reviews, {len(_u.asks)} requests, {_u.end}")
-for _name, _why in (("always rejected", "still wrong"), ("never tested", "Verification missing")):
+for _name, _why in (("always rejected", "still wrong"), ("never tested", "Verification missing"),
+                    ("never tested, with a short answer", "Verification missing")):
     check(f"critic, a part that is {_name}: Iterations is the limit, the reason is named",
-          _parts[_name][0] == 2 and len(_parts[_name][1]) == 1 and _parts[_name][1][0].startswith("hard_stop") and _why in _parts[_name][1][0],
+          _parts[_name][0] == 2 and not _parts[_name][2] and len(_parts[_name][1]) == 1 and _parts[_name][1][0].startswith("hard_stop") and _why in _parts[_name][1][0],
           repr(_parts[_name]))
-check("critic: the rounds count for each part", _parts["each rejected once"] == (4, ["completed "]), repr(_parts["each rejected once"]))
+check("critic: the rounds count for each part", _parts["each rejected once"] == (4, ["completed "], True), repr(_parts["each rejected once"]))
 _u = _untested["a text file"]
 check("critic: a text file needs no test, the approval counts",
       _u.critic == 1 and [e.get("stop_reason") for e in _u.end] == ["completed"], f"{_u.critic} reviews, {_u.end}")

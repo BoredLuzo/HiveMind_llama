@@ -330,7 +330,7 @@ with mock.patch.dict(sys.modules, _fake_playwright(_pw)):
     check("5b launch is headless with the CPU / SwiftShader args",
           _pw.launches == [{"headless": True, "args": [
               "--disable-gpu", "--disable-gpu-compositing", "--mute-audio",
-              "--disable-dev-shm-usage"]}], str(_pw.launches))
+              "--disable-dev-shm-usage", _tb._unreachable_hosts()]}], str(_pw.launches))
     check("5c the route guard is wired on the browser context",
           _ctx1.routes == [("**/*", _tb._apply_route_guard)])
     check("5c2 every request of the browser is checked before it is sent",

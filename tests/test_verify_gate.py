@@ -6,7 +6,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from core.duo.preflight import completion_verdict, needs_test_verification  # noqa: E402
+from core.duo.preflight import completion_verdict, needs_test_verification, verification_missing  # noqa: E402
 
 from tests._harness import Harness  # noqa: E402
 
@@ -105,5 +105,26 @@ with tempfile.TemporaryDirectory() as _td:
     _err = _deterministic_syntax_verify(_td, ["ok.py", "bad.py"])
     check("deterministic syntax verify catches syntax error in py",
           "bad.py" in _err)
+
+
+# ── a text file after a green test ──
+from types import SimpleNamespace  # noqa: E402
+
+from core.tool_exec_helpers import _note_successful_write  # noqa: E402
+
+
+def writes(*paths, serial=0, ok=0):
+    result = SimpleNamespace(verify_mutation_serial=serial, verify_last_ok_serial=ok)
+    for path in paths:
+        _note_successful_write("write_file", f"[write_file: {path} (1 lines)]", result, SimpleNamespace(parse_errors=0), [0], path)
+    return result.verify_mutation_serial, result.verify_last_ok_serial
+
+
+check("a readme after tested code asks for no new test, and still counts as a write", writes("README.md", serial=1, ok=1) == (2, 2))
+check("a readme does not hide code that was not tested", writes("app.py", "README.md", serial=1, ok=1) == (3, 1))
+check("code after a readme asks for a test", writes("README.md", "app.py") == (2, 1))
+check("a write without a known path asks for a test", writes("") == (1, 0))
+check("unless the run changed only text files (apply_patch names no path)",
+      not verification_missing(SimpleNamespace(), 1, 0, ["README.md"]) and verification_missing(SimpleNamespace(), 1, 0, ["README.md", "app.py"]))
 
 sys.exit(h.finish("verify_gate"))
