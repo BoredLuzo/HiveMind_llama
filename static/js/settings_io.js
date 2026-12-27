@@ -1322,6 +1322,8 @@ async function loadSettings() {
     if (_tbSel) _tbSel.value = S.thinkBlocks;
     S.sttPreload = s.stt_preload === true;
     S.sttDirectAudio = s.stt_direct_audio === true;
+    S.duplexEnabled = s.duplex_enabled === true;
+    S.duplexModel = String(s.duplex_model || '');
     S.sttCustomUrl = String(s.stt_custom_url || '');
     S.sttCustomModel = String(s.stt_custom_model || '');
     // TTS (1.4): opt-in, same rule - nothing happens while it is off.
@@ -1375,6 +1377,8 @@ async function loadSettings() {
     if (typeof _syncTtsCard === 'function') _syncTtsCard();
     _syncFlagCheck('stt-preload-toggle', S.sttPreload);
     _syncFlagCheck('stt-direct-audio-toggle', S.sttDirectAudio);
+    _syncFlagCheck('duplex-enabled-toggle', S.duplexEnabled);
+    if (typeof duplexRefresh === 'function') duplexRefresh();
     var _scu = document.getElementById('stt-custom-url'); if (_scu) _scu.value = S.sttCustomUrl;
     var _scm = document.getElementById('stt-custom-model'); if (_scm) _scm.value = S.sttCustomModel;
     var _tcu = document.getElementById('tts-custom-url'); if (_tcu) _tcu.value = S.ttsCustomUrl;

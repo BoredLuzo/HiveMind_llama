@@ -362,7 +362,9 @@
     // VOICE (1.4): the search must find the new features by their everyday
     // names - the card scan only yields English labels, people type "vorlesen",
     // "tts", "diktieren", "microphone", "voice note".
-    [['voice-card', 'Voice — Speech to text', null, 'Voice',
+    [['duplex-enabled-toggle', 'Voice — Duplex', null, 'Voice',
+      'duplex talk conversation gespraech sprechen real time realtime voice engine custom own microphone interrupt'],
+     ['voice-card', 'Voice — Speech to text', null, 'Voice',
       'speech to text stt dictate dictation microphone mic voice note transcribe whisper parakeet model tier download 3 s record test english'],
      ['voice-card', 'Voice — Text to speech', null, 'Voice',
       'text to speech tts speak read aloud vorlesen ausgeben stimme voice anna cosette woof underdog juno mira numpy speed pocket engine sample uvx'],
@@ -439,6 +441,7 @@
 
   function _flash(el) {
     if (!el) return;
+    for (var fold = el.closest('details'); fold; fold = fold.parentElement.closest('details')) fold.open = true;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     var old = el.style.boxShadow;
     el.style.transition = 'box-shadow .3s';

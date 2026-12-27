@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A spoken conversation with the Direct model.
+"""Duplex: a spoken conversation with a model.
 
 The engine hears and speaks: it offers the WebSocket /v1/realtime with the
 messages of the OpenAI Realtime API, as llama.cpp does. HiveMind loads the
@@ -46,6 +46,49 @@ _SPOKEN = (
 
 class TalkError(RuntimeError):
     """The conversation cannot go on. The text is for the user."""
+
+
+def engines() -> list[dict]:
+    """The models that can hold a conversation; ``file`` is the profile of an own engine."""
+    from backend.custom_engine import is_custom_engine_model
+    from backend.llama_models import list_available_models
+    from model_configs.models_registry import find_profile_file, get_profile
+    found = []
+    for name in list_available_models():
+        if ((get_profile(name) or {}).get("capabilities") or {}).get("realtime"):
+            file = find_profile_file(name) if is_custom_engine_model(name) else None
+            found.append({"name": name, "file": file.name if file else ""})
+    return found
+
+
+async def status(cfg: dict) -> dict:
+    """What the Duplex part of the Voice card shows."""
+    from backend.custom_engine import custom_engine_profile, user_file_problems
+    from backend.llama_client import manager
+    from backend.model_ready import first_model_problem
+    model, problem = str(cfg.get("duplex_model") or ""), ""
+    if model:
+        port = custom_engine_profile(model).get("external_port")
+        if not_ready := await first_model_problem([model]):
+            problem = not_ready.reason
+        elif port and not await manager._port_alive(int(port)):
+            problem = f"Nothing answers on port {port}. Start your engine."
+    return {"model": model, "problem": problem, "engines": await asyncio.to_thread(engines),
+            "files": await asyncio.to_thread(user_file_problems)}
+
+
+def add_running_engine(name: str, port: int) -> str:
+    """Write the profile for a server that the user starts. Returns the model name."""
+    from model_configs import models_registry
+    name = name.strip()
+    name, _ = models_registry._validate_user_slug(name if not name or ":" in name else f"{name}:custom")
+    if models_registry.find_profile_file(name):
+        raise ValueError(f"There is already a model called {name}.")
+    if not 1024 <= port <= 65535:
+        raise ValueError("The port must be a number from 1024 to 65535.")
+    models_registry.save_user_profile(name, {
+        "model": name, "external_port": port, "capabilities": {"tool_call": True, "realtime": True}})
+    return name
 
 
 async def talk(page: WebSocket, chat_id: str) -> None:
@@ -108,7 +151,9 @@ class _Talk:
         from core.direct_runner import unpin_previous_direct_model
         from model_configs.models_registry import get_profile
 
-        model = state.registry_get("direct")
+        model = str(state.settings.get("duplex_model") or "") if state.settings.get("duplex_enabled") else ""
+        if not model:
+            raise TalkError("Duplex is off. Turn it on and choose an engine: Configs, Voice, Duplex.")
         if problem := await first_model_problem([model]):
             raise problem
         self.ctx = SimpleNamespace(

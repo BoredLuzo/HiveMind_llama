@@ -31,13 +31,13 @@ import settings as settings_module
 
 settings_module.SETTINGS_FILE = TMP / "settings.json"
 settings_module.SETTINGS_FILE.write_text(json.dumps({
-    "mode": "auto", "ui_quickstart_done": True, "chat_autosave_enabled": True,
+    "mode": "auto", "ui_quickstart_done": True, "duplex_enabled": True, "chat_autosave_enabled": True,
     "direct_tools_tier": "full"}), encoding="utf-8")
 
 import uvicorn
 
 import server
-from backend import llama_client
+from backend import llama_client, llama_models
 from context.chat import init_chat_context
 from core import state
 from infra import run_control
@@ -55,6 +55,7 @@ def use(engine: TalkEngine) -> None:
     models_registry.save_user_profile(MODEL, {
         "model": MODEL, "external_port": engine.port, "num_ctx": 32768,
         "capabilities": {"tool_call": True, "realtime": True}})
+    llama_models.invalidate_caches()  # as "Check files" does
 
 
 def saved() -> list[tuple[str, str]]:
@@ -96,7 +97,9 @@ def free_hands(page, engine: TalkEngine) -> None:
     def wait_hint(word: str) -> bool:
         return soon(lambda: (page.wait_for_timeout(10), word in hint())[1])
 
-    check("the button is there without any switch", page.locator("#mic-btn").is_visible()
+    check("with one engine nothing has to be chosen", soon(lambda: "Ready" in page.text_content("#duplex-status"))
+          and settings_module.load_settings()["duplex_model"] == MODEL, page.text_content("#duplex-status"))
+    check("the button is there without speech to text", page.locator("#mic-btn").is_visible()
           and page.evaluate("_micMode()") == "talk")
     page.click("#mic-btn")
     page.click("#mic-btn")
@@ -223,6 +226,36 @@ def while_it_loads(page) -> None:
             check("and the server is free again", soon(lambda: not run_control.get_top_run_lock().locked()))
 
 
+def the_card(page, engine: TalkEngine) -> None:
+    def status() -> str:
+        return page.text_content("#duplex-status") or ""
+
+    page.click(".tab:has-text('Configs')")
+    page.click("#duplex-setup summary")
+    page.fill("#duplex-name", "second")
+    page.fill("#duplex-port", str(engine.port))
+    page.click("#duplex-setup button:text-is('Add')")
+    chosen = "document.getElementById('duplex-model-sel').value"
+    check("an engine added by its port is chosen", soon(lambda: page.evaluate(chosen) == "second:custom" and "Ready" in status()), status())
+    check("it says that typing uses another model", f"goes to {MODEL}" in status(), status())
+    page.click("#duplex-setup button:text-is('Add')")
+    check("a missing name is said", soon(lambda: "must not be empty" in page.inner_text("#duplex-note")), page.inner_text("#duplex-note"))
+    (models_registry.USER_DIR / "typo.json").write_text('{"server_bin": "C:\\x"}', encoding="utf-8")
+    page.click("button:text-is('Check files')")
+    check("so is a file with a mistake", soon(lambda: "typo.json is not valid JSON" in page.inner_text("#duplex-note")),
+          page.inner_text("#duplex-note"))
+    (models_registry.USER_DIR / "typo.json").unlink()
+    page.once("dialog", lambda d: d.accept())
+    page.click("#duplex-remove-btn")
+    check("removing it goes back to the other one", soon(lambda: page.evaluate(chosen) == MODEL and "Ready" in status()), status())
+    check("its file is gone", not (models_registry.USER_DIR / "second_custom.json").exists())
+    page.click("#voice-card label:has(#duplex-enabled-toggle)")
+    check("the switch hides the button", soon(lambda: not page.locator("#mic-btn").is_visible()
+                                              and settings_module.load_settings()["duplex_enabled"] is False))
+    page.click("#voice-card label:has(#duplex-enabled-toggle)")
+    check("and brings it back", soon(lambda: page.locator("#mic-btn").is_visible()))
+
+
 def other_ways(page, engine: TalkEngine) -> None:
     modes = page.evaluate("""() => ['auto', 'simple', 'code_duo', 'pipeline'].map(m => { S.mode = m; return _micMode(); })""")
     check("other modes keep the dictation", modes == ["talk", "talk", "dictate", "dictate"], str(modes))
@@ -234,13 +267,13 @@ def other_ways(page, engine: TalkEngine) -> None:
     check("a right click swaps it for dictation", page.evaluate("_micMode()") == "dictate")
     page.click("#mic-btn", button="right")
     check("and back", page.evaluate("_micMode()") == "talk")
-    page.evaluate("S.sttDirectAudio = true; S.modelProfiles['%s'].realtime = false" % MODEL)
-    check("any other model gets the clip as before", page.evaluate("_micMode()") == "clip")
+    page.evaluate("S.sttDirectAudio = true; S.duplexEnabled = false")
+    check("without Duplex the model gets the clip as before", page.evaluate("_micMode()") == "clip")
     page.evaluate("S.sttDirectAudio = false")
     check("or the dictation", page.evaluate("_micMode()") == "dictate")
     page.evaluate("S.sttEnabled = false; _syncMicBtn()")
     check("and no button without speech to text", not page.locator("#mic-btn").is_visible())
-    page.evaluate("S.modelProfiles['%s'].realtime = true; _syncMicBtn()" % MODEL)
+    page.evaluate("S.duplexEnabled = true; _syncMicBtn()")
     page.click("#mic-btn")
     page.wait_for_function("S.talk && S.talk.ready")
     engine.conn.close()
@@ -283,6 +316,7 @@ def main() -> int:
         held_button(page, plain)
         use(engine)
         while_it_loads(page)
+        the_card(page, engine)
         other_ways(page, engine)
         check("no script error", not broken, str(broken))
         browser.close()

@@ -1,8 +1,11 @@
 ## [Unreleased]
 
 ### Added
-- **Talk with the Direct model.** A model whose engine offers `/v1/realtime` (OpenAI Realtime API) can hold a spoken conversation: the microphone stays open, talking into the voice silences it, tools work, and everything is written into the chat. The microphone button offers it as soon as the Direct model's profile says `"realtime": true`; a right click swaps it for dictation. Setup: `docs/voice_setup.md`. Needs the Python package `websockets`.
+- **Duplex: talk with your own voice engine.** An engine that offers `/v1/realtime` (OpenAI Realtime API) can hold a spoken conversation in the chat: the microphone stays open, talking into the voice silences it, tools work, and everything is written into the chat. It has its own switch and its own engine under *Configs → Voice → Duplex* (`duplex_enabled`, `duplex_model`), off by default. A running engine is added there by name and port. Guide: `docs/voice_setup.md`. Needs the Python package `websockets`.
 - **An own engine is one file.** A profile in `model_configs/user/` can name its model file (`"gguf"`), so an entry in `models.json` is no longer needed. *Rescan GGUFs* adds it and says what is wrong with it, deleting the file removes it.
+
+### Changed
+- **The Voice card has two parts, "Built in" and "Duplex".** Settings that are rarely needed are folded, the lists keep built-in models and your own engines apart, and the hint names the default of the machine instead of the chosen model.
 
 ### Fixed
 - **Settings are saved again after quick changes.** Three changes within a moment, while the server was slow to answer, left the page in a state in which it saved no setting at all until it was reloaded.

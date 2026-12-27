@@ -61,6 +61,14 @@ function _voiceSave(patch) {
   return postSettings(patch).then(_voiceCardRefresh);
 }
 
+function _voiceGroup(sel, own) {
+  var label = own ? 'Your own engine' : 'Built in', last = sel.lastElementChild;
+  if (last && last.label === label) return last;
+  var group = document.createElement('optgroup');
+  group.label = label;
+  return sel.appendChild(group);
+}
+
 async function _voiceCardRefresh() {
   var box = document.getElementById('stt-options');
   var on = !!(S && S.sttEnabled);
@@ -85,7 +93,7 @@ async function _voiceCardRefresh() {
     if (modelSel && st.available_models) {
       var want = S.sttModel || st.model;
       st.available_models.forEach(function (m, i) {  // in place: the list may be open
-        var o = modelSel.options[i] || modelSel.appendChild(document.createElement('option'));
+        var o = modelSel.options[i] || _voiceGroup(modelSel, m.downloadable === false).appendChild(document.createElement('option'));
         var text = m.downloadable === false
           ? m.label + (m.installed ? ' (ready)' : '')
           : m.label + ' - ' + Math.round(m.size_mb) + ' MB' + (m.installed ? '' : ' (not installed)');
@@ -98,20 +106,10 @@ async function _voiceCardRefresh() {
       // by RAM, the rest are optional and only fetched when you press Download.
       var _mh = document.getElementById('stt-model-hint');
       if (_mh) {
-        var _def = (st.available_models || []).filter(function (m) {
-          return m.key === st.model;
-        })[0] || {};
-        var _miss = (st.available_models || []).filter(function (m) {
-          return !m.installed;
-        }).length;
-        var _wer = _def.wer ? ' (' + (_def.wer * 100).toFixed(1) + ' % micro-WER)' : '';
-        _mh.textContent = 'Default for this machine: ' + (st.model_label || st.model)
-          + ' (' + Math.round(_def.size_mb || st.model_size_mb || 0) + ' MB' + _wer + ')'
-          + (st.ram_gb ? ', picked for ' + Math.round(st.ram_gb) + ' GB RAM' : '')
-          + ' - best English accuracy per byte, CPU only.'
-          + (_miss ? ' The other ' + _miss + ' tier' + (_miss > 1 ? 's are' : ' is')
-                     + ' optional: pick one and press Download; nothing is '
-                     + 'fetched before that.' : '');
+        var _def = st.available_models.filter(function (m) { return m.key === st.default_model; })[0] || {};
+        var _miss = st.available_models.filter(function (m) { return m.downloadable !== false && !m.installed; }).length;
+        _mh.textContent = 'Default for this machine' + (st.ram_gb ? ' (' + Math.round(st.ram_gb) + ' GB RAM)' : '') + ': '
+          + _def.label + ', ' + Math.round(_def.size_mb) + ' MB, ' + (_def.wer * 100).toFixed(1) + ' % word errors in English.' + (_miss ? ' The others are optional: pick one and press Download.' : '');
       }
     }
     if (langSel) langSel.value = st.language || 'en';
@@ -291,7 +289,7 @@ async function voiceTestMic() {
 
 // ── V2: push-to-talk in the chat (1.4) ──────────────────────────────────────
 // The mic button lives left of send and only exists while Speech to text is on
-// or the Direct model can talk (_micMode).
+// or Duplex is (_micMode).
 // Click once to record, click again to stop: the transcript is APPENDED to the
 // message box (never sent automatically), so the user can still edit it.
 var _micRec = null;
@@ -1028,14 +1026,12 @@ async function _ttsStatusRefresh() {
   _syncTtsCard();
 }
 
-// What the button does now: 'talk' holds a conversation (talk.js) whenever the
-// Direct model can, a right click swaps it for dictation in this browser.
-// 'clip' sends the recording ("Direct audio to model"), 'dictate' writes text.
+// What the button does now: 'talk' holds a conversation (Duplex, talk.js), a
+// right click swaps it for dictation in this browser. 'clip' sends the
+// recording ("Direct audio to model"), 'dictate' writes text.
 function _micMode() {
   if (talkCapable() && !(S.sttEnabled && _hmStorageGet('hm_mic_dictate'))) return 'talk';
-  if (!S.sttDirectAudio) return 'dictate';
-  var p = (S.modelProfiles || {})[((S.currentAssignments || {}).direct || {}).model] || {};
-  return p.realtime ? 'dictate' : 'clip';  // the other modes run other models: they need text
+  return S.sttDirectAudio ? 'clip' : 'dictate';
 }
 
 function _syncMicBtn() {

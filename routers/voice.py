@@ -354,9 +354,28 @@ async def documents_extract(request: Request):
         return JSONResponse(exc.as_dict(), status_code=400)
 
 
+@router.get("/talk/status")
+async def talk_status():
+    """Duplex: the engines there are, and what keeps the chosen one from talking."""
+    from core import talk
+    return await talk.status(load_settings())
+
+
+@router.post("/talk/engine")
+async def talk_add_engine(req: Request):
+    """Add an engine that is already running on this PC: {"name", "port"}."""
+    from core import talk
+    try:
+        body = await req.json()
+        name = await asyncio.to_thread(talk.add_running_engine, str(body.get("name") or ""), int(body.get("port") or 0))
+    except (ValueError, TypeError, AttributeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "model": name}
+
+
 @router.websocket("/talk")
 async def talk_socket(page: WebSocket, chat_id: str = ""):
-    """A spoken conversation with the Direct model (static/js/talk.js)."""
+    """A spoken conversation with the duplex engine (static/js/talk.js)."""
     from infra.security import websocket_allowed
     if not websocket_allowed(page):
         await page.close()  # before accept: the caller gets a 403

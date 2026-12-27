@@ -100,9 +100,9 @@ HiveMind can connect to any custom local or OpenAI-compatible voice server witho
 - Selecting `audio_slot` routes TTS to that slot's `POST /v1/audio/speech` and STT to `POST /v1/audio/transcriptions`. A model profile may optionally declare `tts_voices` (list of voice IDs or `{"key", "label", "note"}` objects) to populate the Voice dropdown dynamically.
 - Enabling **Direct audio to model (`stt_direct_audio`)** attaches recorded microphone WAV audio directly to `POST /v1/chat/completions` as an OpenAI `{"type": "input_audio", "input_audio": {"data": "<base64>", "format": "wav"}}` content part when the active model supports audio.
 
-## Conversation: talk with the Direct model
+## Duplex: talk with your own voice engine
 
-A model whose engine hears and speaks by itself can hold a conversation in the Chat and Auto modes. The microphone stays open, the voice plays as it is made, and talking into it silences it at once. Question and answer are written into the chat as normal text, and the tools of the Direct chat work as usual, with the same questions before risky actions.
+Speech to text and Text to speech are the built-in helpers. **Duplex** is separate from them (*Configs → Voice → Duplex*): one engine hears, thinks and speaks. The microphone stays open, the voice plays as it is made, and talking into it silences it at once. Question and answer are written into the chat as normal text, and the tools of the Direct chat work as usual, with the same questions before risky actions.
 
 **What the engine must offer:** the WebSocket `/v1/realtime` on the port of its other endpoints, with the messages of the OpenAI Realtime API (16-bit PCM). HiveMind knows no model names here, any engine that speaks it works:
 
@@ -112,25 +112,26 @@ A model whose engine hears and speaks by itself can hold a conversation in the C
 
 **Setup**
 
-1. **Add the engine.** An engine is one file in `model_configs/user/`, for example `my_voice.json`:
+1. Turn on *Configs → Voice → Duplex*. If there is an engine already, it is chosen and you can go to step 3.
+2. Open **Add or remove an engine**. There are three ways:
+   - **It is already running:** enter a name and its port, press **Add**.
+   - **HiveMind starts it:** save a file in `model_configs/user/`, for example `my_voice.json`, and press **Check files**. That adds it, or says what is wrong with it. Write paths with `/`. The program can only be set in the file, so that nobody can start one on your PC through the page.
 
-   ```json
-   {
-     "model": "my-voice-model:custom",
-     "server_bin": "C:/engines/my_voice_server.exe",
-     "gguf": "D:/models/my_voice_model.gguf",
-     "num_ctx": 32768,
-     "capabilities": {"tool_call": true, "realtime": true}
-   }
-   ```
+     ```json
+     {
+       "model": "my-voice:custom",
+       "server_bin": "C:/engines/my_voice_server.exe",
+       "gguf": "D:/models/my_voice_model.gguf",
+       "num_ctx": 32768,
+       "capabilities": {"tool_call": true, "realtime": true}
+     }
+     ```
 
-   HiveMind starts and stops `server_bin` itself. For a server that you start yourself, write `"external_port": 8099` in place of `server_bin` and `gguf`. Write paths with `/`. For security, the program can only be set in this file, not on the page.
+   - **A model that runs with the llama.cpp of HiveMind** needs no file: *Model Profiles → `talk: on`* (needs a build with `/v1/realtime`).
+3. Click the microphone in the chat, in the modes Auto and Chat, and wait until it pulses. Loading a model can take a minute: the chat counts the seconds, **Esc** or Stop cancels. Then just talk. Click it again to end. Use a headset, or the voice interrupts itself. **Esc** silences the voice, and typed text goes into the conversation too.
 
-   For a model that runs with the llama.cpp of HiveMind no file is needed: *Model Profiles → `talk: on`* (needs a build with `/v1/realtime`).
-2. Click **Model Profiles → Rescan GGUFs**. It adds the model to the lists, or says what is wrong with the file.
-3. Choose it as the **Direct** model. The microphone button now starts a conversation, no other switch is needed.
-4. Click the microphone and wait until it pulses: loading a model can take a minute, the chat counts the seconds, **Esc** or Stop cancels. Then just talk. Click it again to end. Use a headset, or the voice interrupts itself. **Esc** silences the voice, and typed text goes into the conversation too.
+With **Speech to text** on as well, a right click on the microphone swaps between talking and dictating. **Remove** deletes the file of an own engine; the program and the model stay on your disk.
 
-With **Speech to text** on, a right click on the microphone swaps between talking and dictating. To remove the engine, choose another Direct model and delete the file.
+After the conversation, typed messages go to the Direct model again. If your graphics card has room for one model only, choose the engine as the Direct model too, otherwise each change between talking and typing loads a model.
 
 While a conversation is open it counts as a run: other runs and automations wait. The engine gets the instructions, the tools and the end of the chat once at the start, so a change to them works from the next conversation. In all other modes the microphone dictates as before.

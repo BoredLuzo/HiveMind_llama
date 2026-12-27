@@ -2123,6 +2123,7 @@
          downloads, no processes, no microphone, no Telegram audio. -->
     <div class="cfg-card" id="voice-card">
       <div class="cfg-card-title">Voice <span class="cfl-badge" style="color:var(--amber);border-color:rgba(255,193,7,.35)">BETA</span></div>
+      <div class="voice-part">Built in <span>optional helpers on the CPU: dictate a message, hear an answer</span></div>
       <div class="tgl-row">
         <span class="tgl-text">Speech to text</span>
         <label class="cfl-sw">
@@ -2176,6 +2177,17 @@
           </select>
         </div>
         <div class="fld-hint">Only English is supported. Other languages are experimental (the engine can transcribe them, but nothing is tested or promised).</div>
+        <div class="tgl-row" style="align-items:flex-start">
+          <span class="tgl-text" style="max-width:150px">Microphone test</span>
+          <div style="flex:1">
+            <button id="stt-test-btn" onclick="voiceTestMic()"
+              style="background:#1d2637;border:1px solid #2e3a4e;border-radius:4px;padding:3px 8px;color:#c8d4e4;font-family:'IBM Plex Mono',monospace;font-size:10px;cursor:pointer">Record 3 s</button>
+            <div id="stt-test-out" style="margin-top:5px;font-family:'IBM Plex Mono',monospace;font-size:10px;line-height:1.5;color:#8f9bb3"></div>
+          </div>
+        </div>
+        <div class="fld-hint">Speak for three seconds; the transcript appears right here. This never starts a run.</div>
+        <details class="voice-more">
+          <summary>More settings</summary>
         <div class="tgl-row">
           <span class="tgl-text">Keep engine warm <em>(preload)</em></span>
           <label class="cfl-sw">
@@ -2193,19 +2205,8 @@
             <span class="sl"></span>
           </label>
         </div>
-        <div class="fld-hint">Send recorded mic audio directly to an audio-capable chat model (<code>input_audio</code>) instead of transcribing to text first. A model whose engine can hold a conversation (profile: <code>talk: on</code>) gets one in the Chat and Auto modes: click the microphone, talk, interrupt, click again to end.</div>
-        <div class="tgl-row" style="align-items:flex-start">
-          <span class="tgl-text" style="max-width:150px">Microphone test</span>
-          <div style="flex:1">
-            <button id="stt-test-btn" onclick="voiceTestMic()"
-              style="background:#1d2637;border:1px solid #2e3a4e;border-radius:4px;padding:3px 8px;color:#c8d4e4;font-family:'IBM Plex Mono',monospace;font-size:10px;cursor:pointer">Record 3 s</button>
-            <div id="stt-test-out" style="margin-top:5px;font-family:'IBM Plex Mono',monospace;font-size:10px;line-height:1.5;color:#8f9bb3"></div>
-          </div>
-        </div>
-        <div class="fld-hint">Speak for three seconds; the transcript appears right here. This never starts a run.</div>
-        <details style="margin-top:6px">
-          <summary style="cursor:pointer;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#8f9bb3">Advanced</summary>
-          <div class="tgl-row" style="margin-top:4px">
+        <div class="fld-hint">Send recorded mic audio directly to an audio-capable chat model (<code>input_audio</code>) instead of transcribing to text first.</div>
+          <div class="tgl-row">
             <span class="tgl-text">Threads</span>
             <select id="stt-threads-sel" onchange="postSettings({stt_threads:parseInt(this.value,10)||0})"
               style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:120px;flex-shrink:0">
@@ -2249,10 +2250,14 @@
           <span class="tgl-text">Voice model</span>
           <select id="tts-backend-sel" onchange="onTtsBackendChange(this.value)"
             style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:210px;flex-shrink:0">
+            <optgroup label="Built in">
             <option value="pocket">Pocket TTS (Kyutai, HF login)</option>
             <option value="woof">Underdog Woof (41 MB NumPy, no HF login)</option>
+            </optgroup>
+            <optgroup label="Your own engine">
             <option value="audio_slot">Active Audio Model Slot (/v1/audio/speech)</option>
             <option value="custom_http">Custom TTS Engine (OpenAI-compatible HTTP)</option>
+            </optgroup>
           </select>
         </div>
         <div id="tts-custom-row" style="display:none;margin-top:4px">
@@ -2285,12 +2290,6 @@
             <option value="anna">(loading...)</option>
           </select>
         </div>
-        <div class="tgl-row">
-          <span class="tgl-text">Speed <em>(pitch stays the same)</em></span>
-          <input id="tts-speed-inp" type="number" min="0.8" max="1.5" step="0.02" value="1.08"
-            onchange="var v=_clampTtsSpeed(this.value); this.value=String(v); S.ttsSpeed=v; postSettings({tts_speed:v});"
-            style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:80px;flex-shrink:0">
-        </div>
         <div class="tgl-row" style="align-items:flex-start">
           <span class="tgl-text" style="max-width:150px">Sample</span>
           <div style="flex:1">
@@ -2306,12 +2305,8 @@
             style="width:150px;flex-shrink:0;accent-color:#e5a13a">
           <span id="tts-volume-out" style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:#8f9bb3;width:38px">100 %</span>
         </div>
-        <div class="fld-hint">Both engines (Pocket TTS and Underdog Woof) use pitch-preserving WSOLA time-stretch (0.8x&ndash;1.5x). 1.08x is the default.</div>
-        <div class="fld-hint" id="tts-attribution" style="font-size:9px;color:#6b7793">Voice: Kyutai Pocket TTS (model CC BY 4.0, code MIT) &middot; recordings: VCTK / Alba MacKenna (CC BY 4.0), Voice-Zero (CC0), Expresso (CC BY-NC 4.0, non-commercial) &middot; Optional: Voice by <a href="https://underdog.ai" target="_blank" rel="noopener noreferrer" style="color:#8ab4f8">Underdog Woof</a> (non-commercial) &middot; <code>docs\voice_licenses.md</code></div>
-        <div class="tgl-row" style="margin-top:8px">
-          <span class="tgl-text">Read aloud</span>
-          <span class="fld-hint" style="display:inline;font-size:9px;padding:0">what the UI speaks by itself</span>
-        </div>
+        <details class="voice-more">
+          <summary>Read answers aloud by themselves</summary>
         <div class="tgl-row">
           <span class="tgl-text">Direct mode: the whole answer</span>
           <label class="cfl-sw">
@@ -2345,6 +2340,15 @@
           </label>
         </div>
         <div class="fld-hint">Speech plays one item at a time and stops when you press Stop. It starts with a short first clause (~1-2 s) and keeps going while the rest is synthesised; long answers are cut at a sentence boundary (600 characters, the engine's cap).</div>
+        </details>
+        <details class="voice-more">
+          <summary>More settings</summary>
+        <div class="tgl-row">
+          <span class="tgl-text">Speed <em>(pitch stays the same)</em></span>
+          <input id="tts-speed-inp" type="number" min="0.8" max="1.5" step="0.02" value="1.08"
+            onchange="var v=_clampTtsSpeed(this.value); this.value=String(v); S.ttsSpeed=v; postSettings({tts_speed:v});"
+            style="background:#10131a;border:1px solid #2e3a4e;border-radius:4px;padding:3px 6px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#c8d4e4;width:80px;flex-shrink:0">
+        </div>
         <div class="tgl-row">
           <span class="tgl-text">Pre-load the engine when a run starts</span>
           <label class="cfl-sw">
@@ -2354,9 +2358,56 @@
           </label>
         </div>
         <div class="fld-hint">ON: the engine is warmed the moment a run begins, so the first spoken sentence costs ~1 s instead of a 12 s cold start. Matters most for phone runs where nobody touched the PC.</div>
-
+        <div class="fld-hint">Both engines (Pocket TTS and Underdog Woof) use pitch-preserving WSOLA time-stretch (0.8x&ndash;1.5x). 1.08x is the default.</div>
+        <div class="fld-hint" id="tts-attribution" style="font-size:9px;color:#6b7793">Voice: Kyutai Pocket TTS (model CC BY 4.0, code MIT) &middot; recordings: VCTK / Alba MacKenna (CC BY 4.0), Voice-Zero (CC0), Expresso (CC BY-NC 4.0, non-commercial) &middot; Optional: Voice by <a href="https://underdog.ai" target="_blank" rel="noopener noreferrer" style="color:#8ab4f8">Underdog Woof</a> (non-commercial) &middot; <code>docs\voice_licenses.md</code></div>
+        </details>
       </div>
       <div class="fld-hint" style="margin-top:6px">Telegram voice notes and spoken answers have their own switches in the Telegram Gateway card - they are greyed out until the matching feature above is on.</div>
+
+      <div class="voice-part">Duplex <span>talk with your own voice engine</span></div>
+      <div class="tgl-row">
+        <span class="tgl-text">Talk with a model in real time</span>
+        <label class="cfl-sw">
+          <input type="checkbox" id="duplex-enabled-toggle"
+            onchange="S.duplexEnabled=this.checked;postSettings({duplex_enabled:this.checked}).then(function(){duplexRefresh();});">
+          <span class="sl"></span>
+        </label>
+      </div>
+      <div class="fld-hint">One engine hears, thinks and speaks. You talk freely and can interrupt it, as on the phone. It works on its own: the built-in part above can stay off.</div>
+      <div id="duplex-options" class="tgl-sub" style="display:none">
+        <div class="tgl-row">
+          <span class="tgl-text">Engine</span>
+          <select id="duplex-model-sel" class="fld-input" style="width:260px"
+            onchange="S.duplexModel=this.value;postSettings({duplex_model:this.value}).then(function(){duplexRefresh();});"></select>
+        </div>
+        <div id="duplex-status" class="fld-hint" role="status">&mdash;</div>
+        <details class="voice-more" id="duplex-setup">
+          <summary>Add or remove an engine</summary>
+          <div class="fld-hint">An engine is any server that offers <code>/v1/realtime</code> (OpenAI Realtime API). How will yours be started?</div>
+          <div class="fld-label">1. It is already running</div>
+          <div class="fld-row">
+            <input id="duplex-name" class="fld-input" placeholder="Name, e.g. my-voice" aria-label="Name of the engine">
+            <input id="duplex-port" class="fld-input" type="number" min="1024" max="65535" placeholder="Port, e.g. 8099" aria-label="Port of the engine">
+            <button type="button" class="btn" onclick="duplexAdd()">Add</button>
+          </div>
+          <div class="fld-label">2. HiveMind starts it</div>
+          <div class="fld-hint">Save this as <code>my_voice.json</code> in the folder <code>model_configs/user</code>, put in your paths (with <code>/</code>) and press <b>Check files</b>. The program can only be set in the file, so that nobody can start one on your PC through this page.</div>
+          <pre id="duplex-example" class="fld-input">{
+  "model": "my-voice:custom",
+  "server_bin": "C:/engines/my_voice_server.exe",
+  "gguf": "D:/models/my_voice_model.gguf",
+  "num_ctx": 32768,
+  "capabilities": {"tool_call": true, "realtime": true}
+}</pre>
+          <div class="fld-row">
+            <button type="button" class="btn" onclick="duplexCopy(this)">Copy example</button>
+            <button type="button" class="btn" onclick="duplexRefresh(true)">Check files</button>
+            <button type="button" class="btn danger" id="duplex-remove-btn" onclick="duplexRemove()" style="margin-left:auto">Remove</button>
+          </div>
+          <div id="duplex-note" class="fld-hint" role="status" style="margin-top:8px"></div>
+          <div class="fld-hint">A llama.cpp model that can talk needs no file: <b>Model Profiles &rarr; talk: on</b>. More in <code>docs/voice_setup.md</code>.</div>
+        </details>
+      </div>
     </div>
 
     <!-- Smart Preload -->

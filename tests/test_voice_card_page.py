@@ -62,6 +62,9 @@ def model_choice(page) -> None:
     check("the status follows the choice", soon(
         lambda: stt_engine.MODELS[other].label in (page.text_content("#stt-status-line") or "")),
         str(page.text_content("#stt-status-line")))
+    default = stt_engine.MODELS[stt_engine.resolve_model()].label
+    hint = page.text_content("#stt-model-hint") or ""
+    check("the hint names the default, not the choice", default in hint and " MB, " in hint and "GB RAM" in hint, hint)
     page.evaluate("_voiceCardRefresh()")
     check("the choice is saved and does not jump back",
           page.evaluate(chosen + ".value") == other and saved("stt_model") == other)

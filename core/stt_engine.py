@@ -745,6 +745,7 @@ def status(settings: dict | None = None) -> dict:
     return {
         "enabled": bool(settings.get("stt_enabled", False)),
         "model": key,
+        "default_model": resolve_model(),
         "model_label": model_label,
         "model_installed": model_installed,
         "engine": engine_name,

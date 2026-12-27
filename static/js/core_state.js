@@ -83,6 +83,8 @@ let S = {
   pendingImgs: [],
   pendingAudio: [],
   sttDirectAudio: false,
+  duplexEnabled: false,
+  duplexModel: '',
   sttCustomUrl: '',
   sttCustomModel: '',
   ttsCustomUrl: '',

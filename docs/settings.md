@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**323 settings keys.**
+**325 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -171,6 +171,8 @@ its comment) in either file, then re-run the generator.
 | `duo_worker_slots` | int | `2` | - |  |
 | `duo_write_chars_per_token` | float | `2.5` | yes | truncated at the output-token limit (finish_reason=length -> DROPPED -> loop), coupled to the token budget: max_chars ~ budget_tokens * factor - overhead. Step; cap 3.3 (documented measured value). |
 | `duo_write_guard_enabled` | bool | `True` | yes | WRITE-GUARD duo_full: blocks write_file on existing files never seen in this run (rollback lever like duo_error_rollup / duo_pin_static_map). False = old behavior (blind write_file allowed). |
+| `duplex_enabled` | bool | `False` | yes | The microphone button holds a conversation in the Auto and Chat modes. |
+| `duplex_model` | str | `` | yes | The engine for it, a model whose profile says "realtime": true. |
 | `exploration_agent` | object | `{...}` | yes | Models that read the project before planning, one entry per explorer. |
 | `git_auto_push` | bool | `False` | yes | Push after every automatic commit. |
 | `git_commit_prefix` | str | `hivemind:` | yes | Text in front of automatic commit messages. |

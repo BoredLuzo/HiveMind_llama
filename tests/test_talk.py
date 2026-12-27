@@ -21,6 +21,10 @@ from tests._harness import Harness
 TMP = Path(tempfile.mkdtemp(prefix="hm_talk_"))
 os.environ["HIVEMIND_SESSIONS_DIR"] = str(TMP / "sessions")
 
+import settings as settings_module
+
+settings_module.SETTINGS_FILE = TMP / "settings.json"
+
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -43,7 +47,7 @@ def use(engine: TalkEngine) -> None:
     models_registry.save_user_profile(MODEL, {
         "model": MODEL, "external_port": engine.port, "num_ctx": 32768,
         "capabilities": {"tool_call": True, "realtime": True}})
-    state._registry["direct"] = MODEL
+    state.settings.update(duplex_enabled=True, duplex_model=MODEL)
 
 
 def chat(chat_id: str, *messages: tuple[str, str]) -> None:
@@ -167,6 +171,34 @@ def tools(engine: TalkEngine) -> None:
     engine.gone.wait(5)
 
 
+def set_up() -> None:
+    """The Duplex part of the Voice card: which engines there are, adding one by its port."""
+    def add(name, port):
+        return client.post("/talk/engine", json={"name": name, "port": port}, headers=HOME)
+
+    def status() -> dict:
+        client.post("/models/rescan", headers=HOME)
+        return client.get("/talk/status", headers=HOME).json()
+
+    state.settings["duplex_enabled"] = False
+    with open_talk() as page:
+        check("switched off nobody can talk", "Duplex is off" in until(page, "talk.error")[0]["message"])
+    engine = TalkEngine()
+    check("a running engine needs a name and a port", add("mine", engine.port).json() == {"ok": True, "model": "mine:custom"})
+    check("it is an engine to choose then", {"name": "mine:custom", "file": "mine_custom.json"} in status()["engines"])
+    wrong = [add("mine", engine.port), add("", 8099), add("../x", 8099), add("other", 80), add("other", "abc")]
+    check("a taken name, a bad name and a bad port are refused with a reason",
+          all(r.status_code == 400 and r.json()["error"] for r in wrong), str([r.text for r in wrong]))
+    client.post("/settings", json={"duplex_enabled": True, "duplex_model": "mine:custom"}, headers=HOME)
+    check("it is ready", status()["problem"] == "", str(status()))
+    with open_talk() as page:
+        check("and talks, whatever the Direct model is", until(page, "talk.ready")[0]["model"] == "mine:custom")
+    engine.close()
+    check("a server that is not running is named by its port", str(engine.port) in status()["problem"], str(status()))
+    client.delete("/models/profile/mine:custom", headers=HOME)
+    check("removing it takes it off the list", all(e["name"] != "mine:custom" for e in status()["engines"]))
+
+
 def how_it_ends(engine: TalkEngine) -> None:
     with open_talk() as page:
         ready, _ = until(page, "talk.ready")
@@ -215,6 +247,7 @@ def main() -> int:
         tools(engine)
         how_it_ends(engine)
         without_a_pause_finder()
+        set_up()
         engine.close()
     return h.finish("talk")
 

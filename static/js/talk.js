@@ -1,4 +1,4 @@
-// talk.js — a spoken conversation with the Direct model. The microphone stays
+// talk.js — Duplex: a spoken conversation with a model. The microphone stays
 // open, the voice plays as it comes, and talking into it silences it at once.
 // The engine hears, thinks and speaks; core/talk.py passes its messages on
 // (OpenAI Realtime API) and runs the tools. This file records, plays and writes
@@ -11,9 +11,7 @@
 //   sources  sounds that are planned or playing
 
 function talkCapable() {
-  var m = ((S.currentAssignments || {}).direct || {}).model || '';
-  var p = (S.modelProfiles || {})[m];
-  return !!(p && p.realtime) && (S.mode === 'auto' || S.mode === 'simple');
+  return !!(S.duplexEnabled && S.duplexModel) && (S.mode === 'auto' || S.mode === 'simple');
 }
 
 function _talkShow(state) {
@@ -313,6 +311,79 @@ var _TALK_ON = {
     else console.warn('[talk]', err.message);
   }
 };
+
+// -- the card: Configs, Voice, Duplex ----------------------------
+async function duplexRefresh(rescan) {
+  _syncMicBtn();
+  document.getElementById('duplex-options').style.display = S.duplexEnabled ? 'block' : 'none';
+  if (!S.duplexEnabled) return;
+  var line = document.getElementById('duplex-status'), sel = document.getElementById('duplex-model-sel');
+  try {
+    if (rescan) {
+      await fetch('/models/rescan', {method: 'POST'});
+      await loadModels();
+    }
+    var st = await (await fetch('/talk/status', {cache: 'no-store'})).json();
+    var own = st.engines.filter(function(e) { return e.name === S.duplexModel; })[0];
+    if (!S.duplexModel && st.engines.length) {  // the first one needs no choosing
+      S.duplexModel = st.engines[0].name;
+      await postSettings({duplex_model: S.duplexModel});
+      return duplexRefresh();
+    }
+    sel.textContent = '';
+    if (!own) sel.add(new Option(S.duplexModel ? S.duplexModel + ' (gone)' : 'none yet', S.duplexModel));
+    st.engines.forEach(function(e) { sel.add(new Option(e.name, e.name)); });
+    sel.value = S.duplexModel;
+    var ready = own && !st.problem, typed = ((S.currentAssignments || {}).direct || {}).model;
+    line.style.color = ready ? '#6ee7a8' : '#f5c451';
+    line.textContent = ready ? 'Ready. Click the microphone in the chat, in the modes Auto and Chat.'
+        + (typed && typed !== S.duplexModel ? ' What you type afterwards goes to ' + typed
+          + '. If your graphics card has room for one model only, choose the engine as the Direct model too.' : '')
+      : own ? st.problem
+      : S.duplexModel ? 'This engine is gone. Choose another one or add it again.'
+      : 'No engine yet. Add one below.';
+    if (!st.engines.length) document.getElementById('duplex-setup').open = true;
+    document.getElementById('duplex-remove-btn').style.display = own && own.file ? '' : 'none';
+    _duplexNote(!rescan ? '' : st.files.join('\n') || 'All files are fine.', st.files.length > 0);
+  } catch (e) {
+    line.style.color = '#f5c451';
+    line.textContent = 'Status unavailable (' + e.message + ')';
+  }
+}
+
+function _duplexNote(text, bad) {
+  var el = document.getElementById('duplex-note');
+  el.style.color = bad ? '#f5c451' : '#6ee7a8';
+  el.style.whiteSpace = 'pre-line';
+  el.textContent = text;
+}
+
+async function duplexAdd() {
+  var name = document.getElementById('duplex-name'), port = document.getElementById('duplex-port');
+  var r = await fetch('/talk/engine', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                       body: JSON.stringify({name: name.value, port: port.value})});
+  var j = await r.json();
+  if (!j.ok) { _duplexNote(j.error, true); return; }
+  name.value = port.value = '';
+  S.duplexModel = j.model;
+  await postSettings({duplex_model: j.model});
+  await duplexRefresh(true);
+  _duplexNote('Added ' + j.model + '.');
+}
+
+async function duplexRemove() {
+  if (!confirm('Remove ' + S.duplexModel + '? Its file in model_configs/user is deleted, the program and the model stay on your disk.')) return;
+  await fetch('/models/profile/' + encodeURIComponent(S.duplexModel), {method: 'DELETE'});
+  S.duplexModel = '';
+  await postSettings({duplex_model: ''});
+  await duplexRefresh(true);
+}
+
+function duplexCopy(btn) {
+  navigator.clipboard.writeText(document.getElementById('duplex-example').textContent).then(
+    function() { btn.textContent = 'Copied'; setTimeout(function() { btn.textContent = 'Copy example'; }, 1500); },
+    function() { _duplexNote('The browser did not allow copying. Select the text instead.', true); });
+}
 
 // -- the button and the keys ------------------------------------
 function _talkHold(ev) {

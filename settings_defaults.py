@@ -554,6 +554,9 @@ DEFAULT_SETTINGS = {
     # Optional custom OpenAI-compatible STT HTTP server (when stt_model == "custom_http").
     "stt_custom_url":           "",
     "stt_custom_model":         "",  # Model name sent to the custom speech-to-text server. Empty = whisper-1.
+    # --- Voice: duplex, a spoken conversation with an engine that hears and speaks itself ---
+    "duplex_enabled":           False,  # The microphone button holds a conversation in the Auto and Chat modes.
+    "duplex_model":             "",  # The engine for it, a model whose profile says "realtime": true.
     # --- Voice: text-to-speech (Pocket TTS, Underdog Woof, Active Audio Slot, or Custom HTTP) ---
     # Opt-in like STT: nothing starts until tts_enabled is on.
     # Default voice is anna (CC BY 4.0) at 1.08x; WSOLA applies speed factor.
@@ -984,6 +987,8 @@ SETTINGS_UI_META = {
     "routing_judge": {"group": "routing", "apply_mode": "live", "choices": ["off", "shadow", "on"]},
     "routing_planner": {"group": "routing", "apply_mode": "live", "choices": ["auto", "heuristic", "decider", "judge", "always", "never"]},
     "stt_direct_audio": {"group": "voice", "apply_mode": "live"},
+    "duplex_enabled": {"group": "voice", "apply_mode": "live"},
+    "duplex_model": {"group": "voice", "apply_mode": "live"},
     "stt_custom_url": {"group": "voice", "apply_mode": "live"},
     "stt_custom_model": {"group": "voice", "apply_mode": "live"},
     "tts_backend": {"group": "voice", "apply_mode": "live", "choices": ["pocket", "woof", "audio_slot", "custom_http"]},

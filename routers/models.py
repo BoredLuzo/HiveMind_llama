@@ -285,7 +285,6 @@ def _build_models_profiles(models: list[str]) -> list[dict]:
         _explicit_think_off = ("thinking" in _mp and _mp["thinking"] is False)
         try:
             _reg_prof = _gp(_mname) or {}
-            p["realtime"] = bool((_reg_prof.get("capabilities") or {}).get("realtime"))  # core/talk.py
             _im_val = _im(_mname)
             if _im_val is not None:
                 p["mtp"] = bool(_im_val)

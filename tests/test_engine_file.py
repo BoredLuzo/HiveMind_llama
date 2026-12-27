@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from backend import llama_models as lm
 from backend.model_ready import model_problem
+from core.talk import engines
 from model_configs import models_registry
 from routers import models as models_router
 from tests._harness import Harness
@@ -56,8 +57,7 @@ def main() -> int:
               rescan() - before == {"my-voice:custom", "my-server:custom"} and problems() == [])
         check("its model file is found", lm.resolve_model_path("my-voice:custom") == gguf)
         check("both are ready to load", model_problem("my-voice:custom") is None and model_problem("my-server:custom") is None)
-        profiles = {p["name"]: p for p in page.get("/models").json()["profiles"]}
-        check("the page knows that it can talk", profiles["my-voice:custom"].get("realtime") is True)
+        check("the one that can talk is offered for Duplex", engines() == [{"name": "my-voice:custom", "file": "voice.json"}])
 
         other = tmp / "other.gguf"
         other.write_bytes(gguf.read_bytes())
