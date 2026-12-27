@@ -65,7 +65,7 @@ def _fallback_extract_tool_calls(content: str, tool_names) -> list[dict]:
     """
     text = _RE_THINK_CLEANUP.sub("", content or "").strip()
     calls, pos = [], 0
-    while (pos := _RE_CALL_WRAPPER.match(text, pos).end()) < len(text):
+    while (pos := _RE_CALL_WRAPPER.match(text, pos).end()) < len(text):  # pyright: ignore[reportOptionalMemberAccess] - matches nothing too
         try:
             parsed, pos = json.JSONDecoder().raw_decode(text, pos)
         except ValueError:

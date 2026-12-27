@@ -1,7 +1,9 @@
 ## [Unreleased]
 
+## [1.8.9] - 2026-12-27
+
 ### Changed
-- **`undo_last` takes back only what the tools wrote.** It used to reset the whole project to the newest checkpoint, which could be days old, and moved files away that were yours. It now works from the copies kept for each write.
+- **`undo_last` takes back only what the tools wrote in the current round.** It used to reset the whole project to the newest checkpoint, which could be days old, and moved files away that were yours. It now works from the copies kept for each write.
 - **A rejected round keeps its files.** When the reviewer rejected, failed or a test run was missing, HiveMind rolled files back and wrote over what you had typed meanwhile. The coder now gets the reasons and corrects the files.
 - **Reloading the page no longer stops a run.** The chat opens again and goes on with the running answer, also when the run is paused. Closing the tab still stops a working run, about 20 seconds later.
 - **`write_file` needs to know what it replaces:** it refuses when the file changed since the model read it, or when the model has seen only a part of it, and names the lines that are missing.

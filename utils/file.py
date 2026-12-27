@@ -306,7 +306,7 @@ def _is_protected_path(p: Path) -> bool:
     return False
 
 
-def read_json_state(path: Path, default: dict | list) -> dict | list:
+def read_json_state[T: (dict, list)](path: Path, default: T) -> T:
     """Read a JSON file that is written back later; *default* when there is none.
 
     A damaged file is copied to <name>.corrupt-<time> first, so the next save
@@ -314,6 +314,7 @@ def read_json_state(path: Path, default: dict | list) -> dict | list:
     whoever went on with *default* would overwrite good data with it."""
     if not path.exists():
         return default
+    raw = b""
     for attempt in range(6):
         try:
             raw = path.read_bytes()
