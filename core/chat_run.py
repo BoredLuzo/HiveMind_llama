@@ -18,7 +18,7 @@ import uuid
 
 
 from backend.model_ready import first_model_problem
-from core import state as _state
+from core import chat_rewind, state as _state
 from core.chat_history_seed import _ChatHistorySeedState, _chat_history_seed
 from core.chat_route import _ChatRoutePreState, _chat_route_pre
 from core.chat_route_decision import _ChatRouteDecisionState, _chat_route_decision
@@ -31,6 +31,8 @@ from core.state import (
 )
 from core.duo_config import DuoConfig
 from core.run_context import RunContext
+from settings import load_settings
+from tools.workspace import new_transaction
 from core.stream import run_stream_orchestrated
 
 @dataclasses.dataclass
@@ -176,6 +178,10 @@ async def run_stream(
         yield f"data: {json.dumps({'type': 'status', 'content': '⏳ Active run in progress — waiting in queue…'}, ensure_ascii=False)}\n\n"
     async with _top_lock:
         _run_id_seen = ""
+        _rewind_at = 0
+        _run_files = new_transaction()  # every part of the run notes in it what it found
+        if chat_id and load_settings().get("chat_rewind_enabled"):
+            _rewind_at = await asyncio.to_thread(chat_rewind.prompt_time, chat_id)
         try:
             _locked_stream = _run_stream_locked(
                 user_input,
@@ -209,6 +215,11 @@ async def run_stream(
             set_active_top_run_id("")
             if _rid_cleanup:
                 _unregister_abort(_rid_cleanup)
+            if _rewind_at and chat_id:
+                try:
+                    chat_rewind.keep_run(chat_id, _rewind_at, _run_files.run_start)
+                except Exception as _rw_err:  # the answer matters more than the copies
+                    logger.warning("[REWIND] this run cannot be taken back: %s", _rw_err)
             try:
                 from tools.browser import (
                     close_browser as _close_browser,

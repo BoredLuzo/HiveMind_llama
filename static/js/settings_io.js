@@ -1478,6 +1478,7 @@ async function loadSettings() {
       ['keepawake-toggle', s.keep_awake_during_run !== false],
       ['ui-low-vram-app-toggle', s.ui_low_vram_app_window === true],
       ['browser-internet-toggle', s.browser_internet_enabled === true],
+      ['chat-rewind-toggle', s.chat_rewind_enabled === true],
       ['duo-plan-approval-toggle', s.duo_plan_approval === true],
       ['subagent-lite-toggle', S.subagentLite],
       ['tool-sandbox-toggle', S.duoToolSandbox],
@@ -1485,6 +1486,7 @@ async function loadSettings() {
       ['judge-keepalive-toggle', s.judge_keepalive_enabled === true],
       ['pin-direct-toggle', s.pin_direct_after_response === true],
     ].forEach(function (pair) { _syncFlagCheck(pair[0], pair[1]); });
+    setChatRewind(s.chat_rewind_enabled === true);
     var _saLadder = document.getElementById('subagent-ladder-inp');
     if (_saLadder) _saLadder.value = (s.subagent_lite_model_ladder || []).join(', ');
     var _saCtx = document.getElementById('subagent-ctx-inp');

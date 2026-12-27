@@ -200,6 +200,11 @@ class WorkspaceTransaction:
         return "\n".join(lines)[:max_chars]
 
     @property
+    def run_start(self) -> dict[str, bytes | None]:
+        """What the run found in the files it changed; None = no such file."""
+        return self._run_start
+
+    @property
     def has_changes(self) -> bool:
         return len(self._snapshots) > 0
 
@@ -271,7 +276,7 @@ def get_transaction() -> WorkspaceTransaction:
 
 def new_transaction(same_run: bool = False) -> WorkspaceTransaction:
     """Create a fresh WorkspaceTransaction and set it as the current context's
-    tx. same_run: a further chunk; the state the run found carries over."""
+    tx. same_run: a part of a run; what the run found is noted in one place."""
     tx = WorkspaceTransaction(get_transaction()._run_start if same_run else None)
     _tx_context.set(tx)
     return tx

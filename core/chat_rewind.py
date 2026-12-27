@@ -1,0 +1,163 @@
+"""Go back in a chat: cut it before one message and put back the files that
+its later runs changed.
+
+The tools copy a file before they change it (tools/workspace.py). At the end
+of a run those copies are kept next to the chat, together with what the file
+looked like when the run was over. A file that looks different by now was
+changed by someone else since, so it is named and left alone. What a shell
+command changes is not known here. Off by default (chat_rewind_enabled).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+_MAX_FILE = 5 * 1024 * 1024       # a larger file is named, not copied
+
+
+def _folder(chat_id: str) -> Path:
+    from routers.chats import _blob_dir
+    return _blob_dir(chat_id) / "rewind"      # goes away with the chat
+
+
+def _load(chat_id: str) -> list[dict]:
+    try:
+        return json.loads((_folder(chat_id) / "runs.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as err:
+        logger.warning("[REWIND] the list of runs is not readable: %s", err)
+        return []
+
+
+def _save(chat_id: str, runs: list[dict]) -> None:
+    folder = _folder(chat_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / "runs.tmp"
+    tmp.write_text(json.dumps(runs), encoding="utf-8")
+    tmp.replace(folder / "runs.json")
+    used = {f["before"] for run in runs for f in run["files"].values()}
+    for copy in folder.glob("*.bin"):
+        if copy.stem not in used:
+            copy.unlink(missing_ok=True)
+
+
+def _digest(data: bytes | None) -> str:
+    """'' stands for: there is no such file."""
+    return "" if data is None else hashlib.sha256(data).hexdigest()
+
+
+def _read(path: str) -> bytes | None:
+    try:
+        return Path(path).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def prompt_time(chat_id: str) -> int:
+    """The time of the newest message of the user: the mark of the run that
+    answers it. The saved chat has it, so no other clock is involved."""
+    from context.chat import _read_chat_json
+    for msg in reversed((_read_chat_json(chat_id) or {}).get("messages") or []):
+        if msg.get("role") == "user" and msg.get("ts"):
+            return int(msg["ts"])
+    return int(time.time() * 1000)
+
+
+def keep_run(chat_id: str, at: int, found: dict[str, bytes | None]) -> None:
+    """Keep what a run found in the files it changed ({path: old content})."""
+    files = {}
+    folder = _folder(chat_id)
+    for path, old in found.items():
+        try:
+            now = _digest(_read(path))
+            before = _digest(old)
+            if now == before:
+                continue
+            if old is not None and len(old) > _MAX_FILE:
+                before = None
+            elif old is not None and not (folder / f"{before}.bin").exists():
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / f"{before}.bin").write_bytes(old)
+            files[path] = {"before": before, "after": now}
+        except OSError as err:
+            logger.warning("[REWIND] no copy of a changed file: %s", err)
+    if files:
+        _save(chat_id, [*_load(chat_id), {"at": at, "files": files}])
+
+
+def changed_files(chat_id: str, at: int) -> list[dict]:
+    """The files that the runs from message *at* on changed, each with the
+    copy that belongs to it and, if it has to stay as it is, the reason."""
+    first: dict[str, str | None] = {}
+    last: dict[str, str] = {}
+    for run in _load(chat_id):
+        if run["at"] >= at:
+            for path, f in run["files"].items():
+                first.setdefault(path, f["before"])
+                last[path] = f["after"]
+    out = []
+    for path, before in first.items():
+        try:
+            now = _digest(_read(path))
+        except OSError as err:
+            out.append({"path": path, "before": before, "keep": f"not readable ({err.strerror})"})
+            continue
+        if now == before:
+            continue
+        keep = ""
+        if before is None:
+            keep = "too large, there is no copy"
+        elif now != last[path]:
+            keep = "changed since the run"
+        out.append({"path": path, "before": before, "keep": keep})
+    return out
+
+
+def restore_files(chat_id: str, at: int) -> dict:
+    """Put back what can be put back; {"restored": [path], "left": [{path, keep}]}."""
+    restored, left = [], []
+    for f in changed_files(chat_id, at):
+        target = Path(f["path"])
+        try:
+            if f["keep"]:
+                left.append({"path": f["path"], "keep": f["keep"]})
+                continue
+            if f["before"]:
+                data = (_folder(chat_id) / f"{f['before']}.bin").read_bytes()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            else:
+                target.unlink(missing_ok=True)
+            restored.append(f["path"])
+        except OSError as err:
+            left.append({"path": f["path"], "keep": f"could not be written ({err.strerror})"})
+    stay = {f["path"] for f in left}
+    runs = []
+    for run in _load(chat_id):
+        if run["at"] >= at:
+            run["files"] = {p: f for p, f in run["files"].items() if p in stay}
+        if run["files"]:
+            runs.append(run)
+    _save(chat_id, runs)
+    return {"restored": restored, "left": left}
+
+
+def forget_after_cut(chat_id: str) -> None:
+    """What the chat remembers besides its messages came from the removed part
+    too: last run, resume point, explored files, pictures."""
+    from context.chat import _mutate_chat_context, clear_chat_images
+    from context.pause_state import clear_pause_state
+
+    def _only_lasting(ctx: dict) -> None:
+        for key in [k for k in ctx if k not in ("workspace", "sent")]:
+            del ctx[key]
+
+    _mutate_chat_context(chat_id, _only_lasting)
+    clear_pause_state(chat_id)
+    clear_chat_images(chat_id)

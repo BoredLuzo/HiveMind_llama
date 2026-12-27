@@ -554,6 +554,7 @@ that are still empty:
 | `duo_git_autocommit` | false | auto-commit after each chunk |
 | `duo_git_checkpoints` | false | snapshot under `refs/hivemind/checkpoints/*`, not in `git log`, never pushed. Undo brings back the files; commits made in the run stay in history |
 | `duo_websearch_enabled` | false | web search as real tool calls in coding |
+| `chat_rewind_enabled` | false | a button on each of your messages takes the chat, and on request the files, back to before it. Copies of the changed files stay next to the chat and go away with it |
 | `browser_internet_enabled` | false | the browser tool may open pages on the internet |
 | `searxng_host` | http://localhost:8888 | SearXNG instance URL |
 | `duo_runtime_profile` | balanced | fast / balanced / critical |

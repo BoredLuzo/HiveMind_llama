@@ -905,6 +905,79 @@ async function _persistCurrentChatNow(silent) {
   return true;
 }
 
+// -- Go back in the chat ----------------------------------------
+// The button on each own message (setting chat_rewind_enabled) asks what to
+// take back; the server cuts the saved chat and puts the files back.
+function setChatRewind(on) {
+  document.body.classList.toggle('rewind-on', !!on);
+}
+
+function _msgRewindBtn() {
+  var b = _msgCopyBtn('user', 'Go back to before this message');
+  b.classList.remove('msg-copy-user');
+  b.classList.add('msg-rewind-btn');
+  b.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" '
+    + 'stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5 2.5 5.5l3 3"/>'
+    + '<path d="M2.5 5.5h7a4 4 0 0 1 0 8H6"/></svg>';
+  b.onclick = function() { _rewindAsk(b.closest('.msg-user')); };
+  return b;
+}
+
+async function _rewindAsk(el) {
+  document.querySelectorAll('.rewind-card').forEach(function(c) { c.remove(); });
+  if (S.streaming || S.talk) { showStatus('Stop the run or the conversation first.'); return; }
+  if (!await persistCurrentChat(true) || !el.isConnected) return;
+  var url = '/chats/' + S.currentChatId + '/rewind';
+  var files = [];
+  try {
+    var r = await fetch(url + '?at=' + el.dataset.ts);
+    files = (await r.json()).files || [];
+  } catch (e) { showStatus('Going back is not possible: ' + e.message); return; }
+  var back = files.filter(function(f) { return !f.keep; });
+  var card = document.createElement('div');
+  card.className = 'rewind-card';
+  var list = files.map(function(f) {
+    return '<li title="' + esc(f.path) + '">' + esc(f.path.split(/[\\/]/).slice(-2).join('/'))
+      + (f.keep ? ' <i>stays: ' + esc(f.keep) + '</i>' : '') + '</li>';
+  }).join('');
+  card.innerHTML = '<div>Go back to before this message? It and all that follows leave the chat for good.</div>'
+    + (list ? '<ul>' + list + '</ul>' : '')
+    + '<div class="hint">' + (files.length ? 'Changes made by shell commands are not in this list.'
+      : 'No file changes to take back are known. Changes made by shell commands stay.') + '</div>'
+    + '<div class="rewind-btns"></div>';
+  var btn = function(label, withFiles) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn'; b.textContent = label;
+    b.onclick = withFiles === undefined ? function() { card.remove(); } : function() { _rewindGo(el, card, url, withFiles); };
+    card.querySelector('.rewind-btns').appendChild(b);
+  };
+  if (back.length) btn('Chat and ' + back.length + (back.length === 1 ? ' file' : ' files'), true);
+  btn('Chat only', false);
+  btn('Cancel');
+  el.appendChild(card);
+  card.scrollIntoView({block: 'nearest'});
+}
+
+async function _rewindGo(el, card, url, withFiles) {
+  card.querySelectorAll('button').forEach(function(b) { b.disabled = true; });
+  var nth = Array.from(document.querySelectorAll('#chat .msg-user')).indexOf(el);
+  try {
+    var r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({at: +el.dataset.ts, nth: nth, files: withFiles, base_rev: S.currentRev || 0})});
+    var out = await r.json();
+    if (!r.ok) throw new Error(out.error || 'the server answered ' + r.status);
+    await loadChat(S.currentChatId);
+    var inp = document.getElementById('input');
+    if (inp && !inp.value.trim()) { inp.value = out.prompt; inp.dispatchEvent(new Event('input')); inp.focus(); }
+    showStatus('Went back.' + (withFiles ? ' Files put back: ' + out.restored.length + '.' : '')
+      + (out.left.length ? ' Left as they are: ' + out.left.map(function(f) { return f.path + ' (' + f.keep + ')'; }).join(', ') : ''));
+    loadChatHistory();
+  } catch (e) {
+    card.remove();
+    showStatus('Going back did not work: ' + e.message);
+  }
+}
+
 async function saveCurrentChat() {
   await persistCurrentChat(false);
 }

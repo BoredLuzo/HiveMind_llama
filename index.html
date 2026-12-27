@@ -654,6 +654,18 @@
             </label>
           </div>
 
+          <div class="ctx-row" style="padding:2px 0">
+            <div class="opt-row-left">
+              <span class="ctx-label">&#x21A9; Go back in a chat</span>
+              <span class="opt-hint">A button on each of your messages takes the chat, and on request the files, back to before it. Works for runs from now on; keeps a copy of each file the tools change</span>
+            </div>
+            <label class="cfl-sw" style="margin:0">
+              <input type="checkbox" id="chat-rewind-toggle"
+                onchange="setChatRewind(this.checked);postSettings({chat_rewind_enabled:this.checked})">
+              <span class="sl"></span>
+            </label>
+          </div>
+
           <!-- Git Tools Optional + Credentials Check-Light -->
           <div id="git-tools-row" class="ctx-row" style="padding:6px 0 2px">
             <div class="opt-row-left">

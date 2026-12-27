@@ -544,7 +544,7 @@ function _wireChatClicks() {
     if (!el) return;
     var copy = el.closest('.coder-code-copy');
     if (copy && c.contains(copy)) { _mdCopyCode(copy); return; }
-    var msgCopy = el.closest('.msg-copy-btn');
+    var msgCopy = el.closest('.msg-copy-btn:not(.msg-rewind-btn)');
     if (msgCopy && c.contains(msgCopy)) { e.preventDefault(); _mdCopyMsg(msgCopy); return; }
     var hdr = el.closest('.think-hdr');
     if (hdr && c.contains(hdr)) { _toggleThinkBlock(hdr.parentElement); return; }

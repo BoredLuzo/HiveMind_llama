@@ -111,6 +111,8 @@
       'duo_websearch_enabled duo_websearch_timeout_seconds searxng_host websearch check host');
     _push('agents', 'Browser: internet pages', document.getElementById('browser-internet-toggle'), 'Tools & Optionals', null,
       'browser_internet_enabled browser tool internet web pages online');
+    _push('agents', 'Go back in a chat', document.getElementById('chat-rewind-toggle'), 'Tools & Optionals', null,
+      'chat_rewind_enabled rewind undo go back restore files checkpoint zurück');
     _push('agents', 'Git Tools', document.getElementById('git-tools-toggle'), 'Tools & Optionals', null,
       'git_tools_enabled git_status git_commit git_branch git_push git_repo credentials');
     _push('agents', 'Research subagent', document.getElementById('subagent-lite-toggle'), 'Tools & Optionals', null,

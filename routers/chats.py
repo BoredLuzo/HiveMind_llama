@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -279,6 +280,7 @@ def _sweep_orphan_blob_dirs(existing_cids: set[str] | None = None) -> None:
     except OSError as _sweep_err:
         logger.debug("[CHATS] blob dir sweep failed: %s", _sweep_err)
 
+_CHAT_ID_RE = re.compile(r"[a-f0-9-]{4,64}")
 _RE_CHAT_ID_PATTERN = re.compile(r"_([a-f0-9\-]{4,64})\.json$")
 _CHAT_JSON_LIMIT = 200 * 1024 * 1024  # 200 MB emergency brake per save
 _CHATS_INDEX_NAME = ".chats_index.cache"  # NOT .json: keeps session *.json globs clean
@@ -1116,11 +1118,62 @@ async def update_chat(chat_id: str, req: Request):
     return resp
 
 
+@router.get("/{chat_id}/rewind")
+async def rewind_preview(chat_id: str, at: int):
+    """The files that going back to before message *at* would put back."""
+    from core import chat_rewind
+    if not _CHAT_ID_RE.fullmatch(chat_id):
+        return JSONResponse({"error": "invalid chat_id"}, status_code=400)
+    files = await asyncio.to_thread(chat_rewind.changed_files, chat_id, at)
+    return {"files": [{"path": f["path"], "keep": f["keep"]} for f in files]}
+
+
+@router.post("/{chat_id}/rewind")
+async def rewind_chat(chat_id: str, req: Request):
+    """Cut the chat before its user message number `nth` (from 0), sent at
+    `at`; `files`: also put back what the runs from there on changed."""
+    from core import chat_rewind
+    from infra.run_control import get_active_chat_run
+    if not _CHAT_ID_RE.fullmatch(chat_id):
+        return JSONResponse({"error": "invalid chat_id"}, status_code=400)
+    data = await req.json()
+    at, nth = data.get("at"), data.get("nth")
+    if type(at) is not int or type(nth) is not int or nth < 0:
+        return JSONResponse({"error": "at and nth must be numbers"}, status_code=400)
+    if get_active_chat_run(chat_id):
+        return JSONResponse({"error": "A run is working in this chat. Stop it first."}, status_code=409)
+    await asyncio.to_thread(_ensure_cache)
+
+    def _cut():
+        with _get_chat_save_lock(chat_id):
+            chat = _load_chat_full(chat_id)
+            msgs = (chat or {}).get("messages") or []
+            i = next(itertools.islice((n for n, m in enumerate(msgs) if m.get("role") == "user"), nth, None), None)
+            if chat is None or i is None or msgs[i].get("ts") != at:  # old chats hold equal times
+                return None
+            chat["messages"] = msgs[:i]
+            chat["updated_at"] = datetime.now().isoformat(timespec="seconds")
+            saved = _save_chat(chat_id, chat, data.get("base_rev")) or {}
+            if not saved.get("conflict"):
+                chat_rewind.forget_after_cut(chat_id)
+            return {"prompt": str(msgs[i].get("content") or ""), "conflict": bool(saved.get("conflict"))}
+
+    cut = await asyncio.to_thread(_cut)
+    if cut is None:
+        return JSONResponse({"error": "This message is not in the saved chat."}, status_code=404)
+    if cut["conflict"]:
+        return JSONResponse({"error": "The chat changed elsewhere. Open it again."}, status_code=409)
+    files = {"restored": [], "left": []}
+    if data.get("files"):
+        files = await asyncio.to_thread(chat_rewind.restore_files, chat_id, at)
+    return {"ok": True, "prompt": cut["prompt"], **files}
+
+
 @router.delete("/{chat_id}")
 async def delete_chat(chat_id: str):
     # SHAPE-GUARD (audit 2026-11-03): every other chat endpoint validates the
     # id; delete fed it straight into the blob dir + rmtree.
-    if not re.fullmatch(r"[a-f0-9-]{4,64}", chat_id or ""):
+    if not _CHAT_ID_RE.fullmatch(chat_id or ""):
         return JSONResponse({"ok": False, "error": "invalid chat_id"},
                             status_code=400)
     await asyncio.to_thread(_ensure_cache)

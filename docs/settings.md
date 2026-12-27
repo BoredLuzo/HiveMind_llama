@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**327 settings keys.**
+**328 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -22,6 +22,7 @@ its comment) in either file, then re-run the generator.
 | `automations_enabled` | bool | `True` | - | engine-owned scheduled runs (UI tab "Automations"). False is the kill switch; jobs live in automations.json, not here. |
 | `browser_internet_enabled` | bool | `False` | yes | The browser tool may open pages on the internet. Off = only local dev servers and files of the workspace. |
 | `chat_autosave_enabled` | bool | `True` | yes | UI-side only: gates the browser's chat autosave - it flushes the chat json before /stream and after edits. The engine never reads it, and that is intentional: persistence is a client decision. Listed here so the checkbox is discoverable and round-trips through… |
+| `chat_rewind_enabled` | bool | `False` | yes | Go back to before one of your messages: the chat is cut there and the files that the later runs changed can be put back. Keeps a copy of each changed file next to the chat. |
 | `constraint_mode` | bool | `True` | yes | Pipeline: later passes only fix what the critic found instead of rewriting the answer. |
 | `ctx_overrides` | object | `{...}` | yes | Context size in tokens per role or model. The agent cards write the role values. |
 | `debug_api_enabled` | bool | `False` | yes | /debug/tasks returns asyncio task stacks with file paths, /debug/models registry and filesystem internals, /thinking/debug and /budget/debug expose internals - all on an unauthenticated loopback API. Off by default; the router is not even mounted… |

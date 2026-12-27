@@ -4301,7 +4301,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             ctx.exec_ctrl.reset_stuck_detection()  # BUG-NO-RESET FIX
             if _di > 0:
                 _reset_read_and_recovery_state(state)
-            new_transaction(same_run=_di > 0).begin()
+            new_transaction(same_run=True).begin()
             # details/semantics see _git_checkpoint_at_chunk_start).
             _ck_out = await _git_checkpoint_at_chunk_start(
                 ctx, _ws_str, _di, _n_items, _subtask,

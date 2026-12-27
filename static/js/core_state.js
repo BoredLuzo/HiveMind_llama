@@ -309,6 +309,7 @@ function addUserMsg(text, imgs, ts) {
   foot.className = 'umsg-foot';
   var copyBtn = _msgCopyBtn('user', 'Copy prompt');
   foot.appendChild(copyBtn);
+  foot.appendChild(_msgRewindBtn());
   d.appendChild(foot);
   c.appendChild(d);
   _chatFollow = true;
