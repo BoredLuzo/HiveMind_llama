@@ -6,6 +6,7 @@ Run: python tests/test_fetch_required_sidecar.py
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import sys
 import tempfile
@@ -29,8 +30,8 @@ SPEC = {"key": "demo:1b", "desc": "demo", "repo": "demo/demo",
                      "size": 50, "required": True}]}
 
 
-def run(on_disk: dict[str, int], failing: str = "", *flags: str,
-        free_gb: float = 100.0) -> tuple[int, dict[str, int], str]:
+def run(on_disk: dict[str, int], failing: str = "", *flags: str, free_gb: float = 100.0,
+        in_repo: tuple = (), sha256: str = "") -> tuple[int, dict[str, int], str]:
     """Run the downloader; *failing* is the repo file whose download fails."""
     with tempfile.TemporaryDirectory() as td:
         root, models = Path(td) / "root", Path(td) / "models"
@@ -50,7 +51,8 @@ def run(on_disk: dict[str, int], failing: str = "", *flags: str,
                 fm, ROOT=root, SPECS=[SPEC], download_file=_download,
                 disk_space_free_gb=lambda _p: free_gb, _persist_models_dir=lambda _p: None,
                 _seed_spec_default_profile=lambda _s: None, write_models_json=lambda _p: 0,
-                list_repo_files=lambda _r: [{"type": "file", "path": MAIN, "size": 30}]), \
+                _hf_lfs_sha256=lambda _r, _p: sha256,
+                list_repo_files=lambda _r: [{"type": "file", "path": MAIN, "size": 30}, *in_repo]), \
                 mock.patch.object(sys, "argv", ["x", "--models-dir", str(models), "--yes", *flags]), \
                 contextlib.redirect_stdout(out):
             rc = fm.main()
@@ -68,6 +70,15 @@ rc, files, _ = run({MAIN: 30, PART2: 20}, "", "--only-missing")
 check("half finished part 2 is completed", rc == 0 and files == BOTH, str(files))
 rc, files, _ = run(BOTH, "table.gguf", "--only-missing")
 check("complete model is left alone", rc == 0 and files == BOTH, str(files))
+rc, files, out = run({}, "", in_repo=({"type": "file", "path": PART2, "size": 90},))
+check("the table named in the catalog replaces the larger one of the repo", rc == 0 and files == BOTH, out[-300:])
+
+# Two models with the same table: the second one takes the file that is there.
+SAME = hashlib.sha256(b"x" * 50).hexdigest()
+rc, files, out = run({"other-00002-of-00002.gguf": 50}, "table.gguf", sha256=SAME)
+check("the same table is not downloaded twice", rc == 0 and files.get(PART2) == 50, out[-300:])
+rc, files, out = run({"other-00002-of-00002.gguf": 50}, "table.gguf", sha256="0" * 64)
+check("a different table of the same size is downloaded", rc == 1 and PART2 not in files, out[-300:])
 
 
 # One question for the whole model, never one per file.

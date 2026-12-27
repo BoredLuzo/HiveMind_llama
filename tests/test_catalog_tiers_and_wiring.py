@@ -221,7 +221,8 @@ check("recommend_models proposes the same roles after a benchmark",
 for _key, _vram, _ram, _label in (
         ("qwen3.6:35b-a3b-mtp", 16.0, 16.0, "NEEDS"), ("qwen3.6:35b-a3b-mtp", 24.0, 32.0, "FITS VRAM"),
         ("qwen4:35b-a3b", 8.0, 32.0, "NEEDS"), ("qwen4:35b-a3b", 16.0, 64.0, "RAM OFFLOAD"),
-        ("qwen4:35b-a3b", 24.0, 32.0, "NEEDS"), ("qwen4:35b-a3b", 32.0, 64.0, "FITS VRAM")):
+        ("qwen4:35b-a3b", 24.0, 32.0, "NEEDS"), ("qwen4:35b-a3b", 32.0, 64.0, "FITS VRAM"),
+        ("qwen4:35b-a3b-swift", 8.0, 32.0, "NEEDS"), ("qwen4:35b-a3b-swift", 8.0, 64.0, "RAM OFFLOAD")):
     _badge = fm.model_fit_badge(_specs_by_key[_key], _vram, _ram)
     check(f"{_key} with {_vram:.0f} GB VRAM and {_ram:.0f} GB RAM: {_label}", _label in _badge, f"({_badge})")
 

@@ -197,6 +197,7 @@ _BUILTIN_FILENAME_TAGS: dict[str, str] = {
     "qwen4-35b-a3b-ud-q4_k_xl-00001-of-00002.gguf": "qwen4:35b-a3b",
     "qwen4-35b-a3b-q4_k_m-00001-of-00002.gguf": "qwen4:35b-a3b",
     "qwen4-35b-a3b-q4_k_m.gguf": "qwen4:35b-a3b",
+    "swift-qwen4-35b-a3b-gsq-rco-iq3_xxs-00001-of-00002.gguf": "qwen4:35b-a3b-swift",
 }
 
 

@@ -15,8 +15,8 @@ and the quick start see the [README](../README.md).
   (NVIDIA) or ROCm (AMD). CPU-only works, but slowly. Plan for 16 GB or more if
   you want several loaded models at once or contexts above 100k tokens.
 - 32 GB of system RAM or more if large MoE models should run partly on the CPU.
-- Disk: about 10 GB for the starter set of three small models, about 93 GB for all
-  10 models of the [download catalog](#download-catalog).
+- Disk: about 10 GB for the starter set of three small models, about 108 GB for all
+  11 models of the [download catalog](#download-catalog).
 - Optional: Git, and Docker for web search through SearXNG.
 - Optional on Windows: Git for Windows or the Windows Core Utils
   (`winget install Microsoft.CoreUtils`). Models like to write `grep`, `sed` and
@@ -388,6 +388,7 @@ RAM. `python deploy/recommend_models.py --plan` shows the suggestion,
 | `qwen3.6:35b-a3b-mtp` | unsloth/Qwen3.6-35B-A3B-MTP-GGUF | Large MoE coder: 24 GB, or 8 GB with 32 GB RAM | 18.2 GB + 0.9 GB mmproj |
 | `inkling-2-mini` | ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF | MoE coder with vision: 16 GB, or 8 GB with 32 GB RAM | 9.8 GB + 0.6 GB mmproj |
 | `qwen4:35b-a3b` | ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF | Newest large MoE coder with vision: 32 GB, or 8 GB with 48–64 GB RAM | 15.5 GB + 21.8 GB n-gram + 0.9 GB mmproj |
+| `qwen4:35b-a3b-swift` | ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF | Finetune of `qwen4:35b-a3b` that thinks shorter, same needs | 15.5 GB + 21.8 GB n-gram + 0.9 GB mmproj, shared with `qwen4:35b-a3b` |
 
 Which ones to pick:
 
@@ -396,7 +397,8 @@ Which ones to pick:
 - **8 GB VRAM, up to 24 GB RAM:** the starter set, plus
   `nvidia-nemotron-3.5-bolt:e4b` or `qwen3.5:9b-mtp`.
 - **8 GB VRAM, 32 GB RAM or more:** additionally `qwen3.6:35b-a3b-mtp` or
-  `inkling-2-mini`, and from 48 GB RAM `qwen4:35b-a3b`.
+  `inkling-2-mini`, and from 48 GB RAM `qwen4:35b-a3b` or
+  `qwen4:35b-a3b-swift`.
 - **12 GB VRAM or more:** the same models with more of them on the GPU.
 
 Vision files and draft models are downloaded together with their model. Models you

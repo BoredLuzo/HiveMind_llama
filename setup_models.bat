@@ -85,8 +85,8 @@ echo  HOW TO PROCEED
 echo  ====================================================================
 echo.
 echo    [E]  essential set - the 3 recommended default models above
-echo    [S]  pick single models from the full catalog [1]-[10] (any model can be tried)
-echo    [D]  everything missing from the catalog (all 10 models)
+echo    [S]  pick single models from the full catalog (any model can be tried)
+echo    [D]  everything missing from the catalog
 echo    [C]  add your own model, with a config
 echo    [R]  register an existing models folder, no download
 echo    [A]  abort

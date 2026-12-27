@@ -421,6 +421,36 @@ SPECS: list[dict] = [
             },
         ],
     },
+    {
+        # UkisAI's finetune of the entry above: same size, needs and settings,
+        # fewer thinking tokens. Its repo bundles the 41 GB BF16 table as second
+        # split file; the Q8_0 one below is the same file as ISTA's.
+        "key": "qwen4:35b-a3b-swift",
+        "tag": "qwen4:35b-a3b-swift",
+        "tier": "Flagship MoE / 32+ GB VRAM or 8 GB+48-64 GB RAM (35B Qwen4 Swift, shorter thinking)",
+        "disk_gb": "~38.2 GB",
+        "hw_req": "32+ GB VRAM  OR  8-16 GB VRAM + 48-64 GB RAM (CPU-MoE RAM-Offload)",
+        "role_hint": "Upgrade: Qwen4 35B-A3B finetuned to think shorter, Coder + Vision",
+        "desc": "Swift Qwen4 35B A3B GSQ-RCO IQ3_XXS (thinks shorter than Qwen4, ~15.5GB + 21.8GB n-gram + mmproj, MTP)",
+        "repo": "ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF",
+        "file_regex": [
+            r"(?i)^swift-qwen4-35b-a3b-gsq-rco-iq3_xxs-00001-of-00002\.gguf$",
+        ],
+        "mmproj_regex": [
+            r"(?i)^mmproj-qwen4-35b-a3b-bf16\.gguf$",
+        ],
+        "mmproj_dest": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+        "sidecar": [
+            {
+                "repo": "ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf_file",
+                "dest_name": "Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf",
+                "size": 21760487616,
+                "required": True,
+                "note": "n-gram table Q8_0 (the model's second split file; ~21.8GB, BF16 would be 41GB)",
+            },
+        ],
+    },
 ]
 
 # Hardware-tier recommendation plan (VRAM x System RAM) shared by
@@ -459,7 +489,7 @@ HARDWARE_TIERS: list[dict] = [
         "label": "8 GB VRAM + 32+ GB RAM (Hybrid CPU-MoE Capable)",
         "summary": "8 GB defaults run 100% in GPU VRAM (fast). Heavy MoEs work ONLY because your 32+ GB System RAM holds CPU-offloaded experts.",
         "essential": ["gemma-4:e4b-it-qat", "qwen3.5:4b-mtp", "lfm3:1.7b-qad"],
-        "upgrades": ["nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b"],
+        "upgrades": ["nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b", "qwen4:35b-a3b-swift"],
         "roles": {
             "direct / vision": "gemma-4:e4b-it-qat (+MTP) [Recommended Default, 100% GPU]",
             "duo_coder / planner": "qwen3.5:4b-mtp (+MTP) [Recommended Default, 100% GPU]",
@@ -473,7 +503,7 @@ HARDWARE_TIERS: list[dict] = [
         "label": "12-16 GB VRAM",
         "summary": "Heavy 4B-9B models stay 100% GPU-resident with huge context; large MoEs offload minimally.",
         "essential": ["gemma-4:e4b-it-qat", "qwen3.5:4b-mtp", "lfm3:1.7b-qad"],
-        "upgrades": ["nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b"],
+        "upgrades": ["nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp", "qwen3.6:35b-a3b-mtp", "inkling-2-mini", "qwen4:35b-a3b", "qwen4:35b-a3b-swift"],
         "roles": {
             "direct / vision": "gemma-4:e4b-it-qat (+MTP) [Recommended Default] or nvidia-nemotron-3.5-bolt:e4b",
             "duo_coder / planner": "qwen3.5:4b-mtp (fast GPU) or qwen3.6:35b-a3b-mtp",
@@ -487,7 +517,7 @@ HARDWARE_TIERS: list[dict] = [
         "label": "24+ GB VRAM",
         "summary": "Flagship MoEs run with maximum GPU offload alongside fast dense defaults.",
         "essential": ["gemma-4:e4b-it-qat", "qwen3.5:4b-mtp", "lfm3:1.7b-qad"],
-        "upgrades": ["qwen3.6:35b-a3b-mtp", "qwen4:35b-a3b", "inkling-2-mini", "nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp"],
+        "upgrades": ["qwen3.6:35b-a3b-mtp", "qwen4:35b-a3b", "qwen4:35b-a3b-swift", "inkling-2-mini", "nvidia-nemotron-3.5-bolt:e4b", "qwen3.5:9b-mtp"],
         "roles": {
             "direct / vision": "gemma-4:e4b-it-qat (+MTP) or nvidia-nemotron-3.5-bolt:e4b",
             "duo_coder / planner": "qwen3.6:35b-a3b-mtp (or qwen3.5:4b-mtp for max speed)",
@@ -551,6 +581,7 @@ _MOE_NEEDS = {
     "qwen3.6:35b-a3b-mtp": (24, 32),
     "inkling-2-mini": (16, 32),
     "qwen4:35b-a3b": (32, 48),
+    "qwen4:35b-a3b-swift": (32, 48),
 }
 
 
@@ -750,6 +781,25 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _link_same_file(repo: str, f: dict, dest: Path, local_files: dict[str, Path]) -> bool:
+    """Two models can share a file, such as an n-gram table: when it is already
+    there (same sha256), it gets a second name, without download or disk space."""
+    size = int(f.get("size") or 0)
+    twin = next((p for p in local_files.values() if size and p.is_file() and p.stat().st_size == size), None)
+    if twin is None or dest.exists():
+        return False
+    print(f"    Comparing with {twin.name}, which has the same size...")
+    sha256 = _hf_lfs_sha256(repo, str(f["path"])).lower()
+    try:
+        if not sha256 or _sha256_file(twin) != sha256:
+            return False
+        os.link(twin, dest)
+    except OSError:  # another drive or a file system without links
+        return False
+    print(f"    Same file, no download needed: {dest.name}")
+    return True
 
 
 def download_file(repo: str, f: dict, dest_dir: Path, auto_yes: bool,
@@ -1466,8 +1516,10 @@ def main() -> int:
                 _mm_plan_dest = spec.get("mmproj_dest") or Path(_mm_plan["path"]).name
                 print(f"    Projector (Vision): {_mm_plan['path']} -> {_mm_plan_dest}")
 
-        shards = collect_split_shards(files, main_file) + [
-            _sc for _sc in (spec.get("sidecar") or []) if _sc.get("required")]
+        _required = [_sc for _sc in (spec.get("sidecar") or []) if _sc.get("required")]
+        _named = {_sc.get("dest_name") for _sc in _required}  # wins over a part of the repo with that name
+        shards = [_sh for _sh in collect_split_shards(files, main_file)
+                  if Path(_sh["path"]).name not in _named] + _required
         if len(shards) > 1:
             if args.list_only:
                 for _si, _sh in enumerate(shards, 1):
@@ -1513,15 +1565,16 @@ def main() -> int:
                     if _shards_ok:
                         for _si, _sh in enumerate(_pending_shards, 1):
                             print(f"    Shard {_si}/{len(_pending_shards)}: {Path(_sh['path']).name}")
+                            _sh_name = _sh.get("dest_name") or Path(_sh["path"]).name
                             try:
-                                _ok = download_file(repo, _sh, mdir, auto_yes=True)
+                                _ok = (_link_same_file(repo, _sh, mdir / _sh_name, local_files)
+                                       or download_file(repo, _sh, mdir, auto_yes=True))
                             except (OSError, http.client.HTTPException) as _dl_err:
                                 print(f"    [ERROR] shard download failed: {_dl_err}")
                                 _ok = False
                             if not _ok:
                                 _shards_ok = False
                                 break
-                            _sh_name = _sh.get("dest_name") or Path(_sh["path"]).name
                             local_files[_sh["path"].lower()] = mdir / _sh_name
                             local_files[_sh_name.lower()] = mdir / _sh_name
                 if not _shards_ok:

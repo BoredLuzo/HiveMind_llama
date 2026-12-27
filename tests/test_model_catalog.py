@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -420,5 +421,24 @@ if q4:
               and Path(_mj_q4.get("qwen4_mmproj", "")).name == _mm_q4.name
               and not any(Path(v).name == _s2.name for v in _mj_q4.values()),
               f"({_mj_q4})")
+
+# ── Swift, a finetune of the same model, next to the normal one ─────────────
+swift, SWIFT, SWIFT_FILE = specs.get("qwen4:35b-a3b-swift"), "qwen4:35b-a3b-swift", "Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+check("Swift Qwen4 is in the catalog as optional upgrade", swift is not None and SWIFT not in fm.ESSENTIAL_KEYS)
+if swift and q4:
+    from backend import llama_models as _lm_sw
+    from model_configs import models_registry as _mr_sw
+    check("each file belongs to one of the two only",
+          fm._spec_matches_file(swift, Path(SWIFT_FILE)) and not fm._spec_matches_file(q4, Path(SWIFT_FILE))
+          and not fm._spec_matches_file(swift, Path("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf")))
+    check("Swift gets the profile of the normal model", _mr_sw.get_profile(SWIFT) == _mr_sw.get_profile("qwen4:35b-a3b"))
+    with _tempfile_q4.TemporaryDirectory() as _tmp_sw, mock.patch.object(fm, "ROOT", Path(_tmp_sw)):
+        for _name in (SWIFT_FILE, _s1.name, _mm_q4.name):
+            (Path(_tmp_sw) / _name).write_bytes(b"x")
+        fm.write_models_json(Path(_tmp_sw), out=Path(_tmp_sw) / "models.json")
+        _mj_sw = _json_q4.loads((Path(_tmp_sw) / "models.json").read_text(encoding="utf-8"))
+    check("both are registered next to each other", Path(_mj_sw.get(SWIFT, "")).name == SWIFT_FILE
+          and Path(_mj_sw.get("qwen4:35b-a3b", "")).name == _s1.name, str(_mj_sw))
+    check("a file copied in by hand gets the same name", _lm_sw._BUILTIN_FILENAME_TAGS.get(SWIFT_FILE.lower()) == SWIFT)
 
 sys.exit(h.finish("model_catalog"))

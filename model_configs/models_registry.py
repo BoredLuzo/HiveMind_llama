@@ -243,7 +243,7 @@ _QUANT_VARIANT_SEGMENT_RE = re.compile(
     r"i?q\d+(?:_(?:[kmsl01]|xs|xl|xxl|nl|xxs|im))*|mxfp\d+|ptq\d+(?:_\d+)?|bf16|fp?16|fp?32|"
     r"ud|qat|qad|im|imatrix|moe|gsq|rco|\d+gb|"
     r"[kmsl]|xs|xl|xxl|nl|[01]|"
-    r"verbose|balanced|heretic|abliterated|obliterated|uncensored"
+    r"verbose|balanced|heretic|abliterated|obliterated|uncensored|swift"
     r")$",
     re.IGNORECASE,
 )
