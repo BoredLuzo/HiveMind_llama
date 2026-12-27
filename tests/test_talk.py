@@ -13,6 +13,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -29,6 +30,9 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 import server
+from backend import llama_models, model_ready
+from backend.llama_client import manager
+from backend.llama_manager_utils import _needs_mmproj
 from context.chat import init_chat_context
 from core import state
 from infra import run_control, security
@@ -235,6 +239,28 @@ def without_a_pause_finder() -> None:
     engine.close()
 
 
+def a_llama_cpp_model() -> None:
+    """Only "talk: on" is set, the projector lies next to the model."""
+    asked = {}
+
+    async def load(model, **how):
+        asked.update(how)
+        raise RuntimeError("no model in a test")
+
+    def loads_it(caps: dict, projector: Path | None) -> bool:
+        models_registry.save_user_profile(MODEL, {"model": MODEL, "capabilities": caps})
+        with mock.patch.object(manager, "ensure_loaded", load), mock.patch.object(model_ready, "model_problem", return_value=None), \
+                mock.patch.object(llama_models, "resolve_mmproj_path", return_value=projector), open_talk() as page:
+            until(page, "talk.error")
+        return _needs_mmproj(MODEL, vision=asked["vision"])
+
+    there = TMP / "mmproj-talker.gguf"
+    check("the projector it hears through is loaded", loads_it({"realtime": True}, there))
+    check("also when it cannot see", loads_it({"realtime": True, "vision": False}, there))
+    check("a typed message does not load it", not _needs_mmproj(MODEL, vision=False))
+    check("without one the loaded model is taken as it is", not loads_it({"realtime": True}, None) and asked["vision"] is False)
+
+
 def main() -> int:
     server.app.router.on_startup.clear()  # no model, tray or gateway in a test
     server.app.router.on_shutdown.clear()
@@ -248,6 +274,7 @@ def main() -> int:
         how_it_ends(engine)
         without_a_pause_finder()
         set_up()
+        a_llama_cpp_model()
         engine.close()
     return h.finish("talk")
 

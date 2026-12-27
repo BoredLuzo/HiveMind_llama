@@ -317,9 +317,10 @@ def _needs_mmproj(model: str, vision: bool = False) -> bool:
     try:
         from model_configs.models_registry import get_profile as _gp
         _prof = _gp(model) or {}
-        if _prof.get("mmproj_filename") or ((_prof.get("capabilities") or {}).get("vision") is True):
+        _caps = _prof.get("capabilities") or {}
+        if _prof.get("mmproj_filename") or _caps.get("vision") is True or _caps.get("realtime"):  # it hears through it
             return want_attach
-        if (_prof.get("capabilities") or {}).get("vision") is False and not _prof.get("mmproj_filename"):
+        if _caps.get("vision") is False:
             return False
     except (ImportError, AttributeError, TypeError, ValueError) as _e:
         logger.debug("_needs_mmproj registry check failed for %s: %s", model, _e)

@@ -136,18 +136,25 @@ def user_file_problems() -> list[str]:
     """What keeps an engine file in ``model_configs/user`` from working, one line each."""
     from backend.model_ready import model_problem
     from model_configs import models_registry
-    out = []
+    out: list[str] = []
+    first: dict[str, str] = {}  # model -> its file
     for path in sorted(models_registry.USER_DIR.glob("*.json")):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+            data = models_registry.read_file(path)
+        except json.JSONDecodeError as exc:
             out.append(f"{path.name} is not valid JSON: {exc}. Write paths with / instead of \\.")
             continue
+        except (OSError, ValueError) as exc:
+            out.append(f"{path.name}: {exc}")
+            continue
+        model = models_registry._canonical_from_file(path, data)
+        if (other := first.setdefault(model.casefold(), path.name)) != path.name:
+            out.append(f"{path.name}: {other} is for {model} too. Keep one of the two files.")
         gguf = str(data.get("gguf") or "").strip()
         if gguf and not Path(gguf).is_file():
             out.append(f"{path.name}: the model file does not exist: {gguf}")
         elif gguf or data.get("server_bin"):
-            problem = model_problem(models_registry._canonical_from_file(path, data))
+            problem = model_problem(model)
             if problem:
                 out.append(f"{path.name}: {problem.reason}")
     return out

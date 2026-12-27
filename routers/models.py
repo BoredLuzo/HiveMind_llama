@@ -1,6 +1,5 @@
 """Models API-Router."""
 import asyncio
-import json
 import logging
 import math
 
@@ -402,7 +401,7 @@ def _keep_hidden_entries(clean_model: str, payload: dict) -> None:
     """Carry over what the dialog cannot show, such as the program of an own engine:
     a save replaces the whole file."""
     path = _models_registry._find_in_dir(_models_registry.USER_DIR, clean_model)
-    old = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    old = _models_registry.read_file(path) if path else {}
     for key, val in old.items():
         if key not in payload and _validate_user_profile_payload({key: val}, clean_model)[1]:
             payload[key] = val

@@ -85,9 +85,22 @@ def _canonical_from_file(path: Path, data: dict) -> str:
     return stem
 
 
+def read_file(path: Path) -> dict:
+    """The config in `path`. People write these by hand: a ValueError says what is wrong."""
+    data = json.loads(path.read_text(encoding="utf-8-sig"))  # some Windows editors put a mark in front
+    if not isinstance(data, dict):
+        raise ValueError("the file must hold one object in { }")
+    if not isinstance(data.get("capabilities") or {}, dict):
+        raise ValueError('"capabilities" must be an object, for example {"realtime": true}')
+    port = data.get("external_port")
+    if port and not (str(port).isdecimal() and int(port) <= 65535):
+        raise ValueError('"external_port" must be a whole number from 1 to 65535')
+    return data
+
+
 def _load_file(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return read_file(path)
     except Exception as e:
         logger.warning("models_registry: config %s not readable: %s", path.name, e)
         return {}
@@ -708,7 +721,7 @@ def _find_in_dir(directory: Path, model_name: str) -> Path | None:
         return None
     for p in sorted(directory.glob("*.json")):
         try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
+            raw = json.loads(p.read_text(encoding="utf-8-sig"))
         except (OSError, json.JSONDecodeError, ValueError):
             continue
         if isinstance(raw, dict) and _canonical_from_file(p, raw).casefold() == want:
@@ -948,7 +961,7 @@ def upsert_profile(model_name: str, patch: dict) -> Path:
     existing_path = _find_in_dir(_MODELS_DIR, clean)
     if existing_path and existing_path.is_file():
         try:
-            base = json.loads(existing_path.read_text(encoding="utf-8"))
+            base = json.loads(existing_path.read_text(encoding="utf-8-sig"))
             if not isinstance(base, dict):
                 base = {}
         except (OSError, json.JSONDecodeError, ValueError):

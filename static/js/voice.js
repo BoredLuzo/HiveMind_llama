@@ -1041,13 +1041,13 @@ function _syncMicBtn() {
   btn.style.display = (S.sttEnabled || mode === 'talk') ? 'flex' : 'none';
   if (btn.classList) btn.classList.toggle('mic-direct', direct);
   btn.style.borderColor = direct ? '#6ee7a8' : '';
+  var other = mode === 'talk' ? (S.sttDirectAudio ? 'send a recording instead' : 'dictate instead')
+    : talkCapable() ? 'talk with the model' : mode === 'clip' ? 'switch to STT' : 'switch to Direct Audio';
   btn.title = {
-    talk: 'Talk with the model - click to start, click again to end'
-      + (S.sttEnabled ? '; right-click to dictate instead' : ''),
-    clip: 'Direct voice to model (input_audio) - click to record, click again to send; right-click to switch to STT',
-    dictate: 'Dictate a message (STT) - click to record, click again to stop; right-click to '
-      + (talkCapable() ? 'talk with the model' : 'switch to Direct Audio')
-  }[mode];
+    talk: 'Talk with the model - click to start, click again to end',
+    clip: 'Direct voice to model (input_audio) - click to record, click again to send',
+    dictate: 'Dictate a message (STT) - click to record, click again to stop'
+  }[mode] + (S.sttEnabled ? '; right-click to ' + other : '');
 }
 
 function voiceToggleMicMode(ev) {
@@ -1057,7 +1057,8 @@ function voiceToggleMicMode(ev) {
     if (!S.sttEnabled) { showStatus('To dictate, turn on "Speech to text" in the Voice card (Configs)'); return false; }
     _hmStorageSet('hm_mic_dictate', _micMode() === 'talk' ? '1' : '');
     _syncMicBtn();
-    showStatus(_micMode() === 'talk' ? 'Microphone: talk with the model' : 'Microphone: dictate a message');
+    showStatus('Microphone: ' + {talk: 'talk with the model', clip: 'send a recording to the model',
+                                 dictate: 'dictate a message'}[_micMode()]);
     return false;
   }
   S.sttDirectAudio = !S.sttDirectAudio;

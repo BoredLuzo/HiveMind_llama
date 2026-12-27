@@ -146,6 +146,7 @@ class _Talk:
 
     async def hold(self) -> None:
         from backend.llama_client import manager
+        from backend.llama_models import resolve_mmproj_path
         from backend.model_ready import first_model_problem
         from core import state
         from core.direct_runner import unpin_previous_direct_model
@@ -161,11 +162,11 @@ class _Talk:
             workspace=self._workspace(state.settings),
             get_num_ctx=lambda m, role: state._get_num_ctx_with_source(m, role)[0])
         await unpin_previous_direct_model(model)
-        profile = get_profile(model) or {}
+        own_engine = (get_profile(model) or {}).get("server_bin")
         port = await manager.ensure_loaded(
             model, num_ctx=self.ctx.get_num_ctx(model, "direct") or 8192,
-            # llama.cpp hears through the projector
-            vision=bool(profile.get("mmproj_filename")) and not profile.get("server_bin"))
+            # llama.cpp hears through the projector; asking for one that is not there loads the model anew each time
+            vision=not own_engine and bool(await asyncio.to_thread(resolve_mmproj_path, model)))
         self.slot = manager.get_slot_by_port(port)  # None: the user runs this engine
         pin = self.slot is not None and not self.slot.pinned
         if pin:

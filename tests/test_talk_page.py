@@ -195,10 +195,14 @@ def held_button(page, engine: TalkEngine) -> None:
     page.wait_for_timeout(200)
     check("without a pause finder nothing is sent on its own", not engine.sound)
     box = page.locator("#mic-btn").bounding_box()
-    page.mouse.move(box["x"] + 10, box["y"] + 10)
-    page.mouse.down()
-    page.wait_for_timeout(500)
-    page.mouse.up()
+
+    def hold() -> None:
+        page.mouse.move(box["x"] + 10, box["y"] + 10)
+        page.mouse.down()
+        page.wait_for_timeout(500)
+        page.mouse.up()
+
+    hold()
     kinds = [engine.next()["type"] for _ in range(4)]
     check("holding the button sends, letting go asks", len(engine.sound) > 10
           and kinds == ["response.cancel", "input_audio_buffer.clear", "input_audio_buffer.commit",
@@ -209,6 +213,14 @@ def held_button(page, engine: TalkEngine) -> None:
     engine.send(type="response.done", response={"id": "rb1", "status": "completed"})
     page.wait_for_timeout(300)
     check("the talk is still on", page.evaluate("!!S.talk"))
+    hold()
+    answer(engine, "b2", "Hello again.", 1)
+    engine.send(type="conversation.item.input_audio_transcription.completed", item_id="u2", transcript="And now?")
+    engine.send(type="response.done", response={"id": "rb2", "status": "completed"})
+    page.wait_for_timeout(300)
+    lines = page.evaluate("[...document.querySelectorAll('#chat .bubble, #chat .coder-md-text')].map(e => e.textContent)")
+    check("every round has its own question, a late transcript finds it",
+          lines == ["\U0001f3a4 Audio clip", "Hello.", "And now?", "Hello again."], str(lines))
     page.click("#mic-btn")
     check("a short tap ends it", engine.gone.wait(5) and page.evaluate("!S.talk"))
 
@@ -267,7 +279,15 @@ def other_ways(page, engine: TalkEngine) -> None:
     check("a right click swaps it for dictation", page.evaluate("_micMode()") == "dictate")
     page.click("#mic-btn", button="right")
     check("and back", page.evaluate("_micMode()") == "talk")
-    page.evaluate("S.sttDirectAudio = true; S.duplexEnabled = false")
+    page.evaluate("S.sttDirectAudio = true; _syncMicBtn()")
+    says = []
+    for _ in range(2):
+        says.append(page.get_attribute("#mic-btn", "title").split("right-click to ")[1])
+        page.click("#mic-btn", button="right")
+        says.append(page.inner_text("#status-el").split("Microphone: ")[-1].strip())
+    check("with direct audio the texts say what a right click does", says == [
+        "send a recording instead", "send a recording to the model", "talk with the model", "talk with the model"], str(says))
+    page.evaluate("S.duplexEnabled = false")
     check("without Duplex the model gets the clip as before", page.evaluate("_micMode()") == "clip")
     page.evaluate("S.sttDirectAudio = false")
     check("or the dictation", page.evaluate("_micMode()") == "dictate")

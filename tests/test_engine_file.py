@@ -77,6 +77,37 @@ def main() -> int:
         for f in user.iterdir():
             f.unlink()
         check("deleting the files removes the engines", rescan() == before)
+
+        def write(name: str, **profile) -> None:
+            (user / name).write_text(json.dumps({"external_port": 8099, **profile}), encoding="utf-8")
+
+        can_talk = {"realtime": True}
+        write("good.json", model="good:custom", capabilities=can_talk)
+        wrong = {"a list": "[]", "a text": '"x"', "nothing": "null",
+                 "capabilities": '{"model": "bad:custom", "external_port": 8098, "capabilities": ["realtime"]}',
+                 **{f"port {p}": '{"model": "bad:custom", "external_port": %s}' % p
+                    for p in ('"abc"', "[8099]", "true", "80.5", "70000", "-1")}}
+        for what, content in wrong.items():
+            (user / "bad.json").write_text(content, encoding="utf-8")
+            answer = page.post("/models/rescan").json()
+            told = answer.get("problems") or [""]
+            check(f"a file with a wrong value is named and left out: {what}",
+                  answer["ok"] and len(told) == 1 and told[0].startswith("bad.json: ") and "bad:custom" not in answer["models"]
+                  and engines() == [{"name": "good:custom", "file": "good.json"}], str(answer))
+        (user / "bad.json").write_text(wrong["capabilities"], encoding="utf-8")
+        refused = page.put("/models/profile/bad:custom", json={"num_ctx": 4096})
+        check("saving over it is refused, its content stays", refused.status_code == 400 and "capabilities" in refused.json()["error"]
+              and (user / "bad.json").read_text("utf-8") == wrong["capabilities"], refused.text)
+        (user / "bad.json").unlink()
+
+        (user / "good.json").write_text(json.dumps(
+            {"model": "good:custom", "external_port": 8099, "capabilities": can_talk}), encoding="utf-8-sig")
+        check("a file with a byte order mark works", problems() == [] and len(engines()) == 1)
+        saved = page.put("/models/profile/good:custom", json={"num_ctx": 4096})
+        check("and can be saved", saved.json().get("profile", {}).get("external_port") == 8099, saved.text)
+        write("twin.json", model="Good:custom")
+        check("two files for one model are named", problems() == [
+            "twin.json: good.json is for Good:custom too. Keep one of the two files."], str(problems()))
     lm.invalidate_caches()
     models_registry.refresh()
     return h.finish("engine_file")

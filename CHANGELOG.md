@@ -8,6 +8,7 @@
 - **The Voice card has two parts, "Built in" and "Duplex".** Settings that are rarely needed are folded, the lists keep built-in models and your own engines apart, and the hint names the default of the machine instead of the chosen model.
 
 ### Fixed
+- **A mistake in a file of `model_configs/user/` stays with that file.** A wrong value, such as a list instead of an object or a port that is no number, is named by *Rescan GGUFs* and the file is left out. Files saved with a byte order mark work, and two files for one model are named.
 - **Settings are saved again after quick changes.** Three changes within a moment, while the server was slow to answer, left the page in a state in which it saved no setting at all until it was reloaded.
 - **"Speech to text": the chosen model stays chosen.** The list jumped back to the old model, Download could fetch the wrong one, and "(not installed)" stayed after a download. Threads and the longest recording are shown as you saved them.
 

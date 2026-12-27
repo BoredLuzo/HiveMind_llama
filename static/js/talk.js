@@ -241,6 +241,8 @@ var _TALK_ON = {
     S.currentRunId = m.run_id;
     t.outCtx = new AudioContext({sampleRate: m.out_rate});  // the rate of the voice: pieces join without a seam
     t.inCtx = new AudioContext();
+    // the click was before the model loaded: a strict browser may start them paused
+    [t.outCtx, t.inCtx].forEach(function(c) { c.resume().catch(function() {}); });
     t.inCtx.audioWorklet.addModule('/static/talk_mic.js').then(function() {
       if (S.talk !== t) return;
       var node = new AudioWorkletNode(t.inCtx, 'talk-mic', {processorOptions: {rate: m.in_rate}});
@@ -404,6 +406,7 @@ function _talkLetGo() {
   if (!t.spoke) return;
   _talkSend({type: 'input_audio_buffer.commit'});
   _talkSend({type: 'response.create'});
+  t.held = null;  // a new question, also when the engine never named the last one
   _talkUser('');
   _talkShow('think');
 }
