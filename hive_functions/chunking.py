@@ -663,16 +663,26 @@ class ChunkState:
         str
             The coder input prompt.
         """
+        # The text the last part ends with is the answer to the user. Without this it
+        # spoke only of its own part ("no changes needed") after part 1 had made them.
+        closing = ""
+        if subtask and n_items > 1 and di == n_items - 1:
+            closing = (
+                "\n\n[CLOSING ANSWER] This is the last subtask: the text you end with goes to the user "
+                "and is about the whole run, not only about this subtask.\n"
+                f"Done earlier in this run: {'; '.join(self.done_tasks) or 'nothing'}\n"
+                f"Files changed in this run so far: {', '.join(self.written_files) or 'none'}"
+            )
         if self.fix_override:
             _override = self.fix_override
             self.fix_override = None
-            return _override
+            return _override + closing
 
         if not subtask:
             # Non-chunking mode — caller builds its own input
             return ""
 
-        return build_chunk_context(
+        context = build_chunk_context(
             user_input=user_input,
             explore_ctx=explore_ctx,
             done_tasks=self.done_tasks,
@@ -686,7 +696,8 @@ class ChunkState:
             explore_cap=explore_cap,
             static_map_chars=static_map_chars,
             known_files=known_files,
-        ) or ""
+        )
+        return context + closing if context else ""
 
     # ------------------------------------------------------------------ #
     #  File / output tracking

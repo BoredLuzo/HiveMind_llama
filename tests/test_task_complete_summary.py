@@ -70,6 +70,28 @@ def test_task_complete_arg_parsing() -> None:
           "Build: passing" in r_bool and "  - True" not in r_bool, r_bool)
 
 
+def test_last_part_answers_for_the_whole_run() -> None:
+    """A run in two parts: part 1 changed the file, part 2 had nothing left to do and told the user so."""
+    from hive_functions.chunking import ChunkState
+
+    def told(di: int, n_items: int = 2, fix: str | None = None) -> str:
+        cs = ChunkState()
+        cs.done_tasks.append("Rename the button")
+        cs.record_written_file("app/button.js")
+        cs.fix_override = fix
+        parts = ["Rename the button", "Check the page"][:n_items]
+        return cs.prepare_coder_input(user_input="Rename it", explore_ctx="", subtask=parts[di], di=di,
+                                      n_items=n_items, all_subtasks=parts)
+
+    for name, text in (("the last part", told(1)), ("a repair of the last part", told(1, fix="Test x fails"))):
+        note = text[text.rfind("[CLOSING ANSWER]"):] if "[CLOSING ANSWER]" in text else ""
+        check(f"3a {name} knows what the run changed and that its closing text is about all of it",
+              "whole run" in note and "Rename the button" in note and "app/button.js" in note, text[-300:])
+    check("3b a repair still starts with its own task", told(1, fix="Test x fails").startswith("Test x fails"))
+    check("3c an earlier part gets no such note", "[CLOSING ANSWER]" not in told(0))
+    check("3d nor does a run in one piece", "[CLOSING ANSWER]" not in told(0, n_items=1))
+
+
 def test_final_summary_turn_helper() -> None:
     from core import duo_runner as dr
 
@@ -207,6 +229,7 @@ def test_final_summary_turn_helper() -> None:
 
 if __name__ == "__main__":
     test_task_complete_arg_parsing()
+    test_last_part_answers_for_the_whole_run()
     test_final_summary_turn_helper()
     print(f"\nResult: {passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
