@@ -1473,7 +1473,8 @@ async def _inline_tool_undo_last(args: dict, workspace: Path, workspace_lock: st
     if not _tx.has_changes:
         return _tool_error_response(
             "UNDO_LAST_NO_CHANGES",
-            "No file changes in the current round to undo.",
+            "The tools changed no file in this round, so nothing was undone. "
+            "Changes from an earlier round or run are still there; tell the user, git can take them back.",
             tool="undo_last" )
     if _path_arg:
         _rp = _inline_resolve_path(workspace, _path_arg)
@@ -1492,7 +1493,8 @@ async def _inline_tool_undo_last(args: dict, workspace: Path, workspace_lock: st
         return f"[undo_last: restored {len(_restored)} file(s): {', '.join(_restored[:10])}]"
     return _tool_error_response(
         "UNDO_LAST_NO_CHANGES",
-        "No file changes in the current round to undo.",
+        "The tools changed no file in this round, so nothing was undone. "
+            "Changes from an earlier round or run are still there; tell the user, git can take them back.",
         tool="undo_last" )
 
 
