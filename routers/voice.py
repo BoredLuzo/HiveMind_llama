@@ -354,17 +354,28 @@ async def documents_extract(request: Request):
         return JSONResponse(exc.as_dict(), status_code=400)
 
 
+def _package_missing(exc: ImportError) -> JSONResponse:
+    """An update by hand (git pull) brings no Python packages."""
+    return JSONResponse({"ok": False, "error": f"{exc}. Run install.bat or install.sh again."}, status_code=503)
+
+
 @router.get("/talk/status")
 async def talk_status():
     """Duplex: the engines there are, and what keeps the chosen one from talking."""
-    from core import talk
+    try:
+        from core import talk
+    except ImportError as exc:
+        return _package_missing(exc)
     return await talk.status(load_settings())
 
 
 @router.post("/talk/engine")
 async def talk_add_engine(req: Request):
     """Add an engine that is already running on this PC: {"name", "port"}."""
-    from core import talk
+    try:
+        from core import talk
+    except ImportError as exc:
+        return _package_missing(exc)
     try:
         body = await req.json()
         name = await asyncio.to_thread(talk.add_running_engine, str(body.get("name") or ""), int(body.get("port") or 0))

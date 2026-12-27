@@ -284,7 +284,7 @@ var _TALK_ON = {
   'tool_result': function(m, t) { _talkTool(m, t.tools.shift()); _talkSave(); },
   'response.done': function(m, t) {
     if ((m.response || {}).status === 'failed') showStatus('The engine could not answer.');
-    var goesOn = t.called || t.tools.length;  // with the result of a tool, which may be there already
+    var goesOn = t.called || t.tools.indexOf(S.curAgent) >= 0;  // with the result of its tool, which may be there already
     t.called = false;
     if (!goesOn) _talkCloseAnswer();
     if (t.cur) { t.cur.done = true; _talkPlayed(t); }
@@ -328,6 +328,7 @@ async function duplexRefresh(rescan) {
       await loadModels();
     }
     var st = await (await fetch('/talk/status', {cache: 'no-store'})).json();
+    if (st.error) throw new Error(st.error);
     var own = st.engines.filter(function(e) { return e.name === S.duplexModel; })[0];
     if (!S.duplexModel && st.engines.length) {  // the first one needs no choosing
       S.duplexModel = st.engines[0].name;

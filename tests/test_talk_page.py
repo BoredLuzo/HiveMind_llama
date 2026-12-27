@@ -170,10 +170,21 @@ def free_hands(page, engine: TalkEngine) -> None:
                 name="run_bash", arguments='{"command": "rm -rf keep"}')
     page.wait_for_selector("#ask-user-card")
     engine.send(type="response.done", response={"id": "r9", "status": "completed"})  # here the voice was
+    engine.send(type="input_audio_buffer.speech_stopped", item_id="u4", silence_ms=400)
+    engine.send(type="conversation.item.input_audio_transcription.completed", item_id="u4", transcript="Two plus two?")
+    answer(engine, "a5", "Four.", 0)
+    engine.send(type="response.done", response={"id": "ra5", "status": "completed"})
+    check("a question while a tool waits gets a whole answer", soon(
+        lambda: (page.wait_for_timeout(10), page.evaluate("!S.curAgent && S.talk.state === 'listen'"))[1]))
     page.click("#ask-user-card >> text=Decline")
     declined = [engine.next(), engine.next()]
     check("a risky command is decided on the page", "DECLINED" in str(declined[0]).upper()
           and declined[1]["type"] == "response.create", str(declined))
+    answer(engine, "a6", "Then not.", 0)
+    engine.send(type="response.done", response={"id": "ra6", "status": "completed"})
+    page.wait_for_timeout(200)
+    last = [e.inner_text() for e in page.locator("#chat .abody").all()][-2:]
+    check("what the tool leads to is an answer of its own", last == ["Four.", "Then not."], str(last))
 
     page.wait_for_function("!S.agentPaused")
     page.fill("#input", "And typed?")
@@ -187,7 +198,7 @@ def free_hands(page, engine: TalkEngine) -> None:
           and hint() == "Message...", hint())
     check("everything said is saved", soon(
         lambda: [t for r, t in saved() if r == "user"] == ["Tell me a story", "What time is it?", "Thanks a lot",
-                                                           "And typed?"]), str(saved()))
+                                                           "Two plus two?", "And typed?"]), str(saved()))
 
 
 def held_button(page, engine: TalkEngine) -> None:
@@ -268,6 +279,10 @@ def the_card(page, engine: TalkEngine) -> None:
     page.click("#duplex-remove-btn")
     check("removing it goes back to the other one", soon(lambda: page.evaluate(chosen) == MODEL and "Ready" in status()), status())
     check("its file is gone", not (models_registry.USER_DIR / "second_custom.json").exists())
+    page.route("**/talk/status", lambda r: r.fulfill(status=503, json={"error": "No module named 'websockets'."}))
+    page.evaluate("duplexRefresh()")
+    check("a missing package is named", soon(lambda: "'websockets'" in status()), status())
+    page.unroute("**/talk/status")
     page.click("#voice-card label:has(#duplex-enabled-toggle)")
     check("the switch hides the button", soon(lambda: not page.locator("#mic-btn").is_visible()
                                               and settings_module.load_settings()["duplex_enabled"] is False))

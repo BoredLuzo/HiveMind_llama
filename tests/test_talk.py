@@ -44,6 +44,7 @@ check = h.check
 HOME = {"host": "127.0.0.1:8001", "origin": "http://127.0.0.1:8001"}
 MODEL = "talker:1b"
 client = TestClient(server.app, base_url="http://127.0.0.1:8001")
+quiet = TestClient(server.app, base_url="http://127.0.0.1:8001", raise_server_exceptions=False)
 models_registry.USER_DIR = TMP / "profiles"
 
 
@@ -203,6 +204,21 @@ def set_up() -> None:
     check("removing it takes it off the list", all(e["name"] != "mine:custom" for e in status()["engines"]))
 
 
+def without_the_package() -> None:
+    """HiveMind was updated by hand and the new package is not installed."""
+    import core
+    talk = core.talk
+    with mock.patch.dict(sys.modules, {"websockets.asyncio.client": None}):
+        del sys.modules["core.talk"], core.talk
+        try:
+            answers = [quiet.get("/talk/status", headers=HOME),
+                       quiet.post("/talk/engine", json={"name": "x", "port": 8099}, headers=HOME)]
+        finally:
+            core.talk = talk
+    check("without the package the card names it", all(
+        "websockets" in a.text and "install" in a.json()["error"] for a in answers), str([a.text for a in answers]))
+
+
 def how_it_ends(engine: TalkEngine) -> None:
     with open_talk() as page:
         ready, _ = until(page, "talk.ready")
@@ -280,6 +296,7 @@ def main() -> int:
         how_it_ends(engine)
         without_a_pause_finder()
         set_up()
+        without_the_package()
         a_llama_cpp_model()
         engine.close()
     return h.finish("talk")
