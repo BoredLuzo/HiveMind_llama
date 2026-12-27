@@ -43,7 +43,7 @@ def _make_ctx(run_id: str, chat_id: str | None = None):
         events.append(dict(ev))
         return ev
 
-    ctx = SimpleNamespace(run_id=run_id, chat_id=chat_id, emit=_emit)
+    ctx = SimpleNamespace(user_input="the task", run_id=run_id, chat_id=chat_id, emit=_emit)
     return ctx, events
 
 

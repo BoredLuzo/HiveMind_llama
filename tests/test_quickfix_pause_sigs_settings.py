@@ -35,7 +35,7 @@ def _make_outer_ctx(run_id: str):
         return ev
 
     ctx = SimpleNamespace(
-        run_id=run_id,
+        user_input="the task", run_id=run_id,
         chat_id=None,
         emit=_emit,
         aborted=lambda: False,
