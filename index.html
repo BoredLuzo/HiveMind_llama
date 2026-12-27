@@ -642,6 +642,18 @@
               onchange="onSearxngHostChange(this.value)">
           </div>
 
+          <div class="ctx-row" style="padding:2px 0">
+            <div class="opt-row-left">
+              <span class="ctx-label">&#x1F310; Browser: internet pages</span>
+              <span class="opt-hint">Off = the browser tool opens only local servers and workspace files. No lock: the shell can still go online</span>
+            </div>
+            <label class="cfl-sw" style="margin:0">
+              <input type="checkbox" id="browser-internet-toggle"
+                onchange="postSettings({browser_internet_enabled:this.checked})">
+              <span class="sl"></span>
+            </label>
+          </div>
+
           <!-- Git Tools Optional + Credentials Check-Light -->
           <div id="git-tools-row" class="ctx-row" style="padding:6px 0 2px">
             <div class="opt-row-left">

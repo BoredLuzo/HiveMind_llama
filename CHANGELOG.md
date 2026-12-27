@@ -6,10 +6,13 @@
 - **Swift Qwen4 35B-A3B in the model downloader** (`qwen4:35b-a3b-swift`): a finetune that thinks shorter, with the same size and needs as the normal Qwen4, which stays. Whoever has one of the two does not download the 21.8 GB n-gram table again.
 
 ### Changed
+- **The browser tool opens pages on the internet only when you allow it** (*Tools & Optionals → Browser: internet pages*, `browser_internet_enabled`, off by default). It could be used to search the web although web search was off. Local dev servers and files of the workspace work as before, and local pages may still load libraries and fonts. It is no lock for the internet: the shell can still go online.
 - **The Voice card has two parts, "Built in" and "Duplex".** Settings that are rarely needed are folded, the lists keep built-in models and your own engines apart, and the hint names the default of the machine instead of the chosen model.
 
 ### Fixed
 - **A mistake in a file of `model_configs/user/` stays with that file.** A wrong value, such as a list instead of an object or a port that is no number, is named by *Rescan GGUFs* and the file is left out. Files saved with a byte order mark work, and two files for one model are named. A file that cannot be read is no longer written over by a save, and on Linux an engine without the right to run is named with the command that helps.
+- **The closing text of a run in several parts is about the whole run.** The last part spoke only of itself and could end with "no changes needed" although an earlier part had changed files.
+- **A redirect no longer leads the browser tool to a blocked address,** such as the private network or HiveMind itself. The guard saw only the first address. A link that is blocked now says why, the open page stays.
 - **Settings are saved again after quick changes.** Three changes within a moment, while the server was slow to answer, left the page in a state in which it saved no setting at all until it was reloaded.
 - **"Speech to text": the chosen model stays chosen.** The list jumped back to the old model, Download could fetch the wrong one, and "(not installed)" stayed after a download. Threads and the longest recording are shown as you saved them.
 

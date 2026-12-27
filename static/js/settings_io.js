@@ -1476,6 +1476,7 @@ async function loadSettings() {
     [
       ['keepawake-toggle', s.keep_awake_during_run !== false],
       ['ui-low-vram-app-toggle', s.ui_low_vram_app_window === true],
+      ['browser-internet-toggle', s.browser_internet_enabled === true],
       ['subagent-lite-toggle', S.subagentLite],
       ['tool-sandbox-toggle', S.duoToolSandbox],
       ['startup-preload-toggle', s.startup_preload_enabled === true],

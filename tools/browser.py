@@ -283,8 +283,17 @@ def _internal_loopback_ports() -> frozenset[int]:
     return frozenset(ports)
 
 
-def _check_blocked_ip(ipo, parts, *, resolved: bool = False) -> str | None:
-    """Shared IP block check for both IP literals and DNS-resolved addresses."""
+def _internet_allowed() -> bool:
+    try:
+        from core.state import settings as _st
+        return bool(_st.get("browser_internet_enabled"))
+    except ImportError:
+        return False
+
+
+def _check_blocked_ip(ipo, parts, *, resolved: bool = False, page: bool = False) -> str | None:
+    """Shared IP block check for both IP literals and DNS-resolved addresses.
+    page: the address is opened as a page, not loaded by one."""
     if isinstance(ipo, _ipa.IPv6Address) and ipo.ipv4_mapped:
         ipo = ipo.ipv4_mapped
     if ipo.version == 4 and ipo in _CGNAT_NETWORK:
@@ -311,10 +320,14 @@ def _check_blocked_ip(ipo, parts, *, resolved: bool = False) -> str | None:
                     "(loopback dev servers are allowed)")
         return ("private network IPs are not navigable "
                 "(loopback dev servers are allowed)")
+    if page and not _internet_allowed():
+        return ("internet pages are switched off for the browser tool, whatever the address "
+                "(setting browser_internet_enabled, only the user can turn it on). Local dev servers "
+                "and workspace files work")
     return None
 
 
-def _guard_browser_url(url: str) -> str | None:
+def _guard_browser_url(url: str, *, page: bool = False) -> str | None:
     _low = (url or "").strip().lower()
     for _bad in ("file://", "javascript:", "data:", "blob:", "vbscript:"):
         if _low.startswith(_bad):
@@ -348,10 +361,10 @@ def _guard_browser_url(url: str) -> str | None:
                 _rip = _ipa.ip_address(_addr_raw)
             except ValueError:
                 return "hostname resolved to unparseable address — refusing"
-            if _err := _check_blocked_ip(_rip, _parts, resolved=True):
+            if _err := _check_blocked_ip(_rip, _parts, resolved=True, page=page):
                 return _err
     else:
-        if _err := _check_blocked_ip(_ipo, _parts, resolved=False):
+        if _err := _check_blocked_ip(_ipo, _parts, page=page):
             return _err
     # Loopback hostnames need no extra check: _check_blocked_ip allows
     # loopback above (local dev servers). Private/LAN names are still refused.
@@ -592,12 +605,19 @@ def _retire_stalled_executor(expected_exec=None) -> None:
 
 def _apply_route_guard(route) -> None:
     """Enforce URL/SSRF guard on every intercepted browser request, failing closed."""
+    req, page = route.request, False
     try:
-        blocked = _guard_browser_url(route.request.url)
-    except (ValueError, OSError, TypeError, AttributeError, RuntimeError) as _guard_err:
+        # A local page may load libraries, fonts or an embedded frame from the
+        # internet; leaving for a page there needs the switch.
+        page = req.is_navigation_request() and req.frame.parent_frame is None
+        blocked = _guard_browser_url(req.url, page=page)
+    except _pw_exc() as _guard_err:
         logger.warning("[browser] route guard failed closed: %s", _guard_err)
         blocked = "route guard error"
-    if blocked:
+    if blocked and page:   # "aborted": the page that is open stays, and says why nothing happened
+        _pageerrors.append(f"opening {req.url[:200]} was blocked: {blocked}")
+        route.abort("aborted")
+    elif blocked:
         route.abort()
     else:
         route.continue_()
@@ -704,6 +724,21 @@ def _snapshot(page) -> str:
     return out or "(empty page)"
 
 
+def _leave_blocked(page) -> str:
+    """The route guard sees only the first address of a redirect. A page that
+    ended up somewhere it may not be is closed before anything is read from it."""
+    url = str(getattr(page, "url", ""))
+    if not url.startswith(("http://", "https://")):
+        return ""
+    err = _guard_browser_url(url, page=True)
+    if not err:
+        return ""
+    page.goto("about:blank")
+    _console_msgs.clear()
+    _pageerrors.clear()
+    return f"[browser error] the page led to {url[:200]}, which was closed: {err}"
+
+
 def _dispatch(args: dict, workspace, workspace_lock=None) -> str:
     global _browser, _playwright, _page
     action = str(args.get("action", "")).strip().lower()
@@ -727,7 +762,11 @@ def _dispatch(args: dict, workspace, workspace_lock=None) -> str:
     try:
         if was_paused and action != "navigate":
             _set_raf_paused(page, False)
-        return _dispatch_action(action, args, page, workspace, workspace_lock, was_paused)
+        # before: the page may have gone on by itself since the last action
+        if action != "navigate" and (gone := _leave_blocked(page)):
+            return gone
+        result = _dispatch_action(action, args, page, workspace, workspace_lock, was_paused)
+        return _leave_blocked(page) or result
     finally:
         if _get_browser_gen() == gen:
             if _page is not None:
@@ -766,7 +805,7 @@ def _dispatch_action(
         else:
             # S-SEC (2026-08-23/25): scheme blocklist + host guard (metadata /
             # local dev testing).
-            _gerr = _guard_browser_url(url)
+            _gerr = _guard_browser_url(url, page=True)
             if _gerr:
                 _esc = _check_blocked_repeat(url, _gerr)
                 return _esc or f"[browser error] {_gerr}"
@@ -844,7 +883,7 @@ def _dispatch_action(
         _delta = "\n".join(_changed).strip()
         if not _delta:
             return (f"[browser] clicked {selector} — page content unchanged "
-                    "(call action='snapshot' for the full page if needed)")
+                    "(call action='snapshot' for the full page if needed)" + _after[len(_after_body):])
         if len(_delta) > 2000:
             _delta = _delta[:2000] + "\n… [delta truncated — action='snapshot' for full page]"
         return f"[browser] clicked {selector} — changed content:\n{_delta}" + _after[len(_after_body):]

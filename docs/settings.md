@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**325 settings keys.**
+**326 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -20,6 +20,7 @@ its comment) in either file, then re-run the generator.
 | `ask_user_timeout_until_finished_seconds` | int | `300` | yes | Until Finished: seconds to wait for your answer to a question before the run goes on alone. |
 | `automap_excluded` | list | `[]` | - |  |
 | `automations_enabled` | bool | `True` | - | engine-owned scheduled runs (UI tab "Automations"). False is the kill switch; jobs live in automations.json, not here. |
+| `browser_internet_enabled` | bool | `False` | yes | The browser tool may open pages on the internet. Off = only local dev servers and files of the workspace. |
 | `chat_autosave_enabled` | bool | `True` | yes | UI-side only: gates the browser's chat autosave - it flushes the chat json before /stream and after edits. The engine never reads it, and that is intentional: persistence is a client decision. Listed here so the checkbox is discoverable and round-trips through… |
 | `constraint_mode` | bool | `True` | yes | Pipeline: later passes only fix what the critic found instead of rewriting the answer. |
 | `ctx_overrides` | object | `{...}` | yes | Context size in tokens per role or model. The agent cards write the role values. |

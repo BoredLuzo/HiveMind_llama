@@ -200,7 +200,7 @@ Uploads stay in memory. Turn on `image_uploads_persistent` to save them under
 | Test | `run_tests` (auto-detects pytest/npm/vitest/jest/cargo/go/maven/dotnet) |
 | Git | `git_status`, `git_commit`, `git_branch`, `git_push`, `git_repo` (optional `+Git`; push/repo-create governed by `git_model_push_policy`) |
 | Task | `task_complete`, `ask_user` (pause + resume) |
-| Browser | `browser` (headless Chromium: navigate, snapshot, screenshot, click, type, evaluate, console, close) |
+| Browser | `browser` (headless Chromium: navigate, snapshot, screenshot, click, type, evaluate, console, close). Opens local dev servers and workspace files; pages on the internet only with *Browser: internet pages* on |
 | LSP | `lsp_status`, `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_workspace_symbols`, `lsp_code_actions`, `lsp_rename`, `lsp_format` |
 | Misc | `get_datetime`, `remember`, `send_file` (Telegram), `hivemind_pipeline` |
 | Web | `web_search`, `web_fetch` (SearXNG, optional `+Websearch` when available) |
@@ -552,6 +552,7 @@ that are still empty:
 | `duo_git_autocommit` | false | auto-commit after each chunk |
 | `duo_git_checkpoints` | false | snapshot under `refs/hivemind/checkpoints/*`, not in `git log`, never pushed. Undo brings back the files; commits made in the run stay in history |
 | `duo_websearch_enabled` | false | web search as real tool calls in coding |
+| `browser_internet_enabled` | false | the browser tool may open pages on the internet |
 | `searxng_host` | http://localhost:8888 | SearXNG instance URL |
 | `duo_runtime_profile` | balanced | fast / balanced / critical |
 | `duo_coder_fallback_model` | empty (off) | VRAM fallback for the coder |

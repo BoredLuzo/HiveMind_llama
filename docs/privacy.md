@@ -13,7 +13,7 @@ logs live in the install folder. (Short summary in the
 | `api.github.com` | startup update check, Git validation/repo-create/publish (`routers/git.py`), or `git` tool | version tag check, repo/commit + token when using Git setup/publish | `HIVEMIND_NO_UPDATE_CHECK=1`; leave Git credentials unset |
 | your SearXNG → DuckDuckGo Web / Yahoo (plus direct `*.wikipedia.org/w/api.php` on Wikipedia queries / empty non-`site:` fallback) | web search enabled (`web_search`) | the search query terms | keep SearXNG stopped / `+Websearch` off (disables both SearXNG & Wikipedia fallback) |
 | Docker Hub (`searxng/searxng`) | `searxng.bat` builds/pulls the image once | image tag | pull manually / do not start the container |
-| arbitrary URLs | `web_fetch` / `browser` tool calls | requested URL + headers | disable `web`/`browser` tools |
+| arbitrary URLs | `web_fetch` tool calls; `browser` tool calls with *Browser: internet pages* on (`browser_internet_enabled`, off by default); a local page the browser tool opens may load libraries or fonts | requested URL + headers | keep `+Websearch` and that switch off |
 | Playwright CDN | installer core sync (`install.bat`, `deploy/install_linux.sh`, `deploy/check_optionals.bat`) installs headless Chromium | OS platform + Chromium build | do not invoke `browser` tool at runtime |
 | Package registries (`npmjs.org`, `static.rust-lang.org`, `winget`/MS Store) | optional LSP packs (`install_lsp_packs.bat`) or Core Utils (`install.bat` `[4/9]`) | selected package ID | skip optional LSP/Core Utils installer prompts |
 | Telegram (`api.telegram.org`) | gateway enabled (`telegram_enabled`) | paired chat messages, voice notes, images, files | keep gateway off / revoke bot token |

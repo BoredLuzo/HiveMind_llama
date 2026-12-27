@@ -16,10 +16,13 @@ from __future__ import annotations
 import asyncio
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+from settings import DEFAULT_SETTINGS  # noqa: E402
 from tools.browser import _QuietFileHandler, _guard_browser_url  # noqa: E402
 from tools.handlers.misc import _inline_tool_task_complete  # noqa: E402
 from tests._harness import Harness  # noqa: E402
@@ -70,6 +73,95 @@ check("link-local metadata IP still blocked",
       _guard_browser_url("http://169.254.169.254/") is not None)
 check("file:// stays blocked",
       _guard_browser_url("file:///C:/Windows/win.ini") is not None)
+
+# ── 2b. pages on the internet need the switch ───────────────────────────
+import tools.browser as _B  # noqa: E402
+
+
+class _Request:
+    def __init__(self, url, *, page, frame_parent=None):
+        self.url, self._page, self.frame = url, page, SimpleNamespace(parent_frame=frame_parent)
+
+    def is_navigation_request(self):
+        return self._page
+
+
+def _lets_through(url, **kw) -> bool:
+    done = []
+    _B._apply_route_guard(SimpleNamespace(request=_Request(url, **kw), abort=lambda *_a: done.append(False),
+                                          continue_=lambda: done.append(True)))
+    return done == [True]
+
+
+def _navigate(url) -> str:
+    _B._blocked_navigations.set({})
+    page = mock.Mock()
+    page.goto.return_value.status = 200
+    with mock.patch.object(_B, "_snapshot", lambda _p: ""):
+        return _B._dispatch_action("navigate", {"url": url}, page, None, None, False)
+
+
+SITE = "https://93.184.216.34/"   # a public address, nothing is opened
+check("the switch is off for a new installation", DEFAULT_SETTINGS["browser_internet_enabled"] is False)
+with mock.patch.dict(_cs_test.settings, {"browser_internet_enabled": False}):
+    _said = _navigate(SITE)
+    check("off: an internet page is refused and the setting is named",
+          _said.startswith("[browser error]") and "browser_internet_enabled" in _said, _said)
+    check("off: a local dev server opens", "navigated to" in _navigate("http://127.0.0.1:5173/"))
+    check("off: a link or redirect from a local page does not get out either", not _lets_through(SITE, page=True))
+    check("off: the reason is on the page's error list", any("switched off" in e and SITE in e for e in _B._pageerrors),
+          str(_B._pageerrors))
+    _B._pageerrors.clear()
+    check("off: a local page may load a library or an embedded frame from there",
+          _lets_through(SITE + "three.js", page=False) and _lets_through(SITE, page=True, frame_parent=object()))
+    check("off: the private network stays blocked for everything", not _lets_through("http://192.168.1.10/x.js", page=False))
+with mock.patch.dict(_cs_test.settings, {"browser_internet_enabled": True}):
+    check("on: internet pages open", "navigated to" in _navigate(SITE) and _lets_through(SITE, page=True))
+    check("on: the private network stays blocked", "[browser error]" in _navigate("http://192.168.1.10/"))
+
+
+class _Page:
+    """A page whose server answers /away with a redirect, which no route guard sees."""
+    def __init__(self, away):
+        self.away, self.url = away, "about:blank"
+
+    def goto(self, url, **_kw):
+        self.url = self.away if url.endswith("/away") else url
+        return SimpleNamespace(status=200)
+
+    def inner_text(self, _sel):
+        return "SECRET" if self.url == self.away else "local"
+
+    def click(self, _sel, **_kw):
+        self.url = self.away
+
+    def wait_for_load_state(self, *_a, **_kw):
+        pass
+
+
+def _act(page, **args) -> str:
+    _B._blocked_navigations.set({})
+    with mock.patch.multiple(_B, _ensure_page=lambda: page, _set_raf_paused=lambda *_a: None,
+                             _arm_idle_timer=lambda *_a: None):
+        return _B._dispatch(args, None)
+
+
+for _what, _away in (("the internet", SITE), ("the private network", "http://192.168.1.10/"),
+                     ("HiveMind itself", "http://127.0.0.1:8001/settings")):
+    with mock.patch.dict(_cs_test.settings, {"browser_internet_enabled": False, "server_port": 8001}):
+        _p = _Page(_away)
+        _went = _act(_p, action="navigate", url="http://127.0.0.1:5173/away")
+        check(f"a redirect to {_what} shows nothing", "SECRET" not in _went and "[browser error]" in _went
+              and _p.url == "about:blank", _went)
+        _p = _Page(_away)
+        _act(_p, action="navigate", url="http://127.0.0.1:5173/")
+        _went = _act(_p, action="click", selector="a")
+        check(f"a click that ends in {_what} shows nothing", "SECRET" not in _went and _p.url == "about:blank", _went)
+        _p.url = _away   # the page went there by itself between two actions
+        check(f"a page that went to {_what} by itself is not read", "SECRET" not in _act(_p, action="snapshot"))
+_p = _Page(SITE)
+_act(_p, action="navigate", url="http://127.0.0.1:5173/")
+check("a page that stays local works as before", "local" in _act(_p, action="snapshot"))
 
 
 # ── 3. completion honesty with open blockers ────────────────────────────

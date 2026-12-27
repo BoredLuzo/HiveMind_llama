@@ -622,6 +622,7 @@ DEFAULT_SETTINGS = {
     "duo_websearch_max_calls": 20,  # Most web searches per run.
     "duo_install_max_calls":   3,  # Most package installs per run.
     "duo_websearch_timeout_seconds": 20,  # Time limit in seconds for one web search (5 to 60).
+    "browser_internet_enabled": False,  # The browser tool may open pages on the internet. Off = only local dev servers and files of the workspace.
 
     # ════════════════════════════════════════════════════════════════════════
     # J2) DIRECT-CHAT-TOOLS (Simple/Direct-Mode Tool-Use, 2026-08-31)

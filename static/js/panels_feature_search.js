@@ -108,6 +108,8 @@
       'direct_tools_enabled direct_tools_tier direct_tools_max_rounds direct_workspace_mode off readonly research python mcp full temp workspace unlocked');
     _push('agents', 'Websearch (SearXNG)', document.getElementById('duo-websearch-toggle'), 'Tools & Optionals', null,
       'duo_websearch_enabled duo_websearch_timeout_seconds searxng_host websearch check host');
+    _push('agents', 'Browser: internet pages', document.getElementById('browser-internet-toggle'), 'Tools & Optionals', null,
+      'browser_internet_enabled browser tool internet web pages online');
     _push('agents', 'Git Tools', document.getElementById('git-tools-toggle'), 'Tools & Optionals', null,
       'git_tools_enabled git_status git_commit git_branch git_push git_repo credentials');
     _push('agents', 'Research subagent', document.getElementById('subagent-lite-toggle'), 'Tools & Optionals', null,

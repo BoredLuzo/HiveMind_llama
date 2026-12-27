@@ -730,7 +730,7 @@ def test_c7_browser() -> None:
 
     class _FakeRoute:
         def __init__(self, url):
-            self.request = SimpleNamespace(url=url)
+            self.request = SimpleNamespace(url=url, is_navigation_request=lambda: False)
 
         def abort(self):
             actions.append("abort")
