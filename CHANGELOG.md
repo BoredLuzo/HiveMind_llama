@@ -28,6 +28,7 @@
 - **"Chat saved." only when it is saved.** A refused save was reported as a success; now the message says why it failed.
 - **Questions about your memory delete and store nothing:** "what is in my memory" could delete entries, and short questions with "remember" or "save this" were stored instead of answered. "merk dir: ..." stores each note under its own name.
 - **An example call in an answer is not run.** A text counts as a tool call only when it is nothing else and names a tool that is on.
+- **Saving a model profile keeps an own engine.** One click on Save removed its program, start options and notes from the profile.
 - **`setup_models` works while HiveMind is running:** the model you assigned and the models folder were lost with the next save of the settings.
 - **A one-time automation is not lost** when another run is active at its time: it waits. One that was missed because the PC was asleep stays in the list as missed.
 - **The end of an answer is saved** when a run ends while the page is still drawing.
