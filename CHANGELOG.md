@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+- **Settings are saved again after quick changes.** Three changes within a moment, while the server was slow to answer, left the page in a state in which it saved no setting at all until it was reloaded.
+- **"Speech to text": the chosen model stays chosen.** The list jumped back to the old model, Download could fetch the wrong one, and "(not installed)" stayed after a download. Threads and the longest recording are shown as you saved them.
+
 ## [1.8.9] - 2026-12-27
 
 ### Changed

@@ -1660,6 +1660,7 @@ function _rememberSavedSettings(patch, skipped) {
 }
 
 async function _doFlushQueuedSettings() {
+  await null;  // or an empty queue ends before _settingsFlushPromise is set, and nothing is saved any more
   try {
     while (true) {
       _settingsFlushPending = false;

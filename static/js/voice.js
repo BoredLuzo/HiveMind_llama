@@ -56,6 +56,11 @@ function _voiceErrorText(j) {
   return map[code] || (j.error || code || 'unknown error');
 }
 
+// A change in the card: save it, then show what the server makes of it.
+function _voiceSave(patch) {
+  return postSettings(patch).then(_voiceCardRefresh);
+}
+
 async function _voiceCardRefresh() {
   var box = document.getElementById('stt-options');
   var on = !!(S && S.sttEnabled);
@@ -79,20 +84,14 @@ async function _voiceCardRefresh() {
     var st = await r.json();
     if (modelSel && st.available_models) {
       var want = S.sttModel || st.model;
-      if (modelSel.options.length !== st.available_models.length) {
-        modelSel.innerHTML = '';
-        st.available_models.forEach(function (m) {
-          var o = document.createElement('option');
-          o.value = m.key;
-          if (m.key === 'audio_slot' || m.key === 'custom_http' || m.downloadable === false) {
-            o.textContent = m.label + (m.installed ? ' (ready)' : '');
-          } else {
-            o.textContent = m.label + ' - ' + Math.round(m.size_mb) + ' MB' +
-              (m.installed ? '' : ' (not installed)');
-          }
-          modelSel.appendChild(o);
-        });
-      }
+      st.available_models.forEach(function (m, i) {  // in place: the list may be open
+        var o = modelSel.options[i] || modelSel.appendChild(document.createElement('option'));
+        var text = m.downloadable === false
+          ? m.label + (m.installed ? ' (ready)' : '')
+          : m.label + ' - ' + Math.round(m.size_mb) + ' MB' + (m.installed ? '' : ' (not installed)');
+        o.value = m.key;
+        if (o.textContent !== text) o.textContent = text;
+      });
       if (want) modelSel.value = want;
       // MODEL-HINT (2026-10-18): the dropdown lists the whole tier table, which
       // reads as "why are these not downloaded?". Say it: one default is picked
@@ -116,8 +115,9 @@ async function _voiceCardRefresh() {
       }
     }
     if (langSel) langSel.value = st.language || 'en';
-    if (thrSel) thrSel.value = String(st.threads || 0);
-    if (maxEl && !maxEl.value) maxEl.value = 300;
+    var own = S._lastSettings || {};  // the status has the threads in use, not "auto"
+    if (thrSel) thrSel.value = String(own.stt_threads || 0);
+    if (maxEl && !maxEl.value) maxEl.value = own.stt_max_seconds || 300;
     var isExternalStt = (st.model === 'audio_slot' || st.model === 'omni_slot' || st.model === 'custom_http');
     var sttCustomRow = document.getElementById('stt-custom-row');
     if (sttCustomRow) sttCustomRow.style.display = (st.model === 'custom_http') ? 'block' : 'none';

@@ -128,6 +128,7 @@ SUITES = [
     ("stt_audio",                "tests/test_stt_audio.py",                  90),
     ("stt_server",               "tests/test_stt_server.py",                 60),
     ("voice_card",               "tests/test_voice_card.py",                 45),
+    ("voice_card_page",          "tests/test_voice_card_page.py",            60),
     ("websearch_quality",         "tests/test_websearch_quality.py",          60),
     ("coder_briefing",            "tests/test_coder_briefing.py",             30),
     ("tts_audio",                 "tests/test_tts_audio.py",                  60),
