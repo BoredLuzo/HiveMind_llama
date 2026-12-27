@@ -45,6 +45,9 @@
 - **A deleted chat stays deleted,** also while it still answers or talks. It was saved again a moment later. When deleting fails, the page says so.
 - **Duplex: a conversation can always be ended.** After a switch to Agentic the microphone button was gone while the conversation went on.
 - **Model Defaults: "automatic" is saved.** A field that was set back kept its old value.
+- **The Diff button of the Git panel shows every change since the last commit.** Staged changes and new files were missing, and it said "no uncommitted changes".
+- **Windows: the shell keeps `/tmp/...` in texts.** A search for it found nothing, and a Dockerfile or `.env` written by the shell got the temp folder of the PC. `mkdir` and `touch` with `{a,b}`, `$VAR` or a comment are left to Git Bash; they made folders with these names.
+- **The agent mode of `/v1/chat/completions` takes an answer as the answer.** It asked for a tool up to three times more and could lose the answer.
 - **Going back in a chat waits while another chat works,** because both could change the same files.
 
 ## [1.8.9] - 2026-12-27

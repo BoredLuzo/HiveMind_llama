@@ -664,17 +664,15 @@ async def git_diff_ep(request: Request):
     ws = _resolve_ws(_ws_from_query(request))
 
     def _run() -> dict:
+        def _git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=10)
         try:
-            _stat = subprocess.run(
-                ["git", "diff", "--no-color", "--stat"],
-                cwd=ws, capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=10,
-            )
-            _body = subprocess.run(
-                ["git", "diff", "--no-color"],
-                cwd=ws, capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=10,
-            )
+            # against the last commit, so staged changes count; before the first one all is staged
+            _base = "HEAD" if _git("rev-parse", "--verify", "-q", "HEAD").returncode == 0 else "--cached"
+            _stat = _git("diff", "--no-color", "--stat", _base)
+            _body = _git("diff", "--no-color", _base)
+            _new = _git("ls-files", "--others", "--exclude-standard").stdout.splitlines()
         except (OSError, subprocess.SubprocessError) as exc:
             return {"ok": False, "error": str(exc)[:300]}
         if _stat.returncode != 0 or _body.returncode != 0:
@@ -685,7 +683,7 @@ async def git_diff_ep(request: Request):
         _truncated = len(_diff) > _cap
         return {
             "ok": True,
-            "stat": (_stat.stdout or "")[:20_000],
+            "stat": ((_stat.stdout or "") + "".join(f" new file: {n}\n" for n in _new[:200]))[:20_000],
             "diff": _diff[:_cap],
             "truncated": _truncated,
             "bytes": len(_diff),

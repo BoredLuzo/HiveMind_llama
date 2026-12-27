@@ -47,8 +47,7 @@ def posted_max_tokens(msgs: list[dict], tools: list) -> int:
             loop = TL.ToolLoop(
                 config=TL.ToolLoopConfig(
                     stream=False, max_rounds=1, max_post_attempts=1, model="fake:1b",
-                    tools=tools, tool_mode="direct_full", num_ctx=CTX, max_tokens=4096,
-                    require_tool_call=False),
+                    tools=tools, tool_mode="direct_full", num_ctx=CTX, max_tokens=4096),
                 http_client=client, port=1, workspace="")
             async for _ in loop.run(list(msgs)):
                 pass

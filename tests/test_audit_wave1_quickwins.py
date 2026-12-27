@@ -5,7 +5,7 @@ Covers all 12 verified Wave 1 fixes with zero live LLM / network calls:
   2. static/app.js: _cpSyntaxHighlight single-pass tokenizer (no broken HTML attrs on strings/comments)
   3. tools/runner.py: relative path existence + diff_for resolved against workspace, not CWD
   4. tools/definitions.py: fit_tools_to_budget preserves all 5 Tier-0 core tools under tight budgets
-  5. core/chat_tools_route.py: ToolLoopConfig receives require_tool_call=False
+  5. core/chat_tools_route.py: a plain answer is passed on
   6. core/pipeline_runner.py: session persistence runs on normal synthesizer path (not only skip path)
   7. core/duo_compress_cycle.py: _coder_real_at_msgs_len resets & inventory re-anchors on normal compress
   8. core/chat_run.py: _pt_key_for_phase("direct_tools") and ctx_meter emitted via emit() update peaks
@@ -149,7 +149,7 @@ def test_tier0_tools_preserved() -> None:
           expected <= names, f"names={sorted(names)}")
 
 
-# ── 5. core/chat_tools_route require_tool_call=False ─────────────────────────
+# ── 5. core/chat_tools_route: a plain answer ─────────────────────────
 
 def test_chat_tools_route_no_forced_tool_retry() -> None:
     import core.chat_tools_route as CTR
@@ -196,9 +196,8 @@ def test_chat_tools_route_no_forced_tool_retry() -> None:
             mock.patch.object(CTR, "_make_messages", return_value=[{"role": "user", "content": "hi"}]):
         events = asyncio.run(_run())
 
-    check("chat_tools_route: sets require_tool_call=False on ToolLoopConfig",
+    check("chat_tools_route: a plain answer is passed on",
           len(captured_cfgs) == 1
-          and captured_cfgs[0].require_tool_call is False
           and any(e.get("content") == "Direct plain-text answer." for e in events if isinstance(e, dict)),
           f"n={len(captured_cfgs)}")
 

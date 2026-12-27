@@ -418,7 +418,7 @@ def test_toolloop_fake_server_sees_parts(tmp_path=None):
         from core.tool_loop import ToolLoop, ToolLoopConfig
         loop = ToolLoop(
             config=ToolLoopConfig(stream=True, max_rounds=1, model="fake:1b",
-                                  tools=[], tool_mode="", require_tool_call=False),
+                                  tools=[], tool_mode=""),
             http_client=_httpx.AsyncClient(), port=port, workspace="",
         )
         msgs = [

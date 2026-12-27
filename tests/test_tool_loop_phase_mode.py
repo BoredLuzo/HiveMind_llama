@@ -88,7 +88,7 @@ def _run_once(*, tool_phase, tool_mode, tools):
                 config=ToolLoopConfig(
                     stream=False, max_rounds=1, max_post_attempts=1,
                     model="fake:1b", tools=list(tools), tool_mode=tool_mode,
-                    tool_phase=tool_phase, require_tool_call=False,
+                    tool_phase=tool_phase,
                 ),
                 http_client=client, port=srv.server_address[1], workspace="",
             )

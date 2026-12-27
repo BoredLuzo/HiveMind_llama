@@ -77,7 +77,6 @@ async def _drive(tools=(), workspace=""):
             config=ToolLoopConfig(
                 stream=False, max_rounds=2 if tools else 1, max_post_attempts=1,
                 model="fake:1b", tools=list(tools), tool_mode="",
-                require_tool_call=False,
             ),
             http_client=client, port=port, workspace=workspace,
         )

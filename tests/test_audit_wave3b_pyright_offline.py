@@ -67,7 +67,7 @@ def test_tool_loop_compressed_messages_handoff() -> None:
                 return None, None, [], []
             return {"role": "assistant", "content": "done"}, "done", [], []
 
-    cfg = ToolLoopConfig(model="test-model", stream=False, require_tool_call=False, max_rounds=4)
+    cfg = ToolLoopConfig(model="test-model", stream=False, max_rounds=4)
 
     async def _run():
         events = []

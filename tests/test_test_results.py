@@ -102,6 +102,35 @@ sent = json.dumps(asked[-1]["messages"])
 check("a tool call with a crooked path runs once and the model sees its result",
       len(ran) == 1 and "hello from a.txt" in sent and "never executed" not in sent, f"{ran} {sent[-300:]}")
 
+asked.clear()
+
+
+async def chat():
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: (asked.append(1), httpx.Response(200, json={
+            "choices": [{"message": {"role": "assistant", "content": "It is noon."}}], "usage": {}}))[1])) as client:
+        tl = ToolLoop(ToolLoopConfig(stream=False, max_rounds=8, tools=[]), client, 1, workspace=str(TMP))
+        return [e["content"] async for e in tl.run([{"role": "user", "content": "What time is it?"}]) if e["type"] == "token"]
+
+check("an answer without a tool is the answer, asked once", asyncio.run(chat()) == ["It is noon."] and len(asked) == 1, str(asked))
+
+# -- the shell: what is text stays as it is, what the shell has to read goes to the shell
+if os.name == "nt" and __import__("tools.handlers.exec_tools", fromlist=["x"])._windows_bash_path():
+    (TMP / "cfg.txt").write_text('dir = "/tmp/cache"\n', "utf-8")
+    red, out = bash('grep -n "/tmp/cache" cfg.txt')
+    check("a search for /tmp/... finds it", not red and "1:dir" in out, out)
+    bash("cat > app.env <<'EOF'\nLOG=/tmp/app.log\nrun > /tmp/x\nEOF")
+    bash("echo 'CACHE /tmp/c' >> app.env")
+    check("a file written by the shell keeps /tmp/...",
+          (TMP / "app.env").read_text("utf-8") == "LOG=/tmp/app.log\nrun > /tmp/x\nCACHE /tmp/c\n", (TMP / "app.env").read_text("utf-8"))
+    red, out = bash("echo hi > /tmp/hm_probe.txt && python -c \"print(open('/tmp/hm_probe.txt').read())\" && rm /tmp/hm_probe.txt")
+    check("a program still finds the file that the shell wrote there", not red and "hi" in out, out)
+    bash("mkdir -p src/{components,hooks}")
+    bash("mkdir out # the results")
+    bash("touch src/a.{js,ts}")
+    check("mkdir and touch with braces and comments",
+          sorted(p.relative_to(TMP).as_posix() for p in TMP.rglob("*") if p.name in ("components", "hooks", "a.js", "a.ts", "out", "#"))
+          == ["out", "src/a.js", "src/a.ts", "src/components", "src/hooks"], str(sorted(p.name for p in TMP.iterdir())))
+
 # -- files that are locked, and source code that only sounds like it
 from utils.file import is_secret_path  # noqa: E402
 

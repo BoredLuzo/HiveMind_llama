@@ -560,6 +560,7 @@ SUITES = [
     ("talk_page", "tests/test_talk_page.py", 90),
     ("page_flows", "tests/test_page_flows.py", 120),
     ("test_results", "tests/test_test_results.py", 60),
+    ("git_diff_panel", "tests/test_git_diff_panel.py", 60),
     ("compression_handover", "tests/test_compression_handover.py", 60),
     ("engine_file", "tests/test_engine_file.py", 45),
 

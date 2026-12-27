@@ -31,6 +31,9 @@ _POSIX_DRIVE_PATH_RE = re.compile(
 )
 _SEARCH_OR_AWK_VERBS = frozenset({"sed", "awk", "gawk", "mawk", "grep", "egrep", "fgrep", "rg"})
 _SED_AWK_VERBS = frozenset({"sed", "awk", "gawk", "mawk"})
+# What these get is text to look for or to write, not a path.
+_TEXT_VERBS = _SED_AWK_VERBS | {"grep", "egrep", "fgrep", "echo", "printf"}
+_HEREDOC_RE = re.compile(r"<<-?[ \t]*(['\"]?)(?P<end>\w+)\1[^\n]*\n(?P<body>.*?)(?:\n[ \t]*(?P=end)[ \t]*(?=\n|$)|$)", re.DOTALL)
 _SEARCH_NO_MATCH_VERBS = frozenset({"grep", "egrep", "fgrep", "rg"})
 _WIN_NATIVE_DEV_NULL_VERBS = frozenset({"curl", "wget", "ffmpeg", "ffprobe", "openssl", "ssh", "scp"})
 
@@ -151,10 +154,13 @@ def _rewrite_win_tmp_paths(cmd: str) -> str:
     """Rewrite `/tmp/<name>` to the Windows temp directory (forward slashes)."""
     s = str(cmd or "")
     win_tmp = tempfile.gettempdir().replace("\\", "/").rstrip("/") + "/"
+    files = [h.span("body") for h in _HEREDOC_RE.finditer(s) if _command_verb_before(s, h.start())[0] in ("cat", "tee")]
 
     def _repl(m: re.Match) -> str:
         verb, open_quote, inside_slash_quote, in_path_assign = _command_verb_before(s, m.start())
-        if inside_slash_quote or in_path_assign or verb in _SED_AWK_VERBS:
+        redirect = s[:m.start()].rstrip("'\" ").endswith((">", "<"))
+        if (inside_slash_quote or in_path_assign or (verb in _TEXT_VERBS and not redirect)
+                or any(a <= m.start() < b for a, b in files)):
             return m.group(0)
         suffix = m.group(1) or ""
         if not suffix:

@@ -366,7 +366,7 @@ async def _test_handler() -> None:
                     config=ToolLoopConfig(
                         stream=False, max_rounds=3, model="m:vl", num_ctx=16384,
                         tools=tools_on, tool_mode="direct_python",
-                        allow_view_image=True, require_tool_call=False,
+                        allow_view_image=True,
                     ),
                     http_client=hc,
                     port=9999,

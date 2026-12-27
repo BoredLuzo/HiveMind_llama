@@ -576,7 +576,6 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
                 allow_view_image=_dt_allow_view_image,
                 settings=_settings_dict,
                 # Direct chat: a plain answer without tools is a valid final answer.
-                require_tool_call=False,
                 compress_enabled=True,
                 retry_on_5xx=True, retry_on_grammar_crash=True,
                 retry_on_context_overflow=True,

@@ -78,7 +78,6 @@ async def _drive(workspace: str, guard: bool):
             config=ToolLoopConfig(
                 stream=False, max_rounds=4, max_post_attempts=1,
                 model="fake:1b", tools=_TOOLS, tool_mode="tool_agent",
-                require_tool_call=False,
             ),
             http_client=client, port=port, workspace=workspace,
             on_after_round=_repeat_guard() if guard else None,

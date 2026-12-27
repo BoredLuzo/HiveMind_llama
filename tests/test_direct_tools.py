@@ -213,8 +213,6 @@ try:
           callable(_captured_after_round[-1]))
     check("ensure_loaded called with direct model+ctx",
           _fake_mgr.loaded == ("m:9b", 8192), f" ({_fake_mgr.loaded!r})")
-    check("direct chat does not require tool calls",
-          _captured_configs[-1].require_tool_call is False)
     check("direct chat uses stream mode",
           _captured_configs[-1].stream is True)
     check("direct chat tool_mode is direct",

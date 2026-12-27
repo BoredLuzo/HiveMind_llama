@@ -17,7 +17,6 @@ from utils.file import (
 )
 from utils.token import estimate_ctx_tokens as _estimate_ctx_tokens
 from utils.tool import text_has_loop as _text_has_loop
-from utils.patterns import _RE_PATH_KEY
 
 logger = logging.getLogger("hivemind.compression")
 
@@ -1111,14 +1110,9 @@ async def _compress_tool_context(
                 original_task, written_files, done_tasks, explore_ctx, _older_msgs, _recent_tail_msgs)
 
     # New compressed message list
-    _explored_paths: list[str] = []
-    for _m in messages:
-        _mc = _m.get("content", "")
-        if isinstance(_mc, list):
-            _mc = " ".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in _mc)
-        if _mc:
-            _explored_paths += _RE_PATH_KEY.findall(_mc)  # BUG-7 FIX: compiled constant
-    _explored_str = "\n".join(f"  - {p}" for p in dict.fromkeys(_explored_paths)) if _explored_paths else "  (none recorded)"
+    _explored = list(dict.fromkeys(p for m in reversed(_older_msgs)
+                                   if m.get("role") == "assistant" for p in _extract_read_file_paths(m)))[:40]
+    _explored_str = "\n".join(f"  - {p}" for p in _explored) or "  (none recorded)"
 
     _system_msg = {"role": "system", "content": system_prompt}
     # PLAN-REINJECT-FIX (2026-08-31): the plan anchor is written not only into

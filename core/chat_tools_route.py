@@ -172,7 +172,6 @@ async def _chat_tools_route(ps: _ChatToolsRouteState):
                     max_tokens=_tool_opts.get("num_predict", 4096),
                     num_ctx=_ta_ctx,
                     tools=_active_tools, tool_mode="tool_agent",
-                    require_tool_call=False,
                     compress_enabled=True,
                     retry_on_context_overflow=True,
                     include_websearch=_tool_ws,

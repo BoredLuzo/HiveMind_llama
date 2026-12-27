@@ -1206,7 +1206,7 @@ async function gitShowDiff() {
       return;
     }
     view.textContent = (data.stat || '') + (data.stat && data.diff ? '\n\n' : '') +
-      (data.diff || '(no uncommitted changes)') +
+      (data.diff || (data.stat ? '' : '(no uncommitted changes)')) +
       (data.truncated ? '\n\n[... diff truncated at 200 KB]' : '');
     view.style.display = 'block';
     if (statusEl) { statusEl.textContent = data.truncated ? 'Diff truncated' : ''; statusEl.style.color = 'var(--tx2)'; }

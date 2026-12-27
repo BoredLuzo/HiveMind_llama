@@ -123,7 +123,6 @@ try:
                 tool_mode="duo_core",
                 allow_send_file=False,
                 settings={"_model_sampling_overrides": {"fake:1b": {"presence_penalty": 0.65}}},
-                require_tool_call=False,
             ),
             ws=_td,
         ))
@@ -159,7 +158,6 @@ try:
                 tools=[],
                 tool_mode="",
                 settings={},
-                require_tool_call=False,
             ),
         ))
     check("ToolLoop: unoverridden high profile presence_penalty capped at 0.2",

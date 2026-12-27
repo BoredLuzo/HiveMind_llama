@@ -128,8 +128,6 @@ def _inject_retry_feedback(
         messages.append({"role": "assistant", "content": bad_content[:200]})
     if error_type == "parse_error":
         _fb = "Your last response contained invalid JSON in the tool call. Respond with ONLY a valid JSON tool call. No markdown, no text."
-    elif error_type == "no_tool_call":
-        _fb = "Your last response contained no tool call. You MUST respond with a tool call. No text, no explanation."
     elif error_type == "unknown_tool":
         _all = [str(n) for n in (tool_names or []) if str(n or "").strip()]
         _ranked = _rank_tool_names(_all)
@@ -223,11 +221,6 @@ class ToolLoopConfig:
     compress_enabled: bool = False
     loop_detect: bool = False
     verify_guard: bool = False
-    # When True (default), a round without a tool call triggers K2 "no_tool_call"
-    # feedback + retry (tool-agent behaviour). Set False for chat modes where a
-    # direct answer without tools is a valid final answer (direct chat tools).
-    require_tool_call: bool = True
-
     retry_on_5xx: bool = True
     retry_on_404: bool = False
     retry_on_connect: bool = False
@@ -663,19 +656,6 @@ class ToolLoop:
                     yield {"type": "status", "content": "⚠ Response truncated (max_tokens reached)"}
                     state.stop_reason = "length"
                     break
-
-                # K2: inject no_tool_call feedback and retry — only when a tool
-                # call is required (tool-agent / openai_agent / coder). Chat
-                # modes with require_tool_call=False accept the direct answer.
-                if self.cfg.require_tool_call and _feedback_injected_count < _MAX_FEEDBACK_ROUNDS:
-                    _inject_retry_feedback(
-                        _tool_messages,
-                        error_type="no_tool_call",
-                        bad_content=_content_text or _content or "",
-                        model=getattr(self.cfg, "model", ""),
-                    )
-                    _feedback_injected_count += 1
-                    continue
 
                 if _content:
                     state.content_parts.append(_content)

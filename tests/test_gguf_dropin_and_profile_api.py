@@ -325,7 +325,7 @@ try:
             loop = ToolLoop(
                 config=ToolLoopConfig(
                     stream=False, max_rounds=1, max_post_attempts=1,
-                    model="qwen3.5:4b-mtp", thinking=False, require_tool_call=False,
+                    model="qwen3.5:4b-mtp", thinking=False,
                 ),
                 http_client=cl, port=_tl_srv.server_address[1], workspace="",
             )

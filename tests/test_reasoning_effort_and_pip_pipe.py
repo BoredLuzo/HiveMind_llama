@@ -796,7 +796,7 @@ async def _run_nr_tl():
         config=ToolLoopConfig(
             stream=False, max_rounds=1, model="lfm2.5:24b",
             max_tokens=1200, thinking=False, settings={"reasoning_effort": "high"},
-            tools=[], require_tool_call=False,
+            tools=[],
         ),
         http_client=_NrFakeClient(),
         port=18080,
@@ -1205,7 +1205,7 @@ with mock.patch.object(_gm_tpl, "get_effective_reasoning_info", side_effect=_sim
             config=ToolLoopConfig(
                 stream=False, max_rounds=1, model=model_name,
                 max_tokens=1200, thinking=thinking, thinking_budget=budget,
-                settings=settings_d, tools=[], require_tool_call=False,
+                settings=settings_d, tools=[],
             ),
             http_client=_DaFakeClient(), port=18080,
         )

@@ -58,6 +58,14 @@ check("a second time: the notes of both are there, once",
       second.count("The parser drops the last token") == 1 and "The lexer is fine." in second, second[-900:])
 check("a command that works by now is not reported as failed", "TS2304" not in second)
 
+listed = text(compress(HEAD + [m for n in range(60) for m in [
+    {"role": "assistant", "content": "", "tool_calls": [{"id": f"r{n}", "type": "function", "function": {
+        "name": "read_file", "arguments": f'{{"path": "src/f{n}.py"}}'}}]},
+    {"role": "tool", "name": "read_file", "tool_call_id": f"r{n}", "content": "// see /continue and /ESLint/rules"}]], True))
+listed = [line.strip()[2:] for line in listed.split("PREVIOUSLY EXPLORED")[1].split("\n\n")[0].splitlines()[1:]]
+check("the list of files read before names files, the newest 40", len(listed) == 40 and all(
+    f.startswith("src/f") for f in listed) and "src/f50.py" in listed and "src/f1.py" not in listed, str(listed[:5]))
+
 told.clear()
 compress(first + reads(30, 8), False)
 check("with a model: it reads the summary before", len(told) == 1 and "The parser drops the last token" in told[0], str(told)[:300])

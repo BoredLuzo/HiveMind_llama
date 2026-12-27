@@ -721,7 +721,9 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             _SHELL_OPS = ("&", "|", ";", ">", "<", "`", "$(", "\n", "\r", "^")
             _HAS_SHELL_CHAIN = any(op in cmd for op in _SHELL_OPS)
 
-            _mkdir_match = _re_win.match(r'mkdir\s+(.*)', cmd.strip(), _re_win.DOTALL)
+            # Braces, variables, patterns and comments are for the shell to read, if there is one.
+            _for_bash = (re.search(r"[{$*?#~]", cmd) and _run_bash_shell_mode() == "bash" and _windows_bash_path())
+            _mkdir_match = not _for_bash and _re_win.match(r'mkdir\s+(.*)', cmd.strip(), _re_win.DOTALL)
             if _mkdir_match and not _HAS_SHELL_CHAIN:
                 _raw_paths = _mkdir_match.group(1).strip()
                 _, _mkdir_ops = _parse_shim_tokens(
@@ -732,7 +734,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                 _dirs = [_WPath(_d) for _d in _mkdir_ops]
                 return await asyncio.to_thread(_do_mkdir, _dirs)
 
-            _touch_match = _re_win.match(r'touch\s+(.*)', cmd.strip(), _re_win.DOTALL)
+            _touch_match = not _for_bash and _re_win.match(r'touch\s+(.*)', cmd.strip(), _re_win.DOTALL)
             if _touch_match and _HAS_SHELL_CHAIN:
                 return ("[TOOL_ERROR: SHELL_CHAIN_UNSUPPORTED]\n"
                         "run_bash does not chain commands on Windows (found: "
