@@ -250,7 +250,7 @@ def is_secret_path(p: Path | str, workspace_lock: Path | str | None = None) -> b
                 has_symlink = os.path.normcase(real_str) != os.path.normcase(expected)
             if has_symlink and _matches_secret_parts(resolved.as_posix()):
                 return True
-            if _SECRET_PATH_RE.search(_normalize_secret_part(resolved.name)):
+            if _matches_secret_parts(resolved.name):
                 return True
         except (OSError, RuntimeError, ValueError):
             pass

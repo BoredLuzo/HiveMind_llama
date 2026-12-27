@@ -261,6 +261,31 @@ class _Hive:
         return api.put(f"/chats/{cid}", json={"messages": messages, "base_rev": rev})
 
 
+def a_link_somewhere_else():
+    """The folder of a changed file is a link to another place by now."""
+    outside = Path(tempfile.mkdtemp(prefix="hm_rewind_out_"))
+    (ws / "sub").mkdir()
+    (ws / "sub" / "l.txt").write_bytes(b"old")
+    cid = ask("", 1000, "one")
+    run(cid, ("sub/l.txt", "new"))
+    (ws / "sub" / "l.txt").replace(outside / "l.txt")
+    (ws / "sub").rmdir()
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(ws / "sub"))
+    else:
+        (ws / "sub").symlink_to(outside)
+    try:
+        out = chat_rewind.restore_files(cid, 1000)
+        check("a file behind a link that was made later is named and left alone",
+              (outside / "l.txt").read_bytes() == b"new" and "link" in str(out["left"]), str(out))
+    finally:
+        (ws / "sub").rmdir() if sys.platform == "win32" else (ws / "sub").unlink()
+
+
+a_link_somewhere_else()
+
+
 def now():
     time.sleep(0.02)
     return int(time.time() * 1000)

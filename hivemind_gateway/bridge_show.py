@@ -57,12 +57,13 @@ def new_view() -> dict:
             "ctx_marks": set(), "ctx_compression_noted": False}
 
 
-def drop_lost(parts: list[str], ev: dict) -> None:
+def drop_lost(view: dict, ev: dict) -> None:
     """The connection to the model broke in the middle of an answer and it is
-    asked again: take the half that is there out of `parts`."""
-    lost = str(ev.get("text") or "")
+    asked again: take the half that is there out of the answer."""
+    parts, lost = view["answer_parts"], str(ev.get("text") or "")
     while lost and parts and lost.endswith(parts[-1]):
         lost = lost.removesuffix(parts.pop())
+    view["answer_sent_upto"] = min(view["answer_sent_upto"], len(parts))
 
 
 def tool_title(name: str) -> str:
@@ -139,7 +140,7 @@ class _BridgeShowMixin:
             if not ev.get("closing"):  # repeats what is there
                 view["answer_parts"].append(content)
         elif kind == "tool_gen_reset":
-            drop_lost(view["answer_parts"], ev)
+            drop_lost(view, ev)
         elif kind == "tool_call":
             await self._show_thinking(view)
             if ev.get("name") != "task_complete":  # text beside it is the answer

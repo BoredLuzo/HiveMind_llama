@@ -261,7 +261,7 @@ class _BridgeRelayMixin:
                     if not _cev.get("closing"):  # repeats what is there
                         m["answer_parts"].append(str(_cev.get("content") or ""))
                 elif _cev.get("type") == "tool_gen_reset":
-                    drop_lost(m["answer_parts"], _cev)
+                    drop_lost(m, _cev)
                 elif _cev.get("type") == "agent" and m["answer_parts"]:
                     m["answer_parts"], m["answer_sent_upto"] = [], 0  # last phase wins
                 elif _cev.get("type") == "tool_call":
@@ -594,7 +594,7 @@ class _BridgeRelayMixin:
                 if not ev.get("closing"):  # repeats what is there
                     parts.append(str(ev.get("content") or ""))
             elif et == "tool_gen_reset":
-                drop_lost(parts, ev)
+                drop_lost({"answer_parts": parts, "answer_sent_upto": 0}, ev)
             elif et == "agent" and parts:
                 parts = []  # phase switch: last phase wins
             elif et == "phase":

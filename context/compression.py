@@ -719,6 +719,8 @@ def _validate_compression_summary(summary: str,
 
 _SUMMARY_RE = re.compile(r"\[CONTEXT SUMMARY[^\]]*\]\n(.*?)\n\[END SUMMARY\]", re.DOTALL)
 _NOTED = "**What you noted so far:**\n"
+_FAILED = "**The last command failed, this is still open:**\n"
+_RUNNING = "**Background processes that run:**\n"
 _COMMAND_TOOLS = ("run_bash", "run_tests")
 
 
@@ -735,8 +737,8 @@ def _newest(texts: list, max_chars: int) -> list:
 
 def _handover(older: Sequence, tail: Sequence) -> str:
     """What a summary without a model can still pass on from the `older` messages: what
-    the coder wrote itself (with the notes of the summary before), a command that still
-    fails, running processes. The `tail` stays in the chat."""
+    the coder wrote itself, a command that still fails (both also from the summary
+    before), running processes. The `tail` stays in the chat."""
     from tools.background import list_background
     from utils.tool import run_bash_failed
     notes, failed = [], ""
@@ -744,6 +746,8 @@ def _handover(older: Sequence, tail: Sequence) -> str:
         text = _session_msg_text(m).strip()
         if m.get("role") == "user":
             for before in _SUMMARY_RE.findall(text):
+                before, _, rest = before.partition(_FAILED)
+                failed = rest.partition(_RUNNING)[0].partition("\nContinue implementing")[0].strip()
                 _, own, listed = before.partition(_NOTED)
                 notes = list(takewhile(lambda n: n.startswith("- "), listed.splitlines())) if own else [before[:2500]]
         elif m.get("role") == "assistant" and text:
@@ -755,8 +759,7 @@ def _handover(older: Sequence, tail: Sequence) -> str:
         failed = ""  # a newer result says how things are
     running = [f"- {p['handle']}: {p['cmd']}" for p in list_background() if p["running"]]
     parts = ((_NOTED, "\n".join(_newest(notes, 4000))),
-             ("**The last command failed, this is still open:**\n", failed),
-             ("**Background processes that run:**\n", "\n".join(running)))
+             (_FAILED, failed), (_RUNNING, "\n".join(running)))
     return "".join(f"\n{title}{text}\n" for title, text in parts if text)
 
 

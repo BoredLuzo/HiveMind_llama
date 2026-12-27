@@ -41,6 +41,7 @@
 - **After a compression the coder still knows what it found out.** With one slot, the normal case, only the task and the file names were left. Now its own notes, a command that still fails and running background processes stay, also after the second time.
 - **Long Direct chats get their summary again.** The request for it was larger than the context, failed every time, and the model saw only the first six questions.
 - **A tool call with a crooked path is not run twice.** It ran, but was taken out of the history as "never executed", so the model called it again.
+- **With Pre-Explore the coder learns that the tests of the first part are red.** The repair started with the files as they were before the run and without a word about the tests.
 - **Source code is not locked because of its name.** Files such as `src/sessions/login.ts`, `credentials.py` and `.env.example` could not be read, and the search left them out without a word. Chats, keys and passwords stay locked.
 - **A deleted chat stays deleted,** also while it still answers or talks. It was saved again a moment later. When deleting fails, the page says so.
 - **Duplex: a conversation can always be ended.** After a switch to Agentic the microphone button was gone while the conversation went on.

@@ -452,9 +452,26 @@ async def an_answer_that_broke_off():
           p.said()[-1] == ("a", "The zoom level is kept now."), f"{p.tg.sent} {p.said()}")
 
 
+async def an_answer_that_broke_off_after_a_card():
+    """The card sent the text before it to the phone. What is asked again has fewer pieces than that."""
+    half = ["I will ", "look at ", "the zoom ", "lev"]
+    eng = Engine(["start", *({"type": "token", "content": t} for t in half),
+                  {"type": "needs approval", "tool": "edit_file", "preview": "zoom.js", "decision_id": "d1"},
+                  {"type": "tool_gen_reset", "reason": "lost", "tool": "", "text": "".join(half)},
+                  {"type": "token", "content": "The zoom level is "}, {"type": "token", "content": "kept now."}, DONE])
+    eng.conf = {"telegram_approval_mode": "ask", "duo_action_approval_enabled": False}
+    p = Phone(eng)
+    await p.text("fix the zoom")
+    await p.text("1")
+    await p.idle()
+    check("after a card the answer that is asked again arrives whole",
+          "The zoom level is kept now." in p.tg.sent[-1]["text"], str([m["text"][:80] for m in p.tg.sent]))
+
+
 async def main():
     for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons, settings_card,
-                 setup_edge_cases, after_a_restart, without_a_network, the_closing_answer, an_answer_that_broke_off):
+                 setup_edge_cases, after_a_restart, without_a_network, the_closing_answer, an_answer_that_broke_off,
+                 an_answer_that_broke_off_after_a_card):
         await asyncio.wait_for(part(), 60)
 
 asyncio.run(main())

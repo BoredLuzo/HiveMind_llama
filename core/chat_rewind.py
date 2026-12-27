@@ -107,6 +107,9 @@ def changed_files(chat_id: str, at: int) -> list[dict]:
     out = []
     for path, before in first.items():
         try:
+            if Path(path).resolve() != Path(path):  # it was resolved when it was copied
+                out.append({"path": path, "before": before, "keep": "a link to another place by now"})
+                continue
             now = _digest(_read(path))
         except OSError as err:
             out.append({"path": path, "before": before, "keep": f"not readable ({err.strerror})"})

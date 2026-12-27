@@ -46,6 +46,13 @@ if os.name != "nt" or __import__("tools.handlers.exec_tools", fromlist=["x"])._w
         check(f"{name} tests behind something that types for them are {name}", red is code, out)
         red, out = bash(f"cd . || exit; python test_{name}.py | tail -1")
         check(f"{name} tests in the last pipe of a line are {name}", red is code, out)
+    for behind in ("grep head", "tee head.log", "sed 's/a;b/c/'", "\\\n tail -1"):
+        red, out = bash(f"python test_red.py 2>&1 | {behind}")
+        check(f"red tests are red before: {behind}", red, out)
+    red, out = bash("python test_green.py 2>&1 | grep FAILED")
+    check("green tests without a FAILED line are green", not red, out)
+    red, out = bash("python test_green.py | cat | head -1")
+    check("a pipe that ends early is no failure", not red, out)
     red, out = bash("python -c \"print('a' * 9)\" | grep -c a | head -1")
     check("other commands with a pipe are left alone", not red, out)
 
@@ -136,6 +143,12 @@ if os.name == "nt" and __import__("tools.handlers.exec_tools", fromlist=["x"])._
           sorted(p.relative_to(TMP).as_posix() for p in TMP.rglob("*") if p.name in ("components", "hooks", "a.js", "a.ts", "out", "#"))
           == ["out", "src/a.js", "src/a.ts", "src/components", "src/hooks"], str(sorted(p.name for p in TMP.iterdir())))
 
+    for command in ("mkdir -p ../hm_out/{a,b}", "touch ../hm_{a,b}.txt"):
+        red, out = bash(command)
+        check(f"{command} stays in the workspace", red and not list(TMP.parent.glob("hm_[oab]*")), out)
+    red, out = bash("mkdir ch{1..3}")
+    check("two dots in braces are a range", (TMP / "ch2").is_dir(), out)
+
 # -- files that are locked, and source code that only sounds like it
 from utils.file import is_secret_path  # noqa: E402
 
@@ -147,6 +160,8 @@ opened = {name: not is_secret_path(ws / name, ws) for name in (
 check("source code can be read whatever its folder is called, chats and keys stay locked",
       [n for n, ok in opened.items() if ok] == list(opened)[:5], str([n for n, ok in opened.items() if ok]))
 out = str(asyncio.run(_run_inline_tool("write_file", {"path": "src/sessions/login.js", "content": "function signIn() {}\n"}, str(ws))))
+free = [n for n in list(opened)[:5] if is_secret_path(ws / n)] + [n for n in list(opened)[5:] if not is_secret_path(ws / n)]
+check("the same without a workspace", not free, str(free))
 found = str(asyncio.run(_run_inline_tool("search_code", {"pattern": "signIn"}, str(ws))))
 check("it can be written and is found", "login.js" in found and "ERROR" not in out, out[:200] + found[:200])
 

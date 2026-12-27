@@ -3299,7 +3299,9 @@ async def _duo_handle_approved_chunk(
         )
         for _ev in _at.events:
             yield await ctx.emit(_ev)
-        if _at.is_clean:
+        if is_ctx_aborted(ctx):  # its tests did not end, so it is not done
+            out["action"] = "break"
+        elif _at.is_clean:
             cs.mark_chunk_done(subtask)
             out["action"] = "advance_break" if is_last else "advance"
         elif _at.action == ChunkAction.CONTINUE:
@@ -4203,6 +4205,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         _guard_tokens: float = 0.0
         _parts: list = []
         _last_run_bash_failure = None
+        _explore_is_old = False
         while _di < _n_items:
             _subtask = _loop_items[_di]
             if _subtask:
@@ -4365,6 +4368,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _touched_paths=_touched_paths,
                     _tree_ctx=_tree_ctx,
                     _is_first_outer_round=_is_first_outer_round,
+                    _explore_is_old=_explore_is_old,
                     _ws_str=_ws_str,
                     _touched_block_persisted=_touched_block_persisted,
                     carry={
@@ -4379,6 +4383,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 )
                 async for _ev in _duo_dtool_setup(ctx, _ds_ps):
                     yield _ev
+                _explore_is_old = True
                 _dtool_msgs = _ds_ps._dtool_msgs
                 _dtool_ctx = _ds_ps._dtool_ctx
                 _dtool_opts = _ds_ps._dtool_opts
@@ -5891,6 +5896,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 _approved = _critic_ps.approved
                 _verify_gate_blocked = _critic_ps.verify_gate_blocked
 
+            if is_ctx_aborted(ctx):
+                break
+
             # CRITIC-GATE FAIRNESS (2026-10-27): the old `_approved or _is_last`
             # waved the LAST chunk through unreviewed - exactly the chunk that
             # usually carries the integration work. The last chunk needs the
@@ -5943,6 +5951,11 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             else:  # no parts: the next round starts with what the reviewer said
                 yield await ctx.emit({"type": "status", "content": f"\u21bb Round {_di + 1}/{_n_items}: issues found"})
                 _di += 1
+
+        # The block of the last part that ended does not know what came after it.
+        if is_ctx_aborted(ctx) or _duo_hard_stop:
+            _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items,
+                     "aborted" if is_ctx_aborted(ctx) else "hard_stop", _pending_send_files)
 
         # SPLIT 2.3 (2026-11-05): run-timeout token + final verification hard
         # stop moved to core/duo_finalgate._duo_final_verify_gate (state syncs

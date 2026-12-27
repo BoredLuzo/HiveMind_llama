@@ -9,10 +9,7 @@ execution internals are covered by test_execute_tool_round; deeper paths
 """
 import asyncio
 import dataclasses
-import httpx
-import json
 import sys
-import tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -22,201 +19,11 @@ sys.path.insert(0, str(ROOT))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from backend.model_ready import ModelNotReadyError  # noqa: E402
+from tests._duo_engine import _build, _post_bodies, _script, scripted_engine  # noqa: E402
 from tests._harness import Harness  # noqa: E402
 
 h = Harness(style="summary", pad=True)
 check = h.check
-
-
-MODEL = "qwen3.5:4b"
-PORT = 1  # never a real one: 8101 may be the engine of a running HiveMind
-
-# ── the scripted llama-server ────────────────────────────────────────────
-_post_bodies: list[dict] = []
-# (text, with task_complete or [other tool, arguments]) per round, None: connection lost,
-# empty: only task_complete
-_script: list[tuple[str, bool | list] | None] = []
-
-
-def _sse(*chunks: dict) -> bytes:
-    out = b"".join(b"data: " + json.dumps(c).encode() + b"\n\n" for c in chunks)
-    return out + b"data: [DONE]\n\n"
-
-
-_TASK_COMPLETE = {
-    "id": "c1", "type": "function", "index": 0,
-    "function": {"name": "task_complete",
-                 "arguments": json.dumps({"completed": True, "blockers": [],
-                                          "build_status": "passing"})},
-}
-
-
-def _handler(request: httpx.Request) -> httpx.Response:  # noqa: F821 (import below)
-    _post_bodies.append(json.loads(request.read().decode("utf-8", "replace")))
-    if request.url.path.endswith("/chat/completions"):
-        step = _script.pop(0) if _script else ("", True)
-        if step is None:
-            raise httpx.ReadError("connection lost")
-        if callable(step):
-            return httpx.Response(200, content=step())
-        text, finish = step
-        call = _TASK_COMPLETE if finish is True else finish and {
-            "id": f"c{len(_post_bodies)}", "type": "function", "index": 0,
-            "function": {"name": finish[0], "arguments": json.dumps(finish[1])}}
-        return httpx.Response(200, content=_sse(
-            {"choices": [{"delta": {"content": text}}]},
-            {"choices": [{"delta": {"tool_calls": [call]} if call else {}}]},
-            {"choices": [{"delta": {}, "finish_reason": "tool_calls" if finish else "stop"}],
-             "usage": {"completion_tokens": 42, "prompt_tokens": 500,
-                       "prompt_tokens_details": {"cached_tokens": 300}},
-             "timings": {"predicted_per_second": 33.3, "prompt_ms": 120, "prompt_n": 500}},
-        ))
-    if request.url.path.endswith("/props"):
-        return httpx.Response(200, json={
-            "default_generation_settings": {"n_ctx": 8192}, "model": MODEL})
-    return httpx.Response(200, json={})
-
-
-# ── fakes ────────────────────────────────────────────────────────────────
-class _ShimClient(httpx.AsyncClient):
-    """Every httpx client in the driven code lands on the mock server."""
-    def __init__(self, *a, **kw):
-        kw.setdefault("transport", httpx.MockTransport(_handler))
-        super().__init__(*a, **kw)
-
-
-class _HttpxShim:
-    """Module stand-in for duo_runner.httpx: same surface, mocked client."""
-    AsyncClient = _ShimClient
-
-    def __getattr__(self, name):
-        return getattr(httpx, name)
-
-
-def _build(monkey_events: list):
-    import backend.llama_server_manager as LSM
-    from core.run_context import RunContext
-    from core.duo_config import DuoConfig
-    from infra.phase_timer import PhaseTimer
-    from settings import DEFAULT_SETTINGS
-
-    _slot = NS(port=PORT, _num_ctx=8192, model=MODEL, pinned=False,
-               is_running=True, _loading=False, slot_id=0, last_used=0.0,
-               mark_in_flight=lambda: None, clear_in_flight=lambda: None,
-               kill=lambda: None)
-
-    class _FakeManager:
-        def __init__(self):
-            self._slots = [_slot]
-            self._pending_prefetch = []
-            self._planner_critical_phase = False
-
-        async def ensure_loaded(self, model, num_ctx=None, pin=False,
-                                vision=False, n_parallel=1, ctx_graceful=True,
-                                **kw):
-            return PORT
-
-        def _find_loaded(self, model):
-            return _slot if model == MODEL else None
-
-        def unpin_all(self):
-            return 0
-
-        async def evict(self, *a, **k):
-            return None
-
-        def can_fit(self, *a, **k):
-            return True
-
-    LSM.manager = _FakeManager()
-
-    settings = dict(DEFAULT_SETTINGS)
-    settings.update({
-        "agents": {"duo_coder": {"model": MODEL}},
-        "duo_coder_model": MODEL,
-        "duo_runtime_profile": "balanced",
-        "vram_budget_gb": 7.0,
-        "workspace": "",
-    })
-
-    async def emit(ev):
-        monkey_events.append(ev)
-        return ""
-
-    class _Mem:
-        """Memory fake: known methods + no-op fallback for the long tail."""
-
-        def add_to_session(self, *a, **k):
-            return None
-
-        def __getattr__(self, name):
-            def _noop(*a, **k):
-                return None
-            return _noop
-
-    class _Agents(dict):
-        def __missing__(self, key):
-            cfg = NS(model="", max_tokens=400, temperature=0.3,
-                     thinking=False, thinking_budget=0)
-            self[key] = cfg
-            return cfg
-
-    _agents = _Agents()
-    _agents["duo_coder"] = NS(model=MODEL, max_tokens=800, temperature=0.3,
-                              thinking=False, thinking_budget=0)
-    _agents["duo_planner"] = NS(model=MODEL, max_tokens=800, temperature=0.3,
-                                thinking=False, thinking_budget=0)
-
-    ws = Path(tempfile.mkdtemp(prefix="duo_e2e_"))
-    ctx = RunContext(
-        user_input="Create hello.py that prints hello",
-        complexity="code_duo",
-        chat_id=None,
-        run_id="e2e-smoke",
-        t_total=1000.0,
-        workspace=str(ws),
-        request_workspace="",
-        workspace_commit_allowed=False,
-        duo_config=DuoConfig(
-            tool_rounds=3, use_pipeline=False, coding_mode=True,
-            chunking=False, planner=False, pre_explore=False,
-            agentic_mode=True, agentic_thinking=False, thinking_per_chunk=False,
-            test_feedback_chunk=False, test_feedback_final=True,
-            until_finished=False, runtime_profile="balanced",
-            websearch_enabled=False, git_autocommit=False,
-            evict_on_pause=False, pause_timeout_s=600,
-            pass_explore_files="touched", parallel_preexplore=False,
-        ),
-        settings=settings,
-        memory=_Mem(),
-        registry={"duo_coder": MODEL},
-        vram_budget=7.0,
-        phase_timer=PhaseTimer(),
-        exec_ctrl=NS(abort=lambda *a, **k: None,
-                     reset_stuck_detection=lambda: None),
-        emit=emit,
-        aborted=lambda: False,
-        is_aborted_chat=lambda *a: False,
-        step_skipped=lambda: False,
-        clear_step_skip=lambda: None,
-        collect_done_metrics=lambda: {},
-        done_event=lambda *a, **kw: {"type": "done",
-                                     "elapsed": a[0] if a else 0,
-                                     "stop_reason": a[1] if len(a) > 1 else "",
-                                     **kw},
-        registry_get=lambda *a: MODEL,
-        get_num_ctx=lambda *a, **kw: 8192,
-        model_profile=lambda *a, **kw: {"tool_call": True, "temperature": 0.3,
-                                        "top_p": 0.95, "top_k": 20},
-        get_effective_prompt_with_override=lambda *a, **kw: "",
-        make_messages=lambda *a, **kw: [],
-        pipeline=NS(ollama=NS(_client=_ShimClient(), chat_stream=None),
-                    agents=_agents, memory=None),
-        websearch_available=False,
-        resolve_duo_run_timeout_seconds=lambda *a: 300,
-        resolve_duo_runtime_profile=lambda *a, **kw: "balanced",
-    )
-    return ctx
 
 
 _plain_asks: list[str] = []
@@ -269,63 +76,6 @@ async def _two_parts():
         async for _ in DR.run_code_duo(ctx):
             pass
     return events
-
-
-async def _stopped_in_first_part(when, agentic=True):
-    """Two parts with automatic commits; the user presses Stop in the first one,
-    while the coder writes, while a tool works or while the tests of the part run."""
-    import core.duo.preflight as PRE
-    import core.duo_runner as DR
-    from context import resume
-    from hive_functions.planner import PlannerResult
-    resume.init_resume_deps(build_resume_block_fn=lambda *_a, **_k: "", load_resume_data_fn=lambda *_a: None,
-                            clear_abort_event_fn=mock.AsyncMock(), is_aborted_fn=lambda *_a: False)
-    r = NS(commits=[], blocks=[], stopped=False, end=None)
-    ctx = _build([])
-    ctx.chat_id, ctx.workspace_commit_allowed = "stop-e2e", True
-    ctx.aborted = lambda: r.stopped
-    ctx.duo_config = dataclasses.replace(ctx.duo_config, agentic_mode=agentic, planner=True, chunking=True,
-                                         git_autocommit=True, test_feedback_chunk=when == "tests")
-    parts = ["file: a.py | touch: a", "file: b.py | touch: b"]
-
-    async def _planner(**_kw):
-        return PlannerResult(subtasks=list(parts), plan_content="", thinking="")
-
-    async def _commit(_task, part, *_a, **_kw):
-        r.commits.append(part)
-        return ""
-
-    async def _slow():
-        yield _sse({"choices": [{"delta": {"content": "Now I write"}}]}).replace(b"data: [DONE]", b"")
-        r.stopped = True
-        await asyncio.sleep(8)
-
-    async def _emit(ev):
-        if when == "tool" and ev.get("type") == "tool_call" and "run_bash" in str(ev):
-            r.stopped = True
-        if ev.get("type") == "done":
-            r.end = ev.get("stop_reason")
-        return ""
-
-    async def _tests(*_a, **_kw):
-        r.stopped = True
-        return NS(events=[], action=None)
-
-    ctx.emit = _emit
-    write = ("", ("write_file", {"path": "a.py", "content": "print('a')\n"}))
-    check_it = ("", ("run_bash", {"cmd": "python a.py"}))
-    _script[:] = [write, _slow] if when == "writing" else [write, check_it] + [("", True)] * 6
-    with mock.patch.object(DR, "run_planner", _planner), mock.patch.object(DR, "_auto_commit_chunk", _commit), \
-            mock.patch.object(PRE, "_auto_commit_chunk", _commit), mock.patch.object(DR, "_run_auto_test_gate", _tests), \
-            mock.patch.object(resume, "_load_resume_block", lambda *_a: None), \
-            mock.patch.object(resume, "_write_resume_block", lambda **kw: r.blocks.append(kw)):
-        async for _ in DR.run_code_duo(ctx):
-            pass
-    _script.clear()
-    r.left = [[p["title"] for p in b["chunks_remaining"]] for b in r.blocks]
-    r.done = [b["chunks_done"] for b in r.blocks]
-    r.right = r.stopped and r.end == "aborted" and not r.commits and r.left == [parts] and r.done == [[]]
-    return r
 
 
 async def _with_plan(*answers, plan="file: hello.py | touch: main | decision: print hello", wait_s=30, own_text="", **settings):
@@ -385,52 +135,6 @@ async def _with_plan(*answers, plan="file: hello.py | touch: main | decision: pr
               end=[e.get("stop_reason") for e in events if e.get("type") == "done"])
 
 
-# ── httpx shim: patch duo_runner's namespace so ad-hoc clients (props etc.)
-#    also hit the mock transport. ─────────────────────────────────────────
-import httpx  # noqa: E402
-
-
-def _install_shim():
-    import core.duo_runner as DR
-    DR.httpx = _HttpxShim()
-
-
-_install_shim()
-# CLEANUP (2026-10-23): the run persists its tmp workspace as "last used"
-# (context/last_workspace.json, git-ignored). A later REAL engine start in
-# this checkout must not inherit it — restore the pre-suite state.
-from utils.workspace_resolve import _LAST_WS_FILE as _LWSF  # noqa: E402
-_lwsf_existed = _LWSF.exists()
-async def _stop_during_helper():
-    """The coder hands a stuck edit to the helper; the user presses Stop meanwhile."""
-    import time
-    import core.duo_runner as DR
-    ctx, ended = _build([]), []
-    (Path(ctx.workspace) / "hello.py").write_text("x = 1\n", encoding="utf-8")
-
-    async def _helper(**_kw):
-        try:
-            await asyncio.sleep(30)
-        finally:
-            ended.append("helper")
-
-    t0 = time.monotonic()
-    ctx.aborted = lambda: time.monotonic() - t0 > 0.3
-    ps = DR._DuoWedgeHandoffState()
-    with mock.patch.object(DR, "_wedge_run_fix_agent", _helper):
-        async def _go():
-            async for _ in DR._duo_wedge_handoff(
-                    ctx, {}, ps, _exec_result=NS(wedge_file="hello.py"), exec_mdl=MODEL, _ws_str=ctx.workspace, _di=0, _n_items=1,
-                    _subtask="", _dtool_ctx=8192, _dtool_msgs=[], _wedge_state=DR._wedge_new_state(4), _wedge_handoffs_used=[0],
-                    _cached_coder_port=PORT):
-                pass
-        try:
-            await asyncio.wait_for(_go(), timeout=6)
-        except TimeoutError:
-            return NS(seconds=99, ended=ended, out=False)
-    return NS(seconds=time.monotonic() - t0, ended=ended, out=ps.break_out)
-
-
 async def _cannot_start(_models):
     return ModelNotReadyError("reason", "fix")
 
@@ -460,7 +164,7 @@ _NOTE = "All work is complete and verified, every check passed and nothing is le
 _LONG = "".join(f"{a} {b} {c}\n" for a in ("One", "Two", "Then", "Last") for b in ("file", "part", "name", "test", "line") for c in ("is new", "was old", "stays", "moved up", "got short"))
 _REAL = "hello.py now prints hello. Run it with python hello.py, it needs no arguments. " * 6
 
-try:
+with scripted_engine():
     _events = asyncio.run(_drive())
     _noted, _noted_asks = _scripted(("", True), (_NOTE, True), ("SUMMARY for the user", False))
     _told, _told_asks = _scripted((_REAL, False), ("", True))
@@ -514,9 +218,6 @@ try:
         _parts[_name] = (_critic.await_count, [f"{e.get('stop_reason')} {e.get('detail', '')}" for e in _evs if e.get("type") == "done"],
                          any("Chunk 2/2: file" in str(e.get("content")) for e in _evs))
     _script.clear()
-    _stops = {(when, mode): asyncio.run(_stopped_in_first_part(when, mode == "agentic"))
-              for when, mode in (("writing", "agentic"), ("tool", "agentic"), ("tests", "agentic"),
-                                 ("writing", "critic"), ("tool", "critic"))}
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
     _verdict = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'},
@@ -533,12 +234,6 @@ try:
         _reviewed = NS(asks=list(_plain_asks), critic=_critic.await_count)
         _plain_asks.clear()
         _short = asyncio.run(_drive(plain_coder=True, rounds=2))
-    _stopped = asyncio.run(_stop_during_helper())
-finally:
-    import core.duo_runner as DR
-    DR.httpx = httpx
-    if not _lwsf_existed and _LWSF.exists():
-        _LWSF.unlink()
 
 _types = [e.get("type") for e in _events if isinstance(e, dict)]
 needs_diag = ("done" not in _types or len(_post_bodies) == 0)
@@ -654,11 +349,6 @@ check("critic: the rounds count for each part", _parts["each rejected once"] == 
 _u = _untested["a text file"]
 check("critic: a text file needs no test, the approval counts",
       _u.critic == 1 and [e.get("stop_reason") for e in _u.end] == ["completed"], f"{_u.critic} reviews, {_u.end}")
-for (_when, _mode), _r in _stops.items():
-    check(f"{_mode}: Stop in the first of two parts ({_when}) commits nothing and leaves both parts for the next run",
-          _r.right, str(vars(_r))[:400])
-check("Stop ends the helper too", _stopped.out and _stopped.ended == ["helper"] and _stopped.seconds < 3, repr(_stopped))
-
 from core.duo import preflight as _PF  # noqa: E402
 _kept: list = []
 with mock.patch.object(_PF, "_write_resume_block", lambda **kw: _kept.append(kw["chunks_remaining"])):

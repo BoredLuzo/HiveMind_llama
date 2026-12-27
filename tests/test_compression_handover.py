@@ -54,6 +54,9 @@ check("a round that only thought leaves no empty note", "- \n" not in text(first
 check("so is the command that still fails", "TS2304" in text(first))
 check("and the process that runs in the background", "bg_7" in text(first) and "bg_8" not in text(first))
 
+again = text(compress(first + reads(21, 6), True))
+check("a second time without a new command: it still fails, said once", again.count("TS2304") == text(first).count("TS2304"), again[-900:])
+check("and the third time", text(compress(compress(first + reads(21, 6), True) + reads(31, 6), True)).count("TS2304") == text(first).count("TS2304"))
 second = text(compress(first + turn(20, "The lexer is fine.", "[run_bash: exit 0]", "run_bash") + reads(21, 6), True))
 check("a second time: the notes of both are there, once",
       second.count("The parser drops the last token") == 1 and "The lexer is fine." in second, second[-900:])

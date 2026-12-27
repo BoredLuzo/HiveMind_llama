@@ -722,7 +722,9 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             _HAS_SHELL_CHAIN = any(op in cmd for op in _SHELL_OPS)
 
             # Braces, variables, patterns and comments are for the shell to read, if there is one.
-            _for_bash = (re.search(r"[{$*?#~]", cmd) and _run_bash_shell_mode() == "bash" and _windows_bash_path())
+            # Not with ".." as a folder: only the code below looks where that leads.
+            _for_bash = (re.search(r"[{$*?#~]", cmd) and not re.search(r"(?<![\w.])\.\.(?![\w.])", cmd)
+                         and _run_bash_shell_mode() == "bash" and _windows_bash_path())
             _mkdir_match = not _for_bash and _re_win.match(r'mkdir\s+(.*)', cmd.strip(), _re_win.DOTALL)
             if _mkdir_match and not _HAS_SHELL_CHAIN:
                 _raw_paths = _mkdir_match.group(1).strip()
@@ -1162,7 +1164,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
         _shell_name = ("bash (Git Bash)" if _win_bash_exe
                        else "powershell.exe (Windows)" if sys.platform == "win32"
                        else "bash")
-        if _is_search_no_match(cmd, returncode, stdout, stderr):
+        if with_test_status(cmd) == cmd and _is_search_no_match(cmd, returncode, stdout, stderr):
             return "[run_bash: exit 1 — no matches found]"
         result = ""
         if stderr:

@@ -55,6 +55,7 @@ SUITES = [
     ("audit_b",                   "tests/test_audit_b.py",                       60),
     ("ux_quickwins",              "tests/test_ux_quickwins.py",                  60),
     ("duo_e2e_smoke",             "tests/test_duo_e2e_smoke.py",                120),
+    ("duo_stop",                  "tests/test_duo_stop.py",                     120),
     ("run_stats",                 "tests/test_run_stats.py",                     60),
     ("preset_autoload_guard",     "tests/test_preset_autoload_guard.py",         60),
     ("debug_dump",                "tests/test_debug_dump.py",                    60),
@@ -587,7 +588,7 @@ _SUBPROCESS_HEAVY_SUITES = {
     "installer_sim", "update_zip_layout", "chat_real_roundtrip",
     "tts_engine", "stt_audio", "agentic_audit",
     "write_guard_and_explore_truth", "preflight_matrix",
-    "run_bash_drive_paths", "run_bash_audit_fixes", "wave2_tools_and_bash", "wave3_guards_tools_prompts", "wave4_audit_consolidation", "duo_e2e_smoke", "gateway_lint_gate",
+    "run_bash_drive_paths", "run_bash_audit_fixes", "wave2_tools_and_bash", "wave3_guards_tools_prompts", "wave4_audit_consolidation", "duo_e2e_smoke", "duo_stop", "gateway_lint_gate",
     "glm_deep_audit_wave2", "updater_optionals",
 }
 

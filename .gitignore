@@ -210,6 +210,7 @@ _*.py
 !deploy/_common.py
 !tools/handlers/_shared.py
 !tools/handlers/_win_shims.py
+!tests/_duo_engine.py
 !tests/_harness.py
 !tests/_silent_choice.py
 !tests/_talk_engine.py

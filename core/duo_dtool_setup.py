@@ -99,6 +99,8 @@ async def _duo_dtool_setup(ctx, ps):
     _touched_paths = ps._touched_paths
     _tree_ctx = ps._tree_ctx
     _is_first_outer_round = ps._is_first_outer_round
+    if ps._explore_is_old:
+        _pre_explore_msgs = []
     _ws_str = ps._ws_str
     _touched_block_persisted = ps._touched_block_persisted
     _touched_norm = _normalize_path_set(_touched_paths, _ws_str)
@@ -480,7 +482,7 @@ async def _duo_dtool_setup(ctx, ps):
     _plan_content_available = bool(
         _plan_result is not None and _plan_result.plan_content
     )
-    if not _explore_usable and _is_first_outer_round and not _plan_content_available:
+    if not _explore_usable and _is_first_outer_round and not _plan_content_available and not ps._explore_is_old:
         _explore_fallback_msg = {
             "role": "user",
             "content": (
@@ -572,6 +574,7 @@ class _DuoDtoolSetupState:
     _touched_paths: set = dataclasses.field(default_factory=set)
     _tree_ctx: str = ""
     _is_first_outer_round: bool = False
+    _explore_is_old: bool = False  # the run has worked since: the first part is repaired
     _ws_str: str = ""
     _touched_block_persisted: str = ""
     _dtool_msgs: list = dataclasses.field(default_factory=list)
