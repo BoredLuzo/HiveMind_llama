@@ -72,6 +72,14 @@ _SECRET_PATH_RE = re.compile(
 )
 
 
+# Source code and templates are no secret, whatever they or their folder are called:
+# src/sessions/login.ts, credentials.py, .env.example
+_SOURCE_FILE_RE = re.compile(
+    r"\.(py|pyi|js|jsx|mjs|cjs|ts|tsx|vue|svelte|html?|css|scss|go|rs|java|kt|cs|php|rb|swift|dart|c|h|cpp|hpp|sql)$"
+    r"|^\.env\.(example|sample|template|dist)$",
+    re.IGNORECASE,
+)
+
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _SEARCH_ROW_RE = re.compile(r"^(.+?):(?:\d+:|$)")
 _WIN_DRIVE_PREFIX_RE = re.compile(r"^/[A-Za-z]:[/\\]")
@@ -170,6 +178,8 @@ def _matches_secret_parts(path_str: str) -> bool:
     raw_posix = str(path_str or "").replace("\\", "/")
     norm_parts = [_normalize_secret_part(part) for part in Path(path_str).parts]
     rel_parts = [part.lower() for part in norm_parts if part]
+    if rel_parts and _SOURCE_FILE_RE.search(rel_parts[-1]):
+        return False
     if any(part in {"sessions", "chats"} for part in rel_parts):
         return True
     norm_rel = "/".join(seg.strip("\\/") for seg in norm_parts if seg and seg not in ("/", "\\"))

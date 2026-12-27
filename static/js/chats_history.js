@@ -1260,12 +1260,13 @@ async function loadChat(chatId, live) {
 
 async function deleteChat(chatId) {
   if (!confirm('Delete chat?')) return;
-  await fetch('/chats/' + chatId, {method: 'DELETE'});
-  if (S.currentChatId === chatId) {
-    S.currentChatId = null;
-    S._savedChatTitle = '';
-    _syncChatTitleInput('');
+  if (S.currentChatId === chatId) {  // first: what still runs in it would save it again
+    S._skipPlaceholderClear = true;
+    await newChat();
   }
+  var ok = false;
+  try { ok = (await fetch('/chats/' + chatId, {method: 'DELETE'})).ok; } catch (e) {}
+  if (!ok) showStatus('\u26A0 The chat could not be deleted.');
   loadChatHistory();
 }
 

@@ -35,6 +35,17 @@
 - **A preset brings its own planner thinking.** After a preset with chunking the page kept the switch of that one until a reload, and runs used it. The recording limit in the Voice card stayed old as well.
 - **A role without a model says so.** Its card showed the first model of the list, but a run ended with "No model is selected", and saving a preset stored a model nobody had chosen.
 - **The workspace field shows the folder the next run works in.** With *Force UI Workspace* on it showed the folder of the open chat while the run wrote to the set one. *Retry in new chat* stays in the project of the chat when the switch is off, and a resumed run tests in the folder it writes to.
+- **A run whose tests are red no longer ends as "completed".** The end says that the tests are not green and how many fail, in the browser, in the notification and on the phone.
+- **`pytest | tail` is red when pytest is red.** `run_bash` reported the result of `tail`, which always works, so failed tests counted as passed.
+- **`run_tests` goes by the exit code.** A green run with a test called "locks after 3 failed logins" was reported as red.
+- **After a compression the coder still knows what it found out.** With one slot, the normal case, only the task and the file names were left. Now its own notes, a command that still fails and running background processes stay, also after the second time.
+- **Long Direct chats get their summary again.** The request for it was larger than the context, failed every time, and the model saw only the first six questions.
+- **A tool call with a crooked path is not run twice.** It ran, but was taken out of the history as "never executed", so the model called it again.
+- **Source code is not locked because of its name.** Files such as `src/sessions/login.ts`, `credentials.py` and `.env.example` could not be read, and the search left them out without a word. Chats, keys and passwords stay locked.
+- **A deleted chat stays deleted,** also while it still answers or talks. It was saved again a moment later. When deleting fails, the page says so.
+- **Duplex: a conversation can always be ended.** After a switch to Agentic the microphone button was gone while the conversation went on.
+- **Model Defaults: "automatic" is saved.** A field that was set back kept its old value.
+- **Going back in a chat waits while another chat works,** because both could change the same files.
 
 ## [1.8.9] - 2026-12-27
 

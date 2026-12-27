@@ -135,7 +135,7 @@ _saved = (CMP._registry_get, CMP._pipeline_chat_stream)
 CMP._registry_get, CMP._pipeline_chat_stream = (lambda role: "direct-model"), _fake_stream
 CMP._SESSION_SUMMARY_CACHE.clear()
 try:
-    summ = asyncio.run(CMP.summarize_dropped(pick.dropped))
+    summ = asyncio.run(CMP.summarize_dropped(pick.dropped, 65536))
 finally:
     CMP._registry_get, CMP._pipeline_chat_stream = _saved
 check("the left-out turns are summarized, not lost",
@@ -149,7 +149,7 @@ from types import SimpleNamespace as NS  # noqa: E402
 _calls = []
 
 
-async def _fake_summary(dropped):
+async def _fake_summary(dropped, _ctx_tokens):
     _calls.append(len(dropped))
     return {"role": "user", "content": "[CONVERSATION SUMMARY - fake]"}
 
@@ -159,7 +159,7 @@ CMP.summarize_dropped = _fake_summary
 try:
     sess = list(turns)
     run_ctx = NS(pipeline_history_marker=marker, pipeline_history_dropped=dropped,
-                 pipeline_sess_msgs=sess, settings={})
+                 pipeline_sess_msgs=sess, settings={}, registry_get=lambda _r: "m", get_num_ctx=lambda *_a: 8192)
     asyncio.run(DR._summarize_left_out(run_ctx))
     asyncio.run(DR._summarize_left_out(run_ctx))
     off_sess = list(turns)

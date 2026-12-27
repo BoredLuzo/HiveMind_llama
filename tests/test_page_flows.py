@@ -230,6 +230,17 @@ with sync_playwright() as pw:
     names = js("() => [...document.querySelectorAll('select[data-agent=analyst]')].map(s => s.value)")
     check("a role without a model does not look as if it had one", names == [""], str(names))
 
+    # -- delete the open chat while it answers
+    mode("simple")
+    ask("Short lived", SLOW, wait=False)
+    until("w5")
+    page.wait_for_function("S.currentChatId")
+    js("deleteChat(S.currentChatId)")
+    idle()
+    page.wait_for_timeout(1500)
+    check("a chat that is deleted while it answers stays deleted, the page is empty",
+          not chat_with("Short lived")["messages"] and "Short lived" not in page.inner_text("#chat"))
+
     # -- the folder: pinned = the setting, else the one of the chat, also when tried again
     mode("code_duo")
     load()

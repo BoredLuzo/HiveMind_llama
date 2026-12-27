@@ -1,0 +1,129 @@
+# -*- coding: utf-8 -*-
+"""What a test run says is what the run reports: exit codes through a pipe, green
+runs whose text speaks of failures, a tool call with a repaired path, profile
+fields that are set back to automatic."""
+import asyncio
+import json
+import os
+import pathlib
+import sys
+import tempfile
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+
+import httpx  # noqa: E402
+
+import _harness  # noqa: E402
+
+h = _harness.Harness()
+check = h.check
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="hm_results_"))
+
+# -- run_bash: the result of the tests, not of the command behind the pipe
+from tools.runner import _run_inline_tool  # noqa: E402
+from utils.tool import run_bash_failed  # noqa: E402
+
+(TMP / "test_red.py").write_text("print('1 failed in 0.30s')\nraise SystemExit(1)\n", "utf-8")
+(TMP / "test_green.py").write_text("print('1 passed in 0.30s')\n", "utf-8")
+
+
+def bash(command):
+    out = asyncio.run(_run_inline_tool("run_bash", {"cmd": command}, str(TMP)))
+    return run_bash_failed(str(out)), str(out)[-200:]
+
+
+if os.name != "nt" or __import__("tools.handlers.exec_tools", fromlist=["x"])._windows_bash_path():
+    red, out = bash("python test_red.py 2>&1 | tail -3")
+    check("red tests behind a pipe are red", red and "1 failed" in out, out)
+    red, out = bash("python test_green.py 2>&1 | tail -3")
+    check("green tests behind a pipe are green", not red and "1 passed" in out, out)
+    red, out = bash("python test_green.py 2>&1 | grep FAILED | tail -3")
+    check("green tests whose failures are searched for stay green", not red, out)
+    red, out = bash("python -c \"print('a' * 9)\" | grep -c a | head -1")
+    check("other commands with a pipe are left alone", not red, out)
+
+# -- run_tests: exit code 0 is green, whatever a test is called
+from hive_functions.test_runner import run_tests  # noqa: E402
+
+(TMP / "js").mkdir()
+(TMP / "js" / "package.json").write_text(json.dumps({"scripts": {"test": "node -e 1"}}), "utf-8")
+
+
+def npm(text, code):
+    class Proc:
+        returncode = code
+        pid = 0
+
+        async def communicate(self, *_a):
+            return text.encode(), b""
+
+        async def wait(self):
+            return code
+    with mock.patch("asyncio.create_subprocess_exec", mock.AsyncMock(return_value=Proc())), \
+            mock.patch("asyncio.create_subprocess_shell", mock.AsyncMock(return_value=Proc())):
+        return asyncio.run(run_tests(workspace=str(TMP / "js")))
+
+
+result = npm("PASS login.test.js\n  locks the account after 3 failed logins\nTests: 1 passed, 1 total\n", 0)
+check("a test called '3 failed logins' does not make a green run red", result.is_clean(), result.summary())
+result = npm("FAIL login.test.js\nTests: 2 failed, 1 passed, 3 total\n", 1)
+check("a red run is red and counts its failures", not result.success and result.failure_count == 2, result.summary())
+
+# -- the tool loop: a call that ran after a repair stays in the history
+from core.tool_loop import ToolLoop, ToolLoopConfig  # noqa: E402
+
+asked = []
+
+
+def model(request):
+    asked.append(json.loads(request.content))
+    call = {"id": "c1", "type": "function", "function": {"name": "run_bash", "arguments": '{"command": "type C:\\work\\a.txt"}'}}
+    message = {"role": "assistant", "content": "", "tool_calls": [call]} if len(asked) == 1 else {"role": "assistant", "content": "done"}
+    return httpx.Response(200, json={"choices": [{"message": message}], "usage": {}})
+
+
+async def loop():
+    async def tool(name, args, *_a, **_k):
+        ran.append(args)
+        return "[run_bash: exit 0]\nhello from a.txt"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(model)) as client:
+        tl = ToolLoop(ToolLoopConfig(stream=False, max_rounds=3, tools=[
+            {"type": "function", "function": {"name": "run_bash", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}}}]),
+            client, 1, workspace=str(TMP))
+        with mock.patch("tools.runner._run_inline_tool", tool), mock.patch("core.tool_loop._run_inline_tool", tool, create=True):
+            async for _ in tl.run([{"role": "user", "content": "show a.txt"}]):
+                pass
+
+ran = []
+asyncio.run(loop())
+sent = json.dumps(asked[-1]["messages"])
+check("a tool call with a crooked path runs once and the model sees its result",
+      len(ran) == 1 and "hello from a.txt" in sent and "never executed" not in sent, f"{ran} {sent[-300:]}")
+
+# -- files that are locked, and source code that only sounds like it
+from utils.file import is_secret_path  # noqa: E402
+
+ws = TMP / "web"
+opened = {name: not is_secret_path(ws / name, ws) for name in (
+    "src/sessions/login.js", "src/chats/room.ts", "src/credentials.ts", "lib/secrets.py", ".env.example",
+    "sessions/chat.json", "chats/a.md", "credentials.json", "secrets.yaml", ".env", ".env.local", "settings.json",
+    "id_rsa.pem", "sessions/chat.json:x.py", "credentials.json. ")}
+check("source code can be read whatever its folder is called, chats and keys stay locked",
+      [n for n, ok in opened.items() if ok] == list(opened)[:5], str([n for n, ok in opened.items() if ok]))
+out = str(asyncio.run(_run_inline_tool("write_file", {"path": "src/sessions/login.js", "content": "function signIn() {}\n"}, str(ws))))
+found = str(asyncio.run(_run_inline_tool("search_code", {"pattern": "signIn"}, str(ws))))
+check("it can be written and is found", "login.js" in found and "ERROR" not in out, out[:200] + found[:200])
+
+# -- model defaults: back to automatic means the field is gone
+from model_configs import models_registry as R  # noqa: E402
+
+with mock.patch.object(R, "_MODELS_DIR", TMP), mock.patch.object(R, "USER_DIR", TMP / "user"):
+    R.upsert_profile("demo:x", {"num_ctx": 65536, "kv_cache_type": "q8_0", "sampling": {"thinking": {"top_k": 5, "top_p": 0.9}}})
+    path = R.upsert_profile("demo:x", {"num_ctx": None, "sampling": {"thinking": {"top_k": None}}})
+    saved = json.loads(pathlib.Path(path).read_text("utf-8"))
+check("a field set back to automatic is removed, the others stay",
+      "num_ctx" not in saved and saved.get("kv_cache_type") == "q8_0" and saved["sampling"]["thinking"] == {"top_p": 0.9}, str(saved))
+
+sys.exit(h.finish("test_results"))

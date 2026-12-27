@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from utils.file import _inline_check_workspace, _is_junction, _is_protected_path, is_secret_path
+from utils.tool import with_test_status
 from tools.errors import tool_error_response as _tool_error_response
 import asyncio
 import glob
@@ -1077,7 +1078,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                     _rewrite_win_tmp_paths(_normalize_win_bash_venv_paths(cmd))
                 )
                 _stream_cmd = _build_win_shell_cmd(
-                    _bash_cmd, mode="bash", win_bash=_win_bash_exe, orig_cmd=cmd
+                    with_test_status(_bash_cmd), mode="bash", win_bash=_win_bash_exe, orig_cmd=cmd
                 )
             elif sys.platform == "win32":
                 # OEM-Codepage (e.g. cp850) — bytes.decode() (UTF-8) corrupted non-ASCII
@@ -1085,7 +1086,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                     _cmd_translated, mode="powershell", orig_cmd=cmd
                 )
             else:
-                _stream_cmd = [_BASH_BIN, "-c", cmd]  # X6: not every distro ships /bin/bash
+                _stream_cmd = [_BASH_BIN, "-c", with_test_status(cmd) if "bash" in _BASH_BIN else cmd]  # X6: not every distro ships /bin/bash
             # BENCH-CONTAINER (2026-11-10): external benchmarks can bind-mount
             # the workspace into the task image. Commands must then run in that
             # image (real deps/test runner), while file tools keep editing the

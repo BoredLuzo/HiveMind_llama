@@ -895,7 +895,7 @@ async def _summarize_left_out(ctx) -> None:
     if not (ctx.settings or {}).get("history_summarize_direct", True):
         return
     from context.compression import summarize_dropped
-    summary = await summarize_dropped(dropped)
+    summary = await summarize_dropped(dropped, ctx.get_num_ctx(ctx.registry_get("direct"), "direct") or 0)
     if summary:
         msgs[marker] = summary
 

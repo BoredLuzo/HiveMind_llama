@@ -6,6 +6,8 @@ import json
 import logging
 import httpx
 import re
+from collections.abc import Sequence
+from itertools import takewhile
 import time
 from typing import Callable
 from hive_functions.memory import ToolContextLRU, _recall_marker
@@ -716,13 +718,56 @@ def _validate_compression_summary(summary: str,
 
     
 
+_SUMMARY_RE = re.compile(r"\[CONTEXT SUMMARY[^\]]*\]\n(.*?)\n\[END SUMMARY\]", re.DOTALL)
+_NOTED = "**What you noted so far:**\n"
+_COMMAND_TOOLS = ("run_bash", "run_tests")
+
+
+def _newest(texts: list, max_chars: int) -> list:
+    """The last of `texts` that fit into `max_chars`, in their order."""
+    out: list = []
+    for text in reversed(texts):
+        max_chars -= len(text)
+        if max_chars < 0:
+            break
+        out.insert(0, text)
+    return out
+
+
+def _handover(older: Sequence, tail: Sequence) -> str:
+    """What a summary without a model can still pass on from the `older` messages: what
+    the coder wrote itself (with the notes of the summary before), a command that still
+    fails, running processes. The `tail` stays in the chat."""
+    from tools.background import list_background
+    from utils.tool import run_bash_failed
+    notes, failed = [], ""
+    for m in older:
+        text = _session_msg_text(m).strip()
+        if m.get("role") == "user":
+            for before in _SUMMARY_RE.findall(text):
+                _, own, listed = before.partition(_NOTED)
+                notes = list(takewhile(lambda n: n.startswith("- "), listed.splitlines())) if own else [before[:2500]]
+        elif m.get("role") == "assistant" and text:
+            notes.append("- " + " ".join(_RE_THINK_BLOCK.sub("", text).split())[:600])
+        elif m.get("name") in _COMMAND_TOOLS:
+            failed = "" if not run_bash_failed(text) else text if len(text) < 900 else text[:200] + " ... " + text[-600:]
+    if any(m.get("name") in _COMMAND_TOOLS for m in tail):
+        failed = ""  # a newer result says how things are
+    running = [f"- {p['handle']}: {p['cmd']}" for p in list_background() if p["running"]]
+    parts = ((_NOTED, "\n".join(_newest(notes, 4000))),
+             ("**The last command failed, this is still open:**\n", failed),
+             ("**Background processes that run:**\n", "\n".join(running)))
+    return "".join(f"\n{title}{text}\n" for title, text in parts if text)
+
+
 def _build_local_fallback_summary(original_task: str, written_files: list,
-                                  done_tasks: list, explore_ctx: str) -> str:
+                                  done_tasks: list, explore_ctx: str, older: Sequence = (), tail: Sequence = ()) -> str:
     """Local (no-LLM) compression summary — instant, deterministic.
 
     Used when the compression-LLM call fails (e.g. ReadTimeout) or when
     duo_compress_local_only is set. Keeps the anchors a later round needs:
-    original task, written files, completed subtasks, partition labels.
+    original task, written files, completed subtasks, partition labels and
+    what _handover() finds.
     """
     _fallback_files = ", ".join(written_files[:10]) if written_files else "none"
     _fallback_done  = ", ".join(done_tasks[:5])    if done_tasks    else "none"
@@ -738,6 +783,7 @@ def _build_local_fallback_summary(original_task: str, written_files: list,
         _summary += "\n**Preserved Partitions:**\n"
         for _p in list(dict.fromkeys(_fb_parts))[:12]:
             _summary += f"- partition: {_p}\n"
+    _summary += _handover(older, tail)
     _summary += (
         "\nContinue implementing — do not re-write completed files unless fixing a bug; "
         "call read_file before inspecting or editing any file whose content was compressed."
@@ -890,6 +936,9 @@ async def _compress_tool_context(
         )
         return messages, set(), {"noop": True}
 
+    _before = [s for m in messages if m.get("role") == "user" for s in _SUMMARY_RE.findall(_session_msg_text(m))]
+    if _before:
+        _history_text.insert(0, f"[SUMMARY OF THE WORK BEFORE]: {_before[-1][:4000]}")
     _compress_prompt = (
         f"Summarize the following coding session for context compression.\n\n"
         f"ORIGINAL TASK: {original_task}\n\n"
@@ -984,7 +1033,8 @@ async def _compress_tool_context(
         # only lightly edits the summary message instead of rewriting it
         # (observed live: LLM summary -> 0% reuse, local summary -> 33%+).
         logger.info("Context compression: local-only mode - skipping the LLM summary call")
-        _summary = _build_local_fallback_summary(original_task, written_files, done_tasks, explore_ctx)
+        _summary = _build_local_fallback_summary(
+            original_task, written_files, done_tasks, explore_ctx, _older_msgs, _recent_tail_msgs)
     else:
         try:
             _c_gen_t0 = time.monotonic()  # GEN-TIME: duration of the compression POST
@@ -1051,13 +1101,14 @@ async def _compress_tool_context(
                     "(model=%s, thinking not suppressed) - using local fallback",
                     model)
                 _summary = _build_local_fallback_summary(
-                    original_task, written_files, done_tasks, explore_ctx)
+                    original_task, written_files, done_tasks, explore_ctx, _older_msgs, _recent_tail_msgs)
         except Exception as _compress_err:
             logger.warning(
                 "Context compression failed (%s: %s) - using fallback summary",
                 type(_compress_err).__name__, _compress_err
             )
-            _summary = _build_local_fallback_summary(original_task, written_files, done_tasks, explore_ctx)
+            _summary = _build_local_fallback_summary(
+                original_task, written_files, done_tasks, explore_ctx, _older_msgs, _recent_tail_msgs)
 
     # New compressed message list
     _explored_paths: list[str] = []
@@ -1245,11 +1296,12 @@ def _session_prefix_digest(msgs: list) -> str:
     return h.hexdigest()
 
 
-async def _session_summary(_old_msgs: list) -> tuple[str, int]:
+async def _session_summary(_old_msgs: list, ctx_tokens: int = 0) -> tuple[str, int]:
     """Summary of older chat turns: (text, how many of them it covers).
 
     Cached per chat prefix; a cached summary that covers most of the turns
-    is reused, so the count can be smaller than len(_old_msgs).
+    is reused, so the count can be smaller than len(_old_msgs). The model gets
+    what fits into half of its context, the newest turns first.
     """
     _history_lines = []
     for m in _old_msgs:
@@ -1288,12 +1340,16 @@ async def _session_summary(_old_msgs: list) -> tuple[str, int]:
                 _covered_count = _cached_len
 
     _used_llm_summary = False
+    _fitting = _newest(_history_lines, int(ctx_tokens or 8192) * 3 // 2)  # half of it, at 3 characters a token
     if not _summary:
+        if len(_fitting) < len(_history_lines):
+            _older = _SESSION_SUMMARY_CACHE.get(_cache_key) if _cache_key else None
+            _fitting.insert(0, f"[SUMMARY OF THE OLDER PART]: {_older['summary']}" if _older else "[The older part is left out.]")
         _compress_prompt = (
             "You are compressing a conversation history for a chat system. "
             "Create a compact but information-dense summary that preserves what matters for future responses.\n\n"
             "CONVERSATION HISTORY TO COMPRESS:\n"
-            + "\n".join(_history_lines)
+            + "\n".join(_fitting)
             + "\n\n"
             "Write a compact summary (max 300 words) covering:\n"
             "1. Main topics discussed (most recent first)\n"
@@ -1356,16 +1412,16 @@ async def _session_summary(_old_msgs: list) -> tuple[str, int]:
 
     if not _summary:
         _summary = "Previous conversation covered: " + "; ".join(
-            l[:120] for l in _history_lines[::2][:6]
+            line[:120] for line in _history_lines[::2][-6:]
         )
     return _summary, _covered_count
 
 
-async def summarize_dropped(dropped: list) -> dict | None:
+async def summarize_dropped(dropped: list, ctx_tokens: int = 0) -> dict | None:
     """User-role summary of earlier turns that did not fit the history budget."""
     if not dropped:
         return None
-    _summary, _covered = await _session_summary(dropped)
+    _summary, _covered = await _session_summary(dropped, ctx_tokens)
     if not _summary:
         return None
     _left = len(dropped) - _covered

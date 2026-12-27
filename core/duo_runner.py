@@ -1547,6 +1547,7 @@ async def _duo_final_test(ctx, state, _cs, _n_items, *, _eff_run_ws):
             "runner_error": str(_final_test_result.inject_msg or "").startswith("\u26a0\ufe0f Final test runner error:"),
         })
         if _final_test_result.is_clean():
+            ctx.unverified = ""
             yield await ctx.emit({"type": "status", "content": f"\u2705 All tests passed ({_final_test_result.language})"})
         else:
             yield await ctx.emit({"type": "status",
@@ -1554,6 +1555,9 @@ async def _duo_final_test(ctx, state, _cs, _n_items, *, _eff_run_ws):
             _cs.completion_notes.append(
                 f"Final test: {_final_test_result.failure_count} failure(s) ({_final_test_result.language})"
             )
+            if _final_test_result.command:  # "" = the runner itself broke
+                ctx.unverified = (f"The tests are red at the end of the run: "
+                                  f"{_final_test_result.failure_count or 'the command'} failed.")
 
 
 @dataclasses.dataclass

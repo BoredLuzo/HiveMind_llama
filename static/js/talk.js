@@ -73,6 +73,7 @@ async function talkStart() {
 
 // Until the microphone is on, the Stop button stands for it.
 function _talkLive(on) {
+  _syncMicBtn();
   document.getElementById('mic-btn').classList.toggle('rec', on);
   document.getElementById('stop-btn').classList.toggle('visible', !on && !!S.talk);
 }

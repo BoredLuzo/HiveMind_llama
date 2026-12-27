@@ -316,8 +316,30 @@ def other_ways(page, engine: TalkEngine) -> None:
     page.evaluate("S.sttEnabled = false; _syncMicBtn()")
     check("and no button without speech to text", not page.locator("#mic-btn").is_visible())
     page.evaluate("S.duplexEnabled = true; _syncMicBtn()")
+
+    def talk() -> None:
+        page.click("#mic-btn")
+        page.wait_for_function("S.talk && S.talk.ready")
+
+    talk()
+    page.evaluate("setMode('code_duo')")
+    page.wait_for_timeout(300)
     page.click("#mic-btn")
-    page.wait_for_function("S.talk && S.talk.ready")
+    check("a talk can be ended after the mode was switched", soon(lambda: page.evaluate("!S.talk")))
+    check("then the button follows the new mode", not page.locator("#mic-btn").is_visible())
+    page.evaluate("setMode('auto')")
+    page.evaluate("newChat()")
+    talk()
+    engine.send(type="conversation.item.input_audio_transcription.completed", item_id="d1", transcript="Delete me")
+    answer(engine, "d1a", "Gone soon.", 1)
+    engine.send(type="response.done", response={"id": "rd1a", "status": "completed"})
+    check("a talk is saved while it runs", soon(lambda: ("user", "Delete me") in saved()), str(saved()[-3:]))
+    page.once("dialog", lambda d: d.accept())
+    page.evaluate("deleteChat(S.currentChatId)")
+    page.wait_for_timeout(1500)
+    check("deleting its chat ends the talk and the chat stays deleted",
+          page.evaluate("!S.talk && !S.currentChatId") and ("user", "Delete me") not in saved(), str(saved()[-3:]))
+    talk()
     engine.conn.close()
     page.wait_for_function("!S.talk")
     check("the engine is gone: the page says so and is free",

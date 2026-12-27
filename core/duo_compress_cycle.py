@@ -110,8 +110,8 @@ def build_context_freed_notice(before_est: float, after_est: float, ctx_limit: f
         f"[CONTEXT FREED] Compression replaced the older tool outputs with the "
         f"summary above: ~{freed} tokens compressed ({pct}% smaller: ~{before} "
         f"-> ~{after} est. tokens){_free_txt}. Do NOT repeat searches/reads "
-        f"whose results are summarized above; re-read a file only when you "
-        f"need its exact content to edit it.{_skill_txt}"
+        f"whose results are stated above; read a file again when you need "
+        f"its content.{_skill_txt}"
     )
 
 

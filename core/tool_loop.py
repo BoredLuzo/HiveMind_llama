@@ -292,6 +292,13 @@ OnCompress = Callable[[list[dict], int], Awaitable[list[dict]]]
 _UNSET_WS_LOCK = object()
 
 
+def _is_json_object(text: str) -> bool:
+    try:
+        return isinstance(json.loads(text), dict)
+    except ValueError:
+        return False
+
+
 class ToolLoop:
     """Unified tool-calling loop for duo_runner, tool_agent, and openai_agent."""
 
@@ -752,8 +759,10 @@ class ToolLoop:
                             "name": _name,
                         })
                         continue
-                    if isinstance(_raw_args, str) and _raw_args.strip() in ("", "null", "none") and isinstance(_fn, dict):
-                        _fn["arguments"] = "{}"
+                    if isinstance(_raw_args, str) and isinstance(_fn, dict) and not _is_json_object(_raw_args):
+                        # The history gets what ran, or the clean-up before the next
+                        # request takes the call out as "never executed".
+                        _fn["arguments"] = json.dumps(_args or {}, ensure_ascii=False)
 
                     state.tool_calls_made += 1
 

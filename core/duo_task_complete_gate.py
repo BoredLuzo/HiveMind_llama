@@ -426,9 +426,11 @@ async def _duo_task_complete_gate(ctx, ps: _DuoTaskCompleteGateState):
                 _g_depth, _suite_green = _green_exec_depth(_dtool_msgs)
                 if not _suite_green and _g_depth < 2:
                     _verdict = "veto"
+            ctx.unverified = ""
             if _verdict == "unverified":
                 _verify_gate_blocks += 1
                 _completion_unverified = True
+                ctx.unverified = "There was no green test run after the last change."
                 logger.warning(
                     "[VERIFY-GATE] task_complete accepted after %d vetoes "
                     "WITHOUT a green test run — result marked unverified",

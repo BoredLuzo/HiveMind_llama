@@ -1030,7 +1030,8 @@ async function _ttsStatusRefresh() {
 // right click swaps it for dictation in this browser. 'clip' sends the
 // recording ("Direct audio to model"), 'dictate' writes text.
 function _micMode() {
-  if (talkCapable() && !(S.sttEnabled && _hmStorageGet('hm_mic_dictate'))) return 'talk';
+  // a running talk keeps its button, whatever is switched meanwhile
+  if (S.talk || (talkCapable() && !(S.sttEnabled && _hmStorageGet('hm_mic_dictate')))) return 'talk';
   return S.sttDirectAudio ? 'clip' : 'dictate';
 }
 

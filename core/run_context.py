@@ -73,6 +73,7 @@ class RunContext:
     duo_stop_reason: str = ""
     # Why the run could not go on and what to do, shown with the stop reason.
     stop_detail: str = ""
+    unverified: str = ""  # why the result of a finished run does not count as verified
     duo_timed_out: bool = False
     chunks_total: int = 0
     chunks_done: int = 0

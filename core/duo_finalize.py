@@ -141,6 +141,9 @@ async def _duo_run_finalize(ctx, ps):
         ctx.duo_stop_reason = (
             ctx.exec_ctrl.stop_reason.value if ctx.exec_ctrl.stop_reason else "halted"
         )
+    elif getattr(ctx, "unverified", ""):
+        ctx.duo_stop_reason = "verification_required_after_write"
+        ctx.stop_detail = ctx.unverified
     else:
         ctx.duo_stop_reason = "completed"
     # ── B8.3 FINAL AUTO-COMMIT (run end) ─────────────────────────────
@@ -148,7 +151,7 @@ async def _duo_run_finalize(ctx, ps):
     # owner aborts stay commit-free by design.
     if (ctx.duo_config.git_autocommit
             and ctx.duo_stop_reason in ("completed", "graceful_stop", "loop_detected",
-                                         "tool_round_error")
+                                         "tool_round_error", "verification_required_after_write")
             and ps._ws_str):
         _ac_final = await _auto_commit_chunk(ctx.user_input, "", ps._ws_str, True,
                                              files=list(ps._cs.written_files[-50:]),
@@ -191,7 +194,7 @@ async def _duo_run_finalize(ctx, ps):
         except (OSError, RuntimeError, ValueError, TypeError, KeyError,
                 AttributeError, IndexError) as _d2_err:
             logger.warning("[RESUME-SAFETY-NET] Write failed: %s", _d2_err)
-    if ctx.chat_id and ctx.duo_stop_reason == "completed":
+    if ctx.chat_id and ctx.duo_stop_reason in ("completed", "verification_required_after_write"):
         ctx.clear_resume_block(ctx.chat_id)
     ctx.phase_timer.end("coder_loop", status=ctx.duo_stop_reason)
     logger.info("Phase-Timing: %s", ctx.phase_timer.ui_summary())

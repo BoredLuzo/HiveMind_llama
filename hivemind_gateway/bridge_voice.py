@@ -27,6 +27,7 @@ STOP_REASON_TEXT = {
     "wedge_escalated": "⏹ Run aborted (wedged edit, "
                        "repair failed).",
     "halted": "⏹ Run halted.",
+    "verification_required_after_write": "⚠ The run is done, but its tests are not green.",
     "max_tool_rounds": "⏹ Run stopped at the round limit (partial "
                        "result below, if any).",
 }

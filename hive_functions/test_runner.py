@@ -348,10 +348,7 @@ async def run_tests(
             )
 
         success = returncode == 0
-        failure_count, error_lines = _parse_failures(raw, lang)
-
-        if success and failure_count > 0:
-            success = False
+        failure_count, error_lines = (0, []) if success else _parse_failures(raw, lang)
 
         # TESTMAP FALLBACK: the scoped command matched no test at all
         # (renamed test file, npm script that ignores extra args) — that is
@@ -371,9 +368,7 @@ async def run_tests(
                     inject_msg=f"[TEST-RESULT] ❌ Test timeout ({timeout}s) — command: {cmd}"
                 )
             success = returncode == 0
-            failure_count, error_lines = _parse_failures(raw, lang)
-            if success and failure_count > 0:
-                success = False
+            failure_count, error_lines = (0, []) if success else _parse_failures(raw, lang)
 
         # Test history: record per-test outcomes for flaky detection
         if chat_id:

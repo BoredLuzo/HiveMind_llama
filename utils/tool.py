@@ -543,6 +543,22 @@ def salvage_truncated_write_args(raw: str, tool_name: str = "write_file") -> dic
             "_salvaged_tail": "\n".join(_tail_lines)}
 
 
+# A run_bash command that runs tests.
+TEST_COMMAND_RE = re.compile(
+    r"\b(pytest|npm\s+(run\s+)?test|vitest|jest|cargo\s+test|go\s+test|mvn\s+test|dotnet\s+test)\b"
+    r"|\bpython3?\s+\S*test\S*\.py\b",
+    re.IGNORECASE,
+)
+
+
+def with_test_status(cmd: str) -> str:
+    """For bash: `pytest | tail` ends with the result of pytest, not with the one of
+    tail. Not for `head`: it closes the pipe early, which would look like a failure."""
+    if "|" in cmd and TEST_COMMAND_RE.search(cmd) and not re.search(r"\|\s*head\b", cmd):
+        return cmd + "\nexit $(( PIPESTATUS[0] ? PIPESTATUS[0] : $? ))"
+    return cmd
+
+
 def run_bash_failed(result: str) -> bool:
     from tools.errors import parse_tool_error as _parse_tool_error
     txt = str(result or "")

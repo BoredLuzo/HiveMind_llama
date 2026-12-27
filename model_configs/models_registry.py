@@ -957,6 +957,17 @@ def delete_user_profile(model_name: str) -> bool:
     return True
 
 
+def _without_nulls(data: dict, patch: dict) -> dict:
+    """`data` without the fields that `patch` sets back to automatic (None)."""
+    out = dict(data)
+    for key, value in patch.items():
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _without_nulls(out[key], value)
+    return out
+
+
 def upsert_profile(model_name: str, patch: dict) -> Path:
     """Create or deep-merge a per-model defaults JSON file atomically."""
     clean = (model_name or "").strip()
@@ -970,7 +981,7 @@ def upsert_profile(model_name: str, patch: dict) -> Path:
             base = {}
     else:
         base = {"model": clean}
-    merged = _merge(base, patch)
+    merged = _without_nulls(_merge(base, patch), patch)
     if not merged.get("model"):
         merged["model"] = clean
     return save_profile(clean, merged)

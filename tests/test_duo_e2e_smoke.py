@@ -386,6 +386,17 @@ def _scripted(*rounds, tool_rounds=None):
     return evs, asks
 
 
+def _tested(result):
+    """How a run that writes a file ends, and why, when its final test run says `result`."""
+    async def run_tests(**_kw):
+        return result
+    with mock.patch("core.duo_runner._run_test_suite", run_tests):
+        evs, _ = _scripted(("", ("write_file", {"path": "hello.py", "content": "print('hello')\n"})),
+                           ("", ("run_bash", {"cmd": "python hello.py"})), *[("", True)] * 6)
+    end = [e for e in evs if e.get("type") == "done"][-1]
+    return end.get("stop_reason"), str(end)
+
+
 _NOTE = "All work is complete and verified, every check passed and nothing is left to do. Calling task_complete."
 _LONG = "".join(f"{a} {b} {c}\n" for a in ("One", "Two", "Then", "Last") for b in ("file", "part", "name", "test", "line") for c in ("is new", "was old", "stays", "moved up", "got short"))
 _REAL = "hello.py now prints hello. Run it with python hello.py, it needs no arguments. " * 6
@@ -394,6 +405,9 @@ try:
     _events = asyncio.run(_drive())
     _noted, _noted_asks = _scripted(("", True), (_NOTE, True), ("SUMMARY for the user", False))
     _told, _told_asks = _scripted((_REAL, False), ("", True))
+    from hive_functions.test_runner import TestResult
+    _green = _tested(TestResult(True, "python", "pytest", 0, [], "3 passed"))
+    _red = _tested(TestResult(False, "python", "pytest", 3, ["x"], "3 failed"))
     # an outage is as many lost posts as the loop tries itself before it asks for a reload
     _sleep, _out = asyncio.sleep, [None] * 3
     with mock.patch("asyncio.sleep", lambda s, *a: _sleep(min(s, 0.01), *a)):
@@ -504,6 +518,8 @@ check("the model sees the answer it gave",
       any(m["role"] == "assistant" and m["content"] == _REAL.strip() for m in _told_asks[-1]["messages"]))
 
 _ends = [[e.get("stop_reason") for e in evs if e.get("type") == "done"] for evs in (_shaky, _dead)]
+check("green tests at the end: the run is completed", _green[0] == "completed", str(_green))
+check("red tests at the end: the run says so", _red[0] == "verification_required_after_write" and "3 failed" in _red[1], str(_red))
 check("five outages with working rounds in between do not end a run, four in a row do",
       _ends[0] == ["completed"] and _ends[1] != ["completed"] and len(_dead_asks) == 12,
       f"({_ends}, {len(_dead_asks)} posts)")

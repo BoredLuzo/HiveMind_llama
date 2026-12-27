@@ -25,6 +25,7 @@ from tools.runner import _run_inline_tool
 from tools.limits import LOOP_RECOVERIES_MAX, READ_SAME_FILE_LIMIT
 from tools.workspace import strip_ui_diff
 from utils.tool import (
+    TEST_COMMAND_RE,
     parse_tool_args as _parse_tool_args,
     run_bash_confirmed_exit_zero as _run_bash_confirmed_exit_zero,
     run_bash_failed as _run_bash_failed,
@@ -329,11 +330,6 @@ def _extract_run_bash_cmd_at(dtool_msgs: list, msg_idx: int, tc_id: str) -> str:
     return ""
 
 
-_RUN_BASH_TEST_CMD_RE = re.compile(
-    r"\b(pytest|python\s+-m\s+pytest|npm\s+(run\s+)?test|vitest|jest|cargo\s+test|go\s+test|mvn\s+test|dotnet\s+test)\b",
-    re.IGNORECASE,
-)
-_RUN_BASH_PYTEST_FILE_RE = re.compile(r"\bpython3?\s+\S*test\S*\.py\b")
 _VERIFY_PASS_SIGNAL_RE = re.compile(
     r"(?i)(\bpassed\b|\bsuccess\b|successful|\u2713|\u2705"
     r"|\bbuilt\b|compiled|0 failed|0 errors|no (errors|vulnerabilities))"
@@ -365,7 +361,7 @@ def _scan_auto_test_preflight(dtool_msgs: list) -> tuple[int, int, int, int]:
             last_test_idx_at = idx
         elif tname == "run_bash":
             cmd = _extract_run_bash_cmd_at(dtool_msgs, idx, str(msg.get("tool_call_id") or ""))
-            if _RUN_BASH_TEST_CMD_RE.search(cmd) or _RUN_BASH_PYTEST_FILE_RE.search(cmd):
+            if TEST_COMMAND_RE.search(cmd):
                 last_test_idx_at = idx
     return te_write_idx, te_append_idx, last_write_idx_at, last_test_idx_at
 

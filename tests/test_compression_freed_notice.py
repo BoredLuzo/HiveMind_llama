@@ -33,7 +33,7 @@ check("notice names the freed amount", "~49000 tokens compressed" in _n, _n)
 check("notice names the reduction", "84% smaller" in _n and "~58000 -> ~9000" in _n, _n)
 check("notice names the free window", "~51000 tokens of the ~60000-token window are free again" in _n, _n)
 check("notice forbids repeating summarized searches/reads",
-      "Do NOT repeat searches/reads" in _n and "re-read a file only" in _n, _n)
+      "Do NOT repeat searches/reads" in _n and "read a file again when you need its content" in _n, _n)
 
 check("no notice when the context did not shrink", _notice(10000, 10000, 60000) == "")
 check("no notice when the context grew", _notice(10000, 12000, 60000) == "")
