@@ -71,10 +71,15 @@ def main():
     # 2. every vision spec whose regex targets a GENERIC projector name
     #    (mmproj-BF16/F16/F32 - the collision class) must pin a unique
     #    mmproj_dest; a spec matching an already-unique repo file may
-    #    download 1:1 without a dest.
-    _GENERIC_RX = re.compile(r"\(\?i\)\^mmproj[-_.](?:bf16|f16|f32)\.gguf\$$")
-    dests = [s.get("mmproj_dest") for s in vision_specs if s.get("mmproj_dest")]
-    dupes = sorted({d for d in dests if dests.count(d) > 1})
+    #    download 1:1 without a dest. Only a finetune may share the dest of its
+    #    base model: both then ask for the same, specific file name.
+    _GENERIC_RX = re.compile(r"\(\?i\)\^mmproj[-_.](?:bf16|f16|f32)\\\.gguf\$$")
+    sources: dict[str, list] = {}
+    for s in vision_specs:
+        if s.get("mmproj_dest"):
+            sources.setdefault(s["mmproj_dest"], []).append(s["mmproj_regex"])
+    dupes = sorted(d for d, rxs in sources.items() if len(rxs) > 1 and (
+        any(rx != rxs[0] for rx in rxs) or any(_GENERIC_RX.match(rx) for rx in rxs[0])))
     missing = [s["key"] for s in vision_specs
                if not s.get("mmproj_dest") and any(_GENERIC_RX.match(rx) for rx in s["mmproj_regex"])]
     if not dupes and not missing:
