@@ -1,5 +1,6 @@
 """Models API-Router."""
 import asyncio
+import json
 import logging
 import math
 
@@ -15,6 +16,7 @@ from core.model_sampling import _model_profile
 from core.state import settings, S_models_cache, registry_all
 from backend import api_tags as _bk_tags
 from model_configs.profile_validation import (
+    CAPABILITY_KEYS,
     validate_capabilities_dict as _validate_capabilities_dict,
     validate_sampling_block as _validate_sampling_block,
 )
@@ -395,6 +397,20 @@ async def get_model_profile_override(name: str):
     return await asyncio.to_thread(_load_profile_payload, clean)
 
 
+def _keep_hidden_entries(clean_model: str, payload: dict) -> None:
+    """Carry over what the dialog cannot show, such as the program of an own engine:
+    a save replaces the whole file."""
+    path = _models_registry._find_in_dir(_models_registry.USER_DIR, clean_model)
+    old = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    for key, val in old.items():
+        if key not in payload and _validate_user_profile_payload({key: val}, clean_model)[1]:
+            payload[key] = val
+    caps = old.get("capabilities")
+    hidden = {k: v for k, v in caps.items() if k not in CAPABILITY_KEYS} if isinstance(caps, dict) else {}
+    if hidden:
+        payload["capabilities"] = {**hidden, **(payload.get("capabilities") or {})}
+
+
 @router.put("/models/profile/{name:path}")
 async def put_model_profile_override(name: str, req: Request):
     try:
@@ -428,6 +444,7 @@ async def put_model_profile_override(name: str, req: Request):
         return JSONResponse({"ok": False, "error": err or "invalid profile payload"}, status_code=400)
 
     def _save_and_load() -> dict:
+        _keep_hidden_entries(clean, clean_payload)
         saved_path = _models_registry.save_user_profile(clean, clean_payload)
         return {
             "ok": True,

@@ -26,6 +26,7 @@ HiveMind 1.8.9 is about trust: it protects the files you are working on, says ho
 - **"Chat saved." only when it is saved.** A refused save was reported as a success. Chats over 64 KB are now saved when the tab closes.
 - **Questions about your memory delete and store nothing.** "What is in my memory" could delete entries.
 - **A one-time automation is not lost** when another run is active at its time.
+- **Saving a model profile keeps an own engine.** One click on Save removed its program and start options.
 - **`setup_models` works while HiveMind is running.** Its changes were lost with the next save of the settings.
 
 ## Security

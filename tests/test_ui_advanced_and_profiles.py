@@ -297,6 +297,26 @@ def _test_models_profile_api() -> None:
                   and "sampling" not in raw_saved,
                   f"prof={prof_null} saved={raw_saved}")
 
+            # 1f3: the dialog cannot show an own engine, so its save must not remove it
+            own = {"model": "own-engine:custom", "engine_label": "Own", "server_bin": "C:/own/engine.exe",
+                   "server_extra_args": ["--fast"], "external_port": None, "num_ctx": 4096, "ubatch": 256,
+                   "capabilities": {"tool_call": False, "audio": True}, "_notes": "mine"}
+            own_file = user_dir / "own-engine_custom.json"
+            own_file.write_text(json.dumps(own), encoding="utf-8")
+            mr.refresh()
+            r_own = client.put("/models/profile/own-engine:custom",
+                               json={"num_ctx": 8192, "capabilities": {"tool_call": True}})
+            own_saved = json.loads(own_file.read_text(encoding="utf-8"))
+            check("1f3 a save keeps the entries of an own engine and still clears a field of the dialog",
+                  r_own.status_code == 200 and "ubatch" not in own_saved and own_saved == {
+                      **{k: v for k, v in own.items() if k != "ubatch"}, "num_ctx": 8192,
+                      "capabilities": {"tool_call": True, "audio": True}}, f"saved={own_saved}")
+            r_bin = client.put("/models/profile/own-engine:custom", json={"server_bin": "C:/other.exe"})
+            check("1f4 the page still cannot choose a program", r_bin.status_code == 400
+                  and json.loads(own_file.read_text(encoding="utf-8")) == own_saved)
+            own_file.unlink()
+            mr.refresh()
+
             # 1g: DELETE removes user override and reverts to shipped
             r_del = client.delete("/models/profile/ship-model:7b")
             d_del = r_del.json()
