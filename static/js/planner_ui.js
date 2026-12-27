@@ -26,7 +26,7 @@ function renderFollowUpQueue() {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;gap:6px;padding:5px 8px;margin-bottom:4px;border:1px solid var(--b2);border-radius:8px;background:var(--bg);font-size:11px';
     const badge = document.createElement('span');
-    badge.textContent = 'queued';
+    badge.textContent = item.steered ? 'steering' : 'queued';
     badge.style.cssText = 'flex:0 0 auto;font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:#d0a020;border:1px solid currentColor;border-radius:4px;padding:2px 6px';
     row.appendChild(badge);
     const nImgs = Array.isArray(item.images) ? item.images.length : 0;
@@ -41,6 +41,7 @@ function renderFollowUpQueue() {
       b.onclick = fn;
       return b;
     };
+    if (item.steered) { bar.appendChild(row); return; }  // the server has it
     row.appendChild(mkBtn('\u2191 Steer', 'Inject at the next tool-call boundary', function(){ steerFollowUp(idx); }, '#4a9eff'));
     row.appendChild(mkBtn('\u270E', 'Edit — back into the prompt input', function(){
       const inp = document.getElementById('input');
@@ -85,7 +86,7 @@ function steerFollowUp(idx) {
     body: JSON.stringify({ text: item.text || '', images: imgsPayload })
   }).then(function(r){
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    S.followUpQueue.splice(idx, 1);
+    item.steered = true;  // stays in the list until the model has it (event 'steer')
     renderFollowUpQueue();
     const noteTxt = (item.text || '') + (imgsPayload.length ? (' [+' + imgsPayload.length + ' img]') : '');
     _steerChatNote(noteTxt.trim());
@@ -93,8 +94,9 @@ function steerFollowUp(idx) {
 }
 
 function _drainFollowUpQueue() {
-  // deliver one unsteered message per finished run — chained via sendMsg()
-  S.followUpQueue = S.followUpQueue.filter(function(i){ return !i.steered; });
+  // deliver one message per finished run — chained via sendMsg(). A steer the run
+  // ended before reading is one of them.
+  S.followUpQueue.forEach(function(i) { i.steered = false; });
   if (!S.followUpQueue.length) { renderFollowUpQueue(); return; }
   const next = S.followUpQueue.shift();
   renderFollowUpQueue();

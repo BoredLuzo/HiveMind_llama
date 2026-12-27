@@ -1386,7 +1386,7 @@ async def _run_direct_inner(ctx):
                         break
                     _d_round_t0 = time.monotonic()
                     _d_first_tok_t = None
-                    from core.llm_transport import LiveDecodeTracker as _DirLiveDecodeTracker
+                    from core.llm_transport import LiveDecodeTracker as _DirLiveDecodeTracker, until_stopped
                     _d_live_tracker = _DirLiveDecodeTracker()
                     if _direct_think:
                         # Thinking mode: stream content and reasoning separately.
@@ -1400,8 +1400,8 @@ async def _run_direct_inner(ctx):
                             usage_out=_usage,
                             sampler=_direct_smp,
                         )
-                        async with contextlib.aclosing(_think_stream):
-                            async for _cont, _thk in _think_stream:
+                        async with contextlib.aclosing(until_stopped(_think_stream, _aborted)) as _live:
+                            async for _cont, _thk in _live:
                                 if _aborted(): break
                                 # A1 boundary: pause at a token chunk — the gate
                                 # waits here, the upstream generator suspends at
@@ -1447,8 +1447,8 @@ async def _run_direct_inner(ctx):
                             usage_out=_usage,
                             sampler=_direct_smp,
                         )
-                        async with contextlib.aclosing(_plain_stream):
-                            async for _tok, _thk_off in _plain_stream:
+                        async with contextlib.aclosing(until_stopped(_plain_stream, _aborted)) as _live:
+                            async for _tok, _thk_off in _live:
                                 if _aborted(): break
                                 # A1 boundary: pause at a token chunk (see above).
                                 _pg = _PauseGateResult()

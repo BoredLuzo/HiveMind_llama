@@ -606,6 +606,10 @@ class ToolLoop:
                 _sanitize_upto = 0
                 self._last_compressed_messages = None
 
+            if self._last_finish_reason == "abort":
+                state.content_parts.append(_content_text or "")
+                state.stop_reason = "aborted"
+                break
             if not _msg:
                 continue
 

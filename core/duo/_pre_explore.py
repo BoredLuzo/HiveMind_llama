@@ -310,6 +310,7 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
         _resume_data.get("workspace", "") if _resume_data else "",
         fallback_fn=lambda: _ws_resolve_fn(ctx.settings or {}, _chat_ctx_loaded, ctx.user_input),
     )
+    ctx.workspace = _ws_str  # a resumed run tests where it writes
     logger.info("[WS-RESOLVE] pre-explore workspace=%s (source=%s)", _ws_str, _ws_src)
 
     if _chat_ctx_valid and not _explore_ctx and not ctx.duo_config.pre_explore:

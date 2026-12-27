@@ -966,7 +966,7 @@ function refreshAllSelects() {
     const reg   = (S.currentAssignments[agent] || {}).model || '';
     const followOpt = agent === 'duo_critic'
       ? '<option value=""' + (!cur ? ' selected' : '') + '>Follow Duo-Coder</option>'
-      : '';
+      : (cur || !S.models.length ? '' : '<option value="" selected>-- No model chosen --</option>');
     if (reg && reg === cur) {
       // automap active: keep the label on top, rebuild the remaining options
       let opts = followOpt
@@ -1121,10 +1121,9 @@ async function loadSettings() {
     if (dpemEl) dpemEl.value = S.duoPreExploreMaxTools;
     // UI-WORKSPACE (2026-08-07): fill the field with the stored value
     S.workspace = (s.workspace || '').toString();
-    var _wsEl = document.getElementById('workspace-input');
-    if (_wsEl) _wsEl.value = S.workspace;
     // WORKSPACE-FORCE (2026-08-25): load the toggle status (default ON)
     S.wsForceUi = s.workspace_force_ui !== false;
+    showRunWorkspace();
     var _wsfTog = document.getElementById('ws-force-toggle');
     if (_wsfTog) _wsfTog.checked = S.wsForceUi;
     // Parallel pre-explore
@@ -1138,6 +1137,7 @@ async function loadSettings() {
         // FIX: load the persisted original preference before chunking (survives page reload)
         // If _thinking_before_chunking exists, duo_agentic_thinking may be corrupted
         // by the old bug — we overwrite it with the original value
+        S._thinkingBeforeChunking = undefined;  // not the one of the preset before
         if (typeof s._thinking_before_chunking === 'boolean') {
             S._thinkingBeforeChunking = s._thinking_before_chunking;
             S.duoAgenticThinking = s._thinking_before_chunking; // original preference instead of the forced value
@@ -2187,6 +2187,7 @@ function setMode(mode, el) {
 
 function setModeUI(mode) {
   S.mode = mode;
+  showRunWorkspace();
   S._lastDirectRunModel = '';
   updateDuoImageUI();
   // FIX: scope to #mode-btns-row

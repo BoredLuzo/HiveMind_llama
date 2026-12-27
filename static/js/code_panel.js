@@ -1029,6 +1029,14 @@ function _gitWs() {
   return v || S.workspace || '';
 }
 
+// The field shows the folder the next run works in, by the rule of
+// utils/workspace_resolve.py: the pinned one, else the one of the open chat.
+function showRunWorkspace() {
+  var el = document.getElementById('workspace-input');
+  var pinned = S.wsForceUi && S.workspace && S.mode !== 'simple';
+  if (el) el.value = (!pinned && S.currentChatWorkspace) || S.workspace || '';
+}
+
 async function testGitConfig() {
   var btn = document.getElementById('git-test-btn');
   var result = document.getElementById('git-test-result');

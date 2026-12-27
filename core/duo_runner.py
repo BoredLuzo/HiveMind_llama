@@ -2050,19 +2050,17 @@ async def _duo_final_cleanup(ctx, ps: _DuoFinalCleanupState):
 class _DuoCoderPostWaitState:
     """Result carrier for _duo_coder_post_wait (F13 carve, 2026-11-08).
 
-    All eight fields are outputs the helper packs in its finally:
+    All seven fields are outputs the helper packs in its finally:
 
-    - run_ended replaces the moved block's bare `return` (task-death
-      teardown): the runner returns after it has relayed the events,
     - action carries the block's loop control ("break" = loop_detected,
-      "continue" = force_compress, "proceed" = round continues), the
-      runner owns the final break/continue/return,
+      "continue" = force_compress, "stopped" = the user, "timeout" = the
+      time limit, "proceed" = round continues), the runner owns the final
+      break/continue,
     - dport / cached_port / result (the raw post_with_retry dict) /
       dr_msg / dr_thinking_parts / dr_tcs are the locals the old block
       unpacked from the result; the runner syncs them after the
       async-for exactly where the old assignments stood.
     """
-    run_ended: bool = False
     action: str = "proceed"
     dport: int | None = None
     cached_port: int | None = None
@@ -2078,17 +2076,9 @@ async def _duo_coder_post_wait(
     _coder_event_q, exec_mdl, _dport, _hb_interval,
     _duo_state,
 ):
-    # CODE-MOTION (F13 coder-POST-wait carve, 2026-11-08): the in-use slot
-    # guard, the post_with_retry task + heartbeat/_coder_event_q drain loop,
-    # the task-death teardown, the in-use clear and the result unpack moved
-    # VERBATIM from run_code_duo's coder tool loop. Only the unpack/pack
-    # wrapper and the loop-control translation are new: the block's bare
-    # `return` becomes run_ended + return, its `break` (loop_detected)
-    # becomes action="break" + return, its `continue` (force_compress)
-    # becomes action="continue" + return — the runner owns break/continue/
-    # return. The runner relays every yielded event in order (queue events
-    # raw, heartbeat via ctx.emit). No logic changes.
-    _run_ended = ps.run_ended
+    # One request of the coder: the in-use slot guard, the post_with_retry task,
+    # the heartbeat and event relay, the result unpack. Errors go to the runner,
+    # loop control goes through ps.action (see above).
     _action = ps.action
     _cached_coder_port = ps.cached_port
     _result = ps.result
@@ -2181,99 +2171,14 @@ async def _duo_coder_post_wait(
             # Surface it and end the run with a real reason.
             try:
                 _result = _post_task.result()
-            except (
-                httpx.ReadError,
-                httpx.RemoteProtocolError,
-                httpx.ConnectError,
-                httpx.ReadTimeout,
-                httpx.TimeoutException,
-            ):
-                if not is_ctx_aborted(ctx):
+            except (httpx.TransportError, asyncio.CancelledError, asyncio.InvalidStateError) as _pt_exc:
+                # The runner leaves its loop and ends the run in its normal way,
+                # which saves the chat, the plan and the files.
+                if is_ctx_aborted(ctx):
+                    _action = "stopped"; return
+                if not _post_timed_out or isinstance(_pt_exc, httpx.TransportError):
                     raise
-                logger.warning("[CODER-ROUND-FAIL] transport error after abort")
-                # end (not skip): keep the coder loop's accumulated timings
-                ctx.phase_timer.end("coder_loop", status="aborted")
-                if _inuse_slot is not None:
-                    try:
-                        _inuse_slot.clear_in_flight()
-                    except (AttributeError, TypeError):
-                        pass
-                    _inuse_slot = None
-                clear_graceful_stop(ctx.run_id)
-                _cleanup_pause_state(ctx.run_id)
-                if ctx.chat_id:
-                    _clear_pause_state(ctx.chat_id)
-                _cleanup_governor(ctx.run_id or ctx.chat_id)
-                if ctx.chat_id and ctx.chat_id != ctx.run_id:
-                    _cleanup_governor(ctx.chat_id)
-                ctx.duo_stop_reason = "aborted"
-                yield await ctx.emit(ctx.done_event(
-                    round(time.time() - ctx.t_total, 1),
-                    ctx.duo_stop_reason,
-                    **ctx.collect_done_metrics(),
-                ))
-                _run_ended = True; return
-            except (asyncio.CancelledError, asyncio.InvalidStateError):
-                if not is_ctx_aborted(ctx) and not _post_timed_out:
-                    raise
-                logger.warning(
-                    "[CODER-ROUND-FAIL] post task interrupted (%s)",
-                    "aborted" if is_ctx_aborted(ctx) else "timeout",
-                )
-                ctx.phase_timer.end("coder_loop",
-                                    status="aborted" if is_ctx_aborted(ctx) else "timeout")
-                if _inuse_slot is not None:
-                    try:
-                        _inuse_slot.clear_in_flight()
-                    except (AttributeError, TypeError):
-                        pass
-                    _inuse_slot = None
-                clear_graceful_stop(ctx.run_id)
-                _cleanup_pause_state(ctx.run_id)
-                if ctx.chat_id:
-                    _clear_pause_state(ctx.chat_id)
-                _cleanup_governor(ctx.run_id or ctx.chat_id)
-                if ctx.chat_id and ctx.chat_id != ctx.run_id:
-                    _cleanup_governor(ctx.chat_id)
-                ctx.duo_stop_reason = "aborted" if is_ctx_aborted(ctx) else "timeout"
-                yield await ctx.emit(ctx.done_event(
-                    round(time.time() - ctx.t_total, 1),
-                    ctx.duo_stop_reason,
-                    **ctx.collect_done_metrics(),
-                ))
-                _run_ended = True; return
-            except Exception as _pt_exc:
-                logger.warning(
-                    "[CODER-ROUND-FAIL] post task died: %s: %s",
-                    type(_pt_exc).__name__, str(_pt_exc)[:200],
-                )
-                yield await ctx.emit({"type": "status",
-                    "content": f"⛔ Coder round failed ({type(_pt_exc).__name__}): {str(_pt_exc)[:140]}"})
-                ctx.phase_timer.end("coder_loop", status="runtime_error")
-                if _inuse_slot is not None:
-                    try:
-                        _inuse_slot.clear_in_flight()
-                    except (AttributeError, TypeError):
-                        pass
-                    _inuse_slot = None
-                clear_graceful_stop(ctx.run_id)
-                _cleanup_pause_state(ctx.run_id)
-                if ctx.chat_id:
-                    _clear_pause_state(ctx.chat_id)
-                _cleanup_governor(ctx.run_id or ctx.chat_id)
-                if ctx.chat_id and ctx.chat_id != ctx.run_id:
-                    _cleanup_governor(ctx.chat_id)
-                ctx.duo_stop_reason = "runtime_error"
-                yield await ctx.emit(ctx.done_event(
-                    round(time.time() - ctx.t_total, 1),
-                    ctx.duo_stop_reason,
-                    detail=explain_error(_pt_exc),
-                    **ctx.collect_done_metrics(),
-                ))
-                # (F13 carve) the old bare `return` from run_code_duo ended the
-                # whole run: surface it as run_ended — the runner returns after
-                # it has relayed the status + done events above.
-                _run_ended = True; return
+                _action = "timeout"; return
         finally:
             if not _post_task.done():
                 _post_task.cancel()
@@ -2311,7 +2216,6 @@ async def _duo_coder_post_wait(
             _dr_msg = {**_dr_msg, "content": _dr_content}
         _dr_tcs = _dr_msg.get("tool_calls", [])
     finally:
-        ps.run_ended = _run_ended
         ps.action = _action
         ps.dport = _dport
         ps.cached_port = _cached_coder_port
@@ -3191,8 +3095,6 @@ async def _duo_final_summary_turn(
             _hb_interval=hb_interval,
             _duo_state=duo_state,
         ):
-            if _sum_ps.run_ended:
-                break
             yield _ev
     except (
         httpx.HTTPError,
@@ -5255,10 +5157,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             ctx.exec_ctrl.sync_tool_rounds(_total_tool_rounds)
                             _dr -= 1
                             continue
-                        if _wait_ps.run_ended:
-                            # TASK-DEATH: the helper already emitted the status
-                            # + done events and ran the cleanup ladder.
-                            return
+                        if _wait_ps.action in ("stopped", "timeout"):
+                            _duo_timed_out = _loop_detected = _wait_ps.action == "timeout"
+                            break
                         # the carved block assigned these before its break /
                         # continue points — sync them on every non-return exit.
                         _dport = _wait_ps.dport

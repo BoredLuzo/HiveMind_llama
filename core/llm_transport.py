@@ -655,6 +655,29 @@ class _SlotStreamError:
     response: httpx.Response
 
 
+async def until_stopped(stream: AsyncGenerator, stopped: Callable[[], object]) -> AsyncGenerator[Any, None]:
+    """The items of `stream`. Ends and closes it once `stopped()` is true, also while
+    the engine still reads the prompt and sends nothing."""
+    step: asyncio.Future | None = None
+    try:
+        while True:
+            step = asyncio.ensure_future(stream.__anext__())
+            while not step.done():
+                await asyncio.wait({step}, timeout=0.25)
+                if not step.done() and stopped():
+                    return
+            try:
+                item = step.result()
+            except StopAsyncIteration:
+                return
+            yield item
+    finally:
+        if step is not None and not step.done():
+            step.cancel()
+            await asyncio.wait({step})
+        await stream.aclose()
+
+
 async def _stream_slot_once(
     port: int,
     http_client: httpx.AsyncClient,
@@ -983,6 +1006,8 @@ async def iter_tool_loop_post(
     timeout = httpx.Timeout(connect=10.0, read=cfg.read_timeout_s, write=10.0, pool=5.0)
     fdbk_injected = [False]
     url = build_chat_url(port)
+    _ab_chk = getattr(loop_obj, "_abort_check", None)
+    _stopped = _ab_chk if callable(_ab_chk) else (lambda: False)
 
     for attempt in range(max(1, int(cfg.max_post_attempts or 1))):
         partial_stream = False
@@ -997,10 +1022,9 @@ async def iter_tool_loop_post(
         _st_first: float | None = None
         _last_timings: dict | None = None
         _last_usage: dict | None = None
-        _aborted_mid_stream = False
         _decode_tracker = LiveDecodeTracker()
         try:
-            async with contextlib.aclosing(
+            async with contextlib.aclosing(until_stopped(
                 _stream_slot_once(
                     port,
                     loop_obj._client,
@@ -1008,12 +1032,10 @@ async def iter_tool_loop_post(
                     send_payload,
                     timeout,
                     stream_sse=stream,
-                )
+                ), _stopped)
             ) as slot_stream:
                 async for item in slot_stream:
-                    _ab_chk = getattr(loop_obj, "_abort_check", None)
-                    if callable(_ab_chk) and _ab_chk():
-                        _aborted_mid_stream = True
+                    if _stopped():
                         break
                     if isinstance(item, _SlotStreamError):
                         err_info = item
@@ -1090,10 +1112,11 @@ async def iter_tool_loop_post(
                         if _dl_ev is not None:
                             yield _dl_ev
 
-            if _aborted_mid_stream:
+            if _stopped():
                 if hasattr(loop_obj, "__dict__"):
                     loop_obj._last_finish_reason = "abort"
-                yield ({"role": "assistant", "content": None, "tool_calls": []}, "", [])
+                _shown = "".join(content_parts)
+                yield ({"role": "assistant", "content": _shown or None, "tool_calls": []}, _shown, [])
                 return
 
             if err_info is not None:

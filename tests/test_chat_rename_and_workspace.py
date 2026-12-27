@@ -246,6 +246,7 @@ const ctx = {
   setStopBtnState() {},
   stopAskUserCountdown() {},
   _cpReset() {},
+  showRunWorkspace() {},
   _journalInitAttach() {},
   showStatus(msg) { statuses.push(msg); },
   fetch: async (url, opts) => {

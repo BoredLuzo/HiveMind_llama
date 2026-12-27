@@ -10,6 +10,7 @@ from core.agentic_duo_state import DuoRoundState
 from core.run_context import is_ctx_aborted
 from core.duo_helpers import RE_THINK_CLEANUP as _RE_THINK_CLEANUP, parse_sse_delta as _parse_sse_delta, count_image_parts as _count_image_parts, CODER_VISION_NOTE as _CODER_VISION_NOTE
 from core.llm_transport import (
+    StreamError,
     LiveDecodeTracker as _LiveDecodeTracker,
     apply_tool_call_grammar as _t_apply_grammar,
     build_chat_url as _t_chat_url,
@@ -1212,15 +1213,13 @@ class AgenticToolLoop(ToolLoop):
                     self.round_state.cached_port = result["dport"]
                 else:
                     raise
-            except (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError) as _dr_rt_err:
+            except (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError, StreamError) as _dr_rt_err:
                 from tools import runner as _tr_err
                 _tr_err._clear_staged_approval(str(_tr_err._current_run_id.get() or ""))
                 _dr_post_errors[type(_dr_rt_err).__name__] = _dr_post_errors.get(type(_dr_rt_err).__name__, 0) + 1
-                if _dr_stream_partial:
-                    raise RuntimeError(
-                        "stream interrupted after partial output; no retry to avoid duplicated tokens"
-                    ) from _dr_rt_err
                 _lost += 1
+                if _dr_stream_partial:  # nothing of it is in the history yet, no tool ran
+                    await self._emit({"type": "tool_gen_reset", "reason": "lost", "tool": ""})
                 if _lost < _MAX_LOST and _post_attempt < self.cfg.max_post_attempts - 1:
                     await asyncio.sleep(3.0)
                     await self._emit({"type": "status", "content": f"⚠ Stream interrupted, retry ({_lost}/{_MAX_LOST})"})

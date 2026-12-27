@@ -965,7 +965,7 @@ def main() -> int:
                 )
 
                 # 8. chat_switch_clean
-                page.evaluate("loadChat('chat-b')")
+                page.evaluate("S.wsForceUi = false; loadChat('chat-b')")
                 page.wait_for_function(
                     "() => S.currentChatId === 'chat-b' && (document.getElementById('chat')?.innerText || '').includes('Alpha from Chat B verified.')",
                     timeout=5000,

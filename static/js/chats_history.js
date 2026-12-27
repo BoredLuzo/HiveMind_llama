@@ -2,6 +2,11 @@
 // -- New Chat ---------------------------------------------------
 async function newChat() {
   if (S.talk) await talkStop();
+  if (S.streaming) {  // end the run as Stop does, which saves what is shown
+    S.followUpQueue = [];
+    await stopStream();
+    for (var _i = 0; _i < 60 && (S.streaming || S._chatPersistBusy); _i++) await new Promise(function(r) { setTimeout(r, 50); });
+  }
   var _epoch = (S._chatSwitchEpoch = (S._chatSwitchEpoch || 0) + 1);
   // READ-ALOUD (2026-10-18): starting a new chat silenced nothing - the previous
   // answer kept playing while the new chat was already empty. Stop the clip, the
@@ -53,8 +58,7 @@ async function newChat() {
   S._savedChatTitle = '';
   S._chatDomStaleFrom409 = false;
   if (typeof _syncChatTitleInput === 'function') _syncChatTitleInput('');
-  var _wsInpNew = document.getElementById('workspace-input');
-  if (_wsInpNew) _wsInpNew.value = S.workspace || '';
+  showRunWorkspace();
   if (typeof _refreshGitWsRemote === 'function') _refreshGitWsRemote();
   if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
   S.currentChatMessages = [];
@@ -885,12 +889,12 @@ async function _persistCurrentChatNow(silent) {
       // Create new
       const r = await (await fetch('/chats', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({title: title, messages: S.currentChatMessages, workspace: S.workspace || ''})
+        body: JSON.stringify({title: title, messages: S.currentChatMessages, workspace: S.currentChatWorkspace || S.workspace || ''})
       })).json();
       if (!r || !r.id) throw new Error((r && r.error) || 'the server did not accept it');
       S.currentChatId = r.id;
       S.currentRev = r.rev || 0;
-      S.currentChatWorkspace = S.workspace || '';
+      S.currentChatWorkspace = S.currentChatWorkspace || S.workspace || '';
       S._savedChatTitle = (r.chat && r.chat.title) ? String(r.chat.title) : title;
       _syncChatTitleInput(S._savedChatTitle);
     }
@@ -1162,14 +1166,11 @@ async function loadChat(chatId, live) {
     setStopBtnState('idle');
     stopAskUserCountdown();
 
-    // UI-WORKSPACE (2026-08-07): the field shows the workspace saved with the
-    // chat (else the global setting); display only, the setting stays as it is.
-    var _wsField = document.getElementById('workspace-input');
-    if (_wsField) _wsField.value = (chat.workspace || S.workspace || '');
     // CHAT-WS-PRESERVE (2026-10-25 audit): remember the chat's OWN workspace;
     // autosave (PUT /chats, pagehide beacon) used to rewrite chat.workspace
     // with the GLOBAL setting, silently re-pointing the chat's run chain.
     S.currentChatWorkspace = String(chat.workspace || '');
+    showRunWorkspace();
     if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
     else if (typeof refreshSkillsChip === 'function') refreshSkillsChip();
 

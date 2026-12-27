@@ -12,9 +12,9 @@ covers every exit the carved block has:
                                events pass through raw, in-use slot cleared,
                                NO pause/governor cleanup
   2. force_compress result  -> action="continue"
-  3. post task death        -> run_ended=True, status + done events relayed
-                               in order, phase_timer skip, graceful-stop /
-                               pause / governor cleanup, slot cleared
+  3. post task death        -> the error goes to the runner, slot cleared;
+                               a stop -> action="stopped", the time limit ->
+                               action="timeout"
   4. normal result          -> action="proceed", full unpack into the result
                                object (dport, cached_port, dr_msg with
                                think/fence preprocessing, dr_tcs,
@@ -27,6 +27,7 @@ covers every exit the carved block has:
 Run: python tests/test_duo_coder_post_wait.py
 """
 import asyncio
+import time
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -99,6 +100,12 @@ class _FakeLoop:
                            "ctx": ctx, "_parts": _parts})
         if isinstance(self.behavior, Exception):
             raise self.behavior
+        if self.behavior == "hang":
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
         await asyncio.sleep(0)  # let the drain loop tick at least once
         return self.behavior
 
@@ -121,7 +128,7 @@ def _make_ctx(events):
 
 
 def _drive(behavior, *, queue_events=(), hb_interval=10**9, chat_id="chat-1",
-           prefill_reply=None):
+           prefill_reply=None, how=""):
     """Drive the carved helper once; return everything the seam touches."""
     async def _run():
         events = []  # what ctx.emit saw
@@ -133,7 +140,8 @@ def _drive(behavior, *, queue_events=(), hb_interval=10**9, chat_id="chat-1",
         for ev in queue_events:
             q.put_nowait(ev)
         loop = _FakeLoop(behavior)
-        st = NS(cached_port=8102, http_404_retries=3)
+        st = NS(cached_port=8102, http_404_retries=3,
+                _duo_deadline_at=time.monotonic() + 0.1 if how == "limit" else 0.0)
         rec = NS(graceful=_Rec(), pause_state=_Rec(), chat_pause=_Rec(),
                  governor=_Rec(), prefill_ports=[])
 
@@ -164,9 +172,15 @@ def _drive(behavior, *, queue_events=(), hb_interval=10**9, chat_id="chat-1",
                 _coder_event_q=q, exec_mdl="m", _dport=8101,
                 _hb_interval=hb_interval, _duo_state=st,
             )
-            async for ev in gen:
-                yielded.append(ev)
-            return NS(yielded=yielded, emitted=events, ps=ps, ctx=ctx,
+            if how == "stop":
+                asyncio.get_running_loop().call_later(0.1, setattr, ctx, "aborted", lambda: True)
+            error = None
+            try:
+                async for ev in gen:
+                    yielded.append(ev)
+            except RuntimeError as exc:
+                error = exc
+            return NS(error=error, yielded=yielded, emitted=events, ps=ps, ctx=ctx,
                       slot=slot, st=st, loop=loop,
                       rec=rec, payload=payload, msgs=msgs, parts=parts)
         finally:
@@ -212,7 +226,6 @@ THINK_RES = {"dr_stream_ok": True, "dport": 8200,
 r = _drive(dict(LD_RES), queue_events=[{"type": "token", "content": "a"}])
 check("[ld] action == break (the block's loop_detected exit)",
       r.ps.action == "break")
-check("[ld] run_ended stays False", r.ps.run_ended is False)
 check("[ld] queue events relayed raw, in order",
       r.yielded == [{"type": "token", "content": "a"}])
 check("[ld] raw result dict passes through by identity",
@@ -234,7 +247,6 @@ _no_cleanup(r, "ld")
 r = _drive(dict(FC_RES))
 check("[fc] action == continue (the block's force_compress exit)",
       r.ps.action == "continue")
-check("[fc] run_ended stays False", r.ps.run_ended is False)
 check("[fc] dport / cached_port synced before the continue",
       r.ps.dport == 8200 and r.ps.cached_port == 8102)
 check("[fc] no events emitted by the helper on this exit", r.yielded == [])
@@ -246,44 +258,25 @@ _no_cleanup(r, "fc")
 r = _drive(RuntimeError("boom — slot died"),
            queue_events=[{"type": "token", "content": "a"},
                          {"type": "tool_call", "name": "edit_file"}])
-check("[death] run_ended=True (the block's bare return)", r.ps.run_ended is True)
-check("[death] action stays proceed", r.ps.action == "proceed")
-check("[death] no result unpacked (result() raised)", r.ps.result is None)
-types = [e.get("type") for e in r.yielded]
-check("[death] events relayed in order: queue, status, done",
-      types == ["token", "tool_call", "status", "done"], f"({types})")
-_status = r.yielded[-2]
-check("[death] status names the exception",
-      "Coder round failed (RuntimeError)" in str(_status.get("content"))
-      and "boom — slot died" in str(_status.get("content")))
-_done = r.yielded[-1]
-check("[death] done event carries runtime_error + metrics",
-      _done.get("stop_reason") == "runtime_error"
-      and _done.get("metrics") == 1)
-check("[death] ctx.duo_stop_reason set", r.ctx.duo_stop_reason == "runtime_error")
-check("[death] phase_timer ENDS coder_loop (keeps its timings, no skip)",
-      r.ctx.phase_timer.ended == [("coder_loop", "runtime_error")]
-      and r.ctx.phase_timer.skipped == [])
-check("[death] graceful stop cleared for the run",
-      r.rec.graceful.calls == [(("run-1",), {})])
-check("[death] run pause state cleaned",
-      r.rec.pause_state.calls == [(("run-1",), {})])
-check("[death] chat pause state cleaned",
-      r.rec.chat_pause.calls == [(("chat-1",), {})])
-check("[death] governor cleaned for both run and chat",
-      r.rec.governor.calls == [(("run-1",), {}), (("chat-1",), {})])
-check("[death] in-use slot cleared on the death path too",
-      r.slot.calls == ["mark", "clear"])
-# a None chat_id must skip the chat-pause call (old `if ctx.chat_id` guard)
-r2 = _drive(RuntimeError("x"), chat_id=None)
-check("[death] no chat pause cleanup when chat_id is None",
-      r2.rec.chat_pause.calls == [] and r2.ps.run_ended is True)
+check("[death] the error reaches the runner, which ends the run in its normal way",
+      isinstance(r.error, RuntimeError) and "boom" in str(r.error))
+check("[death] what the model had already sent is relayed, no done event from here",
+      [e.get("type") for e in r.yielded] == ["token", "tool_call"], f"({r.yielded})")
+check("[death] in-use slot cleared on the death path too", r.slot.calls == ["mark", "clear"])
+_no_cleanup(r, "death")
+
+
+# ── 3b. stop and time limit while the model writes ───────────────────────
+for how, action in (("stop", "stopped"), ("limit", "timeout")):
+    r = _drive("hang", how=how)
+    check(f"[{how}] the runner is told, nothing is ended here",
+          r.error is None and r.ps.action == action and r.yielded == [], f"({r.ps.action}, {r.error!r})")
+    check(f"[{how}] the request is cancelled and the slot free", r.loop.cancelled and r.slot.calls == ["mark", "clear"])
 
 
 # ── 4. normal result ─────────────────────────────────────────────────────
 r = _drive(dict(NORMAL_RES))
 check("[ok] action == proceed", r.ps.action == "proceed")
-check("[ok] run_ended stays False", r.ps.run_ended is False)
 check("[ok] raw result passes through by identity",
       r.ps.result is r.loop.behavior)
 check("[ok] dport synced from the result", r.ps.dport == 8200)
@@ -312,13 +305,9 @@ check("[wire] post_with_retry got the exact dtool_msgs / ctx / _parts",
 
 
 # ── 6. stream-not-ok raise ───────────────────────────────────────────────
-_exc = None
-try:
-    _r = _drive({"dr_stream_ok": False, "dport": 8200,
-                 "dr_msg": {"role": "assistant", "content": "z"},
-                 "dr_thinking_parts": []})
-except RuntimeError as e:
-    _exc = e
+_exc = _drive({"dr_stream_ok": False, "dport": 8200,
+               "dr_msg": {"role": "assistant", "content": "z"},
+               "dr_thinking_parts": []}).error
 check("[5xx] stream-not-ok raises the verbatim RuntimeError",
       _exc is not None and "stream not received" in str(_exc),
       f"({type(_exc).__name__ if _exc else 'none'})")
@@ -369,7 +358,7 @@ async def _broken_run():
 
 _ps = asyncio.run(_broken_run())
 check("[guard] broken slot does not crash the round (guard stays OFF)",
-      _ps.action == "continue" and _ps.run_ended is False)
+      _ps.action == "continue")
 
 
 sys.exit(h.finish("duo_coder_post_wait"))

@@ -218,12 +218,16 @@ def _run_behavior():
     check("a lost server is reported after 3 tries",
           calls == 3 and isinstance(err, httpx.RemoteProtocolError), f" calls={calls} err={err!r}")
 
-    # (i) half an answer is an error, not a result
+    # (i) half an answer is not a result: it is asked again, three times at most
     for name, tail in (("stops", ""), ("reports an error", 'data: {"error":{"message":"out of memory"}}\n\n')):
         half = _resp(200, 'data: {"choices":[{"delta":{"content":"half an"}}]}\n\n' + tail)
-        res, err, _ = _drive([half])
-        check(f"an answer whose stream {name} halfway is an error", res is None and isinstance(err, StreamError),
-              f" res={res} err={err!r}")
+        res, err, calls = _drive([half] * 9)
+        check(f"an answer whose stream {name} halfway is an error in the end",
+              res is None and calls == 3 and isinstance(err, StreamError), f" calls={calls} res={res} err={err!r}")
+        with mock.patch("core.telemetry.append_round"), mock.patch("core.budgets.update_cpt_ema"):
+            res, err, calls = _drive([half, _sse_200("whole")])
+        check(f"after one whose stream {name} the next one counts, without the half",
+              calls == 2 and res and res["dr_msg"]["content"] == "whole", f" calls={calls} res={res} err={err!r}")
 
 
 _run_behavior()

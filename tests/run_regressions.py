@@ -558,6 +558,7 @@ SUITES = [
     ("agent_budgets", "tests/test_agent_budgets.py", 30),
     ("talk", "tests/test_talk.py", 60),
     ("talk_page", "tests/test_talk_page.py", 90),
+    ("page_flows", "tests/test_page_flows.py", 120),
     ("engine_file", "tests/test_engine_file.py", 45),
 
 ]

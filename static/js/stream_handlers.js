@@ -190,6 +190,8 @@ var EVENT_HANDLERS = {
     // up as an assistant part, so it survives reload via the existing
     // restore path (same trick the planner blocks use).
     var _steerTxt = String(d.content || '').trim();
+    var _steerAt = S.followUpQueue.findIndex(function(i) { return i.steered && String(i.text || '').trim() === _steerTxt; });
+    if (_steerAt >= 0) { S.followUpQueue.splice(_steerAt, 1); renderFollowUpQueue(); }
     var _steerN = parseInt(d.images, 10) || 0;
     var _steerCard = document.createElement('div');
     _steerCard.className = 'msg steer-note';

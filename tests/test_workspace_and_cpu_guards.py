@@ -25,7 +25,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from tests.ui_sources import read_all_ui_js  # noqa: E402
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from tests._harness import Harness  # noqa: E402
@@ -144,8 +143,5 @@ check("an explicit request still wins over the setting",
 check("an explicit invalid request is still refused",
       resolve_workspace({"workspace": str(ROOT)}, None, "",
                         request_workspace=_bad)[1] == "request_invalid")
-check("the UI really sends the global field",
-      "workspace: S.workspace || ''" in
-      read_all_ui_js())
 
 sys.exit(h.finish("workspace_and_cpu_guards"))

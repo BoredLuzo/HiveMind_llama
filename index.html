@@ -935,7 +935,7 @@
               <span class="opt-hint">Pinned: the path above applies to ALL runs &mdash; paths in the prompt are ignored. Off = prompt may steer (task path &gt; chat &gt; this field).</span>
             </div>
             <input type="checkbox" id="ws-force-toggle"
-                   onchange="S.wsForceUi=this.checked;postSettings({workspace_force_ui:this.checked})">
+                   onchange="S.wsForceUi=this.checked;showRunWorkspace();postSettings({workspace_force_ui:this.checked})">
           </div>
         </div>
 
@@ -1612,9 +1612,9 @@
       Critic provides tune-constraints &#8594; refiner gets hard constraints.<br>
       <span style="color:var(--amber)">&#9889; Adversarial Loop</span> instead of stylistic refinement.
     </div>
-    <div class="sec">Iterations <span style="float:right;font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2)">(Pipeline)</span></div>
+    <div class="sec">Iterations <span style="float:right;font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2)">(Pipeline, Duo critic)</span></div>
     <div class="iters-row">
-      <label>Deliberation cycles</label>
+      <label>Review rounds at most</label>
       <input type="number" id="iters-in" min="1" max="5" value="2" oninput="setIters(this.value)" onchange="setIters(this.value)">
     </div>
     <div class="sec">Set all to one model</div>
@@ -3627,12 +3627,12 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/markdown.js?v=20261214-03"></script>
         <script src="/static/js/scroll.js?v=20261220-01"></script>
         <script src="/static/js/reasoning.js?v=20261126-01"></script>
-        <script src="/static/js/voice.js?v=20261227-01"></script>
-        <script src="/static/js/settings_io.js?v=20261222-01"></script>
+        <script src="/static/js/voice.js?v=20261227-02"></script>
+        <script src="/static/js/settings_io.js?v=20261227-02"></script>
         <script src="/static/js/agent_cards_presets.js?v=20261221-20"></script>
-        <script src="/static/js/planner_ui.js?v=20261221-20"></script>
-        <script src="/static/js/code_panel.js?v=20261222-01"></script>
-        <script src="/static/js/chats_history.js?v=20261227-01"></script>
+        <script src="/static/js/planner_ui.js?v=20261227-02"></script>
+        <script src="/static/js/code_panel.js?v=20261227-02"></script>
+        <script src="/static/js/chats_history.js?v=20261227-02"></script>
         <script src="/static/js/panels_learning.js?v=20261222-01"></script>
         <script src="/static/js/panels_token_stats.js?v=20261221-01"></script>
         <script src="/static/js/panels_automations.js?v=20261221-03"></script>
@@ -3641,9 +3641,9 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/panels_feature_search.js?v=20261221-02"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261227-01"></script>
         <script src="/static/js/quickstart.js?v=20261221-05"></script>
-        <script src="/static/js/stream_transport.js?v=20261227-01"></script>
+        <script src="/static/js/stream_transport.js?v=20261227-02"></script>
         <script src="/static/js/talk.js?v=20261227-01"></script>
-        <script src="/static/js/stream_handlers.js?v=20261221-01"></script>
+        <script src="/static/js/stream_handlers.js?v=20261227-02"></script>
         <script src="/static/app.js?v=20261220-01"></script>
 </body>
 </html>

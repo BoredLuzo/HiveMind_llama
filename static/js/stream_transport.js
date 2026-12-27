@@ -1481,7 +1481,10 @@ async function _retryLastPromptNewChat() {
   });
   if (!_hasAssistant) { _retryLastPrompt(); return; }
   S._skipPlaceholderClear = true;
+  var _ws = S.currentChatWorkspace;
   await newChat();
+  S.currentChatWorkspace = _ws;  // the same project, not the one of the setting
+  showRunWorkspace();
   var _inp = document.getElementById('input');
   if (_inp) { _inp.value = _lp; }
   sendMsg();

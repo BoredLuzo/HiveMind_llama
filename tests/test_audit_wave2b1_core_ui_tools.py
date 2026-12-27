@@ -738,6 +738,7 @@ const assert = require('assert');
       _readAloudStop: () => {},
       _cleanupLoadTimers: () => {},
       _cpReset: () => {},
+      showRunWorkspace: () => {},
       setPauseBtnState: () => {},
       setStopBtnState: () => {},
       stopAskUserCountdown: () => {},

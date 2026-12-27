@@ -1133,7 +1133,7 @@ async def rewind_chat(chat_id: str, req: Request):
     """Cut the chat before its user message number `nth` (from 0), sent at
     `at`; `files`: also put back what the runs from there on changed."""
     from core import chat_rewind
-    from infra.run_control import get_active_chat_run
+    from infra.run_control import get_active_chat_run, get_active_top_run_id
     if not _CHAT_ID_RE.fullmatch(chat_id):
         return JSONResponse({"error": "invalid chat_id"}, status_code=400)
     data = await req.json()
@@ -1142,6 +1142,8 @@ async def rewind_chat(chat_id: str, req: Request):
         return JSONResponse({"error": "at and nth must be numbers"}, status_code=400)
     if get_active_chat_run(chat_id):
         return JSONResponse({"error": "A run is working in this chat. Stop it first."}, status_code=409)
+    if data.get("files") and get_active_top_run_id():
+        return JSONResponse({"error": "Another chat is working. Wait for it or stop it, then go back."}, status_code=409)
     await asyncio.to_thread(_ensure_cache)
 
     def _cut():

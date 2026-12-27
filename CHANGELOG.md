@@ -28,6 +28,13 @@
 - **Chunking is no longer offered while the planner is off.** The row was there after every page load and went away only when the planner was switched.
 - **Settings are saved again after quick changes.** Three changes within a moment, while the server was slow to answer, left the page in a state in which it saved no setting at all until it was reloaded.
 - **"Speech to text": the chosen model stays chosen.** The list jumped back to the old model, Download could fetch the wrong one, and "(not installed)" stayed after a download. Threads and the longest recording are shown as you saved them.
+- **A lost connection no longer ends a coder run in the middle of an answer.** When the engine broke off after its first word, the run was over. The round is now asked again, up to three times, as it was before the first word.
+- **Stop while the coder writes is saved like any other end:** the plan, the changed files and the reason. The next message started from nothing before.
+- **Stop works at once in Direct,** also while the model still reads a long prompt, and the text that was already there stays in the chat for the next message. *New chat* during an answer now ends it the same way instead of dropping the text.
+- **A steer is not lost** when the run ends before the model reads it: it becomes the next message.
+- **A preset brings its own planner thinking.** After a preset with chunking the page kept the switch of that one until a reload, and runs used it. The recording limit in the Voice card stayed old as well.
+- **A role without a model says so.** Its card showed the first model of the list, but a run ended with "No model is selected", and saving a preset stored a model nobody had chosen.
+- **The workspace field shows the folder the next run works in.** With *Force UI Workspace* on it showed the folder of the open chat while the run wrote to the set one. *Retry in new chat* stays in the project of the chat when the switch is off, and a resumed run tests in the folder it writes to.
 
 ## [1.8.9] - 2026-12-27
 

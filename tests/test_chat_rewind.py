@@ -236,6 +236,10 @@ RC._chat_active_run[cid] = "r9"
 r = back(cid, 1000)
 RC._chat_active_run.pop(cid)
 check("5a. not while a run works in the chat", r.status_code == 409 and len(texts(cid)) == 6 and files() == before, r.text)
+RC.set_active_top_run_id("r9")  # another chat, maybe in the same folder
+r = back(cid, 1000)
+RC.set_active_top_run_id("")
+check("5a2. nor with files while another chat works", r.status_code == 409 and len(texts(cid)) == 6 and files() == before, r.text)
 r = back(cid, 1000, base_rev=1)
 check("5b. not when the chat changed elsewhere", r.status_code == 409 and len(texts(cid)) == 6 and files() == before, r.text)
 check("5c. an unknown message or a wrong value changes nothing",

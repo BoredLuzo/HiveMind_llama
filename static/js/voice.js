@@ -115,7 +115,7 @@ async function _voiceCardRefresh() {
     if (langSel) langSel.value = st.language || 'en';
     var own = S._lastSettings || {};  // the status has the threads in use, not "auto"
     if (thrSel) thrSel.value = String(own.stt_threads || 0);
-    if (maxEl && !maxEl.value) maxEl.value = own.stt_max_seconds || 300;
+    if (maxEl && maxEl !== document.activeElement) maxEl.value = own.stt_max_seconds || 300;
     var isExternalStt = (st.model === 'audio_slot' || st.model === 'omni_slot' || st.model === 'custom_http');
     var sttCustomRow = document.getElementById('stt-custom-row');
     if (sttCustomRow) sttCustomRow.style.display = (st.model === 'custom_http') ? 'block' : 'none';

@@ -240,7 +240,8 @@ with tempfile.TemporaryDirectory(prefix="hm_f08_") as tmp:
 node_script = r"""
 const fs = require('fs');
 const vm = require('vm');
-const src = fs.readFileSync('static/js/chats_history.js', 'utf8');
+const src = fs.readFileSync('static/js/chats_history.js', 'utf8')
+  + fs.readFileSync('static/js/code_panel.js', 'utf8').match(/function showRunWorkspace[^]*?\n}/)[0];
 const byId = {
   'chat': { innerHTML: '', children: [], querySelectorAll: () => [], appendChild: () => {} },
   'img-preview': { innerHTML: '' },
