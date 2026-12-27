@@ -41,6 +41,11 @@ if os.name != "nt" or __import__("tools.handlers.exec_tools", fromlist=["x"])._w
     check("green tests behind a pipe are green", not red and "1 passed" in out, out)
     red, out = bash("python test_green.py 2>&1 | grep FAILED | tail -3")
     check("green tests whose failures are searched for stay green", not red, out)
+    for name, code in (("green", False), ("red", True)):
+        red, out = bash(f"cd . || exit; yes | python test_{name}.py")
+        check(f"{name} tests behind something that types for them are {name}", red is code, out)
+        red, out = bash(f"cd . || exit; python test_{name}.py | tail -1")
+        check(f"{name} tests in the last pipe of a line are {name}", red is code, out)
     red, out = bash("python -c \"print('a' * 9)\" | grep -c a | head -1")
     check("other commands with a pipe are left alone", not red, out)
 

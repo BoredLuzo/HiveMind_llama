@@ -553,8 +553,10 @@ TEST_COMMAND_RE = re.compile(
 
 def with_test_status(cmd: str) -> str:
     """For bash: `pytest | tail` ends with the result of pytest, not with the one of
-    tail. Not for `head`: it closes the pipe early, which would look like a failure."""
-    if "|" in cmd and TEST_COMMAND_RE.search(cmd) and not re.search(r"\|\s*head\b", cmd):
+    tail. Only when the tests stand first in the last pipe, and not for `head` and
+    `grep -q`: they close the pipe early, which would look like a failure."""
+    first, pipe, rest = re.split(r"\n|;|&&|\|\|", cmd.rstrip(" ;\n"))[-1].partition("|")
+    if pipe and TEST_COMMAND_RE.search(first) and not re.search(r"\bhead\b|\bgrep\s+-\w*q", rest):
         return cmd + "\nexit $(( PIPESTATUS[0] ? PIPESTATUS[0] : $? ))"
     return cmd
 

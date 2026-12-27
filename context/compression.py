@@ -747,7 +747,8 @@ def _handover(older: Sequence, tail: Sequence) -> str:
                 _, own, listed = before.partition(_NOTED)
                 notes = list(takewhile(lambda n: n.startswith("- "), listed.splitlines())) if own else [before[:2500]]
         elif m.get("role") == "assistant" and text:
-            notes.append("- " + " ".join(_RE_THINK_BLOCK.sub("", text).split())[:600])
+            said = " ".join(_RE_THINK_BLOCK.sub("", text).split())
+            notes += ["- " + said[:600]] if said else []
         elif m.get("name") in _COMMAND_TOOLS:
             failed = "" if not run_bash_failed(text) else text if len(text) < 900 else text[:200] + " ... " + text[-600:]
     if any(m.get("name") in _COMMAND_TOOLS for m in tail):

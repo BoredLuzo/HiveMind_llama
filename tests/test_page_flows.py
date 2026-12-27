@@ -19,6 +19,7 @@ WS, OTHER = TMP / "ws", TMP / "other"
 WS.mkdir()
 OTHER.mkdir()
 os.environ["HIVEMIND_SESSIONS_DIR"] = str(TMP / "sessions")
+os.environ["HIVEMIND_MODELS_DIR"] = str(TMP / "models")  # never a real model
 
 import _harness  # noqa: E402
 
@@ -180,6 +181,10 @@ with sync_playwright() as pw:
     ask("Write a.py", {"think": "Let me see", "drop": True}, write("a.py"), DONE)
     check("the connection breaks after a thought: the round is asked again and the file is written",
           where("a.py") == ["ws"], str(len(seen)))
+    js("() => newChat()")
+    ask("Write a2.py", {"text": "First I look around", "drop": True}, {"text": "First I look around", **write("a2.py")}, DONE)
+    shown = page.inner_text("#chat").count("First I look around")
+    check("the half of an answer that broke off is not shown next to the whole one", shown == 1 and where("a2.py") == ["ws"], f"{shown}x")
     js("() => newChat()")
     ask("Write b.py", write("b.py"), SLOW, wait=False)
     until("w6")

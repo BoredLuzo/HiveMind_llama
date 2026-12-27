@@ -35,6 +35,24 @@ function _boxPreCallReasoning(body) {
   body.appendChild(wrap);
 }
 
+// The connection broke in the middle of an answer and the round is asked again:
+// take `text`, the half that is there, out of the running answer.
+function _dropLostText(text) {
+  if (!S.curAgent) return;
+  _flushTokenQueueSync();
+  var body = document.getElementById('ab-' + S.curAgent.tid) || S.curAgent.body;
+  var raw = body._liveRaw || '';
+  if (raw.endsWith(text)) {
+    if (body._liveEl) body._liveEl.remove();
+    _liveMdReset(body);
+    _liveMdAppend(body, raw.slice(0, raw.length - text.length));
+    _liveMdRender(body, true);
+    return;
+  }
+  var box = [].slice.call(body.querySelectorAll('.pre-call-reasoning')).pop();  // boxed for a tool call that broke off
+  if (box && box._raw === text.trim()) box.remove();
+}
+
 var EVENT_HANDLERS = {
 
   'run_id': function(d) {
@@ -663,6 +681,7 @@ var EVENT_HANDLERS = {
 
   'tool_gen_reset': function(d) {
     _toolGenDone();
+    if (d.text) _dropLostText(d.text);
     if (S._thinkBlockId) {
       var _tkRst = document.getElementById(S._thinkBlockId);
       _thinkBlockFinished(_tkRst);

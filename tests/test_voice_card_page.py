@@ -22,6 +22,7 @@ from tests._harness import Harness
 
 TMP = Path(tempfile.mkdtemp(prefix="hm_voice_card_"))
 os.environ["HIVEMIND_SESSIONS_DIR"] = str(TMP / "sessions")
+os.environ["HIVEMIND_MODELS_DIR"] = str(TMP / "models")  # never a real model
 
 import settings as settings_module
 

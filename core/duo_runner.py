@@ -5677,7 +5677,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 if coder_out and coder_out not in _coder_outputs:
                     _coder_outputs.append(coder_out)
 
-            if _graceful_stopped or _inner_pause_aborted:
+            # a stopped part is neither committed nor done: the next run starts with it
+            if _graceful_stopped or _inner_pause_aborted or is_ctx_aborted(ctx):
                 break
 
             if _tool_round_runtime_error:
@@ -5819,6 +5820,10 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     )
                     for _ev in _at.events:
                         yield await ctx.emit(_ev)
+                    if is_ctx_aborted(ctx):  # its tests did not end, so it is not done
+                        if _subtask in _done_tasks:
+                            _done_tasks.remove(_subtask)
+                        break
                     if _at.action == ChunkAction.CONTINUE:
                         continue  # re-run auto-test / fix round on same chunk, no _di bump
                 _ac_out = await _auto_commit_chunk(ctx.user_input, _subtask, _ws_str,

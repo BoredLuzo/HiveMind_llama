@@ -8,7 +8,7 @@ from typing import Any, TYPE_CHECKING
 from httpx import HTTPError
 
 from . import render
-from .bridge_show import new_view
+from .bridge_show import drop_lost, new_view
 from .hive_client import HiveUnreachable
 from .telegram_api import TelegramApiError
 
@@ -260,6 +260,8 @@ class _BridgeRelayMixin:
                 if _cev.get("type") == "token":
                     if not _cev.get("closing"):  # repeats what is there
                         m["answer_parts"].append(str(_cev.get("content") or ""))
+                elif _cev.get("type") == "tool_gen_reset":
+                    drop_lost(m["answer_parts"], _cev)
                 elif _cev.get("type") == "agent" and m["answer_parts"]:
                     m["answer_parts"], m["answer_sent_upto"] = [], 0  # last phase wins
                 elif _cev.get("type") == "tool_call":
@@ -591,6 +593,8 @@ class _BridgeRelayMixin:
             if et == "token":
                 if not ev.get("closing"):  # repeats what is there
                     parts.append(str(ev.get("content") or ""))
+            elif et == "tool_gen_reset":
+                drop_lost(parts, ev)
             elif et == "agent" and parts:
                 parts = []  # phase switch: last phase wins
             elif et == "phase":

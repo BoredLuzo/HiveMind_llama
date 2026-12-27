@@ -25,6 +25,7 @@ from tests._harness import Harness
 
 TMP = Path(tempfile.mkdtemp(prefix="hm_talk_page_"))
 os.environ["HIVEMIND_SESSIONS_DIR"] = str(TMP / "sessions")
+os.environ["HIVEMIND_MODELS_DIR"] = str(TMP / "models")  # never a real model
 MODEL = "talker:1b"
 
 import settings as settings_module
@@ -81,6 +82,17 @@ def soon(what, seconds: float = 5.0) -> bool:
             return True
         time.sleep(0.02)
     return False
+
+
+def server_free() -> bool:
+    """Not get_top_run_lock(): called from here it makes a new lock, which is free."""
+    return not run_control._top_run_lock.locked()
+
+
+def start_talk(page) -> None:
+    soon(server_free)  # it still closes the talk before
+    page.click("#mic-btn")
+    page.wait_for_function("S.talk && S.talk.ready")
 
 
 def answer(engine: TalkEngine, item: str, text: str, tenths: int) -> None:
@@ -155,7 +167,7 @@ def free_hands(page, engine: TalkEngine) -> None:
     check("the tool is shown inside that answer", last.locator(".tool-call-chip").count() == 1
           and "Let me look." in last.inner_text() and "It is noon." in last.inner_text(), last.inner_text())
     check("the saved text has no tool chrome", soon(
-        lambda: saved()[-1] == ("assistant", "Let me look.\nIt is noon.")), str(saved()))
+        lambda: saved()[-1:] == [("assistant", "Let me look.\nIt is noon.")]), str(saved()))
 
     engine.send(type="input_audio_buffer.speech_stopped", item_id="u3", silence_ms=400)
     answer(engine, "a4", "Wrong", 0)
@@ -203,8 +215,7 @@ def free_hands(page, engine: TalkEngine) -> None:
 
 def held_button(page, engine: TalkEngine) -> None:
     page.evaluate("newChat()")
-    page.click("#mic-btn")
-    page.wait_for_function("S.talk && S.talk.ready")
+    start_talk(page)
     page.wait_for_timeout(200)
     check("without a pause finder nothing is sent on its own", not engine.sound)
     box = page.locator("#mic-btn").bounding_box()
@@ -245,6 +256,7 @@ def held_button(page, engine: TalkEngine) -> None:
 
 def while_it_loads(page) -> None:
     page.evaluate("newChat()")
+    soon(server_free)
     with slow_load():
         for how, stop in (("Esc", lambda: page.keyboard.press("Escape")), ("Stop", lambda: page.click("#stop-btn"))):
             page.click("#mic-btn")
@@ -253,7 +265,7 @@ def while_it_loads(page) -> None:
                 "document.getElementById('mic-btn').classList.contains('rec')"))
             stop()
             check(f"{how} cancels the loading", page.evaluate("!S.talk && !S.streaming"))
-            check("and the server is free again", soon(lambda: not run_control.get_top_run_lock().locked()))
+            check("and the server is free again", soon(server_free))
 
 
 def the_card(page, engine: TalkEngine) -> None:
@@ -317,11 +329,7 @@ def other_ways(page, engine: TalkEngine) -> None:
     check("and no button without speech to text", not page.locator("#mic-btn").is_visible())
     page.evaluate("S.duplexEnabled = true; _syncMicBtn()")
 
-    def talk() -> None:
-        page.click("#mic-btn")
-        page.wait_for_function("S.talk && S.talk.ready")
-
-    talk()
+    start_talk(page)
     page.evaluate("setMode('code_duo')")
     page.wait_for_timeout(300)
     page.click("#mic-btn")
@@ -329,7 +337,7 @@ def other_ways(page, engine: TalkEngine) -> None:
     check("then the button follows the new mode", not page.locator("#mic-btn").is_visible())
     page.evaluate("setMode('auto')")
     page.evaluate("newChat()")
-    talk()
+    start_talk(page)
     engine.send(type="conversation.item.input_audio_transcription.completed", item_id="d1", transcript="Delete me")
     answer(engine, "d1a", "Gone soon.", 1)
     engine.send(type="response.done", response={"id": "rd1a", "status": "completed"})
@@ -339,7 +347,7 @@ def other_ways(page, engine: TalkEngine) -> None:
     page.wait_for_timeout(1500)
     check("deleting its chat ends the talk and the chat stays deleted",
           page.evaluate("!S.talk && !S.currentChatId") and ("user", "Delete me") not in saved(), str(saved()[-3:]))
-    talk()
+    start_talk(page)
     engine.conn.close()
     page.wait_for_function("!S.talk")
     check("the engine is gone: the page says so and is free",

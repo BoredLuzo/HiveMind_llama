@@ -441,9 +441,20 @@ async def the_closing_answer():
           and p.said()[-1] == ("a", "The zoom level is kept now."), f"{p.tg.sent} {p.said()}")
 
 
+async def an_answer_that_broke_off():
+    eng = Engine(["start", {"type": "token", "content": "The zoom "}, {"type": "token", "content": "lev"},
+                  {"type": "tool_gen_reset", "reason": "lost", "tool": "", "text": "The zoom lev"},
+                  {"type": "token", "content": "The zoom level is kept now."}, DONE])
+    p = Phone(eng)
+    await p.text("fix the zoom")
+    await p.idle()
+    check("the half of an answer that broke off is not sent with the whole one",
+          p.said()[-1] == ("a", "The zoom level is kept now."), f"{p.tg.sent} {p.said()}")
+
+
 async def main():
     for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons, settings_card,
-                 setup_edge_cases, after_a_restart, without_a_network, the_closing_answer):
+                 setup_edge_cases, after_a_restart, without_a_network, the_closing_answer, an_answer_that_broke_off):
         await asyncio.wait_for(part(), 60)
 
 asyncio.run(main())

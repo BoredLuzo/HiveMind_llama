@@ -1219,7 +1219,8 @@ class AgenticToolLoop(ToolLoop):
                 _dr_post_errors[type(_dr_rt_err).__name__] = _dr_post_errors.get(type(_dr_rt_err).__name__, 0) + 1
                 _lost += 1
                 if _dr_stream_partial:  # nothing of it is in the history yet, no tool ran
-                    await self._emit({"type": "tool_gen_reset", "reason": "lost", "tool": ""})
+                    await self._emit({"type": "tool_gen_reset", "reason": "lost", "tool": "",
+                                      "text": "".join(result["dr_content_parts"])})
                 if _lost < _MAX_LOST and _post_attempt < self.cfg.max_post_attempts - 1:
                     await asyncio.sleep(3.0)
                     await self._emit({"type": "status", "content": f"⚠ Stream interrupted, retry ({_lost}/{_MAX_LOST})"})

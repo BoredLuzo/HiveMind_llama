@@ -45,11 +45,12 @@ HEAD = [{"role": "system", "content": "sys"}, {"role": "user", "content": "Fix t
 RED = "[TOOL_ERROR:RUN_BASH_NONZERO] run_bash: run_bash exited with code 1\nerror TS2304: Cannot find name\n[exit code: 1]"
 text = lambda messages: "\n".join(str(m.get("content")) for m in messages if m["role"] == "user")  # noqa: E731
 
-work = HEAD + turn(1, "The parser drops the last token,\n\n**so** I keep it.", "x") + turn(2, "", RED, "run_bash") + reads(3, 6)
+work = HEAD + turn(1, "The parser drops the last token,\n\n**so** I keep it.", "x") + turn(2, "", RED, "run_bash") + turn(9, "<think>only a thought</think>", "x") + reads(3, 6)
 with mock.patch("tools.background.list_background", lambda: [
         {"handle": "bg_7", "cmd": "npm run dev", "running": True}, {"handle": "bg_8", "cmd": "old", "running": False}]):
     first = compress(work, True)
 check("without a model: what the coder found out is still there", "The parser drops the last token, **so** I keep it." in text(first), text(first)[-900:])
+check("a round that only thought leaves no empty note", "- \n" not in text(first).split("What you noted")[1].split("**The last")[0], text(first)[-900:])
 check("so is the command that still fails", "TS2304" in text(first))
 check("and the process that runs in the background", "bg_7" in text(first) and "bg_8" not in text(first))
 

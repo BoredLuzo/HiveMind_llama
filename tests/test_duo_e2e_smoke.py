@@ -57,6 +57,8 @@ def _handler(request: httpx.Request) -> httpx.Response:  # noqa: F821 (import be
         step = _script.pop(0) if _script else ("", True)
         if step is None:
             raise httpx.ReadError("connection lost")
+        if callable(step):
+            return httpx.Response(200, content=step())
         text, finish = step
         call = _TASK_COMPLETE if finish is True else finish and {
             "id": f"c{len(_post_bodies)}", "type": "function", "index": 0,
@@ -269,6 +271,63 @@ async def _two_parts():
     return events
 
 
+async def _stopped_in_first_part(when, agentic=True):
+    """Two parts with automatic commits; the user presses Stop in the first one,
+    while the coder writes, while a tool works or while the tests of the part run."""
+    import core.duo.preflight as PRE
+    import core.duo_runner as DR
+    from context import resume
+    from hive_functions.planner import PlannerResult
+    resume.init_resume_deps(build_resume_block_fn=lambda *_a, **_k: "", load_resume_data_fn=lambda *_a: None,
+                            clear_abort_event_fn=mock.AsyncMock(), is_aborted_fn=lambda *_a: False)
+    r = NS(commits=[], blocks=[], stopped=False, end=None)
+    ctx = _build([])
+    ctx.chat_id, ctx.workspace_commit_allowed = "stop-e2e", True
+    ctx.aborted = lambda: r.stopped
+    ctx.duo_config = dataclasses.replace(ctx.duo_config, agentic_mode=agentic, planner=True, chunking=True,
+                                         git_autocommit=True, test_feedback_chunk=when == "tests")
+    parts = ["file: a.py | touch: a", "file: b.py | touch: b"]
+
+    async def _planner(**_kw):
+        return PlannerResult(subtasks=list(parts), plan_content="", thinking="")
+
+    async def _commit(_task, part, *_a, **_kw):
+        r.commits.append(part)
+        return ""
+
+    async def _slow():
+        yield _sse({"choices": [{"delta": {"content": "Now I write"}}]}).replace(b"data: [DONE]", b"")
+        r.stopped = True
+        await asyncio.sleep(8)
+
+    async def _emit(ev):
+        if when == "tool" and ev.get("type") == "tool_call" and "run_bash" in str(ev):
+            r.stopped = True
+        if ev.get("type") == "done":
+            r.end = ev.get("stop_reason")
+        return ""
+
+    async def _tests(*_a, **_kw):
+        r.stopped = True
+        return NS(events=[], action=None)
+
+    ctx.emit = _emit
+    write = ("", ("write_file", {"path": "a.py", "content": "print('a')\n"}))
+    check_it = ("", ("run_bash", {"cmd": "python a.py"}))
+    _script[:] = [write, _slow] if when == "writing" else [write, check_it] + [("", True)] * 6
+    with mock.patch.object(DR, "run_planner", _planner), mock.patch.object(DR, "_auto_commit_chunk", _commit), \
+            mock.patch.object(PRE, "_auto_commit_chunk", _commit), mock.patch.object(DR, "_run_auto_test_gate", _tests), \
+            mock.patch.object(resume, "_load_resume_block", lambda *_a: None), \
+            mock.patch.object(resume, "_write_resume_block", lambda **kw: r.blocks.append(kw)):
+        async for _ in DR.run_code_duo(ctx):
+            pass
+    _script.clear()
+    r.left = [[p["title"] for p in b["chunks_remaining"]] for b in r.blocks]
+    r.done = [b["chunks_done"] for b in r.blocks]
+    r.right = r.stopped and r.end == "aborted" and not r.commits and r.left == [parts] and r.done == [[]]
+    return r
+
+
 async def _with_plan(*answers, plan="file: hello.py | touch: main | decision: print hello", wait_s=30, own_text="", **settings):
     """A run that stops after the plan. The user answers through the endpoints of the card."""
     import httpx as real
@@ -455,6 +514,9 @@ try:
         _parts[_name] = (_critic.await_count, [f"{e.get('stop_reason')} {e.get('detail', '')}" for e in _evs if e.get("type") == "done"],
                          any("Chunk 2/2: file" in str(e.get("content")) for e in _evs))
     _script.clear()
+    _stops = {(when, mode): asyncio.run(_stopped_in_first_part(when, mode == "agentic"))
+              for when, mode in (("writing", "agentic"), ("tool", "agentic"), ("tests", "agentic"),
+                                 ("writing", "critic"), ("tool", "critic"))}
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
     _verdict = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'},
@@ -592,6 +654,9 @@ check("critic: the rounds count for each part", _parts["each rejected once"] == 
 _u = _untested["a text file"]
 check("critic: a text file needs no test, the approval counts",
       _u.critic == 1 and [e.get("stop_reason") for e in _u.end] == ["completed"], f"{_u.critic} reviews, {_u.end}")
+for (_when, _mode), _r in _stops.items():
+    check(f"{_mode}: Stop in the first of two parts ({_when}) commits nothing and leaves both parts for the next run",
+          _r.right, str(vars(_r))[:400])
 check("Stop ends the helper too", _stopped.out and _stopped.ended == ["helper"] and _stopped.seconds < 3, repr(_stopped))
 
 from core.duo import preflight as _PF  # noqa: E402
