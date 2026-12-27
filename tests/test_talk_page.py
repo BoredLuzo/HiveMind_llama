@@ -1,0 +1,255 @@
+# -*- coding: utf-8 -*-
+"""The spoken conversation in the browser: the real page and the real route in
+front of a small speech engine, with the test microphone of Chromium.
+
+Run: python tests/test_talk_page.py
+Exit 0 = all pass (or skip without Playwright/Chromium), exit 1 = failure.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tests._harness import Harness
+
+TMP = Path(tempfile.mkdtemp(prefix="hm_talk_page_"))
+os.environ["HIVEMIND_SESSIONS_DIR"] = str(TMP / "sessions")
+MODEL = "talker:1b"
+
+import settings as settings_module
+
+settings_module.SETTINGS_FILE = TMP / "settings.json"
+settings_module.SETTINGS_FILE.write_text(json.dumps({
+    "mode": "auto", "ui_quickstart_done": True, "stt_enabled": True, "stt_direct_audio": True, "chat_autosave_enabled": True,
+    "direct_tools_tier": "full"}), encoding="utf-8")
+
+import uvicorn
+
+import server
+from context.chat import init_chat_context
+from core import state
+from model_configs import models_registry
+from tests._talk_engine import TalkEngine
+
+h = Harness()
+check = h.check
+models_registry.USER_DIR = TMP / "profiles"
+state.REGISTRY_FILE = TMP / "models.json"
+SECOND = base64.b64encode(b"\x10\x10" * 2400).decode()  # 0.1 s of sound at 24 kHz
+
+
+def use(engine: TalkEngine) -> None:
+    models_registry.save_user_profile(MODEL, {
+        "model": MODEL, "external_port": engine.port, "num_ctx": 32768,
+        "capabilities": {"tool_call": True, "realtime": True}})
+
+
+def saved() -> list[tuple[str, str]]:
+    try:
+        chats = [json.loads(f.read_text("utf-8")) for f in (TMP / "sessions").glob("*.json")]
+    except (OSError, ValueError):  # being replaced right now: ask again
+        return []
+    return [(m["role"], m["content"]) for c in chats for m in c.get("messages", [])]
+
+
+def soon(what, seconds: float = 5.0) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if what():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def answer(engine: TalkEngine, item: str, text: str, tenths: int) -> None:
+    engine.send(type="response.created", response={"id": "r" + item, "status": "in_progress"})
+    engine.send(type="response.output_text.delta", response_id="r" + item, item_id=item, delta=text)
+    for _ in range(tenths):
+        engine.send(type="response.output_audio.delta", response_id="r" + item, item_id=item, delta=SECOND)
+
+
+def free_hands(page, engine: TalkEngine) -> None:
+    def hint() -> str:
+        return page.get_attribute("#input", "placeholder") or ""
+
+    def wait_hint(word: str) -> bool:
+        return soon(lambda: (page.wait_for_timeout(10), word in hint())[1])
+
+    check("the button offers to talk", page.evaluate("_micMode()") == "talk")
+    page.click("#mic-btn")
+    check("one click starts it", wait_hint("Listening"), hint())
+    n = len(engine.sound)
+    page.wait_for_timeout(1000)
+    pieces = [base64.b64decode(p) for p in engine.sound[n:]]
+    check("the microphone streams in pieces of 20 ms",
+          35 <= len(pieces) <= 65 and {len(p) for p in pieces} == {640}, f"{len(pieces)} pieces")
+    check("and is not silent", any(any(p) for p in pieces))
+
+    engine.send(type="input_audio_buffer.speech_started")
+    check("it shows that it hears", wait_hint("Hearing"))
+    engine.send(type="input_audio_buffer.speech_stopped", item_id="u1", silence_ms=400)
+    engine.send(type="conversation.item.input_audio_transcription.completed", item_id="u1", transcript="Tell me")
+    engine.send(type="conversation.item.input_audio_transcription.completed", item_id="u1",
+                transcript="Tell me a story")
+    answer(engine, "a1", "Once upon a time there was a fox.", 30)
+    check("the voice starts", wait_hint("Speaking"))
+    check("the microphone stays open meanwhile", soon(
+        lambda n=len(engine.sound): (page.wait_for_timeout(10), len(engine.sound) > n + 5)[1]))
+    page.wait_for_timeout(500)
+    engine.send(type="input_audio_buffer.speech_started")
+    cut = engine.next()
+    check("talking into it silences it", page.evaluate("S.talk.sources.length") == 0)
+    check("the engine learns how much was heard",
+          cut["type"] == "conversation.item.truncate" and cut["item_id"] == "a1"
+          and 300 < cut["audio_end_ms"] < 2500, str(cut))
+    engine.send(type="response.output_audio.delta", item_id="a1", delta=SECOND)
+    engine.send(type="conversation.item.truncated", item_id="a1", text="Once upon a\u2026 [interrupted]")
+    engine.send(type="response.done", response={"id": "ra1", "status": "cancelled"})
+    page.wait_for_timeout(200)
+    check("late pieces of it stay silent", page.evaluate("S.talk.sources.length") == 0)
+    check("question and answer are in the chat", page.locator("#chat .bubble").all_inner_texts() == ["Tell me a story"]
+          and page.locator("#chat .abody").all_inner_texts() == ["Once upon a\u2026 [interrupted]"],
+          str(page.locator("#chat .abody").all_inner_texts()))
+    check("and saved as text", soon(lambda: saved() == [
+        ("user", "Tell me a story"), ("assistant", "Once upon a\u2026 [interrupted]")]), str(saved()))
+
+    engine.send(type="input_audio_buffer.speech_stopped", item_id="u2", silence_ms=400)
+    engine.send(type="conversation.item.input_audio_transcription.completed", item_id="u2", transcript="What time is it?")
+    answer(engine, "a2", "Let me look.", 1)
+    engine.send(type="response.function_call_arguments.done", response_id="ra2", item_id="f1", call_id="c1",
+                name="get_datetime", arguments="{}")
+    engine.send(type="response.done", response={"id": "ra2", "status": "completed"})
+    check("the tool ran and the engine may go on",
+          [engine.next()["type"], engine.next()["type"]] == ["conversation.item.create", "response.create"])
+    answer(engine, "a3", "It is noon.", 1)
+    engine.send(type="response.done", response={"id": "ra3", "status": "completed"})
+    check("afterwards it listens again", wait_hint("Listening"), hint())
+    last = page.locator("#chat .abody").last
+    check("the tool is shown inside that answer", last.locator(".tool-call-chip").count() == 1
+          and "Let me look." in last.inner_text() and "It is noon." in last.inner_text(), last.inner_text())
+    check("the saved text has no tool chrome", soon(
+        lambda: saved()[-1] == ("assistant", "Let me look.\nIt is noon.")), str(saved()))
+
+    engine.send(type="input_audio_buffer.speech_stopped", item_id="u3", silence_ms=400)
+    answer(engine, "a4", "Wrong", 0)
+    page.wait_for_timeout(100)
+    engine.send(type="conversation.item.deleted", item_id="a4")
+    engine.send(type="conversation.item.input_audio_transcription.completed", item_id="u3", transcript="Thanks a lot")
+    page.wait_for_timeout(200)
+    check("an answer that is taken back leaves nothing",
+          page.locator("#chat .abody").count() == 2 and page.locator("#chat .bubble").last.inner_text() == "Thanks a lot")
+
+    engine.send(type="response.function_call_arguments.done", response_id="r9", item_id="f9", call_id="c9",
+                name="run_bash", arguments='{"command": "rm -rf keep"}')
+    page.click("#ask-user-card >> text=Decline")
+    engine.send(type="response.done", response={"id": "r9", "status": "completed"})
+    declined = [engine.next(), engine.next()]
+    check("a risky command is decided on the page", "DECLINED" in str(declined[0]).upper()
+          and declined[1]["type"] == "response.create", str(declined))
+
+    page.wait_for_function("!S.agentPaused")
+    page.fill("#input", "And typed?")
+    page.press("#input", "Enter")
+    sent = [engine.next() for _ in range(3)]
+    check("typed text goes into the conversation",
+          [m["type"] for m in sent] == ["response.cancel", "conversation.item.create", "response.create"]
+          and sent[1]["item"]["content"][0]["text"] == "And typed?", str(sent))
+    page.click("#mic-btn")
+    check("the next click ends it", engine.gone.wait(5) and page.evaluate("!S.talk && !S.streaming")
+          and hint() == "Message...", hint())
+    check("everything said is saved", soon(
+        lambda: [t for r, t in saved() if r == "user"] == ["Tell me a story", "What time is it?", "Thanks a lot",
+                                                           "And typed?"]), str(saved()))
+
+
+def held_button(page, engine: TalkEngine) -> None:
+    page.evaluate("newChat()")
+    page.click("#mic-btn")
+    page.wait_for_function("S.talk && S.talk.ready")
+    page.wait_for_timeout(200)
+    check("without a pause finder nothing is sent on its own", not engine.sound)
+    box = page.locator("#mic-btn").bounding_box()
+    page.mouse.move(box["x"] + 10, box["y"] + 10)
+    page.mouse.down()
+    page.wait_for_timeout(500)
+    page.mouse.up()
+    kinds = [engine.next()["type"] for _ in range(4)]
+    check("holding the button sends, letting go asks", len(engine.sound) > 10
+          and kinds == ["response.cancel", "input_audio_buffer.clear", "input_audio_buffer.commit",
+                        "response.create"], str(kinds))
+    check("the recording is in the chat without a transcript",
+          "Audio clip" in page.locator("#chat .bubble").last.inner_text())
+    answer(engine, "b1", "Hello.", 1)
+    engine.send(type="response.done", response={"id": "rb1", "status": "completed"})
+    page.wait_for_timeout(300)
+    check("the talk is still on", page.evaluate("!!S.talk"))
+    page.click("#mic-btn")
+    check("a short tap ends it", engine.gone.wait(5) and page.evaluate("!S.talk"))
+
+
+def other_ways(page, engine: TalkEngine) -> None:
+    modes = page.evaluate("""() => ['auto', 'simple', 'code_duo', 'pipeline'].map(m => { S.mode = m; return _micMode(); })""")
+    check("other modes keep the dictation", modes == ["talk", "talk", "dictate", "dictate"], str(modes))
+    page.evaluate("S.mode = 'auto'; S.sttDirectAudio = false")
+    check("so does the switch", page.evaluate("_micMode()") == "dictate")
+    page.evaluate("S.sttDirectAudio = true; S.modelProfiles['%s'].realtime = false" % MODEL)
+    check("any other model gets the clip as before", page.evaluate("_micMode()") == "clip")
+    page.evaluate("S.modelProfiles['%s'].realtime = true" % MODEL)
+    page.click("#mic-btn")
+    page.wait_for_function("S.talk && S.talk.ready")
+    engine.conn.close()
+    page.wait_for_function("!S.talk")
+    check("the engine is gone: the page says so and is free",
+          "engine" in page.locator("#status-el").inner_text() and page.evaluate("!S.streaming"))
+
+
+def main() -> int:
+    try:
+        from playwright.sync_api import Error as PlaywrightError, sync_playwright
+    except ImportError:
+        print("SKIP: playwright is not installed")
+        return 0
+    server.app.router.on_startup.clear()  # no model, tray or gateway in a test
+    server.app.router.on_shutdown.clear()
+    init_chat_context(TMP / "sessions")
+    state._registry["direct"] = MODEL
+    web = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=0, log_level="error"))
+    threading.Thread(target=web.run, daemon=True).start()
+    soon(lambda: web.started, 20)
+    port = web.servers[0].sockets[0].getsockname()[1]
+    engine, plain = TalkEngine(), TalkEngine(listens=False)
+    use(engine)
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(args=[
+                "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
+        except PlaywrightError as exc:
+            print(f"SKIP: Chromium does not start: {exc}")
+            return 0
+        page = browser.new_page()
+        page.set_default_timeout(8000)
+        broken: list[str] = []
+        page.on("pageerror", lambda e: broken.append(str(e)))
+        page.goto(f"http://127.0.0.1:{port}/")
+        page.wait_for_function("S.modelProfiles && S.modelProfiles['%s'] && S.sttEnabled" % MODEL, timeout=15000)
+        free_hands(page, engine)
+        use(plain)
+        held_button(page, plain)
+        use(engine)
+        other_ways(page, engine)
+        check("no script error", not broken, str(broken))
+        browser.close()
+    web.should_exit = True
+    return h.finish("talk_page")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

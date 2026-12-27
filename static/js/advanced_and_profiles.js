@@ -575,6 +575,7 @@ function _mpPopulateForm(data) {
   _mpTriStateSet('mp-cap-thinking', caps.thinking);
   _mpTriStateSet('mp-cap-vision', caps.vision);
   _mpTriStateSet('mp-cap-toolcall', caps.tool_call);
+  _mpTriStateSet('mp-cap-realtime', caps.realtime);
   setVal('mp-extra-args', Array.isArray(prof.extra_args) ? prof.extra_args.join(' ') : (prof.extra_args || ''));
   setVal('mp-sampling', (prof.sampling && Object.keys(prof.sampling).length) ? JSON.stringify(prof.sampling, null, 2) : '');
 }
@@ -681,6 +682,8 @@ async function saveModelProfileOverride() {
   if (cThink !== null) capsPatch.thinking = cThink;
   if (cVis !== null) capsPatch.vision = cVis;
   if (cTool !== null) capsPatch.tool_call = cTool;
+  var cTalk = _mpTriStateGet('mp-cap-realtime');
+  if (cTalk !== null) capsPatch.realtime = cTalk;
   if (Object.keys(capsPatch).length) payload.capabilities = capsPatch;
   if (extraRaw) payload.extra_args = extraRaw.split(/\s+/).filter(Boolean);
   if (samplingVal) payload.sampling = samplingVal;

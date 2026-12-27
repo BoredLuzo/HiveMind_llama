@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Added
+- **Talk with the Direct model.** A model whose engine offers `/v1/realtime` (OpenAI Realtime API) can hold a spoken conversation: the microphone stays open, talking into the voice silences it, tools work, and everything is written into the chat. Off until a model profile says `"realtime": true`. Setup: `docs/voice_setup.md`. Needs the Python package `websockets`.
+
 ### Changed
 - **`undo_last` takes back only what the tools wrote.** It used to reset the whole project to the newest checkpoint, which could be days old, and moved files away that were yours. It now works from the copies kept for each write.
 - **A rejected round keeps its files.** When the reviewer rejected, failed or a test run was missing, HiveMind rolled files back and wrote over what you had typed meanwhile. The coder now gets the reasons and corrects the files.

@@ -1555,6 +1555,10 @@ async function sendMsg() {
   const txt = inp.value.trim();
   const hasAudio = !!(S.pendingAudio && S.pendingAudio.length);
   if (!txt && !S.pendingImgs.length && !hasAudio) return;
+  if (S.talk) {  // pictures wait for the next typed run
+    if (txt && talkType(txt)) { inp.value = ''; inp.style.height = 'auto'; _updateSendState(); }
+    return;
+  }
   // MID-RUN STEERING / FOLLOW-UP QUEUE: allow queueing or steering text + images.
   if (S.streaming) {
     queueFollowUp(txt, S.pendingImgs.slice());

@@ -138,7 +138,7 @@
       <button id="stop-btn" onclick="handleStopClick()" title="Abort run">&#9632;</button>
       <!-- VOICE (1.4): left of send, only rendered when Speech to text is on.
            Hidden by default so a voice-off install looks exactly as before. -->
-      <button id="mic-btn" onclick="voiceToggleMic()" oncontextmenu="return voiceToggleMicMode(event)" title="Dictate a message (click to record, click to stop; right-click to switch STT / Direct Audio)"
+      <button id="mic-btn" onclick="voiceToggleMic()" onpointerenter="_syncMicBtn()" oncontextmenu="return voiceToggleMicMode(event)" title="Dictate a message (click to record, click to stop; right-click to switch STT / Direct Audio)"
         style="display:none">&#127908;</button>
       <button id="send" onclick="sendMsg()">&#8593;</button>
     </div>
@@ -2193,7 +2193,7 @@
             <span class="sl"></span>
           </label>
         </div>
-        <div class="fld-hint">Send recorded mic audio directly to an audio-capable chat model (<code>input_audio</code>) instead of transcribing to text first.</div>
+        <div class="fld-hint">Send recorded mic audio directly to an audio-capable chat model (<code>input_audio</code>) instead of transcribing to text first. A model whose engine can hold a conversation (profile: <code>talk: on</code>) gets one in the Chat and Auto modes: click the microphone, talk, interrupt, click again to end.</div>
         <div class="tgl-row" style="align-items:flex-start">
           <span class="tgl-text" style="max-width:150px">Microphone test</span>
           <div style="flex:1">
@@ -3225,6 +3225,11 @@ document.getElementById('prefetch-lead-val').textContent=v;">
                 <option value="true">tools: on</option>
                 <option value="false">tools: off</option>
               </select>
+              <select id="mp-cap-realtime" class="fld-input" title="realtime: the engine can hold a spoken conversation (/v1/realtime)">
+                <option value="">talk: auto</option>
+                <option value="true">talk: on</option>
+                <option value="false">talk: off</option>
+              </select>
             </div>
           </div>
         </div>
@@ -3535,21 +3540,22 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <script src="/static/js/markdown.js?v=20261214-03"></script>
         <script src="/static/js/scroll.js?v=20261220-01"></script>
         <script src="/static/js/reasoning.js?v=20261126-01"></script>
-        <script src="/static/js/voice.js?v=20261214-02"></script>
+        <script src="/static/js/voice.js?v=20261227-01"></script>
         <script src="/static/js/settings_io.js?v=20261222-01"></script>
         <script src="/static/js/agent_cards_presets.js?v=20261221-20"></script>
         <script src="/static/js/planner_ui.js?v=20261221-20"></script>
         <script src="/static/js/code_panel.js?v=20261222-01"></script>
-        <script src="/static/js/chats_history.js?v=20261221-21"></script>
+        <script src="/static/js/chats_history.js?v=20261227-01"></script>
         <script src="/static/js/panels_learning.js?v=20261222-01"></script>
         <script src="/static/js/panels_token_stats.js?v=20261221-01"></script>
         <script src="/static/js/panels_automations.js?v=20261221-03"></script>
         <script src="/static/js/panels_special_agents.js?v=20261221-03"></script>
         <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
         <script src="/static/js/panels_feature_search.js?v=20261221-02"></script>
-        <script src="/static/js/advanced_and_profiles.js?v=20261221-02"></script>
+        <script src="/static/js/advanced_and_profiles.js?v=20261227-01"></script>
         <script src="/static/js/quickstart.js?v=20261221-05"></script>
-        <script src="/static/js/stream_transport.js?v=20261221-23"></script>
+        <script src="/static/js/stream_transport.js?v=20261227-01"></script>
+        <script src="/static/js/talk.js?v=20261227-01"></script>
         <script src="/static/js/stream_handlers.js?v=20261221-01"></script>
         <script src="/static/app.js?v=20261220-01"></script>
 </body>

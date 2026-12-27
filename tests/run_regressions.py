@@ -555,6 +555,8 @@ SUITES = [
     ("desktop_shortcut", "tests/test_desktop_shortcut.py", 120),
     ("live_tool_args", "tests/test_live_tool_args.py", 30),
     ("agent_budgets", "tests/test_agent_budgets.py", 30),
+    ("talk", "tests/test_talk.py", 60),
+    ("talk_page", "tests/test_talk_page.py", 90),
 
 ]
 
@@ -565,7 +567,7 @@ SUITES = [
 # for the same reason (CI runners are slower and share two cores).
 _EXCLUSIVE_SUITES = {
     "mcp_client", "mcp_client_budgets", "lsp_client", "wait_ready", "wait_ready_abort",
-    "lsp_real_pyright", "lsp_real_rust", "ui_playwright_smoke",
+    "lsp_real_pyright", "lsp_real_rust", "ui_playwright_smoke", "talk_page",
 }
 
 # Suites that spawn git/nested python subprocesses or stage temp workspaces

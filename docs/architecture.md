@@ -42,7 +42,8 @@ flowchart TD
 ```
 
 The `routers/` package exposes the HTTP API (including `routers/voice.py` for
-STT/TTS, custom OpenAI-compatible voice engines, and active audio slots);
+STT/TTS, custom OpenAI-compatible voice engines, active audio slots, and the
+WebSocket of a spoken conversation, `core/talk.py`);
 orchestration (planning, tool loops, critic reviews, chunking) lives in `core/`.
 `backend/` manages the llama-server worker processes within a VRAM budget and
 streams results back to the modular `static/js/` web UI. `hivemind_gateway/`

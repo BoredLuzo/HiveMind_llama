@@ -120,6 +120,18 @@ _DIRECT_WS_NOTE = (
     "cannot answer from your training data. Call the tools BEFORE answering."
 )
 
+def direct_tool_mode(settings: dict) -> str:
+    """The tool mode of the chosen tier; "" for off or an unknown value."""
+    return {
+        "readonly": "direct",
+        "websearch": "direct",  # accepted alias for the UI's "Websearch" label
+        "research": "direct_research",
+        "mcp": "direct_mcp",
+        "python": "direct_python",
+        "full": "direct_full",
+    }.get(str(settings.get("direct_tools_tier", "readonly") or "readonly").strip().lower(), "")
+
+
 def _direct_tool_list(ctx, model: str, tool_mode: str) -> list:
     """The tools a Direct run sends, after toggles and the context budget.
 
@@ -1036,16 +1048,7 @@ async def _run_direct_inner(ctx):
         # the unified ToolLoop. Pure knowledge/conversation stays a plain token
         # stream (the model decides; no tool call => no round trip).
         _direct_tools_enabled = bool(ctx.settings.get("direct_tools_enabled", True))
-        _direct_tier = str(ctx.settings.get("direct_tools_tier", "readonly") or "readonly").strip().lower()
-        if _direct_tier == "websearch":  # accepted alias for the UI's "Websearch" label
-            _direct_tier = "readonly"
-        _direct_tool_mode = {
-            "readonly": "direct",
-            "research": "direct_research",
-            "mcp": "direct_mcp",
-            "python": "direct_python",
-            "full": "direct_full",
-        }.get(_direct_tier, "")
+        _direct_tool_mode = direct_tool_mode(ctx.settings)
         _direct_tc = _direct_caps.get("tool_call") is not False
         _direct_tools_active = bool(_direct_tool_mode) and _direct_tools_enabled and _direct_tc
         # tier="off" (or any unrecognised value) = total pure chat: no tool

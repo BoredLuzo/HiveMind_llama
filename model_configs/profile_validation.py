@@ -19,7 +19,7 @@ SAMPLING_BOOL_KEYS = frozenset({"preserve_thinking", "cache_prompt"})
 VALID_REASONING_EFFORT_KEYS = frozenset({
     "auto", "none", "on", "minimal", "low", "medium", "high", "xhigh", "max",
 })
-CAPABILITY_KEYS = frozenset({"thinking", "vision", "tool_call"})
+CAPABILITY_KEYS = frozenset({"thinking", "vision", "tool_call", "realtime"})
 
 
 def validate_sampling_block(block: dict, prefix: str = "sampling") -> str | None:

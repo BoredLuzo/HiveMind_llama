@@ -99,3 +99,34 @@ HiveMind can connect to any custom local or OpenAI-compatible voice server witho
 - Any loaded HiveMind model slot (whether `llama-server` or a custom engine configured in `model_configs/user/*.json`) that advertises `modalities.audio: true` on `GET /props` or `capabilities.audio: true` in its profile is automatically discovered as an **Active Audio Model Slot**.
 - Selecting `audio_slot` routes TTS to that slot's `POST /v1/audio/speech` and STT to `POST /v1/audio/transcriptions`. A model profile may optionally declare `tts_voices` (list of voice IDs or `{"key", "label", "note"}` objects) to populate the Voice dropdown dynamically.
 - Enabling **Direct audio to model (`stt_direct_audio`)** attaches recorded microphone WAV audio directly to `POST /v1/chat/completions` as an OpenAI `{"type": "input_audio", "input_audio": {"data": "<base64>", "format": "wav"}}` content part when the active model supports audio.
+
+## Conversation: talk with the Direct model
+
+A model whose engine hears and speaks by itself can hold a conversation in the Chat and Auto modes. The microphone stays open, the voice plays as it is made, and talking into it silences it at once. Question and answer are written into the chat as normal text, and the tools of the Direct chat work as usual, with the same questions before risky actions.
+
+**What the engine must offer:** the WebSocket `/v1/realtime` on the port of its other endpoints, with the messages of the OpenAI Realtime API (16-bit PCM). HiveMind knows no model names here, any engine that speaks it works:
+
+- **It finds the pauses itself** (`turn_detection` in its `session.updated`): just talk.
+- **It does not:** hold the microphone button while you talk; a short tap ends the conversation.
+- **It writes no transcript:** your part is shown as "Audio clip".
+
+**Setup**
+
+1. Tell HiveMind that the model can talk. For a llama.cpp model: *Model Profiles → `talk: on`* (needs a build with `/v1/realtime`). For an own engine: `"realtime": true` in its file in `model_configs/user/`, for example:
+
+   ```json
+   {
+     "model": "my-voice-model:custom",
+     "engine_label": "MyVoiceEngine",
+     "server_bin": "C:/engines/my_voice_server.exe",
+     "num_ctx": 32768,
+     "capabilities": {"thinking": false, "vision": false, "tool_call": true, "realtime": true}
+   }
+   ```
+
+   HiveMind starts and stops `server_bin` itself. With `"external_port": 8099` in its place it uses a server that you started.
+2. Choose it as the **Direct** model.
+3. Turn on **Speech to text** and **Direct audio to model** (*Settings → Voice*).
+4. Click the microphone to start, click it again to end. Use a headset, or the voice interrupts itself. **Esc** silences the voice, and typed text goes into the conversation too.
+
+While a conversation is open it counts as a run: other runs and automations wait. The engine gets the instructions, the tools and the end of the chat once at the start, so a change to them works from the next conversation. In all other modes the microphone dictates as before.

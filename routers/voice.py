@@ -5,7 +5,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, WebSocket
 from fastapi.responses import JSONResponse, Response
 
 from settings import load_settings
@@ -354,3 +354,13 @@ async def documents_extract(request: Request):
         return JSONResponse(exc.as_dict(), status_code=400)
 
 
+@router.websocket("/talk")
+async def talk_socket(page: WebSocket, chat_id: str = ""):
+    """A spoken conversation with the Direct model (static/js/talk.js)."""
+    from infra.security import websocket_allowed
+    if not websocket_allowed(page):
+        await page.close()  # before accept: the caller gets a 403
+        return
+    from core.talk import talk
+    await page.accept()
+    await talk(page, chat_id)

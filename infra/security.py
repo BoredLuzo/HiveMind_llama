@@ -13,7 +13,7 @@ default, extendable via HIVEMIND_TRUSTED_HOSTS for non-default binds).
 """
 from __future__ import annotations
 
-from fastapi import Request
+from fastapi import Request, WebSocket
 from fastapi.responses import JSONResponse
 
 _CSRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -134,6 +134,18 @@ def external_bind_decision(client_host: str, token_header: str,
     if not supplied or not _hmac.compare_digest(tok, supplied):
         return 403
     return 0
+
+
+def websocket_allowed(ws: WebSocket) -> bool:
+    """The rules of both guards for a WebSocket, which no HTTP middleware sees.
+    A browser always sends the Origin and lets any website open one."""
+    host = (ws.headers.get("host") or "").lower()
+    origin = ws.headers.get("origin")
+    return (_host_hostname(host) in _trusted_hostnames()
+            and (origin is None or _csrf_origin_host(origin) == host)
+            and external_bind_decision(
+                ws.client.host if ws.client else "", ws.headers.get("x-hivemind-internal-token", ""),
+                _os.environ.get("HIVEMIND_INTERNAL_TOKEN", ""), bool(EXTERNAL_BIND.get("on"))) == 0)
 
 
 async def _external_bind_guard(request: Request, call_next):

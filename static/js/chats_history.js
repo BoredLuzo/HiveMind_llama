@@ -1,6 +1,7 @@
 // HiveMind UI module: New Chat, Images & Vision UI, Chat Autosave/History & Duo Image Plan UI.
 // -- New Chat ---------------------------------------------------
 async function newChat() {
+  if (S.talk) await talkStop();
   var _epoch = (S._chatSwitchEpoch = (S._chatSwitchEpoch || 0) + 1);
   // READ-ALOUD (2026-10-18): starting a new chat silenced nothing - the previous
   // answer kept playing while the new chat was already empty. Stop the clip, the
@@ -1064,6 +1065,7 @@ async function loadChatHistory() {
 
 // live: redraw the open chat for a run that is already working in it.
 async function loadChat(chatId, live) {
+  if (S.talk && !live) await talkStop();
   if (S.streaming) { showStatus('Please wait until the current stream has finished.'); return; }
   var _epoch = (S._chatSwitchEpoch = (S._chatSwitchEpoch || 0) + 1);
   try {

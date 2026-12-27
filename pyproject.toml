@@ -28,6 +28,7 @@ dependencies = [
     # production installs (UV_NO_DEV=1) silently fell back to system local
     # time while tests/CI had it - a schedule could fire at the wrong hour.
     "tzdata>=2024.1 ; sys_platform == 'win32'",
+    "websockets>=14",
 ]
 
 [dependency-groups]

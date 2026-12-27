@@ -1027,6 +1027,16 @@ async function _ttsStatusRefresh() {
   _syncTtsCard();
 }
 
+// What the button does now: 'dictate' writes text, 'clip' sends the recording,
+// 'talk' holds a conversation (talk.js). The last two are for the Direct model
+// and need the switch "Direct audio to model".
+function _micMode() {
+  if (!(S && S.sttDirectAudio)) return 'dictate';
+  if (typeof talkCapable === 'function' && talkCapable()) return 'talk';
+  var p = (S.modelProfiles || {})[((S.currentAssignments || {}).direct || {}).model] || {};
+  return p.realtime ? 'dictate' : 'clip';  // the other modes run other models: they need text
+}
+
 function _syncMicBtn() {
   var btn = document.getElementById('mic-btn');
   if (!btn) return;
@@ -1034,9 +1044,11 @@ function _syncMicBtn() {
   var direct = !!(S && S.sttDirectAudio);
   if (btn.classList) btn.classList.toggle('mic-direct', direct);
   btn.style.borderColor = direct ? '#6ee7a8' : '';
-  btn.title = direct
-    ? 'Direct voice to model (input_audio) - click to record, click again to send; right-click to switch to STT'
-    : 'Dictate a message (STT) - click to record, click again to stop; right-click to switch to Direct Audio';
+  btn.title = {
+    talk: 'Talk with the model - click to start, click again to end; right-click to switch to STT',
+    clip: 'Direct voice to model (input_audio) - click to record, click again to send; right-click to switch to STT',
+    dictate: 'Dictate a message (STT) - click to record, click again to stop; right-click to switch to Direct Audio'
+  }[_micMode()];
 }
 
 function voiceToggleMicMode(ev) {
@@ -1066,6 +1078,7 @@ function _micInsertTranscript(text) {
 async function voiceToggleMic() {
   var btn = document.getElementById('mic-btn');
   if (!btn) return;
+  if (S && S.talk) { talkClick(); return; }
   if (_micRec && _micRec.state === 'recording') {
     try { _micRec.stop(); } catch (e) { showStatus('Could not stop the recording'); }
     return;
@@ -1078,6 +1091,8 @@ async function voiceToggleMic() {
     showStatus('This browser has no microphone API');
     return;
   }
+  var mode = _micMode();
+  if (mode === 'talk') { talkStart(); return; }
   try {
     try {
       _micStream = await navigator.mediaDevices.getUserMedia({
@@ -1099,10 +1114,10 @@ async function voiceToggleMic() {
       var blob = new Blob(_micChunks,
         {type: (_micChunks[0] && _micChunks[0].type) || 'audio/webm'});
       if (!blob.size) { showStatus('Nothing was recorded'); return; }
-      showStatus((S && S.sttDirectAudio) ? 'Preparing audio clip...' : 'Transcribing...');
+      showStatus(mode === 'clip' ? 'Preparing audio clip...' : 'Transcribing...');
       try {
         var wav = await _voiceBlobToWav16k(blob);
-        if (S && S.sttDirectAudio) {
+        if (mode === 'clip') {
           var ab = await wav.arrayBuffer();
           var bytes = new Uint8Array(ab);
           var bin = '';

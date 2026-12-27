@@ -1,0 +1,292 @@
+# -*- coding: utf-8 -*-
+"""A spoken conversation with the Direct model.
+
+The engine hears and speaks: it offers the WebSocket /v1/realtime with the
+messages of the OpenAI Realtime API, as llama.cpp does. HiveMind loads the
+model, gives it the Direct prompt, the Direct tools and the end of the chat,
+passes every message on at once and runs the tools. The page
+(static/js/talk.js) records, plays and writes the chat.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+import uuid
+from datetime import datetime
+from types import SimpleNamespace
+
+from starlette.websockets import WebSocket, WebSocketDisconnect
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed, InvalidStatus
+
+from backend.run_error import explain_error
+from infra import run_control
+
+logger = logging.getLogger("hivemind.talk")
+
+# The engine reads prompt and chat before it can answer: a long work chat as a
+# whole, or a long tool result, would be many seconds of silence.
+_CHAT_TOKENS = 1500
+_RESULT_TOKENS = 2000
+_STEP_S = 60.0  # the engine has this long for each step until the talk is open
+_NOT_SPOKEN = {"ask_user", "task_complete"}  # the model just asks; a talk has no end to report
+
+# for an engine that does not bring its own instructions
+_SPOKEN = (
+    "You talk with the user by voice: what you write is spoken aloud. Write plain spoken sentences, "
+    "no lists, no markdown, no emojis. Start with one short sentence, then add one or two more only if "
+    "they help. The user's words come from speech recognition and may contain small mistakes. If your "
+    "last answer ends with [interrupted], the user cut you off there: just react to what they say now, "
+    "and never write [interrupted] yourself."
+)
+
+
+class TalkError(RuntimeError):
+    """The conversation cannot go on. The text is for the user."""
+
+
+async def talk(page: WebSocket, chat_id: str) -> None:
+    """Hold one conversation until the page, the engine or a stop ends it."""
+    lock = run_control.get_top_run_lock()
+    if lock.locked():
+        await _say_why(page, TalkError("A run is still working. Start the conversation when it is done."))
+        return
+    # a run like any other: others wait for it, automations too, and Stop ends it
+    async with lock:
+        run_id = f"{int(time.time())}-{uuid.uuid4().hex[:8]}"
+        stop = run_control._register_abort(run_id)
+        run_control.set_active_top_run_id(run_id)
+        if chat_id:
+            await run_control.claim_chat_run(chat_id, run_id)
+        held = _Talk(page, chat_id, run_id)
+        ends = [asyncio.create_task(c) for c in (held.hold(), held.listen(), stop.wait())]
+        try:
+            await asyncio.wait(ends, return_when=asyncio.FIRST_COMPLETED)
+            if ends[0].done() and (problem := ends[0].exception()):
+                logger.warning("[TALK] ended: %s: %s", type(problem).__name__, problem)
+                await _say_why(page, problem)
+        finally:
+            stop.set()  # also for a tool that is still working
+            for task in (*ends, *held.tasks):
+                task.cancel()
+            run_control.set_active_top_run_id("")
+            run_control._unregister_abort(run_id)
+            await asyncio.gather(*ends, *held.tasks, return_exceptions=True)
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):  # the page left first
+                await page.close()
+
+
+async def _say_why(page: WebSocket, problem: BaseException) -> None:
+    text = str(problem) if isinstance(problem, TalkError) else explain_error(problem)
+    with contextlib.suppress(Exception):  # the page may be the one that is gone
+        await page.send_json({"type": "talk.error", "message": text})
+
+
+class _Talk:
+    def __init__(self, page: WebSocket, chat_id: str, run_id: str) -> None:
+        self.page, self.chat_id, self.run_id = page, chat_id, run_id
+        self.engine = None
+        self.tasks: set[asyncio.Task] = set()
+        self.calls: dict[str, list[asyncio.Task]] = {}  # response id -> its tools
+        self.names: dict[str, str] = {}       # call id -> tool
+        self.one_tool = asyncio.Lock()        # a run has one approval card
+
+    async def listen(self) -> None:
+        """Everything the page sends is for the engine: sound, typed text, what was heard."""
+        async for text in self.page.iter_text():
+            if self.engine is not None:
+                with contextlib.suppress(ConnectionClosed):  # hold() says so
+                    await self.engine.send(text)
+
+    async def hold(self) -> None:
+        from backend.llama_client import manager
+        from backend.model_ready import first_model_problem
+        from core import state
+        from core.direct_runner import unpin_previous_direct_model
+        from model_configs.models_registry import get_profile
+
+        model = state.registry_get("direct")
+        if problem := await first_model_problem([model]):
+            raise problem
+        self.ctx = SimpleNamespace(
+            settings=state.settings, websearch_available=state._WEBSEARCH_AVAILABLE,
+            workspace=self._workspace(state.settings),
+            get_num_ctx=lambda m, role: state._get_num_ctx_with_source(m, role)[0])
+        await unpin_previous_direct_model(model)
+        profile = get_profile(model) or {}
+        port = await manager.ensure_loaded(
+            model, num_ctx=self.ctx.get_num_ctx(model, "direct") or 8192,
+            # llama.cpp hears through the projector
+            vision=bool(profile.get("mmproj_filename")) and not profile.get("server_bin"))
+        self.slot = manager.get_slot_by_port(port)  # None: the user runs this engine
+        pin = self.slot is not None and not self.slot.pinned
+        if pin:
+            self.slot.set_pinned(True)  # no other load may push the engine out
+        try:
+            engine = await self._connect(port, model)
+            try:
+                await self._open(engine, model)
+                await self._pass_on(engine)
+                raise TalkError("The engine ended the conversation.")
+            except ConnectionClosed as exc:
+                raise TalkError("The connection to the engine broke off.") from exc
+            finally:
+                await engine.close()
+        finally:
+            if pin:
+                manager.clear_pin(model)
+
+    def _workspace(self, settings: dict) -> str:
+        from context.chat import get_chat_workspace
+        return get_chat_workspace(self.chat_id) or str(settings.get("workspace") or "")
+
+    async def _connect(self, port: int, model: str):
+        try:
+            return await connect(
+                f"ws://127.0.0.1:{port}/v1/realtime", proxy=None, compression=None,
+                max_size=None, ping_interval=None, open_timeout=_STEP_S)
+        except InvalidStatus as exc:
+            code = exc.response.status_code
+            if code == 503:
+                raise TalkError(f"The engine of {model} is not ready to talk yet. Try again in a moment.") from exc
+            raise TalkError(
+                f"{model} cannot hold a conversation: its engine has no /v1/realtime (HTTP {code}).") from exc
+
+    async def _open(self, engine, model: str) -> None:
+        async def answer(*kinds: str) -> dict:
+            while True:
+                msg = json.loads(await asyncio.wait_for(engine.recv(), _STEP_S))
+                if msg.get("type") in kinds:
+                    return msg
+
+        async def update(session: dict) -> dict:
+            await engine.send(json.dumps({"type": "session.update", "session": session}))
+            return await answer("session.updated", "error")
+
+        created = (await answer("session.created")).get("session") or {}
+        prompt, tools = await asyncio.to_thread(self._prompt_and_tools, model, created.get("instructions") or _SPOKEN)
+        session = {"type": "realtime", "instructions": prompt, "output_modalities": ["text", "audio"]}
+        if tools:
+            session["tools"] = tools
+        ready = await update(session)
+        if ready["type"] == "error":
+            raise TalkError("The engine did not accept the conversation: "
+                            + str((ready.get("error") or {}).get("message") or "no reason given"))
+        # on its own: an engine that does not listen for pauses may refuse it, then the user holds the button
+        free = await update({"type": "realtime", "audio": {"input": {"turn_detection": {"type": "server_vad"}}}})
+        audio = (ready.get("session") or {}).get("audio") or created.get("audio") or {}
+        heard = ((free.get("session") or {}).get("audio") or {}).get("input") or {}
+
+        def rate(side: str, default: int) -> int:
+            return int(((audio.get(side) or {}).get("format") or {}).get("rate") or default)
+
+        self._before_tools()
+        self.engine = engine  # from here on the page is heard
+        await self.page.send_json({
+            "type": "talk.ready", "run_id": self.run_id, "model": model, "hands_free": bool(heard.get("turn_detection")),
+            "in_rate": rate("input", 16000), "out_rate": rate("output", 24000)})
+        logger.info("[TALK] open run=%s model=%s hands_free=%s tools=%d",
+                    self.run_id, model, bool(heard.get("turn_detection")), len(tools))
+
+    def _prompt_and_tools(self, model: str, spoken: str) -> tuple[str, list[dict]]:
+        """What the engine gets once. It never changes during the talk, or the engine would read all of it again."""
+        from context.chat import history_seed_provenance
+        from context.chat_util import get_effective_prompt
+        from context.history_window import pick_turns
+        from core import state
+        from core.direct_runner import (
+            _DIRECT_WS_NOTE, _direct_tool_list, _direct_tools_note, _resolve_direct_workspace, _tool_names,
+            direct_tool_mode)
+        from hive_functions.soul_engine import build_soul_prompt_layer, load_soul
+        cfg = self.ctx.settings
+        self.mode = direct_tool_mode(cfg) if cfg.get("direct_tools_enabled", True) else ""
+        self.dir, self.lock, _ = _resolve_direct_workspace(self.ctx)
+        tools = [t for t in (_direct_tool_list(self.ctx, model, self.mode) if self.mode else [])
+                 if t["function"]["name"] not in _NOT_SPOKEN]
+        self.tools = _tool_names(tools)
+        prompt = "\n\n".join(filter(None, (
+            build_soul_prompt_layer(load_soul(state._HIVEMIND_ROOT / "server.py"), style_only=True),
+            get_effective_prompt("direct", cfg.get("active_preset")))))
+        if "web_search" in self.tools:
+            prompt += _DIRECT_WS_NOTE
+        if tools:
+            prompt += _direct_tools_note(self.tools, workspace=self.dir, workspace_unlocked=self.lock is None)
+        if memory := state.pipeline.memory.as_context_string():
+            prompt += "\n\n" + memory
+        prompt += f"\n\nToday is {datetime.now().strftime('%A, %Y-%m-%d')}.\n\n=== SPOKEN CONVERSATION ===\n{spoken}"
+        turns = pick_turns(history_seed_provenance(self.chat_id, limit=100)[0] if self.chat_id else [],
+                           _CHAT_TOKENS, anchor=False).recent
+        if turns:
+            prompt += "\n\n=== THE CHAT SO FAR ===\n" + "\n".join(
+                f"{'User' if t['role'] == 'user' else 'You'}: {t['content']}" for t in turns)
+        return prompt, [{"type": "function", **t["function"]} for t in tools]
+
+    def _before_tools(self) -> None:
+        """What every tool of this talk shares, set where their tasks start."""
+        from tools.runner import _tool_loop_emit, init_run_budgets, init_run_file_tracking
+        from tools.workspace import new_transaction
+        init_run_budgets(run_id=self.run_id, pause_timeout_s=600)
+        init_run_file_tracking(self.run_id)
+        _tool_loop_emit.set(self.page.send_json)  # approval cards
+        new_transaction().begin()                 # undo_last
+
+    async def _pass_on(self, engine) -> None:
+        async for text in engine:
+            await self.page.send_text(text)
+            msg = json.loads(text)
+            kind = msg.get("type")
+            if kind == "response.output_item.added":
+                item = msg.get("item") or {}
+                if item.get("type") == "function_call":
+                    self.names[item.get("call_id")] = item.get("name")
+            elif kind == "response.function_call_arguments.done":
+                self._start_tool(msg)
+            elif kind == "response.done":
+                if self.slot is not None and self.slot.pinned:
+                    self.slot.set_pinned(True)  # a pin runs out after 30 minutes
+                if calls := self.calls.pop((msg.get("response") or {}).get("id"), None):
+                    self._spawn(self._send_results(calls))
+
+    def _spawn(self, coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return task
+
+    def _start_tool(self, msg: dict) -> None:
+        """At once: the voice still says what it is going to do."""
+        from core.tool_loop import _parse_tool_args
+        call_id = msg.get("call_id")
+        name = str(msg.get("name") or self.names.get(call_id) or "")
+        args = _parse_tool_args(msg.get("arguments") or "{}")
+        self.calls.setdefault(msg.get("response_id"), []).append(
+            self._spawn(self._run_tool(call_id, name, args)))
+
+    async def _run_tool(self, call_id: str, name: str, args: dict) -> dict:
+        from context.history_window import cut_middle
+        from core.tool_loop import strip_ui_diff
+        from sse.events import make_tool_call_event, make_tool_result_event
+        from tools.runner import _run_inline_tool
+        async with self.one_tool:
+            await self.page.send_json(make_tool_call_event(name, args))
+            try:
+                if name not in self.tools:
+                    raise ValueError("there is no such tool in this conversation")
+                result = str(await _run_inline_tool(
+                    name, args, workspace_lock=self.lock, workspace_dir=self.dir, tool_mode=self.mode,
+                    include_websearch="web_search" in self.tools, include_git="git_status" in self.tools))
+            except Exception as exc:  # the engine waits for a result, whatever happens
+                logger.warning("[TALK] tool %s failed: %s", name, exc)
+                result = f"[TOOL_ERROR] {name}: {exc}"
+            await self.page.send_json(make_tool_result_event(name, result))
+        return {"type": "function_call_output", "call_id": call_id,
+                "output": cut_middle(strip_ui_diff(result), _RESULT_TOKENS)}
+
+    async def _send_results(self, calls: list[asyncio.Task]) -> None:
+        """All results of one answer together, then the engine goes on once."""
+        for item in await asyncio.gather(*calls):
+            await self.engine.send(json.dumps({"type": "conversation.item.create", "item": item}))
+        await self.engine.send(json.dumps({"type": "response.create"}))

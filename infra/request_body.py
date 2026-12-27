@@ -5,6 +5,7 @@ list, a number or broken JSON ended as an internal error."""
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
+from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 
 # audio, PDF, plain-text document uploads and self-validated routes pass;
@@ -13,9 +14,9 @@ _JSON_TYPES = ("", "application/json", "text/plain", "application/x-www-form-url
 _RAW_BODY_PATHS = frozenset({"/documents/extract", "/stt", "/context/editor"})
 
 
-async def require_json_object(request: Request) -> None:
+async def require_json_object(request: HTTPConnection) -> None:
     """App-wide dependency. Starlette caches the parsed body for the route."""
-    if request.url.path in _RAW_BODY_PATHS:
+    if request.scope["type"] != "http" or request.url.path in _RAW_BODY_PATHS:  # a WebSocket has no body
         return
     kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if kind not in _JSON_TYPES or not (await request.body()).strip():

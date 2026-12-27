@@ -659,6 +659,10 @@
   "broad_except": 3,
   "except_pass": 0
  },
+ "core/talk.py": {
+  "broad_except": 1,
+  "except_pass": 0
+ },
  "core/telemetry.py": {
   "broad_except": 1,
   "except_pass": 0
