@@ -69,6 +69,7 @@
       _push('configs', d[1], el, 'Voice', null, d[2]);
     });
     [['mode-btns-row', 'Mode: Auto / Chat / Pipeline / Code', 'mode auto chat pipeline code agentic critic_duo code_duo routing'],
+     ['duo-plan-approval-toggle', 'Code: Stop after the plan', 'duo_plan_approval planner plan review approve go before coder starts'],
      ['duo-planner-model-sel', 'Code: Planner model', 'duo planner model select code agentic critic'],
      ['duo-coder-model-sel', 'Code: Coder model', 'duo coder model select code agentic critic'],
      ['duo-critic-model-sel', 'Code: Critic model (Critic-Duo)', 'duo critic model select critic_duo review'],

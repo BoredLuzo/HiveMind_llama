@@ -239,6 +239,63 @@ async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds
     return events
 
 
+async def _with_plan(*answers, plan="file: hello.py | touch: main | decision: print hello", wait_s=30, own_text="", **settings):
+    """A run that stops after the plan. The user answers through the endpoints of the card."""
+    import httpx as real
+    from fastapi import FastAPI
+    import core.duo_plan_approval as DPA
+    import core.duo_runner as DR
+    from hive_functions.planner import PlannerResult
+    from infra.run_control import _register_abort, _unregister_abort
+    from routers.core import router
+    events, cards, tasks, told, left = [], [], [], [], list(answers)
+    ctx = _build(events)
+    ctx.make_messages = lambda *a, **kw: told.append(f"{a} {kw}") or []
+    ctx.run_id = f"plan-{id(events)}"
+    ctx.duo_config = dataclasses.replace(ctx.duo_config, planner=True, chunking=not own_text)
+    ctx.settings.update({"duo_plan_approval": True, **settings})
+    stop = _register_abort(ctx.run_id)
+    ctx.aborted = stop.is_set
+    app = FastAPI()
+    app.include_router(router)
+    posts = len(_post_bodies)
+
+    async def _planner(*, task, **_kw):
+        tasks.append(task)
+        steps = [plan] if plan else []
+        return PlannerResult(subtasks=steps, plan_content=own_text or plan, thinking="hmm" if own_text else "")
+
+    async def _user():
+        async with real.AsyncClient(transport=real.ASGITransport(app=app), base_url="http://test") as web:
+            while True:
+                card = (await web.get(f"/approval/pending/{ctx.run_id}")).json()
+                if card["active"] and left:
+                    cards.append({**card, "posts": len(_post_bodies) - posts})
+                    answer = left.pop(0)
+                    if answer is None:
+                        stop.set()
+                    else:
+                        await web.post(f"/approval/decide/{ctx.run_id}", json={
+                            "answer": answer, "decision_id": card["decision_id"], "tool": card["tool"]})
+                await asyncio.sleep(0.01)
+
+    async def _run():
+        async for _ in DR.run_code_duo(ctx):
+            pass
+
+    user = asyncio.create_task(_user())
+    try:
+        with mock.patch.object(DR, "run_planner", _planner), mock.patch.object(DPA, "WAIT_S", wait_s), \
+                mock.patch.object(DPA, "notify_agent_needs_input", lambda *_a: None):
+            await asyncio.wait_for(_run(), timeout=60)
+    finally:
+        user.cancel()
+        _unregister_abort(ctx.run_id)
+    asks = [b for b in _post_bodies[posts:] if isinstance(b, dict) and b.get("messages")]
+    return NS(cards=cards, tasks=tasks, asks=asks, told=" ".join(told), kinds=[e.get("type") for e in events],
+              end=[e.get("stop_reason") for e in events if e.get("type") == "done"])
+
+
 # ── httpx shim: patch duo_runner's namespace so ad-hoc clients (props etc.)
 #    also hit the mock transport. ─────────────────────────────────────────
 import httpx  # noqa: E402
@@ -284,6 +341,14 @@ try:
     _work = [("", ["write_file", {"path": f"part_{i}.md", "content": f"Chapter {i}\n"}]) for i in range(40)]
     _busy, _busy_asks = _scripted(*_work, tool_rounds=12)
     _chatty, _chatty_asks = _scripted(*_work[:3], ("Let me look at this first and then go on.", False), *_work, tool_rounds=12)
+    _plan_go = asyncio.run(_with_plan("go"))
+    _plan_changed = asyncio.run(_with_plan("Print it in German", "Go!"))
+    _plan_no = {name: asyncio.run(_with_plan(*said, **more)) for name, said, more in (
+        ("no", ["no"], {}), ("the stop button", [None], {}), ("no answer in time", [], {"wait_s": 0.2}))}
+    _plan_own = asyncio.run(_with_plan("go", own_text="## Plan: greet\n1. file: hello.py | touch: main\n   - keep it short"))
+    _plan_empty = asyncio.run(_with_plan("no", plan=""))
+    _plan_free = {name: asyncio.run(_with_plan(**more)) for name, more in (
+        ("switched off", {"duo_plan_approval": False}), ("run without a user", {"headless": True}))}
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
     _verdict = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'},
@@ -357,5 +422,28 @@ check("a model that cannot start ends the run at once, with the reason",
 _done = [e for e in _plain if isinstance(e, dict) and e.get("type") == "done"]
 check("a coder without tools finishes its run",
       len(_done) == 1 and _done[0].get("stop_reason") == "completed", f"({_done})")
+
+_card = _plan_go.cards[0]
+check("the plan is shown before the coder gets a request", _card["posts"] == 0 and _card["kind"] == "ask"
+      and _card["tool"] == "plan_review" and "1. hello.py\n   touch: main\n   decision: print hello" in _card["question"], f"({_card})")
+_shown = _plan_own.cards[0]["question"]
+check("the plan is shown as the coder gets it, with what the planner added to a step",
+      "keep it short" in _shown and "keep it short" in _plan_own.told and "print hello" not in _shown, f"({_shown}, {_plan_own.told[:300]})")
+check("after the go the coder works", len(_plan_go.cards) == 1 and _plan_go.asks and _plan_go.end == ["completed"]
+      and _plan_go.kinds.index("agent_asking") < _plan_go.kinds.index("agent_resumed"), f"({_plan_go.end}, {len(_plan_go.asks)})")
+check("a correction makes a new plan, and the planner sees the old one", len(_plan_changed.tasks) == 2
+      and "Print it in German" in _plan_changed.tasks[1] and "1. hello.py\n   touch: main" in _plan_changed.tasks[1]
+      and "German" not in _plan_changed.tasks[0], f"({_plan_changed.tasks})")
+check("the new plan needs its own go", len(_plan_changed.cards) == 2 and _plan_changed.cards[1]["posts"] == 0
+      and _plan_changed.end == ["completed"])
+check("the coder knows the correction as well", "Print it in German" in _plan_changed.told
+      and "Print it in German" not in _plan_go.told, f"({_plan_changed.told[:300]})")
+for _name, _r in _plan_no.items():
+    check(f"without a go the coder does not start ({_name})", not _r.asks and _r.end == ["aborted"]
+          and len(_r.tasks) == 1, f"({_r.end}, {len(_r.asks)} requests)")
+check("no plan at all is asked about too", len(_plan_empty.cards) == 1 and "no plan" in _plan_empty.cards[0]["question"]
+      and not _plan_empty.asks)
+for _name, _r in _plan_free.items():
+    check(f"no stop: {_name}", "agent_asking" not in _r.kinds and _r.asks and _r.end == ["completed"], f"({_r.end})")
 
 sys.exit(h.finish("duo_e2e_smoke"))

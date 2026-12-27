@@ -357,6 +357,7 @@ class SchedulerManager:
                 "direct_tools_tier": direct_tier,
                 "duo_coder_tool_tier": duo_coder_tier,
                 "duo_websearch_enabled": tier != "off",
+                "duo_plan_approval": False,  # nobody is there to read the plan
             }
             if tier == "off":
                 body["duo_tool_rounds"] = 0

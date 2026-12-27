@@ -1728,6 +1728,33 @@ def main() -> int:
                       ask_flow == {"questionCounts": True, "sameDecisionKeepsCard": True,
                                    "newDecisionNewCard": True, "dangerDoesNotCount": True,
                                    "sent": ["d2=no: ok", "d3=no: yes", "d4=yes"]}, repr(ask_flow))
+                plan_flow = page.evaluate("""async () => {
+                    const card = () => document.getElementById('ask-user-card');
+                    const plan = (id) => handleEvent({type: 'agent_asking', run_id: 'run-plan', decision_id: id,
+                        tool: 'plan_review', question: 'Plan ready. Answer "go".\\n\\n1. a.py\\n   touch: main\\n\\n2. b.py'});
+                    const keep = [window.fetch, S.duoUntilFinished, S.askUserTimeoutSeconds];
+                    const sent = [];
+                    window.fetch = async (url, opt) => { sent.push(JSON.parse(opt.body)); return new Response('{}'); };
+                    S.duoUntilFinished = true; S.askUserTimeoutSeconds = 60;
+                    const out = {};
+                    plan('p1');
+                    out.body = card().querySelector('.ask-card-q').textContent;
+                    out.automatic = !!document.getElementById('ask-user-countdown') || !!card().querySelector('.ask-aup-toggle, .ask-btn-subtle');
+                    card().querySelector('input.ask-card-input').value = 'leave b.py alone';
+                    card().querySelector('.ask-btn-primary').click();
+                    await new Promise(r => setTimeout(r, 30));
+                    plan('p2');
+                    card().querySelector('.ask-btn-allow').click();
+                    await new Promise(r => setTimeout(r, 30));
+                    out.sent = sent.map(x => x.decision_id + '=' + x.answer);
+                    [window.fetch, S.duoUntilFinished, S.askUserTimeoutSeconds] = keep;
+                    handleEvent({type: 'agent_resumed'});
+                    if (card()) card().remove();
+                    return out;
+                }""")
+                check("8j2b. the plan card shows the whole plan, starts or plans again, and never answers by itself",
+                      plan_flow == {"body": "1. a.py\n   touch: main\n\n2. b.py", "automatic": False,
+                                    "sent": ["p1=leave b.py alone", "p2=go"]}, repr(plan_flow))
                 _keep_settings = payloads["settings"]
                 payloads["settings"] = dict(_keep_settings, duo_planner_max_tokens=0, lsp_idle_timeout_s=0)
                 zero_ui = page.evaluate("""async () => { await loadSettings();

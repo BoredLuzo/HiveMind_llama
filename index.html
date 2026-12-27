@@ -966,6 +966,18 @@
           </label>
         </div>
 
+        <div class="opt-row" style="margin-top:4px" id="duo-plan-approval-row">
+          <div class="opt-row-left">
+            <span class="opt-name">↳ Stop after the plan</span>
+            <span class="opt-hint">You read the plan, the coder starts after your go. A correction makes a new plan. Without a plan (small tasks, follow-ups) there is no stop</span>
+          </div>
+          <label class="cfl-sw" style="margin:0">
+            <input type="checkbox" id="duo-plan-approval-toggle"
+              onchange="postSettings({duo_plan_approval:this.checked})">
+            <span class="sl"></span>
+          </label>
+        </div>
+
         <div class="opt-row" style="margin-top:4px" id="duo-chunking-row">
           <div class="opt-row-left">
             <span class="opt-name">↳ Chunking</span>

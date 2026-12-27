@@ -97,6 +97,28 @@ async def approvals():
     await p.idle()
     check("the owner's answer goes to the agent", eng.decisions == [("d1", "blue")], str(eng.decisions))
 
+    plan = 'Plan ready. Answer "go" to start.\n\n1. a.py\n   touch: main'
+    eng = Engine(["start", *(asks(n, tool="plan_review", kind="ask", question=plan) for n in (1, 2)), DONE])
+    eng.conf = {"telegram_approval_mode": "off"}
+    p = Phone(eng, cfg={"force_approval_gate": False})
+    await p.text("build")
+    texts = [b["text"] for m in p.tg.sent if m.get("markup") for row in m["markup"]["inline_keyboard"] for b in row]
+    check("the plan comes with a start button and nothing that lets the agent decide",
+          p.tg.saw("touch: main") and any("Start" in t for t in texts) and not any("Decide" in t or "Skip" in t for t in texts),
+          str(texts))
+    await p.text("leave b.py alone")
+    await p.tap(p.tg.button("ask:"))
+    await p.idle()
+    check("text corrects the plan, the button starts the coder",
+          eng.decisions == [("d1", "leave b.py alone"), ("d2", "yes")], str(eng.decisions))
+
+    eng = Engine(["start", asks(1, tool="plan_review", kind="ask", question="Plan ready.\n\n" + "1. a.py\n" * 900), DONE])
+    p = Phone(eng)
+    await p.text("build")
+    check("a plan too long for the phone says so", p.tg.saw("The plan is longer") and max(len(m["text"]) for m in p.tg.sent) < 4096)
+    await p.text("ok")
+    await p.idle()
+
     for tool, label in (("write_file", "this file"), ("run_bash", "exact call")):
         eng = Engine(["start", asks(1, tool=tool), DONE])
         eng.conf = dict(ask)

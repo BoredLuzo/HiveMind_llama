@@ -128,8 +128,10 @@ function onChunkingChange(persist) {
     }
 }
 function updatePlannerHint() {
-    var chunkRow = document.getElementById('duo-chunking-row');
-    if (chunkRow) chunkRow.style.display = S.duoPlannerEnabled ? '' : 'none';
+    ['duo-chunking-row', 'duo-plan-approval-row'].forEach(function(id) {
+      var row = document.getElementById(id);
+      if (row) row.style.display = S.duoPlannerEnabled ? '' : 'none';
+    });
     // PLANNER-OFF (2026-11-04): chunking needs a planner plan. Turning the
     // planner off must clear a previously enabled chunking setting too, not
     // just hide its row - otherwise the backend keeps planning silently.

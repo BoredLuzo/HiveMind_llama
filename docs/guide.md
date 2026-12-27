@@ -155,7 +155,8 @@ you have not decided by then, the run waits.
 - **Critic-Duo** adds a second model that reviews the changes and either approves
   them or sends them back, for at most three rounds.
 - **Planner** (on by default): writes a task list first. HiveMind reminds the model
-  when it drifts away from the plan.
+  when it drifts away from the plan. With *Stop after the plan* (off by default) you
+  see the plan first: the coder starts after your go, a correction makes a new plan.
 - **Chunking** (optional, off): splits a large task into subtasks with a fresh
   context each. Finished subtasks are saved, so a restart continues with the next
   one.
@@ -547,6 +548,7 @@ that are still empty:
 | `duo_tree_scout_enabled` | true | tree-scout codebase analysis |
 | `duo_static_map_chars` | 0 | static repo-map budget (0 = auto) |
 | `duo_pre_explore` | false | LLM pre-explore before planning |
+| `duo_plan_approval` | false | stop after the plan until you give the go |
 | `duo_chunking` | false | task decomposition into subtasks (opt-in) |
 | `duo_agentic_mode` | true | agentic (single-model) instead of duo |
 | `duo_git_autocommit` | false | auto-commit after each chunk |

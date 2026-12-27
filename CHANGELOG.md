@@ -2,6 +2,7 @@
 
 ### Added
 - **Duplex: talk with your own voice engine.** An engine that offers `/v1/realtime` (OpenAI Realtime API) can hold a spoken conversation in the chat: the microphone stays open, talking into the voice silences it, tools work, and everything is written into the chat. It has its own switch and its own engine under *Configs → Voice → Duplex* (`duplex_enabled`, `duplex_model`), off by default. A running engine is added there by name and port. Guide: `docs/voice_setup.md`. Needs the Python package `websockets`.
+- **Stop after the plan** (*Planner → Stop after the plan*, `duo_plan_approval`, off by default): you see the plan before the coder starts, in the browser and on the phone. Give the go, or write what should change and the planner plans again. Without a go nothing is changed. Automations do not stop.
 - **An own engine is one file.** A profile in `model_configs/user/` can name its model file (`"gguf"`), so an entry in `models.json` is no longer needed. *Rescan GGUFs* adds it and says what is wrong with it, deleting the file removes it.
 - **Swift Qwen4 35B-A3B in the model downloader** (`qwen4:35b-a3b-swift`): a finetune that thinks shorter, with the same size and needs as the normal Qwen4, which stays. Whoever has one of the two does not download the 21.8 GB n-gram table again.
 

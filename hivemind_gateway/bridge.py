@@ -603,6 +603,19 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
                 if isinstance(sent, dict) and sent.get("message_id"):
                     self._last_sent_card = {"rid": rid, "msg_id": sent["message_id"], "text": plain}
                 return did_tok
+            if tool == "plan_review":  # the stop after the plan (duo_plan_approval)
+                _, _, steps = (question or preview).partition("\n\n")
+                if len(steps) > 3500:  # a Telegram message holds 4096
+                    steps = steps[:3500] + "\n\n✂ The plan is longer. All of it is in the browser."
+                plain = (f"📋 The plan\n\n{steps}\n\n"
+                         "Tap Start, or reply with what should change. (/stop aborts)")
+                kb = {"inline_keyboard": [[
+                    {"text": "▶ Start the coder", "callback_data": _card_cb_data("ask", rid, "yes", did_tok)},
+                    {"text": "⏳ Later", "callback_data": _card_cb_data("ask", rid, "later", did_tok)}]]}
+                sent = await self.ms.send_message(plain, reply_markup=kb)
+                if isinstance(sent, dict) and sent.get("message_id"):
+                    self._last_sent_card = {"rid": rid, "msg_id": sent["message_id"], "text": plain}
+                return did_tok
             ask_low = q_text.lower()
             is_yes_no = (
                 "yes" in ask_low

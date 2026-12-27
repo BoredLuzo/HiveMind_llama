@@ -341,6 +341,7 @@ DEFAULT_SETTINGS = {
     # DEFAULT-PLANNER: plan first. The planner shares the coder context
     # (duo_planner_use_coder_ctx), so this costs no second model load.
     "duo_planner_enabled":     True,
+    "duo_plan_approval":       False,  # Show the plan and wait for the user's go before the coder starts. An answer with a correction makes a new plan.
     # Thinking budget of the planner. 4k was too tight for complex plans.
     "duo_planner_thinking_budget": 8000,
     "duo_planner_ctx_cap":     None,  # Upper limit in tokens for the planner's context. Empty = no limit of its own.

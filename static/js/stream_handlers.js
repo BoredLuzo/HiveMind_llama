@@ -1071,7 +1071,7 @@ var EVENT_HANDLERS = {
       destructive_reason: d.destructive_reason || '',
       destructive_cmd: d.destructive_cmd || ''
     });
-    if (!d.destructive && S.duoUntilFinished && S.askUserTimeoutSeconds > 0) {
+    if (!d.destructive && d.tool !== 'plan_review' && S.duoUntilFinished && S.askUserTimeoutSeconds > 0) {
       startAskUserCountdown(S.askUserTimeoutSeconds);
     }
   },

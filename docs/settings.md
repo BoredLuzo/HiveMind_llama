@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**326 settings keys.**
+**327 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -100,6 +100,7 @@ its comment) in either file, then re-run the generator.
 | `duo_pass_explore_files` | str | `touched` | yes | Explorer file contents the coder receives: all, touched (files the plan changes) or none. |
 | `duo_peer_ratings_agentic` | bool | `False` | yes | Let models rate each other after agentic runs too, not only after Critic-Duo. |
 | `duo_pin_static_map` | bool | `True` | yes | Put "## Static Repo-Map" into the system message (byte-stable = cache-stable across compressions). Deltas/TODO consolidation see core/repomap_pin.py. Baseline: post-compress cached was ~6905/7137 (system+tools) and… |
+| `duo_plan_approval` | bool | `False` | yes | Show the plan and wait for the user's go before the coder starts. An answer with a correction makes a new plan. |
 | `duo_planner_ctx_cap` | null | `None` | yes | Upper limit in tokens for the planner's context. Empty = no limit of its own. |
 | `duo_planner_ctx_target` | null | `None` | yes | Planner context in tokens when it does not share the coder's. Empty = automatic. |
 | `duo_planner_default_thinking` | bool | `True` | yes | Planner thinks by default when Planner Thinking was never set. |

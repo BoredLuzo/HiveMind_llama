@@ -587,7 +587,9 @@ function _renderAskCard(d) {
   }, 60);
   var _runId = d.run_id || S.currentRunId || '';
   var _info = _parseDestructiveAsk(d);
+  var _isPlan = d.tool === 'plan_review';  // the stop after the plan (duo_plan_approval)
   var _displayBody = _info.isDestructive ? _info.command : (d.question || d.preview || 'Your input is needed.');
+  if (_isPlan) _displayBody = _displayBody.split('\n\n').slice(1).join('\n\n');  // the buttons say the first line
   var _old = document.getElementById('ask-user-card');
   if (_old) {
     if (_old.dataset.apLocked === '1') return;
@@ -618,7 +620,7 @@ function _renderAskCard(d) {
       _hdr.appendChild(_tb);
     }
   } else {
-    _hdr.textContent = '\u2753 Agent needs your input';
+    _hdr.textContent = _isPlan ? '\uD83D\uDCCB The plan. Start the coder?' : '\u2753 Agent needs your input';
   }
   _c.appendChild(_hdr);
 
@@ -695,11 +697,11 @@ function _renderAskCard(d) {
 
     var _inRow = document.createElement('div');
     _inRow.className = 'ask-card-input-row';
-    _inp.placeholder = 'Type your answer\u2026';
+    _inp.placeholder = _isPlan ? 'Or write what should change\u2026' : 'Type your answer\u2026';
     var _send = document.createElement('button');
     _send.type = 'button';
     _send.className = 'ask-btn ask-btn-primary';
-    _send.textContent = 'Send';
+    _send.textContent = _isPlan ? 'Plan again' : 'Send';
     _send.onclick = function() {
       var _t = (_inp.value || '').trim();
       if (!_t) { _inp.focus(); _inp.style.borderColor = '#e06060'; return; }
@@ -710,6 +712,14 @@ function _renderAskCard(d) {
     });
     _inRow.appendChild(_inp);
     _inRow.appendChild(_send);
+    if (_isPlan) {
+      var _go = document.createElement('button');
+      _go.type = 'button';
+      _go.className = 'ask-btn ask-btn-allow';
+      _go.textContent = '\u25B6 Start the coder';
+      _go.onclick = function() { _sendAnswer('go'); };
+      _inRow.appendChild(_go);
+    }
     _c.appendChild(_inRow);
 
     var _sub = document.createElement('div');
@@ -736,7 +746,7 @@ function _renderAskCard(d) {
     _tg.appendChild(_tgTxt);
     _sub.appendChild(_skip);
     _sub.appendChild(_tg);
-    _c.appendChild(_sub);
+    if (!_isPlan) _c.appendChild(_sub);  // a plan has no automatic answer
   }
 
   document.getElementById('chat').appendChild(_c);

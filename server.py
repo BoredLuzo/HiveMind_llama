@@ -1348,6 +1348,7 @@ async def stream(req: Request):
         "direct_tools_enabled", "duo_websearch_enabled", "pipeline_websearch_enabled", "subagent_lite_enabled",
         "lsp_auto_diagnostics", "lsp_auto_warm_on_write", "smoke_test", "headless",
         "duo_planner_use_coder_ctx",   # false: a phone run has its own planner context
+        "duo_plan_approval",           # false: nobody is there to read an automation's plan
         "vram_preflight_gate",   # sent as false by "Try anyway" on the chat's run check
     ):
         if _bool_key in body:

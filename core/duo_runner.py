@@ -163,8 +163,9 @@ from core.duo_dtool_setup import _DuoDtoolSetupState, _duo_dtool_setup
 from core.duo_inloop_planner import _DuoInloopPlannerState, _duo_inloop_planner
 from core.duo_compress_cycle import _DuoCompressCycleState, _duo_compress_cycle
 from core.duo_coder_preloop import (
-    _DuoCoderPreloopState, _duo_coder_preloop,
+    _DuoCoderPreloopState, _abort_preloop, _duo_coder_preloop,
 )
+from core.duo_plan_approval import plan_until_approved
 from core.duo_task_complete_gate import (
     _DuoTaskCompleteGateState, _duo_task_complete_gate,
     build_plan_reorientation,
@@ -368,6 +369,7 @@ class _DuoPlannerPhaseState:
     plan_ctx_final: int | None = None
     duo_timed_out: bool = False
     plan_tracker: "PlanTracker | None" = None
+    denied: bool = False  # duo_plan_approval: the user gave no go
 
 async def _duo_planner_phase(
     ctx, ps: _DuoPlannerPhaseState, *,
@@ -3965,8 +3967,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 plan_tracker=_plan_tracker,
             )
             try:
-                async for _ev in _duo_planner_phase(
-                    ctx, _plan_ps,
+                async for _ev in plan_until_approved(
+                    ctx, _plan_ps, _duo_planner_phase,
                     coder_mdl=coder_mdl, critic_mdl=critic_mdl, exec_mdl=exec_mdl,
                     _ws_str=_ws_str, _explore_ctx=_explore_ctx, _xtools_ws=_xtools_ws,
                     _coder_ctx=_coder_ctx, _contracts_raw=_contracts_raw,
@@ -3993,6 +3995,14 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 _plan_ctx_final = _plan_ps.plan_ctx_final
                 _duo_timed_out = _plan_ps.duo_timed_out
                 _plan_tracker = _plan_ps.plan_tracker
+            if _plan_ps.denied:
+                # no resume block: "continue" would start the coder without a go
+                async for _ev in _abort_preloop(
+                    ctx, "aborted", ["⏹ The plan got no go. The coder did not start, nothing was changed."],
+                    _ws_str, _explore_ctx, [], [], resume=False,
+                ):
+                    yield _ev
+                return
 
         _cs = ChunkState()  # ChunkState replaces _done_tasks, _written_files, _coder_outputs, etc.
         _done_tasks = _cs.done_tasks          # backward-compat aliases for the loop
