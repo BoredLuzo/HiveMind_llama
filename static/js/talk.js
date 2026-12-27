@@ -186,7 +186,7 @@ function _talkUser(id, text) {
     addUserMsg('\uD83C\uDFA4 Audio clip', []);  // stays when the engine writes no transcript
     el = document.getElementById('chat').lastElementChild.querySelector('.bubble');
   }
-  t.held = id ? null : el;
+  t.held = id || text ? null : el;
   if (id) t.items[id] = el;
   if (text) el.textContent = text;
   _talkSave();
@@ -279,14 +279,16 @@ var _TALK_ON = {
     var id = m.item_id || m.response_id;
     if (id !== t.cut) { t.last = id; _talkPlay(id, m.delta); }
   },
-  'response.function_call_arguments.done': function(m, t) { _talkOpenAnswer(); t.tools.push(S.curAgent); },
+  'response.function_call_arguments.done': function(m, t) { _talkOpenAnswer(); t.tools.push(S.curAgent); t.called = true; },
   'tool_call': function(m, t) { _talkTool(m, t.tools[0]); },
   'tool_result': function(m, t) { _talkTool(m, t.tools.shift()); _talkSave(); },
   'response.done': function(m, t) {
     if ((m.response || {}).status === 'failed') showStatus('The engine could not answer.');
-    if (!t.tools.length) _talkCloseAnswer();  // else the answer goes on with the result
+    var goesOn = t.called || t.tools.length;  // with the result of a tool, which may be there already
+    t.called = false;
+    if (!goesOn) _talkCloseAnswer();
     if (t.cur) { t.cur.done = true; _talkPlayed(t); }
-    else if (t.state === 'think' && !t.tools.length) _talkShow('listen');
+    else if (t.state === 'think' && !goesOn) _talkShow('listen');
     _talkSave();
   },
 

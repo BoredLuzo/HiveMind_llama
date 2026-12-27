@@ -242,6 +242,7 @@ def without_a_pause_finder() -> None:
 def a_llama_cpp_model() -> None:
     """Only "talk: on" is set, the projector lies next to the model."""
     asked = {}
+    state.settings.update(duplex_enabled=True, duplex_model=MODEL)
 
     async def load(model, **how):
         asked.update(how)
@@ -254,6 +255,11 @@ def a_llama_cpp_model() -> None:
             until(page, "talk.error")
         return _needs_mmproj(MODEL, vision=asked["vision"])
 
+    models_registry.save_user_profile(MODEL, {"model": MODEL, "external_port": 8099, "capabilities": {"realtime": True}})
+    with mock.patch.object(manager, "ensure_loaded", load), \
+            mock.patch.object(llama_models, "resolve_mmproj_path") as search, open_talk() as page:
+        until(page, "talk.error")
+    check("for an own engine nobody looks for one", not search.called)
     there = TMP / "mmproj-talker.gguf"
     check("the projector it hears through is loaded", loads_it({"realtime": True}, there))
     check("also when it cannot see", loads_it({"realtime": True, "vision": False}, there))

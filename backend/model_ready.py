@@ -305,6 +305,10 @@ def model_problem(model: str) -> ModelNotReadyError | None:
             return ModelNotReadyError(
                 f"The custom engine for {name} does not exist: {server_bin}.",
                 "Correct server_bin in the model profile (model_configs/user).")
+        if not os.access(server_bin, os.X_OK):
+            return ModelNotReadyError(
+                f"The custom engine for {name} may not be started: {server_bin}.",
+                f'Allow it once in a terminal: chmod +x "{server_bin}"')
         return None
     return engine_missing_problem() or llama_cpp_problem(name, path)
 

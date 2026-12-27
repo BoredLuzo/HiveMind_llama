@@ -93,7 +93,7 @@ def read_file(path: Path) -> dict:
     if not isinstance(data.get("capabilities") or {}, dict):
         raise ValueError('"capabilities" must be an object, for example {"realtime": true}')
     port = data.get("external_port")
-    if port and not (str(port).isdecimal() and int(port) <= 65535):
+    if port and not (str(port).isdecimal() and 1 <= int(port) <= 65535):
         raise ValueError('"external_port" must be a whole number from 1 to 65535')
     return data
 
@@ -773,7 +773,7 @@ def set_profile_key(model_name: str, key: str, value) -> Path | None:
     if p is None:
         return None
     try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError, ValueError):
         return None
     if not isinstance(raw, dict):
@@ -912,6 +912,8 @@ def save_user_profile(model_name: str, profile_dict: dict) -> Path:
 
     existing = _find_in_dir(USER_DIR, clean)
     target = existing if existing is not None else (USER_DIR / f"{slug}.json")
+    if existing is None and target.is_file():  # broken, or for another model
+        raise ValueError(f"{target.name} is already there, but not a readable profile of {clean}. Correct or delete it first.")
     resolved_target = target.resolve()
     resolved_target.relative_to(USER_DIR.resolve())
 

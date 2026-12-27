@@ -144,7 +144,8 @@ def free_hands(page, engine: TalkEngine) -> None:
     answer(engine, "a2", "Let me look.", 1)
     engine.send(type="response.function_call_arguments.done", response_id="ra2", item_id="f1", call_id="c1",
                 name="get_datetime", arguments="{}")
-    engine.send(type="response.done", response={"id": "ra2", "status": "completed"})
+    page.wait_for_function("document.querySelector('.tool-call-chip') && !S.talk.tools.length")
+    engine.send(type="response.done", response={"id": "ra2", "status": "completed"})  # the tool was faster than the voice
     check("the tool ran and the engine may go on",
           [engine.next()["type"], engine.next()["type"]] == ["conversation.item.create", "response.create"])
     answer(engine, "a3", "It is noon.", 1)
@@ -167,8 +168,9 @@ def free_hands(page, engine: TalkEngine) -> None:
 
     engine.send(type="response.function_call_arguments.done", response_id="r9", item_id="f9", call_id="c9",
                 name="run_bash", arguments='{"command": "rm -rf keep"}')
+    page.wait_for_selector("#ask-user-card")
+    engine.send(type="response.done", response={"id": "r9", "status": "completed"})  # here the voice was
     page.click("#ask-user-card >> text=Decline")
-    engine.send(type="response.done", response={"id": "r9", "status": "completed"})
     declined = [engine.next(), engine.next()]
     check("a risky command is decided on the page", "DECLINED" in str(declined[0]).upper()
           and declined[1]["type"] == "response.create", str(declined))
@@ -221,6 +223,11 @@ def held_button(page, engine: TalkEngine) -> None:
     lines = page.evaluate("[...document.querySelectorAll('#chat .bubble, #chat .coder-md-text')].map(e => e.textContent)")
     check("every round has its own question, a late transcript finds it",
           lines == ["\U0001f3a4 Audio clip", "Hello.", "And now?", "Hello again."], str(lines))
+    for n in "34":
+        engine.send(type="conversation.item.input_audio_transcription.completed", transcript="Unnamed " + n)
+    page.wait_for_timeout(200)
+    check("an engine that names nothing keeps every question", [e.inner_text() for e in page.locator("#chat .bubble").all()][-2:]
+          == ["Unnamed 3", "Unnamed 4"])
     page.click("#mic-btn")
     check("a short tap ends it", engine.gone.wait(5) and page.evaluate("!S.talk"))
 

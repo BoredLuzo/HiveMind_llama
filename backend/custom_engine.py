@@ -163,14 +163,14 @@ def user_file_problems() -> list[str]:
 def allowed_engine_bin_stems(root_dir: Path | None = None) -> set[str]:
     """Return lowercase executable stems safe to terminate during stale-port cleanup."""
     allowed = {"llama-server", "llama_server"}
+    from model_configs.models_registry import read_file
     user_dir = (root_dir or _REPO_ROOT) / "model_configs" / "user"
     try:
         if not user_dir.is_dir():
             return allowed
         for prof_file in user_dir.glob("*.json"):
             try:
-                data = json.loads(prof_file.read_text(encoding="utf-8", errors="replace"))
-                server_bin = str((data or {}).get("server_bin") or "").strip()
+                server_bin = str(read_file(prof_file).get("server_bin") or "").strip()
                 if server_bin:
                     stem = Path(server_bin).stem.strip().lower()
                     if len(stem) >= 3 and not _is_denied_bin_stem(server_bin):
