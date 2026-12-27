@@ -1058,6 +1058,12 @@ def needs_test_verification(written_files: list | None) -> bool:
     return False
 
 
+def verification_missing(ctx, mutation_serial: int, last_ok_serial: int, written_files: list | None) -> bool:
+    """A file that tests can cover was changed, and no test was green since."""
+    return (getattr(getattr(ctx, "duo_config", None), "test_feedback_final", True)
+            and mutation_serial > last_ok_serial and needs_test_verification(written_files))
+
+
 def completion_verdict(*, mutation_serial: int, last_ok_serial: int,
                        has_written_files: bool, vetoes: int) -> str:
     """Decide what a task_complete call means for this run.

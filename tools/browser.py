@@ -623,6 +623,25 @@ def _apply_route_guard(route) -> None:
         route.continue_()
 
 
+def _guard_every_hop(session, event: dict) -> None:
+    """The route guard sees only the first address of a redirect. The browser
+    asks here before each request it sends, for frames, workers and scripts too."""
+    url = str(event["request"]["url"])
+    try:
+        blocked = _guard_browser_url(url)
+    except _pw_exc() as _guard_err:
+        logger.warning("[browser] hop guard failed closed: %s", _guard_err)
+        blocked = "guard error"
+    try:
+        if blocked:
+            _pageerrors.append(f"opening {url[:200]} was blocked: {blocked}")
+            session.send("Fetch.failRequest", {"requestId": event["requestId"], "errorReason": "Aborted"})
+        else:
+            session.send("Fetch.continueRequest", {"requestId": event["requestId"]})
+    except _pw_exc() as _gone:      # the page or the browser closed meanwhile
+        logger.debug("[browser] a waiting request is gone: %s", _gone)
+
+
 def _close_unexpected_popup(popup) -> None:
     if popup is None or popup is _page:
         return
@@ -702,6 +721,9 @@ def _ensure_page():
                 _ctx.on("page", _close_unexpected_popup)
         else:
             _page.route("**/*", _apply_route_guard)
+        _hops = _browser.new_browser_cdp_session()
+        _hops.on("Fetch.requestPaused", lambda event: _guard_every_hop(_hops, event))
+        _hops.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
         _page_ok = True
     finally:
         if not _page_ok:
@@ -725,8 +747,8 @@ def _snapshot(page) -> str:
 
 
 def _leave_blocked(page) -> str:
-    """The route guard sees only the first address of a redirect. A page that
-    ended up somewhere it may not be is closed before anything is read from it."""
+    """A redirect can lead to an internet page that is switched off, and the
+    switch can change. Such a page is closed before anything is read from it."""
     url = str(getattr(page, "url", ""))
     if not url.startswith(("http://", "https://")):
         return ""

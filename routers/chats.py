@@ -1155,7 +1155,7 @@ async def rewind_chat(chat_id: str, req: Request):
             chat["updated_at"] = datetime.now().isoformat(timespec="seconds")
             saved = _save_chat(chat_id, chat, data.get("base_rev")) or {}
             if not saved.get("conflict"):
-                chat_rewind.forget_after_cut(chat_id)
+                chat_rewind.forget_after_cut(chat_id, at)
             return {"prompt": str(msgs[i].get("content") or ""), "conflict": bool(saved.get("conflict"))}
 
     cut = await asyncio.to_thread(_cut)

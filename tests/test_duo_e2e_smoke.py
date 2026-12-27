@@ -224,7 +224,7 @@ class _Endless(BaseException):
     """The run does not end by itself."""
 
 
-async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds=None, long_text=False):
+async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds=None, long_text=False, critic=False):
     events: list = []
     from core.duo_runner import run_code_duo
     ctx = _build(events)
@@ -233,6 +233,8 @@ async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds
         ctx.iterations = rounds
     if tool_rounds:
         ctx.settings["duo_max_tool_rounds"] = tool_rounds
+    if critic:
+        ctx.duo_config = dataclasses.replace(ctx.duo_config, agentic_mode=False)
     if plain_coder:
         async def _answer(*_a, **_kw):
             _plain_asks.append(f"{_a} {_kw}")
@@ -246,6 +248,24 @@ async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds
         ctx.pipeline_chat_stream = _answer
     async for _ev in run_code_duo(ctx):
         events.append(_ev)
+    return events
+
+
+async def _two_parts():
+    """A run in two parts with a reviewer, two rounds in the settings."""
+    import core.duo_runner as DR
+    from hive_functions.planner import PlannerResult
+    events: list = []
+    ctx = _build(events)
+    ctx.iterations = 2
+    ctx.duo_config = dataclasses.replace(ctx.duo_config, agentic_mode=False, planner=True, chunking=True)
+
+    async def _planner(**_kw):
+        return PlannerResult(subtasks=["file: a.py | touch: a", "file: b.py | touch: b"], plan_content="", thinking="")
+
+    with mock.patch.object(DR, "run_planner", _planner):
+        async for _ in DR.run_code_duo(ctx):
+            pass
     return events
 
 
@@ -367,6 +387,7 @@ def _scripted(*rounds, tool_rounds=None):
 
 
 _NOTE = "All work is complete and verified, every check passed and nothing is left to do. Calling task_complete."
+_LONG = "".join(f"{a} {b} {c}\n" for a in ("One", "Two", "Then", "Last") for b in ("file", "part", "name", "test", "line") for c in ("is new", "was old", "stays", "moved up", "got short"))
 _REAL = "hello.py now prints hello. Run it with python hello.py, it needs no arguments. " * 6
 
 try:
@@ -393,6 +414,29 @@ try:
     _twice_from = len(_post_bodies)
     _twice = asyncio.run(_drive(rounds=2, tool_rounds=12))
     _twice_asks = [str(b) for b in _post_bodies[_twice_from:] if isinstance(b, dict) and b.get("messages")]
+    _yes = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'}, usage=None, status_code=200, raw={})
+    _untested = {}
+    for _name, _file, _said in (("a long answer", "hello.py", _LONG), ("a short answer", "hello.py", "Done."), ("a text file", "NOTES.md", _LONG)):
+        _script[:] = [("", ["write_file", {"path": _file, "content": "print('hi')\n"}]), *[(_said, True)] * 40]
+        _from = len(_post_bodies)
+        with mock.patch("core.llm_transport.post_chat_json", mock.AsyncMock(side_effect=[_yes] * 4 + [_Endless])) as _critic:
+            try:
+                _evs = asyncio.run(_drive(rounds=2, critic=True))
+            except _Endless:
+                _evs = []
+        _untested[_name] = NS(critic=_critic.await_count, end=[e for e in _evs if isinstance(e, dict) and e.get("type") == "done"],
+                              asks=[str(b) for b in _post_bodies[_from:] if isinstance(b, dict) and b.get("messages")])
+    _parts = {}
+    _no = NS(message={"content": '{"approved": false, "issues": ["still wrong"], "verdict": "no"}'}, usage=None, status_code=200, raw={})
+    for _name, _file, _answers in (("always rejected", "NOTES.md", [_no] * 6), ("never tested", "a.py", [_yes] * 6),
+                                   ("each rejected once", "NOTES.md", [_no, _yes, _no, _yes, _no, _no])):
+        _script[:] = [("", ["write_file", {"path": _file, "content": "print('hi')\n"}]), *[(_LONG, True)] * 60]
+        with mock.patch("core.llm_transport.post_chat_json", mock.AsyncMock(side_effect=[*_answers, _Endless])) as _critic:
+            try:
+                _evs = asyncio.run(_two_parts())
+            except _Endless:
+                _evs = []
+        _parts[_name] = (_critic.await_count, [f"{e.get('stop_reason')} {e.get('detail', '')}" for e in _evs if e.get("type") == "done"])
     _script.clear()
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
@@ -514,6 +558,20 @@ check("and it does not end as completed, the reason is named",
       len(_ends) == 1 and _ends[0] != "completed" and "the greeting is missing" in str(_end), repr(_end))
 check("a short answer that needs no review ends the run after one round", len(_plain_asks) == 1
       and [e.get("stop_reason") for e in _short if isinstance(e, dict) and e.get("type") == "done"] == ["completed"], f"{len(_plain_asks)}")
+for _name in ("a long answer", "a short answer"):
+    _u = _untested[_name]
+    check(f"critic, {_name}, no test after a change: the coder is told so, then the run ends with that reason",
+          any("Verification missing" in a for a in _u.asks) and _u.critic <= 2 and len(_u.end) == 1
+          and _u.end[0].get("stop_reason") == "hard_stop" and "Verification missing" in str(_u.end),
+          f"{_u.critic} reviews, {len(_u.asks)} requests, {_u.end}")
+for _name, _why in (("always rejected", "still wrong"), ("never tested", "Verification missing")):
+    check(f"critic, a part that is {_name}: Iterations is the limit, the reason is named",
+          _parts[_name][0] == 2 and len(_parts[_name][1]) == 1 and _parts[_name][1][0].startswith("hard_stop") and _why in _parts[_name][1][0],
+          repr(_parts[_name]))
+check("critic: the rounds count for each part", _parts["each rejected once"] == (4, ["completed "]), repr(_parts["each rejected once"]))
+_u = _untested["a text file"]
+check("critic: a text file needs no test, the approval counts",
+      _u.critic == 1 and [e.get("stop_reason") for e in _u.end] == ["completed"], f"{_u.critic} reviews, {_u.end}")
 check("Stop ends the helper too", _stopped.out and _stopped.ended == ["helper"] and _stopped.seconds < 3, repr(_stopped))
 
 from core.duo import preflight as _PF  # noqa: E402

@@ -664,11 +664,12 @@ def load_chat_images(chat_id: str) -> list[str]:
     return out
 
 
-def clear_chat_images(chat_id: str) -> None:
-    """Drop the chat's persisted image context (chat deletion / privacy)."""
+def clear_chat_images(chat_id: str, since: float = 0) -> None:
+    """Drop the chat's persisted image context (chat deletion / privacy), with
+    *since* only if it was saved after that time."""
     import shutil
     folder = _image_ctx_dir(chat_id)
-    if folder is not None:
+    if folder is not None and (not since or any(f.stat().st_mtime >= since for f in folder.glob("ctx_*"))):
         shutil.rmtree(folder, ignore_errors=True)
 
 

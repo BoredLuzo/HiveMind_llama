@@ -7,8 +7,10 @@ import re
 import sys
 import tempfile
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -25,12 +27,16 @@ st.SETTINGS_FILE = sessions.with_name(sessions.name + "_settings.json")
 import server as srv  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from context.chat import _load_chat_context, _mutate_chat_context, history_seed, init_chat_context  # noqa: E402
+from context.chat import (  # noqa: E402
+    _load_chat_context, _mutate_chat_context, history_seed, init_chat_context, load_chat_images, save_chat_images)
 from core import chat_rewind, chat_run  # noqa: E402
+from hive_functions.hivemind_feature.ast_tools import edit_ast_file  # noqa: E402
+from hivemind_gateway.bridge import RunBridge  # noqa: E402
 from infra import run_control as RC  # noqa: E402
 from routers import chats as C  # noqa: E402
 from tests import test_ui_playwright_smoke as smoke  # noqa: E402
 from tests._harness import Harness  # noqa: E402
+from tools.handlers import _shared, code_intel  # noqa: E402
 from tools.workspace import get_transaction, new_transaction  # noqa: E402
 
 init_chat_context(sessions, C._chats_cache, C._cache_lock)  # as the server does when it starts
@@ -121,7 +127,7 @@ def three_turns():
 
 def back(cid, at, with_files=True, **more):
     chat = api.get(f"/chats/{cid}")
-    asked = [m["ts"] for m in chat.json()["messages"] if m["role"] == "user"] if chat.is_success and cid != ".." else []
+    asked = [m.get("ts") for m in chat.json()["messages"] if m["role"] == "user"] if chat.is_success and cid != ".." else []
     return api.post(f"/chats/{cid}/rewind", json={
         "at": at, "nth": asked.index(at) if at in asked else 0, "files": with_files, **more})
 
@@ -156,6 +162,30 @@ r = back(cid, 2000).json()
 check("2a. a file you changed since stays yours and is named",
       files()["hello.py"] == "my own work\n" and names(f["path"] for f in r["left"]) == ["hello.py"]
       and "changed since" in r["left"][0]["keep"] and names(r["restored"]) == ["new.py", "old.py"], repr(r))
+
+
+
+def my_work_between():
+    """Run 1 writes two files, the user goes on in them, run 2 writes them again."""
+    (ws / "hello.py").write_bytes(b"one\n")
+    (ws / "made.py").unlink(missing_ok=True)
+    cid = ask("", 1000, "make it")
+    run(cid, ("hello.py", "run 1\n"), ("made.py", "run 1\n"))
+    for name in ("hello.py", "made.py"):
+        (ws / name).write_bytes(b"my own work\n")
+    answer(cid, "a1")
+    ask(cid, 2000, "go on")
+    run(cid, ("hello.py", "run 2\n"), ("made.py", "run 2\n"))
+    return cid
+
+
+r = back(my_work_between(), 1000).json()
+check("2b. nor is your work between two runs lost: such a file stays and is named",
+      files().get("hello.py") == files().get("made.py") == "run 2\n" and names(f["path"] for f in r["left"]) == ["hello.py", "made.py"]
+      and all("between" in f["keep"] for f in r["left"]), repr((r, files())))
+back(my_work_between(), 2000)
+check("2c. back to before the second run it is there again", files().get("hello.py") == files().get("made.py") == "my own work\n", repr(files()))
+(ws / "made.py").unlink(missing_ok=True)
 
 cid = three_turns()
 back(cid, 3000, with_files=False)
@@ -215,6 +245,62 @@ check("5c. an unknown message or a wrong value changes nothing",
 cid = ask(ask("", 1000, "old chat"), 1000, "same time")
 r = back(cid, 1000, nth=1)
 check("5d. of two messages with the same time the asked one is meant", texts(cid) == ["old chat"], r.text)
+
+
+
+class _Hive:
+    """What the phone gateway talks to: the real chat routes."""
+    async def get_chat(self, cid):
+        return api.get(f"/chats/{cid}")
+
+    async def put_chat_messages(self, cid, messages, rev):
+        return api.put(f"/chats/{cid}", json={"messages": messages, "base_rev": rev})
+
+
+def now():
+    time.sleep(0.02)
+    return int(time.time() * 1000)
+
+
+def asked(cid):
+    return [m.get("ts") for m in api.get(f"/chats/{cid}").json()["messages"] if m["role"] == "user"]
+
+
+cid = ask("", 1000, "at the desk")
+run(cid, ("mine.txt", "desk\n"))
+answer(cid, "a1")
+asyncio.run(RunBridge._write_turn(SimpleNamespace(hive=_Hive()), cid, {"role": "user", "content": "from the phone"}))
+run(cid, ("mine.txt", "phone\n"))
+r = back(cid, asked(cid)[-1])
+check("5e. a message from the phone has its own run", r.status_code == 200 and files()["mine.txt"] == "desk\n", f"{r.text} {files()}")
+
+cid = ask("", 1000, "saved")
+run(cid, ("mine.txt", "saved\n"))
+answer(cid, "a1")
+sent = now()
+run(cid, ("mine.txt", "not saved\n"))      # auto-save is off: the message comes into the saved chat later
+later = now()
+ask(cid, sent, "saved only now")
+check("5f. so has a message that was not saved before its run",
+      len(api.get(f"/chats/{cid}/rewind", params={"at": later}).json()["files"]) == 0
+      and back(cid, sent).status_code == 200 and files()["mine.txt"] == "saved\n", repr(files()))
+
+cid, png = ask("", now(), "look at this"), "data:image/png;base64,iVBORw0KGgo="
+save_chat_images(cid, [png])
+second = now()
+ask(cid, second, "and now")
+back(cid, second)
+kept = len(load_chat_images(cid))
+back(cid, asked(cid)[0])
+check("5g. a picture from before the message stays, one from after it goes", (kept, len(load_chat_images(cid))) == (1, 0), repr(kept))
+
+(ws / "tree.py").write_bytes(b"def f():\n    return 1\n")
+_shared.edit_ast_file, tx = edit_ast_file, new_transaction()
+tx.begin()
+said = asyncio.run(code_intel._inline_tool_edit_ast(
+    {"path": "tree.py", "target_type": "function", "target_name": "f", "new_code": "def f():\n    return 2\n"}, ws, str(ws)))
+check("5h. edit_ast copies the file first, like the other tools",
+      "return 2" in files()["tree.py"] and names(tx.run_start) == ["tree.py"], f"{said[:80]} {tx.run_start}")
 
 chat_rewind._MAX_FILE = 3
 cid = ask("", 1000, "big")

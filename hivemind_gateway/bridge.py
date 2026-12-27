@@ -326,6 +326,8 @@ class RunBridge(_BridgeVoiceMixin, _BridgeRelayMixin, _BridgeFollowupMixin,
     async def _write_turn(self, chat_id: str, turn: dict) -> int:
         """Append one turn to the main json with CAS. 409 => adopt the
         server's messages, re-append ours, retry once. Returns the rev."""
+        if turn.get("role") == "user":
+            turn = {"ts": int(time.time() * 1000), **turn}      # as the page does
         r = await self.hive.get_chat(chat_id)
         r.raise_for_status()
         chat = r.json()

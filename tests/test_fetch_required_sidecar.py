@@ -142,4 +142,13 @@ with tempfile.TemporaryDirectory() as _td, mock.patch("builtins.input", lambda *
     check("the question before a large file answers None on no",
           fm.download_file("demo/demo", {"path": MAIN, "size": 9 * 1024 ** 3}, Path(_td), False) is None)
 
+with tempfile.TemporaryDirectory() as _td, contextlib.redirect_stdout(io.StringIO()):
+    _there = {n: Path(_td) / n for n in ("other.gguf", "same.gguf")}
+    _there["other.gguf"].write_bytes(b"other")
+    _there["same.gguf"].write_bytes(b"table")
+    with mock.patch.object(fm, "_hf_lfs_sha256", lambda *_a: hashlib.sha256(b"table").hexdigest()):
+        _linked = fm._link_same_file("demo/demo", {"path": "t.gguf", "size": 5}, Path(_td) / "new.gguf", _there)
+    check("a file that is already there is found among several of the same size",
+          _linked and (Path(_td) / "new.gguf").read_bytes() == b"table")
+
 sys.exit(h.finish("fetch_required_sidecar"))

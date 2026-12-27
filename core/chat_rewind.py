@@ -3,8 +3,9 @@ its later runs changed.
 
 The tools copy a file before they change it (tools/workspace.py). At the end
 of a run those copies are kept next to the chat, together with what the file
-looked like when the run was over. A file that looks different by now was
-changed by someone else since, so it is named and left alone. What a shell
+looked like when the run was over. A file that looks different by now, or did
+when the next run came to it, was changed by someone else, so it is named and
+left alone. What a shell
 command changes is not known here. Off by default (chat_rewind_enabled).
 """
 from __future__ import annotations
@@ -60,12 +61,13 @@ def _read(path: str) -> bytes | None:
 
 
 def prompt_time(chat_id: str) -> int:
-    """The time of the newest message of the user: the mark of the run that
-    answers it. The saved chat has it, so no other clock is involved."""
+    """The mark of a run: the time of the message it answers, which is the last
+    one in the saved chat. If the last one is another (the prompt is not saved
+    yet, a run goes on without one), the run belongs to this moment."""
     from context.chat import _read_chat_json
-    for msg in reversed((_read_chat_json(chat_id) or {}).get("messages") or []):
-        if msg.get("role") == "user" and msg.get("ts"):
-            return int(msg["ts"])
+    msgs = (_read_chat_json(chat_id) or {}).get("messages") or [{}]
+    if msgs[-1].get("role") == "user" and msgs[-1].get("ts"):
+        return int(msgs[-1]["ts"])
     return int(time.time() * 1000)
 
 
@@ -96,10 +98,13 @@ def changed_files(chat_id: str, at: int) -> list[dict]:
     copy that belongs to it and, if it has to stay as it is, the reason."""
     first: dict[str, str | None] = {}
     last: dict[str, str] = {}
+    between: set[str] = set()
     for run in _load(chat_id):
         if run["at"] >= at:
             for path, f in run["files"].items():
                 first.setdefault(path, f["before"])
+                if last.get(path, f["before"]) != f["before"]:
+                    between.add(path)
                 last[path] = f["after"]
     out = []
     for path, before in first.items():
@@ -115,6 +120,8 @@ def changed_files(chat_id: str, at: int) -> list[dict]:
             keep = "too large, there is no copy"
         elif now != last[path]:
             keep = "changed since the run"
+        elif path in between:
+            keep = "changed by someone else between two runs"
         out.append({"path": path, "before": before, "keep": keep})
     return out
 
@@ -148,9 +155,9 @@ def restore_files(chat_id: str, at: int) -> dict:
     return {"restored": restored, "left": left}
 
 
-def forget_after_cut(chat_id: str) -> None:
+def forget_after_cut(chat_id: str, at: int) -> None:
     """What the chat remembers besides its messages came from the removed part
-    too: last run, resume point, explored files, pictures."""
+    too: last run, resume point, explored files, pictures since *at*."""
     from context.chat import _mutate_chat_context, clear_chat_images
     from context.pause_state import clear_pause_state
 
@@ -160,4 +167,4 @@ def forget_after_cut(chat_id: str) -> None:
 
     _mutate_chat_context(chat_id, _only_lasting)
     clear_pause_state(chat_id)
-    clear_chat_images(chat_id)
+    clear_chat_images(chat_id, since=at / 1000)

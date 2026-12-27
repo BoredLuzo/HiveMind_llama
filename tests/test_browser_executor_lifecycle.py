@@ -286,6 +286,12 @@ class _Browser:
         self.pages.append(page)
         return page
 
+    def new_browser_cdp_session(self):
+        self.hops = SimpleNamespace(handlers={}, sent=[])
+        self.hops.on = self.hops.handlers.__setitem__
+        self.hops.send = lambda method, params: self.hops.sent.append(method)
+        return self.hops
+
     def close(self):
         self.closed += 1
 
@@ -327,6 +333,8 @@ with mock.patch.dict(sys.modules, _fake_playwright(_pw)):
               "--disable-dev-shm-usage"]}], str(_pw.launches))
     check("5c the route guard is wired on the browser context",
           _ctx1.routes == [("**/*", _tb._apply_route_guard)])
+    check("5c2 every request of the browser is checked before it is sent",
+          "Fetch.requestPaused" in _br1.hops.handlers and _br1.hops.sent == ["Fetch.enable"])
     check("5d the popup handler is registered on the context 'page' event",
           _ctx1.handlers.get("page") is _tb._close_unexpected_popup)
     check("5e console / pageerror listeners and the rAF init script are attached",

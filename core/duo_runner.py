@@ -296,6 +296,7 @@ BRIEFING_OFF = "off"
 
 # PREFLIGHT-EXTRACT (1.4.x): the module-level helpers live in core/duo/preflight.py.
 from core.duo.preflight import (
+    verification_missing,
     stuck_handler,
     plan_emit_fn,
     plan_aborted_fn,
@@ -1274,7 +1275,7 @@ async def _duo_critic_review(
     coder_mdl, coder_out, critic_mdl, _ws_str, _di, _subtask,
     _duo_critic_sys, _duo_critic_temp, _duo_critic_tok,
     _critic_profile, _critic_thinking, _critic_tools_enabled,
-    _verify_mutation_serial,
+    _verify_mutation_serial, _written_files,
 ):
     # CODE-MOTION (duo-runner-split): the critic section (input build,
     # tool-capable variant, plain variant, TUNE/JSON verdict parse,
@@ -1472,8 +1473,7 @@ async def _duo_critic_review(
         final_verdict  = _critic_verdict.get("verdict", "")
         _approved      = bool(_critic_verdict.get("approved", False))
         _verify_gate_blocked = False
-        if (getattr(getattr(ctx, "duo_config", None), "test_feedback_final", True)
-                and _verify_mutation_serial > _verify_last_ok_serial):
+        if verification_missing(ctx, _verify_mutation_serial, _verify_last_ok_serial, _written_files):
             _verify_gate_blocked = True
             _verify_issue = "Verification missing: run_bash must pass after the latest file changes."
             if _verify_issue not in critic_issues:
@@ -4028,9 +4028,12 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         # It reads the loop locals through cells, so per-iteration
         # rebinds stay visible - same semantics as the inline statements
         # it replaced (order preserved: increment -> reset -> halt).
+        _rejections = 0     # of the part at hand; Iterations is the limit
+
         def _advance_chunk() -> None:
-            nonlocal _di
+            nonlocal _di, _rejections
             _di += 1
+            _rejections = 0
             _cs.reset_test_retries()
             _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files,
                      _di, _loop_items, _n_items, "chunk_checkpoint")
@@ -5930,6 +5933,9 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 and not critic_issues
                 and _coder_lines < _auto_approve_limit    # short output
                 and _total_edit_lines <= _auto_approve_limit
+                # without parts this approval ends the run, so nothing may be open
+                and (_subtask or not verification_missing(
+                    ctx, _verify_mutation_serial, _verify_last_ok_serial, _written_files))
             )
             if _auto_approve:
                 critic_issues = []
@@ -5965,7 +5971,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _duo_critic_sys=_duo_critic_sys, _duo_critic_temp=_duo_critic_temp,
                     _duo_critic_tok=_duo_critic_tok, _critic_profile=_critic_profile,
                     _critic_thinking=_critic_thinking, _critic_tools_enabled=_critic_tools_enabled,
-                    _verify_mutation_serial=_verify_mutation_serial,
+                    _verify_mutation_serial=_verify_mutation_serial, _written_files=_written_files,
                 ):
                     yield _ev
             finally:
@@ -5983,6 +5989,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             # same approval as every other; `_is_last` only removes the
             # continue-to-next-chunk part, not the gate.
             _can_finish_round = _approved and not _verify_gate_blocked
+            _rejections += not _can_finish_round
             if _can_finish_round:
                 _ac_out_d: dict = {}
                 async for _ac_ev in _duo_handle_approved_chunk(
@@ -6008,14 +6015,18 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _advance_chunk()
                 if _ac_act in ("break", "advance_break"):
                     break
-            elif _verify_gate_blocked:
+            elif _rejections >= duo_rounds:
+                _duo_hard_stop = True
+                ctx.stop_detail = "The reviewer did not approve the result: " + "; ".join(map(str, critic_issues))[:600]
+                break
+            elif _verify_gate_blocked and _subtask:
                 # Rollback/override policy moved verbatim into
                 # core/duo_finish_round.py; the runner keeps the emit loop
                 # and the fall-through to the next round (no _di bump).
                 _rf = _finish_round_verification_blocked(_cs, _subtask)
                 for _ev in _rf.events:
                     yield await ctx.emit(_ev)
-            elif _subtask and not _approved:
+            elif _subtask:
                 _rf = _finish_round_critic_rejected(
                     _cs, _subtask, _di, _n_items, critic_issues)
                 for _ev in _rf.events:
@@ -6023,9 +6034,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 critic_issues = _rf.critic_issues  # cleared by set_critic_fix_override
             else:  # no parts: the next round starts with what the reviewer said
                 yield await ctx.emit({"type": "status", "content": f"\u21bb Round {_di + 1}/{_n_items}: issues found"})
-                if _is_last:
-                    _duo_hard_stop = True
-                    ctx.stop_detail = "The reviewer did not approve the result: " + "; ".join(map(str, critic_issues))[:600]
                 _di += 1
 
         # SPLIT 2.3 (2026-11-05): run-timeout token + final verification hard

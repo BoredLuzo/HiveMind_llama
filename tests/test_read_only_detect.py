@@ -93,6 +93,24 @@ def main():
             "Review app.py and make a list of what is wrong. Do not modify anything."), 1):
         _check(f"E{_i} a question without a change", _text, True)
 
+    for _i, _text in enumerate((
+            "Make the config field read-only.",
+            "Set this file to read-only.",
+            "Turn the input box read-only",
+            "Keep the database read-only, migrate the UI",
+            "Please mark the volume read-only.",
+            "Make sure the endpoint is read-only",
+            "Configure the mount as read-only.",
+            "Don't touch the code in utils.py, speed up the tests",
+            "Migrate the settings page, no changes to the API"), 1):
+        _check(f"F{_i} making something read-only is a change", _text, False)
+    for _i, _text in enumerate((
+            "Analyze the bug, no edits",
+            "Look at the diff, don't make changes",
+            "Explain what is wrong, do not touch the repo",
+            "Read-only: what does app.py do?"), 1):
+        _check(f"G{_i} other words for only looking", _text, True)
+
     print(f"\n=== Results: {passed} passed, {failed} failed ===")
     return failed
 

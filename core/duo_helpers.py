@@ -232,15 +232,16 @@ _READONLY_CODER_NOTE = (
 )
 
 # The phrase has to mean the whole request: "do not modify anything", "read-only
-# please". "Do not modify the tests" or "add a read-only mode" say something
-# about one part of a change (2026-12-27: seven of seven such tasks lost all
-# writing tools).
+# please". "Do not modify the tests" or "make the field read-only" say something
+# about one part of a change, and a miss is harmless: the model reads it too.
+_CLAUSE_END = r"\s*(?=[.,;:!?)\n]|$)"
 _READ_ONLY_RE = re.compile(
     r"\b(?:do not|don'?t|never|without) (?:writ|modify|chang|edit|touch)\w* "
-    r"(?:anything(?! else)|any(?: \w+)? files?|files\b|(?:(?:any|the|my) )?code\b(?! of))"
+    r"(?:anything(?! else)|any(?: \w+)? files?|files\b|(?:(?:any|the|my) )?(?:code|repo)" + _CLAUSE_END + ")"
+    r"|\b(?:do not|don'?t|never|without) mak(?:e|ing) (?:any )?changes" + _CLAUSE_END +
     r"|\bread-?only (?:request|session|task|question|review|analysis|audit)\b"
     r"|\bin read-?only mode\b"
-    r"|\bread-?only(?: please)?\s*(?=[.,;:!)\n]|$)",
+    r"|(?:^|[.,;:(\n])\s*(?:read-?only|no (?:edits|changes))(?: please)?" + _CLAUSE_END,
     re.IGNORECASE,
 )
 

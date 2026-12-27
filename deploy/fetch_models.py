@@ -787,13 +787,14 @@ def _link_same_file(repo: str, f: dict, dest: Path, local_files: dict[str, Path]
     """Two models can share a file, such as an n-gram table: when it is already
     there (same sha256), it gets a second name, without download or disk space."""
     size = int(f.get("size") or 0)
-    twin = next((p for p in local_files.values() if size and p.is_file() and p.stat().st_size == size), None)
-    if twin is None or dest.exists():
+    same_size = [p for p in local_files.values() if size and p.is_file() and p.stat().st_size == size]
+    if not same_size or dest.exists():
         return False
-    print(f"    Comparing with {twin.name}, which has the same size...")
+    print(f"    Comparing with {', '.join(p.name for p in same_size)}: same size...")
     sha256 = _hf_lfs_sha256(repo, str(f["path"])).lower()
     try:
-        if not sha256 or _sha256_file(twin) != sha256:
+        twin = next((p for p in same_size if sha256 and _sha256_file(p) == sha256), None)
+        if twin is None:
             return False
         os.link(twin, dest)
     except OSError:  # another drive or a file system without links

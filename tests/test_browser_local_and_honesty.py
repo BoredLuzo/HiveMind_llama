@@ -14,6 +14,7 @@ This suite pins the three fixes (no playwright launch needed).
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -162,6 +163,83 @@ for _what, _away in (("the internet", SITE), ("the private network", "http://192
 _p = _Page(SITE)
 _act(_p, action="navigate", url="http://127.0.0.1:5173/")
 check("a page that stays local works as before", "local" in _act(_p, action="snapshot"))
+
+
+def _real_browser() -> None:
+    """Every way a page can follow a redirect to a port that is closed for it."""
+    import http.server
+    import threading
+    try:
+        from playwright.sync_api import Error, sync_playwright
+        with sync_playwright() as pw:
+            pw.chromium.launch().close()
+    except (ImportError, Error) as exc:
+        check("a real browser is available", os.environ.get("HIVEMIND_REQUIRE_PLAYWRIGHT") != "1", str(exc)[:80])
+        return
+    reached = []
+
+    def serve(answer) -> int:
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                to, body = answer(self.path)
+                self.send_response(302 if to else 200)
+                self.send_header("Location", to) if to else None
+                self.send_header("Content-Type", "text/javascript" if self.path == "/w.js" else "text/html")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *_a):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server.server_address[1]
+
+    ask = "fetch('/away?%s').then(r => r.text()).catch(() => 'nothing')"
+    pages = {"/ok": "<p>fine</p>", "/frame": "<p>page</p><iframe src='/away'></iframe>",
+             "/w.js": ask % "w" + ".then(postMessage)",
+             "/worker": "<p id=o>-</p><script>new Worker('/w.js').onmessage = e => o.textContent = e.data</script>"}
+    closed = serve(lambda path: (reached.append(path), ("http://127.0.0.1:%d/ok" % dev if path == "/back" else "", "SECRET"))[1])
+    dev = serve(lambda path: (f"http://127.0.0.1:{closed}/secret" if path.startswith("/away") else
+                              f"http://127.0.0.1:{closed}/back" if path == "/bounce" else "/ok" if path == "/moved" else "",
+                              pages.get(path, "")))
+
+    def go(**args) -> str:
+        try:
+            return _B._dispatch(args, None)
+        except Error as exc:
+            return f"[browser error] {exc}"
+
+    base = f"http://127.0.0.1:{dev}"
+    try:
+        with mock.patch.object(_B, "_internal_loopback_ports", lambda: frozenset({closed})):
+            check("a redirect on the allowed server works", "fine" in go(action="navigate", url=base + "/moved"))
+            said = go(action="navigate", url=base + "/away") + go(action="snapshot")
+            check("a redirect to a closed port is not followed, and the reason is told", not reached and "reserved by HiveMind" in said, said[:300])
+            go(action="navigate", url=base + "/bounce")
+            check("nor one that would come back", not reached, repr(reached))
+            for path in ("/frame", "/worker"):
+                go(action="navigate", url=base + path)
+                _B._page.wait_for_timeout(400)
+            check("nor one in a frame or a worker", not reached, repr(reached))
+            go(action="navigate", url=base + "/ok")
+            said = go(action="evaluate", script=ask % "e", js=ask % "e")
+            check("nor one that a script of the page asks for", not reached and "SECRET" not in said, f"{reached} {said[:200]}")
+            page = _B._page
+            go(action="navigate", url=base + "/ok")
+            page.evaluate("u => { location.href = u }", f"http://127.0.0.1:{closed}/")
+            page.wait_for_timeout(200)
+            said = go(action="snapshot")
+            check("a page that goes to a closed port by itself stays where it is, the reason is told once",
+                  not reached and "fine" in said and said.count("was blocked") == 1, f"{reached} {said[:300]}")
+    finally:
+        _B._dispatch({"action": "close"}, None)
+        _B._pageerrors.clear()
+        _B._console_msgs.clear()
+
+
+_real_browser()
 
 
 # ── 3. completion honesty with open blockers ────────────────────────────

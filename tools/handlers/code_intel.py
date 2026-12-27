@@ -13,6 +13,7 @@ from utils.file import (
     filter_secret_search_rows,
 )
 from tools.errors import tool_error_response as _tool_error_response
+from tools.workspace import get_transaction
 import asyncio
 import fnmatch
 import os
@@ -139,6 +140,7 @@ async def _inline_tool_edit_ast(args: dict, workspace: Path, workspace_lock: str
             "EDIT_AST_UNAVAILABLE",
             "edit_ast: runtime dependencies not initialized.",
             tool="edit_ast" )
+    get_transaction().capture_before(p)
     ok, msg = await asyncio.to_thread(_ast_fn, p, target_type, target_name, new_code)
     if not ok:
         return msg

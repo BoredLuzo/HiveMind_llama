@@ -11,7 +11,7 @@ import dataclasses
 
 import logging
 
-from core.duo.preflight import needs_test_verification
+from core.duo.preflight import verification_missing
 from core.run_context import is_ctx_aborted
 
 logger = logging.getLogger("hivemind.duo")
@@ -44,9 +44,7 @@ async def _duo_final_verify_gate(ctx, ps):
     # unverified writes -> block correctly (true-positive protection,
     # written_files=[]-true-positives) must not slip through.
     if (
-        getattr(getattr(ctx, "duo_config", None), "test_feedback_final", True)
-        and ps._verify_mutation_serial > ps._verify_last_ok_serial
-        and needs_test_verification(ps._written_files)
+        verification_missing(ctx, ps._verify_mutation_serial, ps._verify_last_ok_serial, ps._written_files)
         and not is_ctx_aborted(ctx)
         and not ps._verify_warned
     ):
@@ -78,9 +76,7 @@ async def _duo_final_verify_gate(ctx, ps):
                 halt_reason="verification_required",
                 pending_send_files=list(ps._pending_send_files),
             )
-    elif (getattr(getattr(ctx, "duo_config", None), "test_feedback_final", True)
-          and ps._verify_mutation_serial > ps._verify_last_ok_serial
-          and needs_test_verification(ps._written_files)
+    elif (verification_missing(ctx, ps._verify_mutation_serial, ps._verify_last_ok_serial, ps._written_files)
           and not is_ctx_aborted(ctx)):
         logger.warning(
             "[VERIFY-GATE-FINAL] no hard stop (coder warned): written_files=%d _verify_warned=True (A-P0-2 fallback)",
