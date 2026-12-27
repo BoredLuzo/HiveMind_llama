@@ -1760,6 +1760,13 @@ def main() -> int:
                 zero_ui = page.evaluate("""async () => { await loadSettings();
                     return [S.duoPlannerMaxTokens, document.getElementById('duo-planner-maxtokens-inp').value,
                             document.getElementById('lsp-idle-input').value]; }""")
+                planner_rows = []
+                for _planner_on in (False, True):
+                    payloads["settings"] = dict(_keep_settings, duo_planner_enabled=_planner_on)
+                    planner_rows.append(page.evaluate("""async () => { await loadSettings();
+                        return ['duo-plan-approval-row', 'duo-chunking-row'].map(id => document.getElementById(id).style.display !== 'none'); }"""))
+                check("8j2c. the rows below the planner follow it when the page loads, not only on a click",
+                      planner_rows == [[False, False], [True, True]], repr(planner_rows))
                 payloads["settings"] = _keep_settings
                 page.evaluate("loadSettings()")
                 check("8j3. a saved 0 (no output limit, never close) is shown as 0",

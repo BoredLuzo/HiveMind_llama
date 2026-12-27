@@ -1109,6 +1109,7 @@ async function loadSettings() {
     : (!!(s.duo_soft_planner) || S.duoChunking);  // migration: old value as default
         var _plannerTog = document.getElementById('duo-planner-toggle');
         if (_plannerTog) { _plannerTog.checked = S.duoPlannerEnabled; }
+    updatePlannerHint();
     S.duoCodingMode = s.duo_coding_mode !== false;   // default true
     S.duoPreExplore  = s.duo_pre_explore   || false;
     S.duoPreExploreMaxTools = s.duo_pre_explore_max_tools || 12;

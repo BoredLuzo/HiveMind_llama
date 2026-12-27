@@ -14,6 +14,7 @@
 - **A mistake in a file of `model_configs/user/` stays with that file.** A wrong value, such as a list instead of an object or a port that is no number, is named by *Rescan GGUFs* and the file is left out. Files saved with a byte order mark work, and two files for one model are named. A file that cannot be read is no longer written over by a save, and on Linux an engine without the right to run is named with the command that helps.
 - **The closing text of a run in several parts is about the whole run.** The last part spoke only of itself and could end with "no changes needed" although an earlier part had changed files.
 - **A redirect no longer leads the browser tool to a blocked address,** such as the private network or HiveMind itself. The guard saw only the first address. A link that is blocked now says why, the open page stays.
+- **Chunking is no longer offered while the planner is off.** The row was there after every page load and went away only when the planner was switched.
 - **Settings are saved again after quick changes.** Three changes within a moment, while the server was slow to answer, left the page in a state in which it saved no setting at all until it was reloaded.
 - **"Speech to text": the chosen model stays chosen.** The list jumped back to the old model, Download could fetch the wrong one, and "(not installed)" stayed after a download. Threads and the longest recording are shown as you saved them.
 
