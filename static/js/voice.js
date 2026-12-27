@@ -56,6 +56,11 @@ function _voiceErrorText(j) {
   return map[code] || (j.error || code || 'unknown error');
 }
 
+// A change in the card: save it, then show what the server makes of it.
+function _voiceSave(patch) {
+  return postSettings(patch).then(_voiceCardRefresh);
+}
+
 async function _voiceCardRefresh() {
   var box = document.getElementById('stt-options');
   var on = !!(S && S.sttEnabled);
@@ -79,20 +84,14 @@ async function _voiceCardRefresh() {
     var st = await r.json();
     if (modelSel && st.available_models) {
       var want = S.sttModel || st.model;
-      if (modelSel.options.length !== st.available_models.length) {
-        modelSel.innerHTML = '';
-        st.available_models.forEach(function (m) {
-          var o = document.createElement('option');
-          o.value = m.key;
-          if (m.key === 'audio_slot' || m.key === 'custom_http' || m.downloadable === false) {
-            o.textContent = m.label + (m.installed ? ' (ready)' : '');
-          } else {
-            o.textContent = m.label + ' - ' + Math.round(m.size_mb) + ' MB' +
-              (m.installed ? '' : ' (not installed)');
-          }
-          modelSel.appendChild(o);
-        });
-      }
+      st.available_models.forEach(function (m, i) {  // in place: the list may be open
+        var o = modelSel.options[i] || modelSel.appendChild(document.createElement('option'));
+        var text = m.downloadable === false
+          ? m.label + (m.installed ? ' (ready)' : '')
+          : m.label + ' - ' + Math.round(m.size_mb) + ' MB' + (m.installed ? '' : ' (not installed)');
+        o.value = m.key;
+        if (o.textContent !== text) o.textContent = text;
+      });
       if (want) modelSel.value = want;
       // MODEL-HINT (2026-10-18): the dropdown lists the whole tier table, which
       // reads as "why are these not downloaded?". Say it: one default is picked
@@ -116,8 +115,9 @@ async function _voiceCardRefresh() {
       }
     }
     if (langSel) langSel.value = st.language || 'en';
-    if (thrSel) thrSel.value = String(st.threads || 0);
-    if (maxEl && !maxEl.value) maxEl.value = 300;
+    var own = S._lastSettings || {};  // the status has the threads in use, not "auto"
+    if (thrSel) thrSel.value = String(own.stt_threads || 0);
+    if (maxEl && !maxEl.value) maxEl.value = own.stt_max_seconds || 300;
     var isExternalStt = (st.model === 'audio_slot' || st.model === 'omni_slot' || st.model === 'custom_http');
     var sttCustomRow = document.getElementById('stt-custom-row');
     if (sttCustomRow) sttCustomRow.style.display = (st.model === 'custom_http') ? 'block' : 'none';
@@ -290,7 +290,8 @@ async function voiceTestMic() {
 
 
 // ── V2: push-to-talk in the chat (1.4) ──────────────────────────────────────
-// The mic button lives left of send and only exists while Speech to text is on.
+// The mic button lives left of send and only exists while Speech to text is on
+// or the Direct model can talk (_micMode).
 // Click once to record, click again to stop: the transcript is APPENDED to the
 // message box (never sent automatically), so the user can still edit it.
 var _micRec = null;
@@ -1027,12 +1028,12 @@ async function _ttsStatusRefresh() {
   _syncTtsCard();
 }
 
-// What the button does now: 'dictate' writes text, 'clip' sends the recording,
-// 'talk' holds a conversation (talk.js). The last two are for the Direct model
-// and need the switch "Direct audio to model".
+// What the button does now: 'talk' holds a conversation (talk.js) whenever the
+// Direct model can, a right click swaps it for dictation in this browser.
+// 'clip' sends the recording ("Direct audio to model"), 'dictate' writes text.
 function _micMode() {
-  if (!(S && S.sttDirectAudio)) return 'dictate';
-  if (typeof talkCapable === 'function' && talkCapable()) return 'talk';
+  if (talkCapable() && !(S.sttEnabled && _hmStorageGet('hm_mic_dictate'))) return 'talk';
+  if (!S.sttDirectAudio) return 'dictate';
   var p = (S.modelProfiles || {})[((S.currentAssignments || {}).direct || {}).model] || {};
   return p.realtime ? 'dictate' : 'clip';  // the other modes run other models: they need text
 }
@@ -1040,20 +1041,29 @@ function _micMode() {
 function _syncMicBtn() {
   var btn = document.getElementById('mic-btn');
   if (!btn) return;
-  btn.style.display = (S && S.sttEnabled) ? 'flex' : 'none';
-  var direct = !!(S && S.sttDirectAudio);
+  var mode = _micMode(), direct = mode !== 'dictate';
+  btn.style.display = (S.sttEnabled || mode === 'talk') ? 'flex' : 'none';
   if (btn.classList) btn.classList.toggle('mic-direct', direct);
   btn.style.borderColor = direct ? '#6ee7a8' : '';
   btn.title = {
-    talk: 'Talk with the model - click to start, click again to end; right-click to switch to STT',
+    talk: 'Talk with the model - click to start, click again to end'
+      + (S.sttEnabled ? '; right-click to dictate instead' : ''),
     clip: 'Direct voice to model (input_audio) - click to record, click again to send; right-click to switch to STT',
-    dictate: 'Dictate a message (STT) - click to record, click again to stop; right-click to switch to Direct Audio'
-  }[_micMode()];
+    dictate: 'Dictate a message (STT) - click to record, click again to stop; right-click to '
+      + (talkCapable() ? 'talk with the model' : 'switch to Direct Audio')
+  }[mode];
 }
 
 function voiceToggleMicMode(ev) {
   if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
-  if (!S) return false;
+  if (!S || S.talk) return false;
+  if (talkCapable()) {
+    if (!S.sttEnabled) { showStatus('To dictate, turn on "Speech to text" in the Voice card (Configs)'); return false; }
+    _hmStorageSet('hm_mic_dictate', _micMode() === 'talk' ? '1' : '');
+    _syncMicBtn();
+    showStatus(_micMode() === 'talk' ? 'Microphone: talk with the model' : 'Microphone: dictate a message');
+    return false;
+  }
   S.sttDirectAudio = !S.sttDirectAudio;
   postSettings({stt_direct_audio: S.sttDirectAudio});
   if (typeof _syncFlagCheck === 'function') _syncFlagCheck('stt-direct-audio-toggle', S.sttDirectAudio);
@@ -1083,7 +1093,8 @@ async function voiceToggleMic() {
     try { _micRec.stop(); } catch (e) { showStatus('Could not stop the recording'); }
     return;
   }
-  if (!(S && S.sttEnabled)) {
+  var mode = _micMode();
+  if (mode !== 'talk' && !S.sttEnabled) {
     showStatus('Voice is off - enable "Speech to text" in the settings first');
     return;
   }
@@ -1091,7 +1102,6 @@ async function voiceToggleMic() {
     showStatus('This browser has no microphone API');
     return;
   }
-  var mode = _micMode();
   if (mode === 'talk') { talkStart(); return; }
   try {
     try {

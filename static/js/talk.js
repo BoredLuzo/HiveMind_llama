@@ -42,9 +42,11 @@ async function talkStart() {
   S._runIsDuo = false;
   S._lastRunStats = null;
   _perfResetRuntimeState();
-  document.getElementById('mic-btn').classList.add('rec');
   _talkShow('load');
-  showStatus('Getting the model ready to talk\u2026');
+  _talkLive(false);
+  t.since = Date.now();
+  _talkWait(t);
+  t.wait = setInterval(_talkWait, 1000, t);
   try {
     var mic = await navigator.mediaDevices.getUserMedia(
       {audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
@@ -71,7 +73,19 @@ async function talkStart() {
   };
 }
 
+// Until the microphone is on, the Stop button stands for it.
+function _talkLive(on) {
+  document.getElementById('mic-btn').classList.toggle('rec', on);
+  document.getElementById('stop-btn').classList.toggle('visible', !on && !!S.talk);
+}
+
+function _talkWait(t) {
+  showStatus('Loading the model\u2026 ' + Math.round((Date.now() - t.since) / 1000)
+    + ' s. Talk once the microphone button pulses. Esc or Stop cancels.');
+}
+
 function _talkRelease(t) {
+  clearInterval(t.wait);
   if (t.ws) t.ws.close();
   if (t.mic) t.mic.getTracks().forEach(function(tr) { tr.stop(); });
   [t.inCtx, t.outCtx].forEach(function(c) { if (c && c.state !== 'closed') c.close(); });
@@ -90,7 +104,7 @@ async function talkStop(why) {
   try { sessionStorage.removeItem('hm_run_id'); } catch (e) {}
   ['approval-request-card', 'ask-user-card', 'status-el'].forEach(rmEl);
   setPauseBtnState('idle');
-  document.getElementById('mic-btn').classList.remove('rec');
+  _talkLive(false);
   document.getElementById('input').placeholder = 'Message...';
   _updateSendState();
   if (why) showStatus(why);
@@ -241,6 +255,8 @@ var _TALK_ON = {
       // connected, or the browser would not run it; it plays silence
       t.inCtx.createMediaStreamSource(t.mic).connect(node).connect(t.inCtx.destination);
       t.ready = true;
+      clearInterval(t.wait);
+      _talkLive(true);
       rmEl('status-el');
       _talkShow('listen');
     }).catch(function(e) { if (S.talk === t) talkStop('Microphone unavailable: ' + e.message); });
@@ -322,6 +338,7 @@ function _talkLetGo() {
 }
 
 function talkClick() {
+  if (!S.talk.ready) return;  // a second click out of impatience: the status says how to cancel
   var spoke = S.talk.spoke;
   S.talk.spoke = false;
   if (!spoke) talkStop();
@@ -331,7 +348,9 @@ if (typeof document !== 'undefined' && document.getElementById('mic-btn')) {
   document.getElementById('mic-btn').addEventListener('pointerdown', _talkHold);
   ['pointerup', 'pointercancel'].forEach(function(e) { window.addEventListener(e, _talkLetGo); });
   document.addEventListener('keydown', function(ev) {
-    if (ev.key !== 'Escape' || !S.talk || !(S.talk.cur || S.talk.state === 'think')) return;
+    if (ev.key !== 'Escape' || !S.talk) return;
+    if (!S.talk.ready) { talkStop('Cancelled.'); return; }
+    if (!S.talk.cur && S.talk.state !== 'think') return;
     _talkInterrupt();
     _talkShow('listen');
   });

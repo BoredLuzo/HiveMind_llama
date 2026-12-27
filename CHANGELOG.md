@@ -1,7 +1,12 @@
 ## [Unreleased]
 
 ### Added
-- **Talk with the Direct model.** A model whose engine offers `/v1/realtime` (OpenAI Realtime API) can hold a spoken conversation: the microphone stays open, talking into the voice silences it, tools work, and everything is written into the chat. Off until a model profile says `"realtime": true`. Setup: `docs/voice_setup.md`. Needs the Python package `websockets`.
+- **Talk with the Direct model.** A model whose engine offers `/v1/realtime` (OpenAI Realtime API) can hold a spoken conversation: the microphone stays open, talking into the voice silences it, tools work, and everything is written into the chat. The microphone button offers it as soon as the Direct model's profile says `"realtime": true`; a right click swaps it for dictation. Setup: `docs/voice_setup.md`. Needs the Python package `websockets`.
+- **An own engine is one file.** A profile in `model_configs/user/` can name its model file (`"gguf"`), so an entry in `models.json` is no longer needed. *Rescan GGUFs* adds it and says what is wrong with it, deleting the file removes it.
+
+### Fixed
+- **Settings are saved again after quick changes.** Three changes within a moment, while the server was slow to answer, left the page in a state in which it saved no setting at all until it was reloaded.
+- **"Speech to text": the chosen model stays chosen.** The list jumped back to the old model, Download could fetch the wrong one, and "(not installed)" stayed after a download. Threads and the longest recording are shown as you saved them.
 
 ## [1.8.9] - 2026-12-27
 

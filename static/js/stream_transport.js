@@ -2282,6 +2282,7 @@ function setStopBtnState(state) {
 }
 
 async function handleStopClick() {
+  if (S.talk) { talkStop('The conversation ended.'); return; }
   if (!S.currentRunId) return;
   switch (S._stopBtnState) {
     case 'idle':

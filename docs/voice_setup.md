@@ -6,13 +6,13 @@ downloaded, started or recorded until you enable it.
 | Piece | What it costs | Who fetches it |
 |---|---|---|
 | Audio codecs (`soundfile`, `numpy`) | ~20 MB wheels | **the installer** (`pyproject.toml` `[voice]` extra via `uv sync`, fallback `requirements.txt`) — also used by Underdog Woof |
-| Speech-to-text engine + model | ~21 MB binaries + 74–465 MB model | **you choose**: installer step `[8/9]`, `deploy\setup_voice.bat`, or Download in *Settings → Voice* |
+| Speech-to-text engine + model | ~21 MB binaries + 74–465 MB model | **you choose**: installer step `[8/9]`, `deploy\setup_voice.bat`, or Download in *Configs → Voice* |
 | Text-to-speech (Pocket TTS, default) | PyTorch CPU in `uv`'s cache (~200 MB) + ~200 MB model | **you choose**: installer step `[8/9]` (`--tts`/`--both`), `deploy\setup_voice.bat --tts`, or first request; needs `hf auth login` (gated) |
 | Text-to-speech (Underdog Woof, optional) | ~41 MB (`woof_int8.npz` + pure-NumPy runtime) in `voice_models/underdog_woof/` | **you choose**: *Voice model* → `Underdog Woof` + *Download (~41 MB)*, `deploy\setup_voice.bat --woof`, or first synthesis (**no PyTorch, no HF token**, non-commercial) |
 
 Full guide for gated Hugging Face downloads (accepting the gate, token types, `HF_TOKEN`, systemd, 401/403 troubleshooting): [huggingface_token.md](huggingface_token.md).
 
-The installer asks once (`[1]` STT only, `[2]` STT + TTS, `[3]` TTS only, `[4]` Skip; when TTS is chosen, `[W]` Underdog Woof, `[P]` Pocket TTS, or `[B]` Both); add STT, Pocket TTS, or Underdog Woof any time later via `deploy\setup_voice.bat` or *Settings → Voice* (`stt/`, `voice_models/underdog_woof/`, `logs/pocket_tts.log`, plus `uv`/HF caches; overridable via `HIVEMIND_STT_DIR`, `HIVEMIND_WOOF_DIR`, `HIVEMIND_TTS_URL`).
+The installer asks once (`[1]` STT only, `[2]` STT + TTS, `[3]` TTS only, `[4]` Skip; when TTS is chosen, `[W]` Underdog Woof, `[P]` Pocket TTS, or `[B]` Both); add STT, Pocket TTS, or Underdog Woof any time later via `deploy\setup_voice.bat` or *Configs → Voice* (`stt/`, `voice_models/underdog_woof/`, `logs/pocket_tts.log`, plus `uv`/HF caches; overridable via `HIVEMIND_STT_DIR`, `HIVEMIND_WOOF_DIR`, `HIVEMIND_TTS_URL`).
 
 ## Speech to text
 
@@ -43,13 +43,13 @@ speech) or `--both`; env equivalents `HIVEMIND_VOICE=1` / `HIVEMIND_TTS=1`.
 Underdog Woof, because a service install cannot walk you through the Pocket TTS
 login. A local install uses `deploy/setup_voice.sh` with the options listed above.
 
-Then: *Settings → Voice → Speech to text*. A Telegram voice note works once
+Then: *Configs → Voice → Speech to text*. A Telegram voice note works once
 `voice_in = true` in `gateway.toml` (or the switch in *Settings → Telegram
 Gateway*).
 
 ## Text to speech
 
-HiveMind supports two opt-in local CPU backends under *Settings → Voice → Text
+HiveMind supports two opt-in local CPU backends under *Configs → Voice → Text
 to speech*:
 
 ### Option A: Pocket TTS (default)
@@ -59,7 +59,7 @@ PyTorch and fetch the model, but not accept the terms for you:
 
 1. `hf auth login` (once, with your Hugging Face account) and accept the terms on
    <https://huggingface.co/kyutai/pocket-tts>.
-2. *Settings → Voice → Text to speech*: keep *Voice model* on `Pocket TTS`, pick a
+2. *Configs → Voice → Text to speech*: keep *Voice model* on `Pocket TTS`, pick a
    voice (default `anna`; `cosette` is non-commercial — see
    [voice_licenses.md](voice_licenses.md)), speed (`1.08`), and volume (`1.0`).
 3. First request starts `uvx --python 3.12 pocket-tts serve` in an isolated cache
@@ -67,7 +67,7 @@ PyTorch and fetch the model, but not accept the terms for you:
 
 ### Option B: Underdog Woof (pure NumPy, ~41 MB, no token)
 
-1. In *Settings → Voice → Text to speech*, set *Voice model* to `Underdog Woof`
+1. In *Configs → Voice → Text to speech*, set *Voice model* to `Underdog Woof`
    and click *Download (~41 MB)* (or run `deploy\setup_voice.bat --woof`).
 2. Pick `juno` (default) or `mira`, speed, and volume.
 3. No Hugging Face login, PyTorch, or sidecar process needed —
@@ -89,9 +89,9 @@ HiveMind can connect to any custom local or OpenAI-compatible voice server witho
 
 ### Custom TTS / STT HTTP endpoints (`custom_http`)
 
-- **TTS** (*Settings → Voice → Voice model → `Custom TTS Engine (OpenAI-compatible HTTP)`*):
+- **TTS** (*Configs → Voice → Voice model → `Custom TTS Engine (OpenAI-compatible HTTP)`*):
   Set **Custom TTS URL** (e.g. `http://127.0.0.1:8880` for Kokoro-FastAPI, OpenedAI-Speech, Chatterbox, Piper HTTP, or any custom server), optional **Custom TTS model** (default `tts-1`), and **Custom voice ID** (e.g. `alloy`, `af_bella`, `female`). HiveMind sends `POST /v1/audio/speech` with `{"model", "input", "voice", "response_format": "wav", "language"}` and applies WSOLA speed adjustment and Opus encoding as usual. Optional bearer auth can be provided via `HIVEMIND_CUSTOM_TTS_API_KEY`.
-- **STT** (*Settings → Voice → Model → `Custom STT Engine (OpenAI-compatible HTTP)`*):
+- **STT** (*Configs → Voice → Model → `Custom STT Engine (OpenAI-compatible HTTP)`*):
   Set **Custom STT URL** (e.g. `http://127.0.0.1:8000` for Speaches / faster-whisper-server, whisper.cpp server, or any custom server) and optional **Custom STT model** (default `whisper-1`). HiveMind sends standard OpenAI `multipart/form-data` (`file`, `model`, `language`) to `POST /v1/audio/transcriptions` and reads `{"text": "..."}`. Optional bearer auth can be provided via `HIVEMIND_CUSTOM_STT_API_KEY`.
 
 ### Active Audio Model Slot (`audio_slot`) & Direct `input_audio`
@@ -112,21 +112,25 @@ A model whose engine hears and speaks by itself can hold a conversation in the C
 
 **Setup**
 
-1. Tell HiveMind that the model can talk. For a llama.cpp model: *Model Profiles → `talk: on`* (needs a build with `/v1/realtime`). For an own engine: `"realtime": true` in its file in `model_configs/user/`, for example:
+1. **Add the engine.** An engine is one file in `model_configs/user/`, for example `my_voice.json`:
 
    ```json
    {
      "model": "my-voice-model:custom",
-     "engine_label": "MyVoiceEngine",
      "server_bin": "C:/engines/my_voice_server.exe",
+     "gguf": "D:/models/my_voice_model.gguf",
      "num_ctx": 32768,
-     "capabilities": {"thinking": false, "vision": false, "tool_call": true, "realtime": true}
+     "capabilities": {"tool_call": true, "realtime": true}
    }
    ```
 
-   HiveMind starts and stops `server_bin` itself. With `"external_port": 8099` in its place it uses a server that you started.
-2. Choose it as the **Direct** model.
-3. Turn on **Speech to text** and **Direct audio to model** (*Settings → Voice*).
-4. Click the microphone to start, click it again to end. Use a headset, or the voice interrupts itself. **Esc** silences the voice, and typed text goes into the conversation too.
+   HiveMind starts and stops `server_bin` itself. For a server that you start yourself, write `"external_port": 8099` in place of `server_bin` and `gguf`. Write paths with `/`. For security, the program can only be set in this file, not on the page.
+
+   For a model that runs with the llama.cpp of HiveMind no file is needed: *Model Profiles → `talk: on`* (needs a build with `/v1/realtime`).
+2. Click **Model Profiles → Rescan GGUFs**. It adds the model to the lists, or says what is wrong with the file.
+3. Choose it as the **Direct** model. The microphone button now starts a conversation, no other switch is needed.
+4. Click the microphone and wait until it pulses: loading a model can take a minute, the chat counts the seconds, **Esc** or Stop cancels. Then just talk. Click it again to end. Use a headset, or the voice interrupts itself. **Esc** silences the voice, and typed text goes into the conversation too.
+
+With **Speech to text** on, a right click on the microphone swaps between talking and dictating. To remove the engine, choose another Direct model and delete the file.
 
 While a conversation is open it counts as a run: other runs and automations wait. The engine gets the instructions, the tools and the end of the chat once at the start, so a change to them works from the next conversation. In all other modes the microphone dictates as before.

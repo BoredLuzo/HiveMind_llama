@@ -68,8 +68,8 @@ check("Telegram is not in this card (opt-in lives in the gateway)",
 
 # ── (b) every control writes a real key ─────────────────────────────────────
 wired = {
-    "stt_enabled": 'postSettings({stt_enabled:this.checked})',
-    "stt_model": 'postSettings({stt_model:this.value})',
+    "stt_enabled": '_voiceSave({stt_enabled:this.checked})',
+    "stt_model": '_voiceSave({stt_model:this.value})',
     "stt_language": 'postSettings({stt_language:this.value})',
     "stt_preload": 'postSettings({stt_preload:this.checked})',
     "stt_threads": 'postSettings({stt_threads:parseInt(this.value,10)||0})',
@@ -154,8 +154,6 @@ _mic_seg = (re.split(r"\n(?:async\s+)?function ", _voice_mod.split("function _mi
 check("the transcript is appended, not sent",
       "_micInsertTranscript(j.text)" in app and bool(_mic_seg) and "sendMsg()" not in _mic_seg)
 check("escape cancels a recording", "ev.key !== 'Escape'" in app)
-check("visibility follows stt_enabled",
-      "btn.style.display = (S && S.sttEnabled) ? 'flex' : 'none'" in app)
 
 
 # ── UI fix (2026-10-17): toggles must update S, stylesheet needs a buster ──

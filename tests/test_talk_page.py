@@ -7,7 +7,9 @@ Exit 0 = all pass (or skip without Playwright/Chromium), exit 1 = failure.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import json
 import os
 import sys
@@ -15,6 +17,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -28,14 +31,16 @@ import settings as settings_module
 
 settings_module.SETTINGS_FILE = TMP / "settings.json"
 settings_module.SETTINGS_FILE.write_text(json.dumps({
-    "mode": "auto", "ui_quickstart_done": True, "stt_enabled": True, "stt_direct_audio": True, "chat_autosave_enabled": True,
+    "mode": "auto", "ui_quickstart_done": True, "chat_autosave_enabled": True,
     "direct_tools_tier": "full"}), encoding="utf-8")
 
 import uvicorn
 
 import server
+from backend import llama_client
 from context.chat import init_chat_context
 from core import state
+from infra import run_control
 from model_configs import models_registry
 from tests._talk_engine import TalkEngine
 
@@ -58,6 +63,14 @@ def saved() -> list[tuple[str, str]]:
     except (OSError, ValueError):  # being replaced right now: ask again
         return []
     return [(m["role"], m["content"]) for c in chats for m in c.get("messages", [])]
+
+
+@contextlib.contextmanager
+def slow_load():
+    async def load(*_args, **_kwargs):
+        await asyncio.sleep(30)
+    with mock.patch.object(llama_client.manager, "ensure_loaded", load):
+        yield
 
 
 def soon(what, seconds: float = 5.0) -> bool:
@@ -83,9 +96,11 @@ def free_hands(page, engine: TalkEngine) -> None:
     def wait_hint(word: str) -> bool:
         return soon(lambda: (page.wait_for_timeout(10), word in hint())[1])
 
-    check("the button offers to talk", page.evaluate("_micMode()") == "talk")
+    check("the button is there without any switch", page.locator("#mic-btn").is_visible()
+          and page.evaluate("_micMode()") == "talk")
     page.click("#mic-btn")
-    check("one click starts it", wait_hint("Listening"), hint())
+    page.click("#mic-btn")
+    check("one click starts it, a second one while it loads changes nothing", wait_hint("Listening"), hint())
     n = len(engine.sound)
     page.wait_for_timeout(1000)
     pieces = [base64.b64decode(p) for p in engine.sound[n:]]
@@ -195,14 +210,37 @@ def held_button(page, engine: TalkEngine) -> None:
     check("a short tap ends it", engine.gone.wait(5) and page.evaluate("!S.talk"))
 
 
+def while_it_loads(page) -> None:
+    page.evaluate("newChat()")
+    with slow_load():
+        for how, stop in (("Esc", lambda: page.keyboard.press("Escape")), ("Stop", lambda: page.click("#stop-btn"))):
+            page.click("#mic-btn")
+            page.wait_for_function("(document.getElementById('status-el') || {}).textContent?.includes('Loading the model\u2026 1 s')")
+            check(f"it counts the seconds and is not on yet ({how})", not page.evaluate(
+                "document.getElementById('mic-btn').classList.contains('rec')"))
+            stop()
+            check(f"{how} cancels the loading", page.evaluate("!S.talk && !S.streaming"))
+            check("and the server is free again", soon(lambda: not run_control.get_top_run_lock().locked()))
+
+
 def other_ways(page, engine: TalkEngine) -> None:
     modes = page.evaluate("""() => ['auto', 'simple', 'code_duo', 'pipeline'].map(m => { S.mode = m; return _micMode(); })""")
     check("other modes keep the dictation", modes == ["talk", "talk", "dictate", "dictate"], str(modes))
-    page.evaluate("S.mode = 'auto'; S.sttDirectAudio = false")
-    check("so does the switch", page.evaluate("_micMode()") == "dictate")
+    page.evaluate("S.mode = 'auto'")
+    page.click("#mic-btn", button="right")
+    check("without speech to text there is nothing to swap", page.evaluate("_micMode()") == "talk")
+    page.evaluate("S.sttEnabled = true")
+    page.click("#mic-btn", button="right")
+    check("a right click swaps it for dictation", page.evaluate("_micMode()") == "dictate")
+    page.click("#mic-btn", button="right")
+    check("and back", page.evaluate("_micMode()") == "talk")
     page.evaluate("S.sttDirectAudio = true; S.modelProfiles['%s'].realtime = false" % MODEL)
     check("any other model gets the clip as before", page.evaluate("_micMode()") == "clip")
-    page.evaluate("S.modelProfiles['%s'].realtime = true" % MODEL)
+    page.evaluate("S.sttDirectAudio = false")
+    check("or the dictation", page.evaluate("_micMode()") == "dictate")
+    page.evaluate("S.sttEnabled = false; _syncMicBtn()")
+    check("and no button without speech to text", not page.locator("#mic-btn").is_visible())
+    page.evaluate("S.modelProfiles['%s'].realtime = true; _syncMicBtn()" % MODEL)
     page.click("#mic-btn")
     page.wait_for_function("S.talk && S.talk.ready")
     engine.conn.close()
@@ -239,11 +277,12 @@ def main() -> int:
         broken: list[str] = []
         page.on("pageerror", lambda e: broken.append(str(e)))
         page.goto(f"http://127.0.0.1:{port}/")
-        page.wait_for_function("S.modelProfiles && S.modelProfiles['%s'] && S.sttEnabled" % MODEL, timeout=15000)
+        page.wait_for_function("S.modelProfiles && S.modelProfiles['%s'] && talkCapable()" % MODEL, timeout=15000)
         free_hands(page, engine)
         use(plain)
         held_button(page, plain)
         use(engine)
+        while_it_loads(page)
         other_ways(page, engine)
         check("no script error", not broken, str(broken))
         browser.close()

@@ -616,7 +616,13 @@ def _resolve_ollama_blob(model_name: str) -> Path | None:
     return None
 
 
-def _load_overrides(for_write: bool = False) -> dict[str, str]:
+def _load_overrides() -> dict[str, str]:
+    """name -> model file: models.json, then the profiles that name their file."""
+    from backend.custom_engine import models_from_user_files
+    return {**{k: v for k, v in models_from_user_files().items() if v}, **_read_models_json()}
+
+
+def _read_models_json(for_write: bool = False) -> dict[str, str]:
     global _overrides_cache, _overrides_stamp
     try:
         st = _MODELS_JSON.stat()
@@ -906,6 +912,9 @@ def list_available_models(force_refresh: bool = False) -> list[str]:
             continue
         names.add(_strip_alias(k))
 
+    from backend.custom_engine import models_from_user_files
+    names.update(name for name, gguf in models_from_user_files().items() if not gguf)
+
     ollama_root = _find_ollama_root()
     if ollama_root:
         manifest_base = ollama_root / "manifests" / "registry.ollama.ai" / "library"
@@ -1031,7 +1040,7 @@ def save_model_mapping(model_name: str, gguf_path: str):
             "[MODELS-JSON] refusing to register slot id '%s' (load the "
             "model under its registry name instead)", model)
         return
-    data = _load_overrides(for_write=True)
+    data = _read_models_json(for_write=True)
     data[model] = str(gguf_path)
     payload = {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
     # ATOMIC (2026-11-05 audit): a crash mid-write truncated the registry

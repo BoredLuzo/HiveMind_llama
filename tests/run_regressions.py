@@ -128,6 +128,7 @@ SUITES = [
     ("stt_audio",                "tests/test_stt_audio.py",                  90),
     ("stt_server",               "tests/test_stt_server.py",                 60),
     ("voice_card",               "tests/test_voice_card.py",                 45),
+    ("voice_card_page",          "tests/test_voice_card_page.py",            60),
     ("websearch_quality",         "tests/test_websearch_quality.py",          60),
     ("coder_briefing",            "tests/test_coder_briefing.py",             30),
     ("tts_audio",                 "tests/test_tts_audio.py",                  60),
@@ -557,6 +558,7 @@ SUITES = [
     ("agent_budgets", "tests/test_agent_budgets.py", 30),
     ("talk", "tests/test_talk.py", 60),
     ("talk_page", "tests/test_talk_page.py", 90),
+    ("engine_file", "tests/test_engine_file.py", 45),
 
 ]
 

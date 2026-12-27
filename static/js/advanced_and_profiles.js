@@ -755,7 +755,9 @@ async function rescanModelProfiles() {
     _mpState.currentModel = target;
     _mpRenderModelList();
     if (target) await loadModelProfileInModal(target);
-    _mpSetStatus('Rescanned ' + (data.count != null ? data.count : S.models.length) + ' models.', false);
+    var bad = data.problems || [];
+    _mpSetStatus(bad.length ? bad.join(' ') : 'Rescanned ' + (data.count != null ? data.count : S.models.length) + ' models.',
+      bad.length > 0);
   } catch (e) {
     console.warn('[model-profiles] rescan failed:', e);
     _mpSetStatus('Rescan failed: ' + (e && e.message || e), true);

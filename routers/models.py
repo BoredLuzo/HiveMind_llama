@@ -15,6 +15,7 @@ from routing.model_automap import _VISION_PREPROCESSING_ALLOWLIST
 from core.model_sampling import _model_profile
 from core.state import settings, S_models_cache, registry_all
 from backend import api_tags as _bk_tags
+from backend.custom_engine import user_file_problems
 from model_configs.profile_validation import (
     CAPABILITY_KEYS,
     validate_capabilities_dict as _validate_capabilities_dict,
@@ -498,20 +499,20 @@ async def models_ready(name: list[str] = Query(default=[])):
 
 @router.post("/models/rescan")
 async def rescan_models():
-    def _do_rescan() -> list[str]:
+    def _do_rescan() -> tuple[list[str], list[str]]:
         _llama_models.invalidate_caches()
         _gguf_meta.clear_cache()
         _models_registry.refresh()
-        return list(_llama_models.list_available_models(True) or [])
+        return list(_llama_models.list_available_models(True) or []), user_file_problems()
 
     try:
-        models = await asyncio.to_thread(_do_rescan)
+        models, problems = await asyncio.to_thread(_do_rescan)
     except (OSError, RuntimeError, ValueError, TypeError) as exc:
         _logger.warning("rescan_models failed: %s", exc, exc_info=True)
         return JSONResponse({"ok": False, "error": str(exc)[:120]}, status_code=500)
 
     _update_models_cache(models)
-    return {"ok": True, "count": len(models), "models": models}
+    return {"ok": True, "count": len(models), "models": models, "problems": problems}
 
 
 @router.get("/v1/models")

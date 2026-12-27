@@ -820,6 +820,7 @@ function resetAllReasoningEffort() {
 }
 
 function _renderReasoningEffortUI(v) {
+  if (typeof _syncMicBtn === 'function') _syncMicBtn();  // it follows mode and model too
   var st = _getActiveEffortState(v);
   var eff = st.eff;
   if (typeof document !== 'undefined') {
