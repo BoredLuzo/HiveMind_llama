@@ -17,7 +17,7 @@ import asyncio, logging, subprocess, time
 from context.chat import (
     _load_chat_context, _save_chat_context,
 )
-from context.resume import _write_resume_block, _load_resume_block
+from context.resume import _write_resume_block, _load_resume_block, open_parts
 from utils.tool import parse_tool_args as _parse_tool_args
 
 logger = logging.getLogger("hivemind.duo")
@@ -241,7 +241,7 @@ def _park_on_disconnect(
     try:
         _rem: list = []
         if isinstance(loop_items, list) and isinstance(di, int) and 0 <= di < len(loop_items):
-            _rem = [{"title": str(t)} for t in loop_items[di:]]
+            _rem = open_parts(loop_items, di, ctx.user_input)
         if _rem:
             _write_resume_block(
                 chat_id=ctx.chat_id,
@@ -910,7 +910,7 @@ def write_pre_loop_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, writt
 
 
 def halt_with_resume(ctx, ws_str: str, explore_ctx, done_tasks: list, written_files: list, di: int, loop_items: list, n_items: int, halt_reason: str, pending_send_files: list | None = None) -> None:
-    _rem_halt = [{"title": str(t)} for t in loop_items[di:]]
+    _rem_halt = open_parts(loop_items, di, ctx.user_input)
     if ctx.chat_id and _rem_halt:
         _write_resume_block(
             chat_id=ctx.chat_id,

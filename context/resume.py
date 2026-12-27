@@ -133,6 +133,15 @@ async def _try_resume(chat_id: str, emit_fn) -> tuple[dict | None, list]:
     return data, ([_sse] if _sse else [])
 
 
+def open_parts(parts: list, start: int, task: str) -> list[dict]:
+    """The parts of a run still to do. A run without parts has only empty
+    entries, one per round: what is left of it is its task."""
+    left = parts[start:]
+    if left and not any(left):
+        left = [task]
+    return [{"title": str(p.get("title") if isinstance(p, dict) else p)} for p in left]
+
+
 async def _check_abort_and_maybe_save_resume(
     *,
     chat_id:          str,

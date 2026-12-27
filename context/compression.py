@@ -236,6 +236,16 @@ def release_evicted_reads(paths, *, exclude_path: str | None = None) -> int:
     return dropped
 
 
+def forget_reads_out_of_sight(messages: list) -> int:
+    """A file counts as read only while the output of its read_file stands in
+    *messages*; files that came in another way (the start of a run, an
+    earlier part) can be read again when that text is gone."""
+    from tools.runner import _files_read_in_run
+    known = list(_files_read_in_run.get(None) or ())
+    there = [p for i, m in enumerate(messages) if m.get("role") == "tool" for p in _read_paths_for_tool_msg(messages, i)]
+    return release_evicted_reads([k for k in known if not any(_paths_match(str(k), t) for t in there)])
+
+
 def _drop_read_guard_paths(paths) -> int:
     """Remove paths from tools.runner._files_read_in_run so a re-read is
     allowed again after their content was evicted from the context.

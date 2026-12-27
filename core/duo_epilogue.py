@@ -88,8 +88,6 @@ async def _duo_session_epilogue(ctx, ps):
     # the task/plan even then; the status says "aborted".
     if ctx.chat_id:
         try:
-            from tools.runner import _files_read_in_run
-            ps.carry['_read_final'] = _files_read_in_run.get(None)
             ps.carry['_last_plan'] = ((_plan_result.plan_content if _plan_result else "") or _inloop_plan_text or "")[:8000]
             # ATOMIC-CONTEXT (audit 2026-11-03): load-modify-save raced with
             # the resume-block writer (which used _mutate_chat_context) and
@@ -97,7 +95,6 @@ async def _duo_session_epilogue(ctx, ps):
             from context.chat import _mutate_chat_context as _mut_ctx
 
             def _apply_run_ctx(_c):
-                _c["files_read_in_run"] = list(ps.carry['_read_final']) if ps.carry['_read_final'] else []
                 _c["touched_paths"] = list(ps.carry['_touched_paths']) if ps.carry['_touched_paths'] else []
                 _c["task_sig"] = hashlib.md5(
                     ctx.user_input[:60].encode()).hexdigest()[:8]

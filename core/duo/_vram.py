@@ -59,7 +59,8 @@ async def _phase_vram(ctx, state: dict):
         _duo_rounds_cap = 2
     elif _duo_runtime_profile == "balanced":
         _duo_rounds_cap = int(ctx.settings.get("duo_rounds_balanced_cap", 3))
-    duo_rounds = min(max(int(ctx.iterations), 1), max(1, _duo_rounds_cap))
+    # rounds are coder and reviewer in turn; without a reviewer there is one pass
+    duo_rounds = 1 if ctx.duo_config.agentic_mode else min(max(int(ctx.iterations), 1), max(1, _duo_rounds_cap))
     _planner_step_cap = int(ctx.settings.get("duo_planner_max_steps", 0))
     if _planner_step_cap > 0:
         _planner_step_cap = max(3, min(100, _planner_step_cap))

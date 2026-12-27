@@ -28,7 +28,7 @@ _DUO_TOOL_TAG_RE = re.compile(r"\[(?:Written|Datei geschrieben|patch_file|edit_f
 from learning.peer_ratings import run_peer_ratings
 
 # ── Context ──
-from context.resume import _check_abort_and_maybe_save_resume, _write_resume_block
+from context.resume import _check_abort_and_maybe_save_resume, _write_resume_block, open_parts
 from infra.run_control import (
     is_graceful_stop_requested, clear_graceful_stop,
     is_pause_requested, clear_pause_request,
@@ -178,7 +178,7 @@ from core.duo_coder_load import (
     _DuoSlotCtxState, _duo_query_actual_slot_ctx,
     _DuoToolBudgetsState, _duo_resolve_tool_budgets,
 )
-from core.duo_finalize import _DuoRunFinalizeState, _duo_run_finalize
+from core.duo_finalize import _await_with_abort, _DuoRunFinalizeState, _duo_run_finalize
 from core.duo_helpers import (
     build_image_desc_block, resolve_image_plan,
     effective_image_plan, vision_note_for_coder,
@@ -1839,7 +1839,7 @@ async def _duo_wedge_handoff(
             # switch); duo_wedge_handoff_model is an explicit
             # escape hatch only — never a silent fallback.
             _fix_model = str(ctx.settings.get("duo_wedge_handoff_model", "") or "").strip() or exec_mdl
-            _fx = await _wedge_run_fix_agent(
+            _fx = await _await_with_abort(_wedge_run_fix_agent(
                 path=_wedge_path,
                 handover=_handover,
                 model=_fix_model,
@@ -1853,7 +1853,10 @@ async def _duo_wedge_handoff(
                 # slot (manager_load.ensure_loaded) - the opposite of the
                 # "NEVER evicts" promise in fix_agent's docstring.
                 num_ctx=int(_dtool_ctx or 8192),
-            )
+            ), lambda: is_ctx_aborted(ctx))
+            if _fx is None:  # Stop
+                _break_out = True
+                return
             # BUDGET-EXEMPT: the handoff wait does not burn the
             # chunk deadline — push it forward by the elapsed
             # time so a successful handoff cannot time the run out.
@@ -2481,7 +2484,7 @@ async def _duo_chunk_control_checks(
         ctrl["action"] = "break"
         return
     if ctx.chat_id and ctx.is_aborted_chat(ctx.chat_id):
-        _remaining_items = [{"title": str(t)} for t in _loop_items[_di:]]
+        _remaining_items = open_parts(_loop_items, _di, ctx.user_input)
         _did_abort, _abort_sse = await _check_abort_and_maybe_save_resume(
             chat_id=ctx.chat_id,
             workspace=_ws_str,
@@ -2501,7 +2504,7 @@ async def _duo_chunk_control_checks(
             ctrl["action"] = "break"
             return
     if is_graceful_stop_requested(ctx.run_id):
-        _remaining_items_gs = [{"title": str(t)} for t in _loop_items[_di:]]
+        _remaining_items_gs = open_parts(_loop_items, _di, ctx.user_input)
         if ctx.chat_id and _remaining_items_gs:
             _write_resume_block(
                 chat_id=ctx.chat_id,
@@ -2568,7 +2571,7 @@ async def _duo_chunk_control_checks(
                 _ev = _abort_event(ctx.run_id) if ctx.run_id else None
                 if _ev is not None:
                     _ev.set()
-            _remaining_items_ap = [{"title": str(t)} for t in _loop_items[_di:]]
+            _remaining_items_ap = open_parts(_loop_items, _di, ctx.user_input)
             if ctx.chat_id and _remaining_items_ap:
                 _write_resume_block(
                     chat_id=ctx.chat_id,
@@ -3480,7 +3483,7 @@ async def _duo_inner_round_pause_and_stop_gate(
             _ev = _abort_event(ctx.run_id) if ctx.run_id else None
             if _ev is not None:
                 _ev.set()
-        _remaining_items = [{"title": str(t)} for t in loop_items[di:]]
+        _remaining_items = open_parts(loop_items, di, ctx.user_input)
         _saved_resume = False
         if ctx.chat_id and _remaining_items:
             _write_resume_block(
@@ -5779,9 +5782,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 ctx.stop_detail = explain_error(_tool_round_error_text)
                 if not coder_out and _tool_round_error_text:
                     coder_out = _tool_round_error_text
-                _remaining_items_hs = [
-                    {"title": str(t)} for t in _loop_items[_di:]
-                ]
+                _remaining_items_hs = open_parts(_loop_items, _di, ctx.user_input)
                 if ctx.chat_id and _remaining_items_hs:
                     _write_resume_block(
                         chat_id=ctx.chat_id,
@@ -5875,7 +5876,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                   "approved": True})
                 yield await ctx.emit({"type":"status",
                     "content": f"⏭ Critic skipped — chunk {_di+1} auto-approved"})
-                if _is_last:
+                if _is_last or not _subtask:  # approved without parts: no further round
                     break
                 _advance_chunk()
                 continue
@@ -5948,7 +5949,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     yield await ctx.emit({"type": "status", "content": _ac_out})
                 if _subtask:
                     _cs.mark_chunk_done(_subtask)
-                if _is_last:
+                if _is_last or not _subtask:
                     break
                 _advance_chunk()
                 continue
@@ -6020,11 +6021,18 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 for _ev in _rf.events:
                     yield await ctx.emit(_ev)
                 critic_issues = _rf.critic_issues  # cleared by set_critic_fix_override
+            else:  # no parts: the next round starts with what the reviewer said
+                yield await ctx.emit({"type": "status", "content": f"\u21bb Round {_di + 1}/{_n_items}: issues found"})
+                if _is_last:
+                    _duo_hard_stop = True
+                    ctx.stop_detail = "The reviewer did not approve the result: " + "; ".join(map(str, critic_issues))[:600]
+                _di += 1
 
         # SPLIT 2.3 (2026-11-05): run-timeout token + final verification hard
         # stop moved to core/duo_finalgate._duo_final_verify_gate (state syncs
         # `_duo_hard_stop`, `final_verdict`, `critic_issues` back).
         _fg_ps = _DuoFinalGateState(
+            _duo_hard_stop=_duo_hard_stop,
             _duo_timed_out=_duo_timed_out,
             _written_files=_written_files,
             _verify_mutation_serial=_verify_mutation_serial,

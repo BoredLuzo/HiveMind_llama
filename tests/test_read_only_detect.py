@@ -20,7 +20,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core.duo_helpers import (  # noqa: E402
     is_read_only_request,
-    _READ_ONLY_KEYWORDS,
 )
 
 passed = 0
@@ -76,10 +75,23 @@ def main():
     _check("C1 no RO phrase at all",
            "Implement a sorting function in sorting.js",
            False)
-    if not _READ_ONLY_KEYWORDS:
-        fail("D1 keyword list must not be empty")
-    else:
-        ok("D1 keyword list intact")
+    for _i, _text in enumerate((
+            "Add a dark mode toggle to settings.html. Do not modify the existing API.",
+            "Add a read-only mode to the editor",
+            "Füge der Tabelle eine readonly Spalte hinzu",
+            "Rename the button to Save, don't modify the tests",
+            "Change the port to 8080. Do not write new comments.",
+            "Mach den Header blau, do not modify the footer",
+            "Update the readme, but do not modify anything else"), 1):
+        _check(f"D{_i} a change with a limit is a change", _text, False)
+    for _i, _text in enumerate((
+            "Review the code. Do not modify any files.",
+            "This is a read-only request: where is the port set?",
+            "Explain the login flow, read-only please.",
+            "Work in read-only mode and tell me what app.py does",
+            "Do not change the code, tell me why it is slow",
+            "Review app.py and make a list of what is wrong. Do not modify anything."), 1):
+        _check(f"E{_i} a question without a change", _text, True)
 
     print(f"\n=== Results: {passed} passed, {failed} failed ===")
     return failed

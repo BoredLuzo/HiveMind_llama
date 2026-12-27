@@ -217,7 +217,14 @@ def _build(monkey_events: list):
     return ctx
 
 
-async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds=None):
+_plain_asks: list[str] = []
+
+
+class _Endless(BaseException):
+    """The run does not end by itself."""
+
+
+async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds=None, long_text=False):
     events: list = []
     from core.duo_runner import run_code_duo
     ctx = _build(events)
@@ -228,7 +235,10 @@ async def _drive(model_problem=None, plain_coder=False, rounds=None, tool_rounds
         ctx.settings["duo_max_tool_rounds"] = tool_rounds
     if plain_coder:
         async def _answer(*_a, **_kw):
-            yield "print('hi')"
+            _plain_asks.append(f"{_a} {_kw}")
+            if len(_plain_asks) > 6:
+                raise _Endless
+            yield "print('hi')\n" * (90 if long_text else 1)
 
         ctx.duo_config = dataclasses.replace(
             ctx.duo_config, agentic_mode=False, coding_mode=False, tool_rounds=0)
@@ -312,6 +322,36 @@ _install_shim()
 # this checkout must not inherit it — restore the pre-suite state.
 from utils.workspace_resolve import _LAST_WS_FILE as _LWSF  # noqa: E402
 _lwsf_existed = _LWSF.exists()
+async def _stop_during_helper():
+    """The coder hands a stuck edit to the helper; the user presses Stop meanwhile."""
+    import time
+    import core.duo_runner as DR
+    ctx, ended = _build([]), []
+    (Path(ctx.workspace) / "hello.py").write_text("x = 1\n", encoding="utf-8")
+
+    async def _helper(**_kw):
+        try:
+            await asyncio.sleep(30)
+        finally:
+            ended.append("helper")
+
+    t0 = time.monotonic()
+    ctx.aborted = lambda: time.monotonic() - t0 > 0.3
+    ps = DR._DuoWedgeHandoffState()
+    with mock.patch.object(DR, "_wedge_run_fix_agent", _helper):
+        async def _go():
+            async for _ in DR._duo_wedge_handoff(
+                    ctx, {}, ps, _exec_result=NS(wedge_file="hello.py"), exec_mdl=MODEL, _ws_str=ctx.workspace, _di=0, _n_items=1,
+                    _subtask="", _dtool_ctx=8192, _dtool_msgs=[], _wedge_state=DR._wedge_new_state(4), _wedge_handoffs_used=[0],
+                    _cached_coder_port=PORT):
+                pass
+        try:
+            await asyncio.wait_for(_go(), timeout=6)
+        except TimeoutError:
+            return NS(seconds=99, ended=ended, out=False)
+    return NS(seconds=time.monotonic() - t0, ended=ended, out=ps.break_out)
+
+
 async def _cannot_start(_models):
     return ModelNotReadyError("reason", "fix")
 
@@ -349,12 +389,28 @@ try:
     _plan_empty = asyncio.run(_with_plan("no", plan=""))
     _plan_free = {name: asyncio.run(_with_plan(**more)) for name, more in (
         ("switched off", {"duo_plan_approval": False}), ("run without a user", {"headless": True}))}
+    _script[:] = list(_work)
+    _twice_from = len(_post_bodies)
+    _twice = asyncio.run(_drive(rounds=2, tool_rounds=12))
+    _twice_asks = [str(b) for b in _post_bodies[_twice_from:] if isinstance(b, dict) and b.get("messages")]
+    _script.clear()
     _posts_before = len(_post_bodies)
     _refused = asyncio.run(_drive(_cannot_start))
     _verdict = NS(message={"content": '{"approved": true, "issues": [], "verdict": "ok"}'},
                   usage=None, status_code=200, raw={})
     with mock.patch("core.llm_transport.post_chat_json", mock.AsyncMock(return_value=_verdict)):
         _plain = asyncio.run(asyncio.wait_for(_drive(plain_coder=True), timeout=60))
+    _verdict.message = {"content": '{"approved": false, "issues": ["the greeting is missing"], "verdict": "no"}'}
+    _plain_asks.clear()
+    with mock.patch("core.llm_transport.post_chat_json", mock.AsyncMock(return_value=_verdict)) as _critic:
+        try:
+            _rejected = asyncio.run(_drive(plain_coder=True, rounds=2, long_text=True))
+        except _Endless:
+            _rejected = []
+        _reviewed = NS(asks=list(_plain_asks), critic=_critic.await_count)
+        _plain_asks.clear()
+        _short = asyncio.run(_drive(plain_coder=True, rounds=2))
+    _stopped = asyncio.run(_stop_during_helper())
 finally:
     import core.duo_runner as DR
     DR.httpx = httpx
@@ -445,5 +501,27 @@ check("no plan at all is asked about too", len(_plan_empty.cards) == 1 and "no p
       and not _plan_empty.asks)
 for _name, _r in _plan_free.items():
     check(f"no stop: {_name}", "agent_asking" not in _r.kinds and _r.asks and _r.end == ["completed"], f"({_r.end})")
+
+check("agentic: two rounds in the settings are still one pass with all its tool rounds",
+      len(_twice_asks) == len(_busy_asks) and not any("Issues from code reviewer" in a for a in _twice_asks),
+      f"{len(_twice_asks)} requests, with one round {len(_busy_asks)}")
+_ends = [e.get("stop_reason") for e in _rejected if isinstance(e, dict) and e.get("type") == "done"]
+check("a reviewer that says no: the coder gets the reason and one more round, then the run ends",
+      len(_reviewed.asks) == 2 and "the greeting is missing" in _reviewed.asks[-1] and _reviewed.critic == 2,
+      f"coder {len(_reviewed.asks)}, reviewer {_reviewed.critic}")
+_end = [e for e in _rejected if isinstance(e, dict) and e.get("type") == "done"]
+check("and it does not end as completed, the reason is named",
+      len(_ends) == 1 and _ends[0] != "completed" and "the greeting is missing" in str(_end), repr(_end))
+check("a short answer that needs no review ends the run after one round", len(_plain_asks) == 1
+      and [e.get("stop_reason") for e in _short if isinstance(e, dict) and e.get("type") == "done"] == ["completed"], f"{len(_plain_asks)}")
+check("Stop ends the helper too", _stopped.out and _stopped.ended == ["helper"] and _stopped.seconds < 3, repr(_stopped))
+
+from core.duo import preflight as _PF  # noqa: E402
+_kept: list = []
+with mock.patch.object(_PF, "_write_resume_block", lambda **kw: _kept.append(kw["chunks_remaining"])):
+    for _items in ([None], [None, None], ["one", "two"], [{"title": "whole"}]):
+        _PF.halt_with_resume(NS(chat_id="c1", user_input="Build the shop"), "", "", [], [], 0, _items, len(_items), "user_abort")
+check("what is left of a run without parts is its task",
+      _kept == [[{"title": "Build the shop"}]] * 2 + [[{"title": "one"}, {"title": "two"}], [{"title": "whole"}]], repr(_kept))
 
 sys.exit(h.finish("duo_e2e_smoke"))

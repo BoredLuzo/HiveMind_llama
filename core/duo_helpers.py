@@ -231,21 +231,24 @@ _READONLY_CODER_NOTE = (
     "[TOOL_CALL] … [END_TOOL_CALL], edit_file<argkey>…, <function=…> or bare tool JSON."
 )
 
-_READ_ONLY_KEYWORDS = (
-    "read-only", "readonly", "no write", "do not write", "don't write",
-    "do not modify", "don't modify",
+# The phrase has to mean the whole request: "do not modify anything", "read-only
+# please". "Do not modify the tests" or "add a read-only mode" say something
+# about one part of a change (2026-12-27: seven of seven such tasks lost all
+# writing tools).
+_READ_ONLY_RE = re.compile(
+    r"\b(?:do not|don'?t|never|without) (?:writ|modify|chang|edit|touch)\w* "
+    r"(?:anything(?! else)|any(?: \w+)? files?|files\b|(?:(?:any|the|my) )?code\b(?! of))"
+    r"|\bread-?only (?:request|session|task|question|review|analysis|audit)\b"
+    r"|\bin read-?only mode\b"
+    r"|\bread-?only(?: please)?\s*(?=[.,;:!)\n]|$)",
+    re.IGNORECASE,
 )
 
-# A read-only phrase alone is NOT enough: the same wording is frequently used as
-# a *content constraint* inside a real implementation request (observed live:
-# "## CRITICAL – MAZE DATA (GROUND TRUTH – DO NOT MODIFY)" inside a
-# "Create a fully playable Pac-Man game …" task). Those tasks disabled the tool
-# round, and a tool-finetuned model (hermes v12) then free-styled textual tool
-# calls ([TOOL_CALL] …, edit_file<argkey>…) that nothing ever executes.
-# Implementation-intent verbs therefore override the read-only classification.
+# A constraint inside a real task ("Create a Pac-Man game ... MAZE DATA (DO NOT
+# MODIFY)"): a verb of change that is not negated means there is work to do.
 _IMPL_OVERRIDE_RE = re.compile(
-    r"\b(?:create|build|write|implement(?:ed|ation)?|fix(?:es|ing)?|"
-    r"generate|develop|refactor|produce|patch)\b",
+    r"\b(?:create|build|write|implement(?:ed|ation)?|fix(?:es|ing)?|generate|develop|refactor|produce|patch|"
+    r"add|change|update|remove|delete|rename|replace|convert)\b",
     re.IGNORECASE,
 )
 
@@ -271,11 +274,9 @@ def is_read_only_request(text: str) -> bool:
     if not text:
         return False
     _low = text.lower()
-    if not any(_k in _low for _k in _READ_ONLY_KEYWORDS):
+    if not _READ_ONLY_RE.search(_low):
         return False
-    _scan = _low
-    for _k in _READ_ONLY_KEYWORDS:
-        _scan = _scan.replace(_k, " ")
+    _scan = _READ_ONLY_RE.sub(" ", _low)
     _pos = 0
     while True:
         _m = _IMPL_OVERRIDE_RE.search(_scan, _pos)

@@ -18,7 +18,7 @@ logger = logging.getLogger("hivemind.duo")
 
 
 async def _duo_final_verify_gate(ctx, ps):
-    from context.resume import _write_resume_block
+    from context.resume import _write_resume_block, open_parts
     if ps._duo_timed_out:
         if ps._written_files:
             yield await ctx.emit({
@@ -61,7 +61,7 @@ async def _duo_final_verify_gate(ctx, ps):
             "content": "⛔ Run not marked completed: verification after file changes is missing.",
         })
         _vg_start = ps._di if ps._di < ps._n_items else ps._n_items - 1
-        _rem_vg = [{"title": str(t)} for t in ps._loop_items[_vg_start:]]
+        _rem_vg = open_parts(ps._loop_items, _vg_start, ctx.user_input)
         _rem_vg_titles = {r["title"] for r in _rem_vg}
         _done_vg = [t for t in ps._done_tasks if str(t) not in _rem_vg_titles]
         if ctx.chat_id and _rem_vg:

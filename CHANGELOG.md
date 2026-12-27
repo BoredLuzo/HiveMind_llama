@@ -15,6 +15,13 @@
 - **A mistake in a file of `model_configs/user/` stays with that file.** A wrong value, such as a list instead of an object or a port that is no number, is named by *Rescan GGUFs* and the file is left out. Files saved with a byte order mark work, and two files for one model are named. A file that cannot be read is no longer written over by a save, and on Linux an engine without the right to run is named with the command that helps.
 - **The closing text of a run in several parts is about the whole run.** The last part spoke only of itself and could end with "no changes needed" although an earlier part had changed files.
 - **A redirect no longer leads the browser tool to a blocked address,** such as the private network or HiveMind itself. The guard saw only the first address. A link that is blocked now says why, the open page stays.
+- **"Do not modify the tests" no longer takes the coder's writing tools away.** Any "do not modify" or "read-only" in a task did that, unless one of ten verbs stood next to it. Now only a request that means everything ("do not modify anything", "read-only please") does.
+- **The coder can read a file again when its content is no longer in front of it:** in the next part of a run, after the same prompt was sent once more, and after a compression. It was told that the content was in its context and had to guess.
+- **Critic without chunking: a rejection leads to a second round instead of an endless loop.** The coder now gets what the reviewer said, *Iterations* is the limit, and a result that was rejected to the end is not called completed. A short answer that needs no review ends the run instead of starting a round with made-up criticism.
+- **A fresh install does an agentic task once, with all its tool rounds.** It went through the whole task twice, with a few rounds each.
+- **Stop also ends the repair helper,** which could go on for up to 15 minutes.
+- **A stopped run without parts remembers its task.** The next run was told to go on with "None".
+- **A run without a round limit keeps it after a new plan;** the extra rounds had set it to 64.
 - **Chunking is no longer offered while the planner is off.** The row was there after every page load and went away only when the planner was switched.
 - **Settings are saved again after quick changes.** Three changes within a moment, while the server was slow to answer, left the page in a state in which it saved no setting at all until it was reloaded.
 - **"Speech to text": the chosen model stays chosen.** The list jumped back to the old model, Download could fetch the wrong one, and "(not installed)" stayed after a download. Threads and the longest recording are shown as you saved them.

@@ -107,7 +107,7 @@ async def _duo_plan_tracker_round(
             if not _replan_bonus_granted:
                 _replan_bonus_granted = True
                 _bonus = min(4, max_tool_rounds_cfg // 4)
-                _max_tool_rounds = min(_max_tool_rounds + _bonus, max_tool_rounds_cfg)
+                _max_tool_rounds += _bonus
                 _accumulated_replan_bonus += _bonus
                 logger.info("[REPLAN] Granted %d extra rounds. New budget: %d",
                             _bonus, _max_tool_rounds)

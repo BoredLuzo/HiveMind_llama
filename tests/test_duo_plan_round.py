@@ -120,6 +120,18 @@ _msgs2 = [{"role": "user"}]
 _ctx, _tr, _msgs2, _ps, _evs = _run(tracker=_tr, messages=_msgs2)
 check("reminder is not appended after a non-tool message", len(_msgs2) == 1)
 
+# the bonus adds rounds, also at the limit and in a run without a limit
+_tr = _Tracker()
+_tr.needs = True
+_tr._plan.deviation.streak = 2
+_ctx, _tr, _msgs, _ps, _evs = _run(tracker=_tr, ps=_DuoPlanRoundState(max_tool_rounds=999999), cfg=64)
+check("a run until finished stays without a limit after a new plan", _ps.max_tool_rounds >= 999999, str(_ps.max_tool_rounds))
+_tr = _Tracker()
+_tr.needs = True
+_tr._plan.deviation.streak = 2
+_ctx, _tr, _msgs, _ps, _evs = _run(tracker=_tr, ps=_DuoPlanRoundState(max_tool_rounds=64), cfg=64)
+check("a run at the configured limit really gets the extra rounds", _ps.max_tool_rounds == 68, str(_ps.max_tool_rounds))
+
 # replan + one-shot bonus
 _tr = _Tracker()
 _tr.needs = True
@@ -127,7 +139,7 @@ _tr._plan.deviation.streak = 2
 _ctx, _tr, _msgs, _ps, _evs = _run(tracker=_tr)
 check("replan increments the count and applies the one-shot bonus",
       _ps.replan_count == 1 and _ps.replan_bonus_granted is True
-      and _ps.max_tool_rounds == 12 and _ps.accumulated_replan_bonus == 3)
+      and _ps.max_tool_rounds == 13 and _ps.accumulated_replan_bonus == 3)
 check("replan appends directive and prompt",
       any(m.get("content") == "REPLAN" for m in _msgs)
       and len(_msgs) == 3 and len(_evs) == 1)

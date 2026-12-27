@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from hive_functions.planner import PlannerResult
 
 from context.compression import (
+    forget_reads_out_of_sight,
     _compress_rule_based,
     _compress_tool_context,
     _evict_stale_tool_outputs,
@@ -970,8 +971,9 @@ async def _duo_compress_cycle(ctx, ps):
         })
         _sync_state()
         return
-    if _compression_rewrote_msgs and _condensed_files:
+    if _compression_rewrote_msgs:
         _evict_condensed_from_read_guard(_condensed_files, _ws_str)
+        forget_reads_out_of_sight(_dtool_msgs)
     if _compression_rewrote_msgs and _repo_map_delta_block and len(_dtool_msgs) >= 2:
         _m1 = _dtool_msgs[1]
         if isinstance(_m1, dict) and _m1.get("role") == "user":

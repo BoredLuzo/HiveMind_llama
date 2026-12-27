@@ -110,7 +110,7 @@ async def _duo_run_finalize(ctx, ps):
     from core.duo.preflight import (
         _auto_commit_chunk, _auto_push_after_commit,
     )
-    from context.resume import _load_resume_block, _write_resume_block
+    from context.resume import _load_resume_block, _write_resume_block, open_parts
     from infra.ask_user_governor import cleanup_governor as _cleanup_governor
     from infra.run_control import (
         clear_graceful_stop, cleanup_pause_state as _cleanup_pause_state,
@@ -170,7 +170,7 @@ async def _duo_run_finalize(ctx, ps):
             _loop_items_safe = ps._loop_items or [{"title": ctx.user_input}]
             if _di_safe < _n_items_safe:
                 if not _load_resume_block(ctx.chat_id):
-                    _rem_d2 = [{"title": str(t)} for t in _loop_items_safe[_di_safe:]]
+                    _rem_d2 = open_parts(_loop_items_safe, _di_safe, ctx.user_input)
                     if _rem_d2:
                         _write_resume_block(
                             chat_id=ctx.chat_id,

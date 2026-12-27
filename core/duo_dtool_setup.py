@@ -12,11 +12,10 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 
-import hashlib
 import json
 import logging
 
-from context.chat import _load_chat_context
+from context.compression import forget_reads_out_of_sight
 from context.history_window import history_anchor, history_budget, prompt_block
 from core.duo.preflight import (
     _build_dtool_base, _build_os_hint, _build_touched_context,
@@ -103,6 +102,7 @@ async def _duo_dtool_setup(ctx, ps):
     _ws_str = ps._ws_str
     _touched_block_persisted = ps._touched_block_persisted
     _touched_norm = _normalize_path_set(_touched_paths, _ws_str)
+    forget_reads_out_of_sight([])  # this part starts with a new conversation
 
     # _dtool_sys_eff: Coder-Prompt + OS-Hint + Workspace.
     # Workflow instructions are already in the modular prompt blocks
@@ -465,34 +465,6 @@ async def _duo_dtool_setup(ctx, ps):
                 _wp = _normalize_tool_path(str(_tp), _ws_str)
                 if _wp:
                     _ctx_set.add(_wp)
-
-    # Inject persisted read-guard state from .context.json
-    # so follow-up runs within the same session remember files
-    # read/edited by the previous run.
-    # Only inject if the task matches (same task_sig) to avoid
-    # cross-task pollution from unrelated runs in the same chat.
-    _persisted = _load_chat_context(ctx.chat_id) or {}
-    _task_sig_current = hashlib.md5(ctx.user_input[:60].encode()).hexdigest()[:8]
-    _task_sig_persisted = _persisted.get("task_sig", "")
-    if _task_sig_persisted == _task_sig_current:
-        _persisted_read = _normalize_path_set(_persisted.get("files_read_in_run", []), _ws_str)
-        _persisted_touched = _normalize_path_set(_persisted.get("touched_paths", []), _ws_str)
-    else:
-        _persisted_read = set()
-        _persisted_touched = set()
-    if _persisted_read or _persisted_touched:
-        from tools.runner import _files_read_in_run, _files_in_context
-        _read_set = _files_read_in_run.get(None)
-        if _read_set is None:
-            _read_set = set()
-            _files_read_in_run.set(_read_set)
-        _read_set.update(_persisted_read)
-        _ctx_set = _files_in_context.get(None)
-        if _ctx_set is None:
-            _ctx_set = set()
-            _files_in_context.set(_ctx_set)
-        _ctx_set.update(_persisted_touched)
-        _ctx_set.update(_persisted_read)
 
     _contracts_usable = any(
         c.get("exports") or c.get("role") or c.get("purpose")
