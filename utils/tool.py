@@ -546,24 +546,33 @@ def salvage_truncated_write_args(raw: str, tool_name: str = "write_file") -> dic
 # A run_bash command that runs tests.
 TEST_COMMAND_RE = re.compile(
     r"\b(pytest|npm\s+(run\s+)?test|vitest|jest|cargo\s+test|go\s+test|mvn\s+test|dotnet\s+test)\b"
-    r"|\bpython[\d.]*(\.exe)?\s+(-\w+\s+)*(unittest\b|\S*test\S*\.py\b)",
+    r"|\bpython[\d.]*(\.exe)?\s+(-[WX]\s+\S+\s+|-\w+\s+)*(unittest\b|\S*test\S*\.py\b)",
     re.IGNORECASE,
 )
-# head, `grep -q` and `sed 5q` stop reading early, which ends the tests with an error of
-# their own. Behind tests they read on.
-_READ_ON = ('for _c in head grep sed; do eval "$_c() { command $_c \\"\\$@\\"; set -- \\$?; '
-            '[ ! -p /dev/stdin ] || cat > /dev/null; return \\$1; }"; done\n')
+# Commands that only name tests: `cat pytest.ini`, `echo pytest`.
+_NO_TESTS_RE = re.compile(r"\s*(git|[ef]?grep|rg|cat|echo|printf|ls|find|head|tail|which|pip3?)\b")
+# head, `grep -q` and `sed 5q` stop reading early, which would end the tests with an error,
+# red and green ones alike. tee reads on (cat: for a tee that has no -p).
+_READ_ON = " { tee -p /dev/null 2>/dev/null || cat; } |"
 
 
 def with_test_status(cmd: str) -> str:
     """For bash: `pytest | tail` ends with the result of pytest, not with the one of
     tail. Only for the last pipe of the command."""
-    plain = re.sub(r"'[^']*'|\"(\\.|[^\"\\])*\"|(?<!\S)#[^\n]*",  # quoted text and comments divide nothing
-                   lambda text: re.sub(r"[\n;&|]", " ", text[0]), cmd.replace("\\\n", " "))
-    steps = re.split(r"\n|;|&&|\|\|", plain.rstrip(" ;\n"))[-1].split("|")
+    # What divides nothing becomes blank, every character keeps its place: lines that go on,
+    # the text of a heredoc, comments, separators in quotes.
+    plain = re.sub(r"\\\n|(?<=\|)\s*\n", lambda m: " " * len(m[0]), cmd)
+    plain = re.sub(r"(?<!<)(<<-?\s*(['\"]?)(\w+)\2[^\n]*)(\n.*?\n\s*\3)(?=\n|$)",
+                   lambda m: m[1] + " " * len(m[4]), plain, flags=re.DOTALL)
+    plain = re.sub(r"'[^']*'|\"(\\.|[^\"\\])*\"|(?<!\S)#[^\n]*",
+                   lambda m: " " * len(m[0]) if m[0][0] == "#" else re.sub(r"[\n;&|]", " ", m[0]), plain).rstrip(" ;\n")
+    steps = re.split(r"\n|;|&&|\|\|", plain)[-1].split("|")
+    behind = len(plain) - len("|".join(steps))
     for n, step in enumerate(steps[:-1]):
-        if TEST_COMMAND_RE.search(step) and not re.match(r"\s*(git\s+)?([ef]?grep|rg)\b", step):
-            return f"{_READ_ON}{cmd}\nexit ${{PIPESTATUS[{n}]}}"
+        behind += len(step) + 1
+        if TEST_COMMAND_RE.search(step) and not _NO_TESTS_RE.match(step):
+            behind += steps[n + 1].startswith("&")  # |& takes the errors along
+            return f"{cmd[:behind]}{_READ_ON}{cmd[behind:]}\nexit ${{PIPESTATUS[{n}]}}"
     return cmd
 
 

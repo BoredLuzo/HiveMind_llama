@@ -152,15 +152,12 @@ async def _inline_tool_edit_ast(args: dict, workspace: Path, workspace_lock: str
 async def _inline_tool_list_dir(args: dict, workspace: Path, workspace_lock: str | None) -> str:
     raw_path = str(args.get("path", ".") or ".")
     p = _inline_resolve_path(workspace, raw_path)
-    err = _inline_check_workspace(p, workspace_lock, "list_dir")
-    if err and not ("SECRET_PATH_DENIED" in err and p.is_dir()):
+    if err := _inline_check_workspace(p, workspace_lock, "list_dir"):
         return err
     try:
         items = await asyncio.to_thread(lambda: sorted(p.iterdir(), key=lambda x: (x.is_file(), x.name)))
-        if err:  # source code in a folder called sessions: what may be read is shown
+        if is_secret_path(p, workspace_lock):  # source code in a folder called sessions
             items = [i for i in items if not _inline_check_workspace(i, workspace_lock, "list_dir")]
-            if not items:
-                return err
         _notice = None
         if len(items) > 200:
             _notice = f"[OUTPUT TRUNCATED: showing 200 of {len(items)} entries. Use list_dir on a subdirectory or find_files to narrow scope.]"
@@ -296,8 +293,6 @@ async def _inline_tool_find_files(args: dict, workspace: Path, workspace_lock: s
                 return False
             if any(part in _SKIP_SEARCH_DIRS for part in rel.parts):
                 return False
-            if is_secret_path(rel.as_posix()):
-                return False
             cur = base
             for part in rel.parts[:-1]:
                 cur = cur / part
@@ -313,7 +308,7 @@ async def _inline_tool_find_files(args: dict, workspace: Path, workspace_lock: s
                 return False
             if _is_protected_path(fp_res):
                 return False
-            return not is_secret_path(fp_res, base_resolved)
+            return not is_secret_path(fp_res, workspace_lock or workspace)
 
         def _dir_allowed(dp: Path) -> bool:
             if dp.is_symlink() or _is_junction(dp):
@@ -360,7 +355,7 @@ async def _inline_tool_find_files(args: dict, workspace: Path, workspace_lock: s
                         _matched_fn = fnmatch.fnmatch(fn, pattern)
                     if not _matched_fn:
                         continue
-                    if is_secret_path(rel_s):
+                    if is_secret_path(fp, workspace_lock or workspace):
                         continue
                     if not _lstat_regular_nonlink(fp):
                         continue
@@ -564,7 +559,7 @@ async def _inline_tool_search_code(args: dict, workspace: Path, _workspace_lock:
     # PYTHON-FALLBACK (3rd backend): original pattern, ReDoS- and time-bounded
     _fb_error = False
     try:
-        _fb = await asyncio.to_thread(_python_content_search, _sc_p, pattern)
+        _fb = await asyncio.to_thread(_python_content_search, _sc_p, pattern, workspace=_workspace_lock or workspace)
     except ValueError as _ve:
         return _tool_error_response("INVALID_REGEX", str(_ve), tool="search_code")
     except Exception:
@@ -591,6 +586,7 @@ def _python_content_search(
     max_files: int = 2000,
     max_seconds: float = 5.0,
     max_line_chars: int = 4096,
+    workspace: Path | str | None = None,
 ) -> str | None:
     if _is_unsafe_regex(pattern):
         raise ValueError(
@@ -659,7 +655,7 @@ def _python_content_search(
                     p.resolve().relative_to(_abs_root)
                 except (OSError, ValueError):
                     continue
-                if is_secret_path(p, root):
+                if is_secret_path(p, workspace or root):
                     continue
                 try:
                     if p.stat().st_size > max_file_bytes:

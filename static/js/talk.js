@@ -379,7 +379,8 @@ async function duplexAdd() {
 
 async function duplexRemove() {
   if (!confirm('Remove ' + S.duplexModel + '? Its file in model_configs/user is deleted, the program and the model stay on your disk.')) return;
-  await fetch('/models/profile/' + encodeURIComponent(S.duplexModel), {method: 'DELETE'});
+  var r = await fetch('/models/profile/' + encodeURIComponent(S.duplexModel), {method: 'DELETE'});
+  if (!r.ok) { _duplexNote('Not removed: ' + ((await r.json().catch(function() { return {}; })).error || 'HTTP ' + r.status), true); return; }
   S.duplexModel = '';
   await postSettings({duplex_model: ''});
   await duplexRefresh(true);

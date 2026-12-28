@@ -3,6 +3,7 @@
 runs whose text speaks of failures, a tool call with a repaired path, profile
 fields that are set back to automatic."""
 import asyncio
+import contextlib
 import json
 import os
 import pathlib
@@ -30,7 +31,10 @@ from utils.tool import run_bash_failed  # noqa: E402
 
 
 def bash(command):
-    out = asyncio.run(_run_inline_tool("run_bash", {"cmd": command}, str(TMP)))
+    try:
+        out = asyncio.run(asyncio.wait_for(_run_inline_tool("run_bash", {"cmd": command}, str(TMP)), 25))
+    except TimeoutError:
+        out = "[exit code: still running]"
     return run_bash_failed(str(out)), str(out)[-200:]
 
 
@@ -46,11 +50,14 @@ if os.name != "nt" or __import__("tools.handlers.exec_tools", fromlist=["x"])._w
         check(f"{name} tests behind something that types for them are {name}", red is code, out)
         red, out = bash(f"cd . || exit; python test_{name}.py | tail -1")
         check(f"{name} tests in the last pipe of a line are {name}", red is code, out)
-    for behind in ("grep head", "tee head.log", "sed 's/a;b/c/'", "\\\n tail -1", "head -1", "grep -q failed", 'grep "a\\" ; b"'):
+    for behind in ("grep head", "tee head.log", "sed 's/a;b/c/'", "\\\n tail -1", "head -1", "& head -1", "grep -q failed", 'grep "a\\" ; b"',
+                   "\n tail -1", "tail -1\n# done"):
         red, out = bash(f"python test_red.py 2>&1 | {behind}")
         check(f"red tests are red before: {behind}", red, out)
     for command in ("python.exe test_red.py | tail -1", "# don't stop\npython test_red.py | sed 's/1/2/'", "yes | python test_red.py | tail -1",
-                    "python -u test_red.py | tail -1", "python -m unittest test_red | tail -1"):
+                    "python -u test_red.py | tail -1", "python -m unittest test_red | tail -1",
+                    "python -W ignore test_red.py | tail -1", "python -X utf8 test_red.py | tail -1",
+                    "python test_red.py <<'EOF' | tail -1\nhi | there\nEOF"):
         check(f"red tests are red: {command}", bash(command)[0], bash(command)[1])
     (TMP / "test_long.py").write_text("for n in range(40000): print(n, 'passed')\n", "utf-8")
     for behind in ("head -1", "grep -q passed", "grep --quiet passed", "sed 1q", "& head -1"):
@@ -58,6 +65,11 @@ if os.name != "nt" or __import__("tools.handlers.exec_tools", fromlist=["x"])._w
         check(f"green tests with a long output are green before: {behind}", not red, out)
     red, out = bash("grep pytest test_red.py | wc -l")
     check("looking for the word pytest runs no tests", not red and out.strip().endswith("0"), out)
+    (TMP / "pytest.ini").write_text("[pytest]\n", "utf-8")
+    for command in ("cat pytest.ini | grep -q nothing", "echo pytest | grep -q nothing"):
+        check(f"nothing found is not reported as found: {command}", "exit 1" in bash(command)[1], bash(command)[1])
+    red, out = bash("yes | head -1; printf 'one\\ntwo\\n' | { head -1 test_red.py > /dev/null; cat; }; python test_green.py | tail -1")
+    check("the commands before the tests work as always", not red and "y\none\ntwo\n1 passed" in out, out)
     red, out = bash("python test_green.py 2>&1 | grep FAILED")
     check("green tests without a FAILED line are green", not red, out)
     red, out = bash("python test_green.py | cat | head -1")
@@ -184,6 +196,26 @@ check("it can be written and is found", "login.js" in found and "ERROR" not in o
 listed = [str(asyncio.run(_run_inline_tool("list_dir", {"path": path}, str(ws)))) for path in ("src/sessions", "sessions")]
 check("its folder can be listed, a folder of chats stays locked",
       "login.js" in listed[0] and "data.json" not in listed[0] and "c1.json" not in listed[1] and "DENIED" in listed[1], str(listed))
+
+for name, text in (("src/sessions/handlers/form.js", "function signIn2() {}\n"), ("deep/sessions/v1/auth.js", "function signIn3() {}\n"),
+                   ("mix/sessions/c2.json", '{"content": "signIn secret"}'), ("mix/sessions/view.js", "function signIn4() {}\n")):
+    (ws / name).parent.mkdir(parents=True, exist_ok=True)
+    (ws / name).write_text(text, "utf-8")
+
+
+def tool(name, **args):
+    return str(asyncio.run(_run_inline_tool(name, args, str(ws))))
+
+
+check("the folders in it are listed too", "handlers" in tool("list_dir", path="src/sessions") and "v1" in tool("list_dir", path="deep/sessions"),
+      tool("list_dir", path="src/sessions") + tool("list_dir", path="deep/sessions"))
+for rg in ("with", "without"):
+    with contextlib.nullcontext() if rg == "with" else mock.patch("tools.handlers.code_intel.shutil.which", return_value=None):
+        for name, args in (("find_files", {"pattern": "**/*"}), ("find_files", {"pattern": "*"}), ("search_code", {"pattern": "signIn"}), ("get_signatures", {})):
+            found = tool(name, path="src/sessions", **args) + tool(name, path="mix/sessions", **args)
+            check(f"{name} {args} works in such a folder ({rg} rg) and leaves the chats out",
+                  "login.js" in found and "view.js" in found and "c2.json" not in found and "secret" not in found, found[:400])
+            check(f"{name}: a folder of chats stays locked", "DENIED" in tool(name, path="sessions", **args), tool(name, path="sessions", **args)[:200])
 
 # -- model defaults: back to automatic means the field is gone
 from model_configs import models_registry as R  # noqa: E402

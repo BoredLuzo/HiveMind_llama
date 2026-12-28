@@ -783,11 +783,15 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _same_size(f: dict, local_files: dict[str, Path]) -> list[Path]:
+    size = int(f.get("size") or 0)
+    return [p for p in dict.fromkeys(local_files.values()) if size and p.is_file() and p.stat().st_size == size]
+
+
 def _link_same_file(repo: str, f: dict, dest: Path, local_files: dict[str, Path]) -> bool:
     """Two models can share a file, such as an n-gram table: when it is already
     there (same sha256), it gets a second name, without download or disk space."""
-    size = int(f.get("size") or 0)
-    same_size = [p for p in dict.fromkeys(local_files.values()) if size and p.is_file() and p.stat().st_size == size]
+    same_size = _same_size(f, local_files)
     if not same_size or dest.exists():
         return False
     print(f"    Comparing with {', '.join(p.name for p in same_size)}: same size...")
@@ -1529,7 +1533,6 @@ def main() -> int:
             else:
                 _pending_shards: list[dict] = []
                 _needed = 0
-                _linked: list[Path] = []
                 for _sh in shards:
                     _sh_name = _sh.get("dest_name") or Path(_sh["path"]).name
                     _sh_key = _sh_name.lower()
@@ -1538,14 +1541,12 @@ def main() -> int:
                     _sh_on_disk = _sh_path.stat().st_size if (_sh_path and _sh_path.exists()) else 0
                     if args.only_missing and _sh_on_disk > 0 and (not _sh_exp or _sh_on_disk == _sh_exp):
                         print(f"    Already present: {_sh_name} — skipping (--only-missing)")
-                    elif _link_same_file(repo, _sh, mdir / _sh_name, local_files):
-                        _linked.append(mdir / _sh_name)
-                        local_files[_sh_key] = mdir / _sh_name
                     else:
                         if _sh_on_disk > 0 and _sh_exp and _sh_on_disk < _sh_exp:
                             print(f"    Partial shard found ({_sh_name}: {_sh_on_disk}/{_sh_exp} bytes) — resuming...")
                         _pending_shards.append(_sh)
-                        _needed += max(0, _sh_exp - _sh_on_disk)
+                        if _sh_on_disk or not _same_size(_sh, local_files):  # else it is there, most likely
+                            _needed += max(0, _sh_exp - _sh_on_disk)
                 _shards_ok = True
                 _declined = False
                 _free_gb = disk_space_free_gb(mdir)
@@ -1572,7 +1573,8 @@ def main() -> int:
                             print(f"    Shard {_si}/{len(_pending_shards)}: {Path(_sh['path']).name}")
                             _sh_name = _sh.get("dest_name") or Path(_sh["path"]).name
                             try:
-                                _ok = download_file(repo, _sh, mdir, auto_yes=True)
+                                _ok = (_link_same_file(repo, _sh, mdir / _sh_name, local_files)
+                                       or download_file(repo, _sh, mdir, auto_yes=True))
                             except (OSError, http.client.HTTPException) as _dl_err:
                                 print(f"    [ERROR] shard download failed: {_dl_err}")
                                 _ok = False
@@ -1584,8 +1586,6 @@ def main() -> int:
                 if not _shards_ok:
                     print("    Skipped - split model incomplete "
                           "(projector/drafter/registration skipped too)")
-                    for _link in _linked:  # a second name for a file of another model
-                        _link.unlink(missing_ok=True)
                     if not _declined:
                         incomplete.append(spec["key"])
                     continue

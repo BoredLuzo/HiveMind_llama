@@ -259,6 +259,16 @@ def is_secret_path(p: Path | str, workspace_lock: Path | str | None = None) -> b
         return _matches_secret_parts(raw.replace("\\", "/"))
 
 
+# These look into a folder and leave out every file that is_secret_path names.
+_FOLDER_TOOLS = {"list_dir", "find_files", "search_code", "get_signatures"}
+
+
+def _holds_source(p: Path, workspace_lock: Path | str | None) -> bool:
+    """A folder called sessions may hold source code instead of chats."""
+    return any(_SOURCE_FILE_RE.search(name) and not is_secret_path(Path(folder, name), workspace_lock)
+               for folder, _, names in os.walk(p) for name in names)
+
+
 def filter_secret_search_rows(output: str, workspace: str | Path | None = None) -> str:
     """Drop grep/rg/findstr result lines whose file path matches `is_secret_path`."""
     if not output:
@@ -496,7 +506,7 @@ def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
             tool=tool_name,
             details={"path": _prot_path},
         )
-    if is_secret_path(p, workspace_lock):
+    if is_secret_path(p, workspace_lock) and not (tool_name in _FOLDER_TOOLS and _holds_source(p, workspace_lock)):
         from tools.errors import tool_error_response as _tool_error_response
         return _tool_error_response(
             "SECRET_PATH_DENIED",

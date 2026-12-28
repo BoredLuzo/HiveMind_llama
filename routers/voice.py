@@ -388,7 +388,8 @@ async def talk_add_engine(req: Request):
 async def talk_socket(page: WebSocket, chat_id: str = ""):
     """A spoken conversation with the duplex engine (static/js/talk.js)."""
     from infra.security import websocket_allowed
-    if not websocket_allowed(page):
+    from routers.chats import _CHAT_ID_RE
+    if not websocket_allowed(page) or (chat_id and not _CHAT_ID_RE.fullmatch(chat_id)):
         await page.close()  # before accept: the caller gets a 403
         return
     from core.talk import talk

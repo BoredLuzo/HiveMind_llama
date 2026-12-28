@@ -78,9 +78,9 @@ def until(page, kind: str) -> tuple[dict, list[str]]:
     return msg, before
 
 
-def refused(**headers) -> bool:
+def refused(chat_id: str = "", **headers) -> bool:
     try:
-        with open_talk(**headers):
+        with open_talk(chat_id, **headers):
             return False
     except WebSocketDisconnect:
         return True
@@ -106,11 +106,13 @@ def who_may_open_it() -> None:
     security.EXTERNAL_BIND["on"] = True
     check("from the network without a token: refused", refused())
     security.EXTERNAL_BIND["on"] = False
+    check("a chat that is no chat is refused, it could be a file elsewhere",
+          [refused(chat_id) for chat_id in ("", "abcd1234", "*", "/../../elsewhere")] == [False, False, True, True])
 
 
 def what_the_engine_gets(engine: TalkEngine) -> None:
-    chat("c1", ("user", "My cat is called Miso."), ("assistant", "A lovely name."))
-    with open_talk("c1") as page:
+    chat("c1c1", ("user", "My cat is called Miso."), ("assistant", "A lovely name."))
+    with open_talk("c1c1") as page:
         ready, _ = until(page, "talk.ready")
         check("the page learns rates and that the hands are free",
               (ready["in_rate"], ready["out_rate"], ready["hands_free"]) == (16000, 24000, True), str(ready))
