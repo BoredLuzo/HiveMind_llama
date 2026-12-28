@@ -1035,8 +1035,11 @@ function refreshAllSelects() {
 
 async function loadSettings() {
   try {
+    // What the user changes until the answer is here is newer than the answer.
+    const newer = [Object.assign({}, _settingsPatchQueue)], from = _settingsPatches.length;
     const s = await (await fetch('/settings')).json();
     S._lastSettings = s;
+    newer.concat(_settingsPatches.slice(from)).forEach(function(p) { _rememberSavedSettings(p, []); });
 
     S.iters          = s.max_iterations || 2;
     S.mode           = (s.mode === 'automap' ? 'auto'
@@ -1641,6 +1644,7 @@ async function loadSettings() {
 }
 
 let _settingsPatchQueue = {};
+const _settingsPatches = [];  // every change of this page, in order (loadSettings)
 let _settingsPostTimer = null;
 let _settingsPostWaiters = [];
 let _settingsFlushPromise = null;
@@ -1761,6 +1765,7 @@ function postSettings(patch) {
     return k.indexOf('tts_') === 0;
   });
   _settingsPatchQueue = Object.assign(_settingsPatchQueue || {}, patch);
+  _settingsPatches.push(patch);
   if (_voicePatch) {
     setTimeout(function() { refreshVoiceFlags(); }, 400);
   }

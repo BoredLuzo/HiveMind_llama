@@ -2092,6 +2092,11 @@ def main() -> int:
                 early.wait_for_timeout(4000)
                 check("8m. the settings do not wait for a first model", early.evaluate("S.duoPlannerEnabled === true"))
                 early.close()
+                early = starting_page()
+                early.evaluate("setMode('simple'); null")
+                early.wait_for_timeout(4000)
+                check("8n. a mode chosen while the page starts stays", early.evaluate("S.mode") == "simple", repr(early.evaluate("S.mode")))
+                early.close()
 
                 with lock:
                     unmocked = list(unexpected_routes)
