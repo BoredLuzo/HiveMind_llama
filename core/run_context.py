@@ -48,6 +48,7 @@ class RunContext:
     # workspace and continues no chat session with one (stray API run shape,
     # the gravSandbox incident) - auto-commits and checkpoints are skipped.
     workspace_commit_allowed: bool = True
+    committed: bool = False  # a part of this run was committed: its end may push
 
     # ── Vision / prepro ──
     prepro_success: bool = False

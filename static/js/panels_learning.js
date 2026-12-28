@@ -381,11 +381,31 @@ async function renderBaseConfigs() {
   }
 }
 
+// The form shows what the role uses now. Saving keeps the fields that were not touched.
+async function loadLearnedForm() {
+  var model = cfgState.currentModel, agent = document.getElementById('cfg-agent-sel').value;
+  if (!model || !agent) return;
+  var d = await (await fetch('/model_configs/learned/' + encodeURIComponent(model) + '/' + agent)).json();
+  if (model !== cfgState.currentModel || agent !== document.getElementById('cfg-agent-sel').value) return;  // changed meanwhile
+  var own = d.is_learned ? d.config : {}, now = Object.assign({temperature: 0.3, max_tokens: 400}, d.base, own);
+  var show = function(id, value) {
+    var el = document.getElementById(id);
+    el.value = value;
+    el.dispatchEvent(new Event('input'));
+    return el.value;  // a slider rounds
+  };
+  cfgState.learned = {model: model, agent: agent, own: own, shown: {
+    temperature: show('lcfg-temp-sl', now.temperature), max_tokens: show('lcfg-tok-sl', now.max_tokens)}};
+  show('lcfg-prompt', own.system_prompt_override || '');
+  show('lcfg-notes', own.notes || '');
+}
+
 async function renderLearnedConfigs(model) {
   var c = document.getElementById('learned-cfg-list');
   c.innerHTML = '<div class="status-txt">Loading...</div>';
   try {
     var d = await (await fetch('/model_configs/learned/' + encodeURIComponent(model))).json();
+    await loadLearnedForm();
     c.innerHTML = '';
     var configs = d.configs || {};
     var keys = Object.keys(configs);
@@ -434,27 +454,24 @@ async function renderLearnedConfigs(model) {
 }
 
 async function saveLearned() {
-  var model = cfgState.currentModel;
-  if (!model) { alert('No model selected.'); return; }
-  var agent   = document.getElementById('cfg-agent-sel').value;
-  var temp    = parseFloat(document.getElementById('lcfg-temp-sl').value);
-  var tokens  = parseInt(document.getElementById('lcfg-tok-sl').value);
-  var prompt  = document.getElementById('lcfg-prompt').value.trim();
-  var notes   = document.getElementById('lcfg-notes').value.trim();
-  var payload = {temperature: temp, max_tokens: tokens};
-  if (prompt) payload.system_prompt_override = prompt;
-  if (notes)  payload.notes = notes;
+  var form = cfgState.learned;
+  if (!form) { alert('No model selected.'); return; }
+  var model = form.model, agent = form.agent, payload = Object.assign({}, form.own);
+  var temp   = document.getElementById('lcfg-temp-sl').value;
+  var tokens = document.getElementById('lcfg-tok-sl').value;
+  if (temp !== form.shown.temperature)  payload.temperature = parseFloat(temp);
+  if (tokens !== form.shown.max_tokens) payload.max_tokens = parseInt(tokens, 10);
+  payload.system_prompt_override = document.getElementById('lcfg-prompt').value.trim();
+  payload.notes = document.getElementById('lcfg-notes').value.trim();
+  ['system_prompt_override', 'notes'].forEach(function(k) { if (!payload[k]) delete payload[k]; });
   try {
     var res = await fetch('/model_configs/learned/' + encodeURIComponent(model) + '/' + agent, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(payload)
     });
     var d = await res.json();
-    if (d.ok) {
-      document.getElementById('lcfg-prompt').value = '';
-      document.getElementById('lcfg-notes').value = '';
-      await renderLearnedConfigs(model);
-    }
+    if (d.ok) await renderLearnedConfigs(model);
+    else alert(Object.keys(payload).length ? 'Error: ' + d.error : 'Nothing to save. Remove an override with the \u00D7 in the list.');
   } catch(e) { alert('Error: ' + e.message); }
 }
 

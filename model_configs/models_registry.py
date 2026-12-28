@@ -972,9 +972,10 @@ def _without_nulls(data: dict, patch: dict) -> dict:
 
 
 def upsert_profile(model_name: str, patch: dict) -> Path:
-    """Create or deep-merge a per-model defaults JSON file atomically."""
+    """Create or deep-merge the defaults of a model, in the file that counts: its own in USER_DIR when it has one."""
     clean = (model_name or "").strip()
-    existing_path = _find_in_dir(_MODELS_DIR, clean)
+    own = _find_in_dir(USER_DIR, clean)
+    existing_path = own or _find_in_dir(_MODELS_DIR, clean)
     if existing_path and existing_path.is_file():
         try:
             base = json.loads(existing_path.read_text(encoding="utf-8-sig"))
@@ -987,4 +988,4 @@ def upsert_profile(model_name: str, patch: dict) -> Path:
     merged = _without_nulls(_merge(base, patch), patch)
     if not merged.get("model"):
         merged["model"] = clean
-    return save_profile(clean, merged)
+    return (save_user_profile if own else save_profile)(clean, merged)

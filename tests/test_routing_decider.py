@@ -98,6 +98,14 @@ for _txt, _route in (
     ("Write an email to my landlord about the broken heating", "direct"),
     ("Make a shopping list for a pasta dinner", "direct"),
     ("Write me a poem about autumn", "direct"),
+    ("Can you explain why my code throws a KeyError?", "direct"),
+    ("Kannst du mir bitte erklären, warum mein Code einen KeyError wirft?", "direct"),
+    ("Kannst du mir eine Webseite bauen?", "agentic"),
+    ("Benenne die Funktion foo in core/state.py um", "agentic"),
+    ("Refaktoriere die Anmeldung über alle Dateien hinweg", "agentic"),
+    ("Ändere die Farbe des Buttons", "agentic"),
+    ("Meine Webseite lädt nicht, da ist ein Fehler", "agentic"),
+    ("Das war mein Fehler, sorry", "direct"),
 ):
     _got = D.rule_decision(_txt).route
     check(f"rules: {_txt[:40]} -> {_route}", _got == _route, f"(got {_got})")
@@ -241,6 +249,8 @@ for _text, _want in (
     ("fix the typo recieve in README.md", False),
     ("the game stutters when spawning enemies and collisions jump around", True),
     ("change the default port from 8000 to 8080 in config.py", False),
+    ("Bau mir ein komplettes Snake-Spiel", True),
+    ("rename the login function across multiple files", True),
 ):
     check(f"heuristic planner: {_text[:40]}", D.heuristic_planner(_text) is _want,
           f"(got {D.heuristic_planner(_text)}, want {_want})")

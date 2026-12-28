@@ -454,8 +454,8 @@ async def ollama_preload_pipeline():
                 await _bk_load(model, keep_alive=keep, num_ctx=_pp_ctx)
                 results[model] = "loaded"
             except Exception as e:
-                results[model] = f"error: {str(e)[:60]}"
+                results[model] = f"error: {str(e)[:200]}"
         _invalidate_vram_status_cache()
-        return {"ok": True, "results": results}
+        return {"ok": all(r == "loaded" for r in results.values()), "results": results}
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)

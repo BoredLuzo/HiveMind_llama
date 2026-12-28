@@ -55,6 +55,18 @@
 - **The planner keeps every "<".** It dropped the sign wherever a piece of the answer began with it: `<table><th>` became `table>th>`, and the coder worked with that.
 - **A long run with a small context no longer reads the same file again and again.** The summary threw away what the coder had just read, so it read it once more, without an end. What it did last now always stays.
 - **A message or a change made while the page starts counts.** The message went out in Auto without your settings, a mode chosen in the first moment jumped back, and with no model loaded the settings took up to 27 seconds.
+- **Auto-push pushes.** With auto-commit on, the parts of a run were committed on the way, the commit at the end found nothing left, and so nothing was ever pushed. A stopped run is still not pushed.
+- **Tests that wait for a key no longer run into the time limit.** With HiveMind in a console window, runners such as Vitest saw a keyboard and stayed open.
+- **Reading aloud can be stopped:** with a click on the speaker of the answer, with Escape, or by sending the next message. The click started it again from the beginning.
+- **An album sent to the phone bot is one question.** Each photo started a run of its own, and only one of them had the caption.
+- **A page from before a restart cannot put old settings back.** The count that tells old pages from new ones started at zero with HiveMind.
+- **Model Defaults change a model that has its own file in `model_configs/user/`.** They were saved in the shipped file, which the own one covers.
+- **A learned override changes only what you changed.** The form always began with temperature 0.3 and 400 tokens and saved both, and a second save dropped the prompt of the first. It now shows what the role uses.
+- **"Load pipeline" says which model was not loaded, and why.**
+- **Auto understands more requests:** "Can you explain ..." is a question, German words such as "refaktoriere", "benenne um" and "Fehler" count, and "multiple files" asks for the planner.
+- **`/v1/chat/completions` streams as OpenAI does:** the first piece names the role, the last one the reason for the end and the tokens. Some programs waited for them.
+- **The map of a project knows more imports:** JavaScript and TypeScript in every form and from subfolders, C and C++, Rust and Go. Before, it was nearly blind outside of Python.
+- **`get_signatures` shows the whole head of a Python function** that is written over several lines. It stopped at the first type.
 
 ## [1.8.9] - 2026-12-27
 

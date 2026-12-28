@@ -102,6 +102,24 @@ def test_server_stream_and_v1() -> None:
         captured_v1.update(model=raw_model, temp=temp, max_tok=max_tok, do_stream=do_stream)
         return {"ok": True, "model": raw_model, "temp": temp, "max_tok": max_tok}
 
+    async def _said(*_a, **_kw):
+        for event in ({"type": "token", "content": "Hel"}, {"type": "token", "content": "lo"},
+                      {"type": "done", "prompt_tokens_total": 7, "tokens_generated": 2}):
+            yield f"data: {json.dumps(event)}\n\n"
+
+    async def _streamed() -> list[str]:
+        resp = await S.v1_chat_completions(_FakeReq({"stream": True, "messages": [{"role": "user", "content": "hi"}]}))
+        return "".join([c async for c in resp.body_iterator]).strip().split("\n\n")
+
+    with mock.patch.object(S, "run_stream", _said):
+        *parts, end = asyncio.run(_streamed())
+    parts = [json.loads(p[6:]) for p in parts]
+    first, last = parts[0]["choices"][0], parts[-1]["choices"][0]
+    check("/v1/chat/completions streams as OpenAI does: who speaks first, why it ends last, with the tokens",
+          first["delta"].get("role") == "assistant" and last["finish_reason"] == "stop" and end == "data: [DONE]"
+          and "".join(p["choices"][0]["delta"].get("content") or "" for p in parts) == "Hello"
+          and parts[-1].get("usage") == {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}, str(parts))
+
     async def _run_v1() -> tuple[dict, int, int, int]:
         with mock.patch.object(S, "_v1_direct_mode", _fake_v1_direct):
             r_ok = await S.v1_chat_completions(_FakeReq({

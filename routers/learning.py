@@ -52,7 +52,9 @@ async def get_learned_models_ep():
 @router.get("/learned/{model_name}")
 @_guard_config_id
 async def get_learned_model_configs(model_name: str):
-    return {"model": model_name, "configs": list_learned_configs(_BASE_FILE, model_name)}
+    return {"model": model_name, "configs": {
+        agent: get_learned_config(_BASE_FILE, model_name, agent) or {}
+        for agent in list_learned_configs(_BASE_FILE, model_name)}}
 
 
 @router.get("/learned/{model_name}/{agent}")

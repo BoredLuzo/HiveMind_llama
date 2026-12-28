@@ -90,6 +90,31 @@ async def _stopped_in_a_part(when, agentic=True):
     return r
 
 
+async def _pushed(stop):
+    """A run whose work is committed with its part, so that the commit at the end finds nothing left."""
+    import core.duo.preflight as PRE
+    import core.duo_runner as DR
+    ctx, pushes, left = _build([]), [], ["\u2705 Committed: [abc]"]
+    ctx.workspace_commit_allowed = True
+    ctx.duo_config = dataclasses.replace(ctx.duo_config, git_autocommit=True)
+    ctx.aborted = lambda: stop and not left
+
+    async def _commit(*_a, **_kw):
+        return left.pop() if left else ""
+
+    async def _push(ws):
+        pushes.append(ws)
+        return ""
+
+    _script[:] = [("", ("write_file", {"path": "a.py", "content": "print('a')\n"})), ("", ("run_bash", {"cmd": "python a.py"}))] + [("", True)] * 6
+    with mock.patch.object(DR, "_auto_commit_chunk", _commit), mock.patch.object(PRE, "_auto_commit_chunk", _commit), \
+            mock.patch.object(PRE, "_auto_push_after_commit", _push):
+        async for _ in DR.run_code_duo(ctx):
+            pass
+    _script.clear()
+    return NS(pushes=len(pushes), committed=not left, end=ctx.duo_stop_reason)
+
+
 async def _first_part_repaired():
     """The tests of the first part are red. The request the repair starts with."""
     import core.duo_runner as DR
@@ -167,11 +192,14 @@ with scripted_engine():
               for when, mode in (("writing", "agentic"), ("tool", "agentic"), ("tests", "agentic"), ("second", "agentic"),
                                  ("writing", "critic"), ("tool", "critic"), ("review", "critic"), ("tests", "critic"), ("second", "critic"))}
     _repair = asyncio.run(_first_part_repaired())
+    _push_runs = [asyncio.run(_pushed(stop)) for stop in (False, True)]
     _stopped = asyncio.run(_stop_during_helper())
 
 for (_when, _mode), _r in _stops.items():
     check(f"{_mode}: a part that was stopped ({_when}) is left for the next run, with its files and without a commit",
           _r.right, str({k: v for k, v in vars(_r).items() if k != "blocks"})[:400])
+check("a run that committed on the way pushes once at its end, a stopped one does not",
+      [(r.pushes, r.committed) for r in _push_runs] == [(1, True), (0, True)], str(_push_runs))
 check("the repair of the first part sees the file as it is now, not as it was before the run",
       "Tests FAILED" in _repair and "SIZE = 2" in _repair and "SIZE = 1" not in _repair, _repair[-900:])
 check("Stop ends the helper too", _stopped.out and _stopped.ended == ["helper"] and _stopped.seconds < 3, repr(_stopped))

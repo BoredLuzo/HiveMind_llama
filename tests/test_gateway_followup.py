@@ -27,6 +27,26 @@ h = Harness(pad=True, style="summary")
 check = h.check
 
 
+async def an_album():
+    p = Phone(Engine())
+    for photo in (("one", "Compare these"), ("two",), ("three",)):  # Telegram sends each photo of an album on its own
+        await p.photo(*photo, album="g1")
+    await p.idle()
+    runs = [(r["q"], len(r["images"])) for r in p.engine.runs]
+    check("an album is one run with all its photos and its caption", runs == [("Compare these", 3)], str(runs))
+    pictures = p.engine.runs[0]["images"]
+    check("the photos keep their order", len({*pictures}) == 3 and "b25l" in pictures[0] and "dGhyZWU" in pictures[-1], str(pictures))
+
+    p = Phone(Engine())
+    await p.photo("empty", album="g2")
+    await p.photo("two", album="g2")
+    await p.photo("alone")
+    await p.idle()
+    runs = sorted((r["q"], len(r["images"])) for r in p.engine.runs)
+    check("a photo that cannot be read is named, the others are asked about; a photo outside the album is its own run",
+          p.tg.saw("arrived empty") and runs == [("Describe this image.", 1)] * 2, str(runs))
+
+
 async def during_a_run():
     eng = Engine(["start", "wait", "read", {"type": "token", "content": "Built, dark."}, DONE])
     p = Phone(eng)
@@ -469,6 +489,7 @@ async def an_answer_that_broke_off_after_a_card():
 
 
 async def main():
+    await an_album()
     for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons, settings_card,
                  setup_edge_cases, after_a_restart, without_a_network, the_closing_answer, an_answer_that_broke_off,
                  an_answer_that_broke_off_after_a_card):

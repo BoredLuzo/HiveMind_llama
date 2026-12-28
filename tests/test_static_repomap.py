@@ -22,11 +22,14 @@ except ImportError:
     _HAS_TS = False
 
 from hive_functions.static_repomap import (
+    PartitionMap,
     _analyze_file,
+    _build_file_graph,
     _build_sync,
     _extract_symbols_from_report,
 )
 from hive_functions.hivemind_feature.ast_tools import get_signatures_report
+from hive_functions.tree_scout import scan_import_graph
 
 h = Harness()
 check = h.check
@@ -185,5 +188,45 @@ with tempfile.TemporaryDirectory() as tmp:
     check("repomap includes python signature", "Engine.step(self, dt: float, substeps: int = 1) -> bool @L5" in repomap, repomap)
     check("repomap includes js prototype signature", "Camera.worldToScreen(wx, wy, w, h) @L6" in repomap, repomap)
     check("repomap notes remaining symbols beyond cap", "(+4 more symbols)" in repomap, repomap)
+
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    long_head = root / "heads.py"
+    long_head.write_text(
+        "@dec\ndef load(\n    path: str,  # where\n    strict: bool = True,\n    *,\n    retries: int = 3,\n) -> dict[str, int]:\n    return {}\n\n\n"
+        "class Box(\n    Base,\n    metaclass=Meta,\n):\n    async def open(self, a: int): return a\n", encoding="utf-8")
+    report = get_signatures_report(long_head)
+    heads = [ln.split(": ", 1)[1].replace(" = ", "=") for ln in report.splitlines()[2:]]
+    check("a head over several lines is shown whole", heads == [
+        "def load(path: str, strict: bool=True, *, retries: int=3) -> dict[str, int]:", "class Box(Base, metaclass=Meta):",
+        "async def open(self, a: int):"], report)
+
+    files = {
+        "web/a.ts": "import X from './b'\nimport * as Z from '../lib/z'\nexport { q } from './deep/q.js'\nimport React from 'react'\n",
+        "web/b.ts": "const p = require('./deep')\n", "web/deep/q.ts": "\n", "web/deep/index.ts": "\n", "lib/z.ts": "\n",
+        "cpp/main.cpp": '#include <vector>\n#include "e.hpp"\n#  include "inc/f.h"\n', "cpp/e.hpp": "\n", "cpp/inc/f.h": "\n",
+        "rs/src/main.rs": "mod other;\nuse crate::net::http::{Client, Server};\nuse std::io::Read;\n// use the other one\n",
+        "rs/src/other.rs": "use crate::net::Thing;\n", "rs/src/net/mod.rs": "\n", "rs/src/net/http.rs": "\n",
+        "go/main.go": 'package main\n\nimport (\n\t"fmt"\n\tdb "example.com/app/go/store"\n)\n', "go/store/store.go": "package store\n",
+        "py/app.py": "from py.util import x\nimport json\n", "py/util.py": "\n",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    want = {
+        "web/a.ts": ["lib/z.ts", "web/b.ts", "web/deep/q.ts"], "web/b.ts": ["web/deep/index.ts"],
+        "cpp/main.cpp": ["cpp/e.hpp", "cpp/inc/f.h"], "rs/src/main.rs": ["rs/src/net/http.rs", "rs/src/other.rs"],
+        "rs/src/other.rs": ["rs/src/net/mod.rs"], "go/main.go": ["go/store/store.go"], "py/app.py": ["py/util.py"]}
+
+    def edges(graph):
+        index, out = graph
+        names = {i: n for n, i in index.items()}
+        return {names[i]: sorted(names[t] for t in ts) for i, ts in out.items() if ts}
+
+    got = edges(scan_import_graph(str(root), list(files)))
+    check("which file imports which: JS/TS in every form, C++, Rust, Go, Python", got == want, str(got))
+    infos = [_analyze_file(str(root / name), name) for name in files]
+    got = edges(_build_file_graph([PartitionMap(label="all", files=[i for i in infos if i])]))
+    check("the code map sees the same", got == want, str(got))
 
 sys.exit(h.finish("static_repomap"))

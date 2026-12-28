@@ -1593,6 +1593,7 @@ async function sendMsg() {
     }
   }
 
+  _readAloudStop();  // the answer before
   const imgs = S.pendingImgs.slice();
   const audioClips = (S.pendingAudio || []).slice();
   S.pendingImgs = [];

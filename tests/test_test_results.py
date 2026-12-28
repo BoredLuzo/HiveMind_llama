@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 from unittest import mock
@@ -104,6 +105,18 @@ result = npm("PASS login.test.js\n  locks the account after 3 failed logins\nTes
 check("a test called '3 failed logins' does not make a green run red", result.is_clean(), result.summary())
 result = npm("FAIL login.test.js\nTests: 2 failed, 1 passed, 3 total\n", 1)
 check("a red run is red and counts its failures", not result.success and result.failure_count == 2, result.summary())
+
+# HiveMind in a console window: its keyboard must not reach the tests, or a runner such as Vitest starts to watch
+(TMP / "keys").mkdir()
+(TMP / "keys" / "test_keys.py").write_text("import os\ndef test_keys():\n    assert os.read(0, 1) == b''\n", "utf-8")
+(TMP / "keys" / "pytest.ini").write_text("[pytest]\naddopts = -s\n", "utf-8")
+code = ("import asyncio, sys; from hive_functions.test_runner import run_tests; "
+        "print('clean', asyncio.run(run_tests(workspace=sys.argv[1], timeout=15)).is_clean())")
+server = subprocess.Popen([sys.executable, "-c", code, str(TMP / "keys")], cwd=ROOT, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+said = server.stdout.read()  # its keyboard stays open and silent all the time
+server.stdin.close()
+check("tests that read the keyboard end, they do not wait for the time limit", "clean True" in said, said[-200:])
 
 # -- the tool loop: a call that ran after a repair stays in the history
 from core.tool_loop import ToolLoop, ToolLoopConfig  # noqa: E402
@@ -225,6 +238,12 @@ with mock.patch.object(R, "_MODELS_DIR", TMP), mock.patch.object(R, "USER_DIR", 
     R.upsert_profile("demo:x", {"num_ctx": 65536, "kv_cache_type": "q8_0", "sampling": {"thinking": {"top_k": 5, "top_p": 0.9}}})
     path = R.upsert_profile("demo:x", {"num_ctx": None, "sampling": {"thinking": {"top_k": None}}})
     saved = json.loads(pathlib.Path(path).read_text("utf-8"))
+    R.save_user_profile("demo:x", {"model": "demo:x", "num_ctx": 8192, "gguf": "x.gguf"})
+    R.upsert_profile("demo:x", {"num_ctx": 32768})
+    now, own = R.get_profile("demo:x"), json.loads(R.find_profile_file("demo:x").read_text("utf-8"))
+R.refresh()
+check("model defaults are saved where they count: in the own file of the model, when it has one",
+      now["num_ctx"] == 32768 and now["kv_cache_type"] == "q8_0" and own == {"model": "demo:x", "num_ctx": 32768, "gguf": "x.gguf"}, str(own))
 check("a field set back to automatic is removed, the others stay",
       "num_ctx" not in saved and saved.get("kv_cache_type") == "q8_0" and saved["sampling"]["thinking"] == {"top_p": 0.9}, str(saved))
 

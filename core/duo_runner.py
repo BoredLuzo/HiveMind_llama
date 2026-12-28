@@ -1500,6 +1500,16 @@ async def _duo_critic_review(
         ps.verify_gate_blocked = _verify_gate_blocked
 
 
+async def _commit_part(ctx, subtask: str, ws_str: str, written_files: list) -> str:
+    """Commit what a part of the run wrote. The end of the run pushes when any part was committed."""
+    out = await _auto_commit_chunk(
+        ctx.user_input, subtask, ws_str, ctx.duo_config.git_autocommit, files=list(written_files[-20:]),
+        commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
+    if out.startswith("\u2705"):
+        ctx.committed = True
+    return out
+
+
 async def _duo_final_test(ctx, state, _cs, _n_items, *, _eff_run_ws):
     # CODE-MOTION (duo-runner-split): P3 final-test-after-all-chunks
     # moved VERBATIM from run_code_duo (function-level block, same
@@ -2532,12 +2542,7 @@ async def _duo_chunk_control_checks(
                 yield await ctx.emit({"type": "status", "content": f"⏭ Chunk {_di+1} skipped: {_subtask[:50]}"})
             else:
                 yield await ctx.emit({"type": "status", "content": f"⏭ Round {_di+1} skipped"})
-            _ac_out = await _auto_commit_chunk(
-                ctx.user_input, _subtask, _ws_str,
-                ctx.duo_config.git_autocommit,
-                files=list(_cs.written_files[-20:]),
-                commit_allowed=getattr(ctx, "workspace_commit_allowed", True),
-            )
+            _ac_out = await _commit_part(ctx, _subtask, _ws_str, _cs.written_files)
             if _ac_out:
                 yield await ctx.emit({"type": "status", "content": _ac_out})
             ctrl["action"] = "skip_advance"
@@ -3293,12 +3298,7 @@ async def _duo_handle_approved_chunk(
     if is_ctx_aborted(ctx):  # its tests did not end, so it is not done
         out["action"] = "break"
         return
-    _ac_out = await _auto_commit_chunk(
-        ctx.user_input, subtask, ws_str,
-        ctx.duo_config.git_autocommit,
-        files=list(cs.written_files[-20:]),
-        commit_allowed=getattr(ctx, "workspace_commit_allowed", True),
-    )
+    _ac_out = await _commit_part(ctx, subtask, ws_str, cs.written_files)
     if _ac_out:
         yield await ctx.emit({"type": "status", "content": _ac_out})
     cs.mark_chunk_done(subtask)
@@ -5812,10 +5812,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         break
                     if _at.action == ChunkAction.CONTINUE:
                         continue  # re-run auto-test / fix round on same chunk, no _di bump
-                _ac_out = await _auto_commit_chunk(ctx.user_input, _subtask, _ws_str,
-                                                   ctx.duo_config.git_autocommit,
-                                                   files=list(_cs.written_files[-20:]),
-                                                   commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
+                _ac_out = await _commit_part(ctx, _subtask, _ws_str, _cs.written_files)
                 if _ac_out:
                     yield await ctx.emit({"type": "status", "content": _ac_out})
                 _advance_chunk()
@@ -5841,10 +5838,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 # CHUNK-DONE TIMING (2026-10-27): mark AFTER the auto-test,
                 # not before - a failing test re-processes this chunk, and a
                 # pre-marked chunk would count as done while broken.
-                _ac_out = await _auto_commit_chunk(ctx.user_input, _subtask, _ws_str,
-                                                   ctx.duo_config.git_autocommit,
-                                                   files=list(_cs.written_files[-20:]),
-                                                   commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
+                _ac_out = await _commit_part(ctx, _subtask, _ws_str, _cs.written_files)
                 if _ac_out:
                     yield await ctx.emit({"type": "status", "content": _ac_out})
                 if _subtask:

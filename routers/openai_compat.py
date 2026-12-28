@@ -22,6 +22,14 @@ from tools.errors import tool_error_response as _tool_error_response
 router = APIRouter(tags=["OpenAI"])
 
 
+def _stream_chunks(chat_id, created, model):
+    """The chunks of one streamed answer, as OpenAI sends them."""
+    def chunk(delta: dict, finish: str | None = None, **more) -> str:
+        return "data: " + json.dumps({"id": chat_id, "object": "chat.completion.chunk", "created": created, "model": model, **more,
+                                      "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}) + "\n\n"
+    return chunk
+
+
 async def _v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_stream):
     """AGENT MODE: tool-call loop for an OpenAI-compatible endpoint."""
     from tools.runner import _run_inline_tool
@@ -180,9 +188,12 @@ async def _v1_agent_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_st
 
     if do_stream:
         async def _agent_stream():
-            async for chunk in _agent_loop():
-                yield f"data: {json.dumps({'id': chat_id, 'object': 'chat.completion.chunk', 'created': created, 'model': raw_model, 'choices': [{'index': 0, 'delta': {'content': chunk}, 'finish_reason': None}]})}\n\n"
-            yield f"data: {json.dumps({'id': chat_id, 'object': 'chat.completion.chunk', 'created': created, 'model': raw_model, 'stop_reason': _agent_state['stop_reason'], 'stop_reason_bucket': _stop_bucket(_agent_state['stop_reason']), '_meta': {'tool_calls': _agent_state['tool_calls'], 'tool_errors': _agent_state['tool_errors'], 'last_tool_error': _agent_state['last_tool_error']}, 'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]})}\n\n"
+            chunk = _stream_chunks(chat_id, created, raw_model)
+            yield chunk({"role": "assistant", "content": ""})
+            async for text in _agent_loop():
+                yield chunk({"content": text})
+            yield chunk({}, "stop", stop_reason=_agent_state["stop_reason"], stop_reason_bucket=_stop_bucket(_agent_state["stop_reason"]),
+                        _meta={k: _agent_state[k] for k in ("tool_calls", "tool_errors", "last_tool_error")})
             yield "data: [DONE]\n\n"
         return StreamingResponse(_agent_stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -278,8 +289,12 @@ async def _v1_direct_mode(msgs, raw_model, temp, max_tok, chat_id, created, do_s
 
     if do_stream:
         async def _direct_stream():
-            async for chunk in _direct_loop():
-                yield f"data: {json.dumps({'id': chat_id, 'object': 'chat.completion.chunk', 'created': created, 'model': raw_model, 'choices': [{'index': 0, 'delta': {'content': chunk}, 'finish_reason': None}]})}\n\n"
+            chunk = _stream_chunks(chat_id, created, raw_model)
+            yield chunk({"role": "assistant", "content": ""})
+            async for text in _direct_loop():
+                yield chunk({"content": text})
+            _pt, _ct = _v1_usage["prompt_tokens"], _v1_usage["completion_tokens"]
+            yield chunk({}, "stop", usage={"prompt_tokens": _pt, "completion_tokens": _ct, "total_tokens": _pt + _ct})
             yield "data: [DONE]\n\n"
         return StreamingResponse(_direct_stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

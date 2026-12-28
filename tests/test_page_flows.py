@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace as NS
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
@@ -98,6 +99,7 @@ sm.SETTINGS_FILE.write_text(json.dumps({
 import uvicorn  # noqa: E402
 
 import server  # noqa: E402
+from routers import learning, vram as vram_router  # noqa: E402
 import utils.workspace_resolve as wr  # noqa: E402
 from backend import llama_models  # noqa: E402
 from context.chat import init_chat_context  # noqa: E402
@@ -264,6 +266,80 @@ with sync_playwright() as pw:
     page.wait_for_function("S.streaming")
     idle()
     check("Retry in new chat stays in the project of the chat", where("c.py") == ["ws"], str(where("c.py")))
+
+    # -- reading aloud can be stopped, whoever started it
+    mode("simple")
+    js("() => newChat()")
+    js("""() => {
+        window.sound = {on: 0, said: 0};
+        window.Audio = class { addEventListener() {} play() { sound.on++; sound.said++; return Promise.resolve(); } pause() { sound.on--; } };
+        window._ttsFetchBlob = () => new Promise(r => setTimeout(() => r(new Blob(['x'])), 250));
+    }""")
+    page.route("**/tts", lambda route: route.abort())  # no voice engine is started
+    js("() => postSettings({tts_enabled: true, tts_read_direct: true}).then(() => loadSettings())")
+    page.wait_for_function("S.ttsEnabled && S.ttsReadDirect")
+    ask("Read this", {"text": "The first sentence is about the sea. " * 12})
+    page.wait_for_function("sound.on === 1")
+    speaker = page.locator("#chat .msg-speak").last
+    said = lambda: js("() => [sound.on, sound.said]")  # noqa: E731
+
+    def later():
+        page.wait_for_timeout(700)
+        return said()
+
+    speaker.click()
+    check("the speaker of the answer stops it while it is read out", later() == [0, 1], str(said()))
+    speaker.click()
+    page.wait_for_function("sound.on === 1")
+    speaker.click()
+    check("a second click stops, it does not start again", later() == [0, 2], str(said()))
+    speaker.click()
+    speaker.click()
+    check("also while the voice is still being made", later() == [0, 2], str(said()))
+    speaker.click()
+    page.wait_for_function("sound.on === 1")
+    page.keyboard.press("Escape")
+    check("Escape stops it", later() == [0, 3], str(said()))
+    speaker.click()
+    page.wait_for_function("sound.on === 1")
+    js("() => postSettings({tts_read_direct: false}).then(() => loadSettings())")
+    page.wait_for_function("!S.ttsReadDirect")
+    ask("Next question")
+    check("a new message stops it", later() == [0, 4], str(said()))
+
+    # -- Load pipeline says what was not loaded
+    async def no_room(*_a, **_kw):
+        raise RuntimeError("not enough memory")
+    vram_router._bk_load, before = no_room, vram_router._bk_load
+    vram_router._state.pipeline, pipeline = NS(agents={"a": NS(model="demo:custom")}), vram_router._state.pipeline
+    js("() => preloadPipelineModels()")
+    page.wait_for_timeout(600)
+    shown = page.inner_text("body")
+    check("Load pipeline names the model that was not loaded and why", "demo:custom: " in shown and "not enough memory" in shown)
+    vram_router._bk_load, vram_router._state.pipeline = before, pipeline
+
+    # -- a learned override changes what was changed, and shows what is in effect
+    learning._BASE_FILE = TMP / "base.py"
+    form = lambda: js("() => ['cfg-agent-sel', 'lcfg-tok-sl', 'lcfg-prompt'].map(i => document.getElementById(i).value)")  # noqa: E731
+
+    def learn(change):
+        js("change => { Object.entries(change).forEach(([i, v]) => { document.getElementById(i).value = v; }); return saveLearned(); }", change)
+        page.wait_for_timeout(300)
+        file = next(TMP.rglob("learned/*/analyst.json"), None)
+        return json.loads(file.read_text("utf-8")) if file else {}
+
+    js("() => { initConfigsPanel(); switchCfgTab('learned'); }")
+    page.wait_for_function("cfgState.currentModel && document.getElementById('lcfg-tok-sl').value !== '400'")
+    base = learning.get_base_config(learning._BASE_FILE, "analyst")["max_tokens"]
+    check("the form shows what the role has now", form() == ["analyst", str(base), ""], str(form()))
+    check("only a prompt: nothing else is changed", learn({"lcfg-prompt": "Be brief."}) == {"system_prompt_override": "Be brief."}, str(form()))
+    now = learn({"lcfg-tok-sl": 2000})
+    check("a second save keeps the prompt", now == {"system_prompt_override": "Be brief.", "max_tokens": 2000}, str(now))
+    listed = page.evaluate("() => document.getElementById('learned-cfg-list').textContent")
+    check("the override is listed with its role and its values", all(t in listed for t in ("analyst", "2000", "Be brief.")), listed)
+    js("() => { const s = document.getElementById('cfg-agent-sel'); s.value = 'critic'; s.dispatchEvent(new Event('change')); }")
+    page.wait_for_timeout(300)
+    check("another role has its own values", form()[0] == "critic" and form()[2] == "", str(form()))
     check("no error on the page", page_errors == [], str(page_errors))
     browser.close()
 

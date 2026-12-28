@@ -2525,9 +2525,9 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           agent settings when Learning Preset Mode is active (learned value wins).
         </div>
         <div id="learned-cfg-list"></div>
-        <div class="fld-label" style="margin-top:14px">Create new override</div>
+        <div class="fld-label" style="margin-top:14px">Create or change an override</div>
         <div class="fld-row" style="margin-bottom:9px">
-          <select class="fld-input" id="cfg-agent-sel"></select>
+          <select class="fld-input" id="cfg-agent-sel" onchange="loadLearnedForm()"></select>
         </div>
         <div class="fld-label">Temperature <em id="lcfg-tv">0.30</em></div>
         <div class="sl-row" style="margin-bottom:6px">
@@ -2553,7 +2553,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       <!-- Per-model defaults editor (model_configs/models/*.json) -->
       <div id="cfg-defaults-panel" style="display:none">
         <div class="fld-hint" style="padding:6px 8px;background:rgba(32,176,160,.08);border:1px solid rgba(32,176,160,.25);border-radius:4px;margin-bottom:8px">
-          Persistent per-model defaults (<code>model_configs/models/*.json</code>). Runtime presets and UI cards layer overrides on top.
+          Persistent per-model defaults, saved in the model's own file: <code>model_configs/user/</code> if it has one there, else <code>model_configs/models/</code>. Runtime presets and UI cards layer overrides on top.
         </div>
         <div id="mdef-gguf-info" class="fld-hint" style="margin-bottom:8px;font-family:'IBM Plex Mono',monospace;font-size:9px"></div>
         <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">

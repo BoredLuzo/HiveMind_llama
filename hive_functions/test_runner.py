@@ -301,6 +301,7 @@ async def run_tests(
                 proc = await asyncio.create_subprocess_exec(
                     *run_argv,
                     cwd=workspace,
+                    stdin=asyncio.subprocess.DEVNULL,  # with a console Vitest watches and never ends
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                     env=dict(_cached_env),
@@ -310,6 +311,7 @@ async def run_tests(
                 proc = await asyncio.create_subprocess_shell(
                     run_cmd,
                     cwd=workspace,
+                    stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                     env=dict(_cached_env),

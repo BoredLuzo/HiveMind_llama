@@ -139,6 +139,9 @@ class Telegram:
                 msg["now"] = text
         return {}
 
+    async def download_file(self, file_id, max_bytes=0):
+        return b"" if file_id == "empty" else file_id.encode()
+
     async def answer_callback_query(self, callback_id, text=None):
         self.toasts.append(text or "")
         return {}
@@ -176,11 +179,15 @@ class Phone:
         self.n += 1
         await gw_main.process_update(self.gw, {"update_id": self.n, **body})
 
-    async def text(self, text: str, sent_ago: float = 0) -> None:
+    async def text(self, text: str = "", sent_ago: float = 0, **more) -> None:
         user = {"id": OWNER}
         await self._update({"message": {"message_id": 900 + self.n, "date": int(time.time() - sent_ago), "from": user,
-                                        "chat": {"id": OWNER, "type": "private"}, "text": text}})
+                                        "chat": {"id": OWNER, "type": "private"}, "text": text, **more}})
         await asyncio.sleep(0.02)
+
+    async def photo(self, file_id: str, caption: str = "", album: str = "") -> None:
+        await self.text(photo=[{"file_id": file_id}], **({"caption": caption} if caption else {}),
+                        **({"media_group_id": album} if album else {}))
 
     async def tap(self, data: str) -> None:
         await self._update({"callback_query": {

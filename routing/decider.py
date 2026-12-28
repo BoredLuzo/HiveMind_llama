@@ -238,26 +238,28 @@ def extract_features(text: str) -> dict:
         # matcher rule in live/AGENTS.md): this install is driven with German
         # input and dropping the German stems regressed classification.
         # Word stems, not exact words: "stutters", "crashes", "renames" ...
-        "bug_words": bool(re.search(r"\b(bug|crash|error|exception|stack ?trace|fail|broken|stutter|glitch|traceback|keyerror|np\.?exception)\w*", lower)),
+        "bug_words": bool(re.search(r"\b(bug|crash|error|exception|stack ?trace|fail|broken|stutter|glitch|traceback|keyerror|np\.?exception|fehler)\w*", lower)),
         "build_words": bool(re.search(
             r"\b(create|build|make|add|implement|write|refactor|rename|fix|change|patch|generate|"
             r"remove|delete|update|extend|improve|convert|"
             r"erstell|bau|implementier|schreib|änder|aender|reparier|programmier|"
             r"füg|fueg|hinzufüg|hinzufueg|ergänz|ergaenz|lösch|loesch|entfern|beheb|"
-            r"entwickl|entwickel|generier|verbesser)\w*|\b(program|mach|mache|machen)\b", lower)),
+            r"entwickl|entwickel|generier|verbesser|benenn|umbenenn|refaktor)\w*|\b(program|mach|mache|machen)\b", lower)),
         # the crash/error half of "bug word + build word" without a code
         # target: "broken" and "fail" also describe heating and exams
         "crash_words": bool(re.search(r"\b(crash|error|exception|stack ?trace|traceback|glitch|stutter|keyerror|fehler|absturz|stürzt|stuerzt)\w*", lower)),
         # a question, not a request: answered in chat unless a file is named
         "question": bool(re.match(
             r"\s*(how|what|what's|why|which|when|where|who|explain|is|are|does|should|"
-            r"wie|was|warum|wieso|weshalb|welche\w*|wann|wo|wer|erklär\w*|erklaer\w*|ist|sind|gibt)\b",
+            r"wie|was|warum|wieso|weshalb|welche\w*|wann|wo|wer|erklär\w*|erklaer\w*|ist|sind|gibt|"
+            r"(can|could|would) you (please )?(explain|tell)|"
+            r"(kannst|könntest|koenntest) du (mir |uns |bitte |mal |kurz )*(erklär|erklaer|sag)\w*)\b",
             lower)),
         # several tasks in one sentence ("add X and fix Y")
         "multi_action": len(set(re.findall(
             r"\b(add|create|build|make|implement|write|refactor|rename|fix|change|patch|remove|delete|extend)\w*",
             lower))) >= 2,
-        "big_words": bool(re.search(r"\b(complete|full|whole|from scratch|multi[- ]?file|architecture|rewrite|komplett|vollständig|von grund auf)\b", lower)),
+        "big_words": bool(re.search(r"\b(complete|full|whole|from scratch|multi[- ]?file|(multiple|several|all) files|architecture|rewrite|komplett\w*|vollständig\w*|(alle|mehrere)n? dateien|von grund auf)\b", lower)),
         "file_mentions": len(set(re.findall(rf"[\w./\\-]+\.(?:{_EXT})\b", lower))),
         "ui_words": bool(re.search(r"\b(menu|button|screen|layout|dialog|window|ui|design|theme|css|style|farbe|color)\b", lower)),
         "small_edit_words": bool(re.search(r"\b(rename|umbenennen|typo|value|wert|port|farbe|color|colour|comment|kommentar|one line|eine zeile|variable)\b", lower)),
@@ -266,7 +268,7 @@ def extract_features(text: str) -> dict:
             r"component|parser|server|client|router|handler|database|schema|"
             r"test|tests|unittest|pytest|funktion|klasse|methode|modul|skript|"
             r"programm|code|file|files|datei|dateien|readme|repo|repository|"
-            r"app|webapp|website|webseite|homepage|landing ?page|game|spiel|bot|button|"
+            r"app|webapp|website|webseite|homepage|landing ?page|game|spiel|bot|buttons?|"
             r"calculator|taschenrechner|html|css|javascript|typescript|python)\b"
             r"|\b(my|meine[mnrs]?) (web ?)?(page|site|seite)\b",
             lower,

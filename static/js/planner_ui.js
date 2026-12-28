@@ -425,7 +425,7 @@ function startAgent(name, model, role, isRepair) {
   var _speakBtn = document.createElement('button');
   _speakBtn.className = 'msg-speak';
   _speakBtn.type = 'button';
-  _speakBtn.title = 'Speak this answer';
+  _speakBtn.title = 'Speak this answer, click again to stop';
   _speakBtn.textContent = '\uD83D\uDD0A';
   _speakBtn.style.display = 'none';
   _speakBtn.onclick = function () {
@@ -624,7 +624,7 @@ function startDuoAgent(role, label, model, roundInfo) {
   var _speakBtn = document.createElement('button');
   _speakBtn.className = 'msg-speak';
   _speakBtn.type = 'button';
-  _speakBtn.title = 'Speak this answer';
+  _speakBtn.title = 'Speak this answer, click again to stop';
   _speakBtn.textContent = '\uD83D\uDD0A';
   _speakBtn.style.display = 'none';
   _speakBtn.onclick = function () {

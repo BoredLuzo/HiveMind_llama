@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 import ast
+import copy
 import os
 import re
 import textwrap
@@ -40,17 +41,15 @@ def _line_indent(line: str) -> str:
     return m.group(0) if m else ""
 
 
-def _python_header(lines: list[str], lineno: int, max_lines: int = 24) -> str:
-    i = max(0, lineno - 1)
-    parts: list[str] = []
-    for j in range(i, min(len(lines), i + max_lines)):
-        raw = lines[j].rstrip("\r\n")
-        parts.append(raw.strip())
-        if ":" in raw:
-            break
-    merged = " ".join(p for p in parts if p)
-    merged = re.sub(r"\s+", " ", merged).strip()
-    return merged[:220]
+def _python_header(lines: list[str], node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, max_chars: int = 600) -> str:
+    """The whole head of a function or class on one line, however many lines it has in the file."""
+    line = lines[node.lineno - 1].strip()
+    if line.endswith(":") and len(line) <= max_chars:
+        return line  # as it is written there, for edit_file
+    bare = copy.copy(node)
+    bare.body, bare.decorator_list = [ast.Pass()], []
+    head = ast.unparse(bare).split("\n", 1)[0]
+    return head if len(head) <= max_chars else head[:max_chars] + " \u2026"
 
 
 def _python_assign_header(lines: list[str], lineno: int) -> str:
@@ -224,14 +223,14 @@ def _python_signatures(path: Path, text: str, max_items: int) -> str:
             break
 
         if isinstance(node, ast.ClassDef):
-            header = _python_header(lines, node.lineno)
+            header = _python_header(lines, node)
             out.append(f"class {node.name} @L{node.lineno}: {header}")
             count += 1
             for child in node.body:
                 if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     if count >= max_items:
                         break
-                    c_header = _python_header(lines, child.lineno)
+                    c_header = _python_header(lines, child)
                     out.append(f"  method {node.name}.{child.name} @L{child.lineno}: {c_header}")
                     count += 1
                 elif isinstance(child, (ast.Assign, ast.AnnAssign)):
@@ -243,7 +242,7 @@ def _python_signatures(path: Path, text: str, max_items: int) -> str:
                         count += 1
 
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            header = _python_header(lines, node.lineno)
+            header = _python_header(lines, node)
             out.append(f"function {node.name} @L{node.lineno}: {header}")
             count += 1
 

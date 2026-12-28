@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import asyncio
 import logging
@@ -878,6 +879,58 @@ _SHARED_PATTERNS = re.compile(
 _IMPORT_SCAN_BYTES = 64_000
 
 
+# Imports by path: JavaScript/TypeScript in every form, C/C++ includes, Rust, Go (one, or a block of them)
+_PATH_IMPORT_RE = re.compile(
+    r"""(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\(|^[ \t]*\#[ \t]*include)\s*["']([^"'\n]+)["']"""
+    r"""|^[ \t]*(?:pub(?:\([^)\n]*\))?\s+)?(?:mod\s+(\w+)\s*;|use\s+((?:\w+::)+\w+))""", re.MULTILINE)
+_GO_BLOCK_RE = re.compile(r"^import\s*\(([^)]*)\)", re.MULTILINE)
+
+
+def path_imports(content: str) -> list[str]:
+    """What a source file imports by path, as it is written there."""
+    found = [next(g for g in m.groups() if g) for m in _PATH_IMPORT_RE.finditer(content)]
+    for block in _GO_BLOCK_RE.findall(content):
+        found += re.findall(r'"([^"\n]+)"', block)
+    return list(dict.fromkeys(found))
+
+
+def path_import_index(paths) -> dict[str, str]:
+    """The names a file can be imported by: with and without its ending, and its folder for index files and Go."""
+    paths = sorted(paths)
+    index = {p: p for p in paths}
+    for p in paths:
+        stem, ext = posixpath.splitext(p)
+        index.setdefault(stem, p)
+        if ext == ".go" or posixpath.basename(stem) in ("index", "mod"):
+            index.setdefault(posixpath.dirname(p), p)
+    return index
+
+
+def resolve_path_import(imp: str, source_file: str, index: dict[str, str]) -> Optional[str]:
+    """The repo file behind a path_imports() entry. A path without a dot in front is looked for from
+    the folder of the file upwards: there are the include folders of C and the src of a Rust crate."""
+    folder = posixpath.dirname(source_file)
+    if imp.startswith("."):
+        names, folders = [imp], [folder]
+    else:
+        parts = [p for p in re.split(r"::|/", imp) if p not in ("crate", "self", "super")]
+        names = ["/".join(parts)]
+        if "::" in imp:
+            names.append("/".join(parts[:-1]))  # the last one may be a name in the file
+        elif "." in parts[0]:
+            names += ["/".join(parts[n:]) for n in (1, 2, 3)]  # the address of a Go module
+        folders = [folder]
+        while folders[-1]:
+            folders.append(posixpath.dirname(folders[-1]))
+    for name in filter(None, names):
+        for base in folders:
+            path = posixpath.normpath(posixpath.join(base, name))
+            hit = index.get(path) or index.get(posixpath.splitext(path)[0])  # TypeScript names q.ts as q.js
+            if hit:
+                return hit
+    return None
+
+
 def _resolve_import_to_file(imp: str, source_file: str, file_set: set[str]) -> Optional[str]:
 
 
@@ -925,46 +978,17 @@ def _resolve_import_to_file(imp: str, source_file: str, file_set: set[str]) -> O
     return None
 
 
-def _resolve_module_import(
-    mod: str,
-    names: list[str],
-    source_file: str,
-    file_set: set[str],
-) -> Optional[str]:
-
-
-    if not mod:
-        return None
-    # Relative module: derive the base from the source dir + dot count
-    if mod.startswith("."):
-        source_dir = os.path.dirname(source_file).replace("\\", "/")
-        dots = len(mod) - len(mod.lstrip("."))
-        base = source_dir
-        for _ in range(dots - 1):
-            base = os.path.dirname(base)
-        rest = mod.lstrip(".")
-        mod_path = (base + "/" + rest.replace(".", "/")).lstrip("/") if rest else base.lstrip("/")
-    else:
-        mod_path = mod.replace(".", "/").lstrip("/")
-
-    mod_path = mod_path.rstrip("/")
-    for ext in ("", ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs",
-                ".java", ".cs", ".cpp", ".c", ".h", ".rb", ".php", ".kt", ".swift"):
-        if mod_path + ext in file_set:
-            return mod_path + ext
-    for entry in ("__init__.py", "index.ts", "index.js", "index.py"):
-        if mod_path + "/" + entry in file_set:
-            return mod_path + "/" + entry
-    for n in names[:4]:
-        if not n or n == "*":
-            continue
-        n = n.strip()
-        for ext in ("", ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java",
-                    ".cs", ".cpp", ".c", ".h", ".rb", ".php", ".kt", ".swift",
-                    "/__init__.py", "/index.ts", "/index.js", "/index.py"):
-            cand = f"{mod_path}/{n}" + ext
-            if cand in file_set:
-                return cand
+def _resolve_relative_import(mod: str, names: list[str], source_file: str, file_set: set[str]) -> Optional[str]:
+    """The file behind a Python "from .mod import name"."""
+    rest = mod.lstrip(".")
+    base = source_file
+    for _ in range(len(mod) - len(rest)):
+        base = posixpath.dirname(base)
+    path = posixpath.join(base, rest.replace(".", "/")).rstrip("/")
+    ends = (".py", "/__init__.py")
+    for cand in [path + end for end in ends] + [posixpath.join(path, n + end) for n in names[:4] for end in ends]:
+        if cand.lstrip("/") in file_set:
+            return cand.lstrip("/")
     return None
 
 
@@ -983,9 +1007,7 @@ def scan_import_graph(
 
     _from_import_re = re.compile(r"^\s*from\s+([\w.]+)\s+import\s+([^\n#]+)", re.MULTILINE)
     _import_mod_re = re.compile(r"^\s*import\s+([\w.]+)", re.MULTILINE)
-    _es_import_re = re.compile(r"\bimport\s+\{[^}]*\}\s+from\s+['\"]([^'\"]+)['\"]")
-    _import_str_re = re.compile(r"\bimport\s+['\"]([^'\"]+)['\"]")
-    _require_re = re.compile(r"\brequire\s*\(\s*['\"]([^'\"]+)['\"]\s*\)")
+    by_path = path_import_index(file_set)
 
     out_edges: dict[int, list[int]] = {i: [] for i in range(len(node_index))}
     ws = Path(workspace_root)
@@ -998,43 +1020,17 @@ def scan_import_graph(
         except OSError:
             continue
 
-        def _add_edge(
-            module: str,
-            names: Optional[list[str]] = None,
-            *,
-            _src_norm: str = src_norm,
-            _src_idx: int = src_idx,
-        ) -> None:
-            if not module:
-                return
-            if module.startswith(".") or "/" in module or "\\" in module:
-                resolved = _resolve_module_import(module, names or [], _src_norm, file_set)
-            else:
-                resolved = _resolve_import_to_file(module, _src_norm, file_set)
-            if resolved and resolved in node_index:
-                tgt_idx = node_index[resolved]
-                if tgt_idx != _src_idx and tgt_idx not in out_edges[_src_idx]:
-                    out_edges[_src_idx].append(tgt_idx)
-
+        found: list[Optional[str]] = []
         for m in _from_import_re.finditer(content):
-            mod = m.group(1).strip()
-            raw_names = m.group(2)
-            names = [n.strip() for n in re.split(r"[,\s]+", raw_names) if n.strip()]
-            _add_edge(mod, names)
-        for m in _import_mod_re.finditer(content):
-            _add_edge(m.group(1).strip())
-        for m in _es_import_re.finditer(content):
-            mod = m.group(1).strip()
-            if mod.startswith(".") or "/" in mod:
-                _add_edge(mod)
-        for m in _import_str_re.finditer(content):
-            mod = m.group(1).strip()
-            if mod.startswith(".") or "/" in mod:
-                _add_edge(mod)
-        for m in _require_re.finditer(content):
-            mod = m.group(1).strip()
-            if mod.startswith(".") or "/" in mod:
-                _add_edge(mod)
+            mod, names = m.group(1), [n for n in re.split(r"[,\s]+", m.group(2)) if n]
+            found.append(_resolve_relative_import(mod, names, src_norm, file_set) if mod.startswith(".")
+                         else _resolve_import_to_file(mod, src_norm, file_set))
+        found += [_resolve_import_to_file(m.group(1), src_norm, file_set) for m in _import_mod_re.finditer(content)]
+        found += [resolve_path_import(imp, src_norm, by_path) for imp in path_imports(content)]
+        for target in found:
+            tgt_idx = node_index.get(target or "")
+            if tgt_idx is not None and tgt_idx != src_idx and tgt_idx not in out_edges[src_idx]:
+                out_edges[src_idx].append(tgt_idx)
 
     return node_index, out_edges
 

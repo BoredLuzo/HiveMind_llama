@@ -3,6 +3,7 @@ import asyncio
 import copy
 import logging
 import math
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
@@ -62,7 +63,8 @@ def _populate_default_agents(sa: dict) -> None:
 # /settings and exposed via GET /settings so the UI can tag its patches.
 # A patch from a stale tab (older ui_rev) touching a protected key loses that
 # key — see post_settings. Escape hatch: "settings_force": true.
-_settings_rev = 0
+# It starts with the time: a page from before a restart is older than any value now.
+_settings_rev = int(time.time())
 _UI_REV_PROTECTED_KEYS = {
     "duo_compress_threshold",
     "duo_cache_friendly_ctx", "duo_partial_compression",

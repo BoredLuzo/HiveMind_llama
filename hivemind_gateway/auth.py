@@ -56,6 +56,7 @@ class ParsedUpdate:
     # caption then (or stays empty - the caller substitutes a default prompt).
     image_file_id: str | None = None
     image_mime: str = ""
+    media_group_id: str = ""  # the album a photo belongs to
     # DOCUMENTS (2026-11-01): a PDF or plain-text file sent as a document.
     # The engine extracts the text (/documents/extract), the caption leads.
     document_file_id: str | None = None
@@ -159,6 +160,7 @@ def parse_update(raw: dict) -> ParsedUpdate | None:
             voice_mime=str(_media.get("mime_type") or ""),
             image_file_id=_img_id,
             image_mime=_img_mime,
+            media_group_id=str(payload.get("media_group_id") or ""),
             document_file_id=_doc_id,
             document_mime=_doc_mime,
             document_name=_doc_name,

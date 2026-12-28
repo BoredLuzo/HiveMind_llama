@@ -324,6 +324,12 @@ def _test_runtime_flags_and_config_sync() -> None:
         # POST /settings updates runtime flags via apply_runtime_flags
         rc.save_settings = lambda _s, **_kw: None
         rc.settings.clear()
+        rc.settings["duo_action_approval_enabled"] = True
+        res = asyncio.run(rc.post_settings(_FakeReq({"ui_rev": 900, "duo_action_approval_enabled": False})))
+        check("3l a page from before the restart cannot switch a protected setting back",
+              res["stripped"] == ["duo_action_approval_enabled"] and rc.settings["duo_action_approval_enabled"] is True, str(res))
+        res = asyncio.run(rc.post_settings(_FakeReq({"ui_rev": res["settings_rev"], "duo_action_approval_enabled": False})))
+        check("3m the page that is up to date can", rc.settings["duo_action_approval_enabled"] is False, str(res))
         rc.settings["vram_preflight_gate"] = False
         res = asyncio.run(rc.post_settings(_FakeReq({
             "vram_preflight_gate": True,

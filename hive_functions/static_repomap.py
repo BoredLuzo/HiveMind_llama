@@ -28,7 +28,7 @@ from typing import Optional
 logger = logging.getLogger("hivemind.static_repomap")
 
 from hive_functions.tree_scout import (
-    _pagerank_scores, _resolve_import_to_file,
+    _pagerank_scores, _resolve_import_to_file, path_import_index, path_imports, resolve_path_import,
 )
 
 _CACHE: dict[str, dict] = {}
@@ -152,16 +152,8 @@ def _extract_symbols_from_report(report: str) -> list[str]:
 
 def _extract_imports(file_content: str) -> list[str]:
     from hive_functions.tree_scout import _IMPORT_RE
-    seen: set[str] = set()
-    imports: list[str] = []
-    for m in _IMPORT_RE.finditer(file_content):
-        name = next((g for g in m.groups() if g), None)
-        if not name:
-            continue
-        if name not in seen:
-            seen.add(name)
-            imports.append(name)
-    return imports
+    names = [next((g for g in m.groups() if g), "") for m in _IMPORT_RE.finditer(file_content)]
+    return [n for n in dict.fromkeys(path_imports(file_content) + names) if n]
 
 
 _TS_LANG_BY_EXT: dict[str, str] = {
@@ -470,13 +462,14 @@ def _build_cross_partition_deps(
             norm = fi.rel_path.replace("\\", "/")
             file_to_partition[norm] = pm.label
             all_files.add(norm)
+    by_path = path_import_index(all_files)
 
     edges: dict[str, set[str]] = defaultdict(set)
     for pm in partition_maps:
         for fi in pm.files:
             source = fi.rel_path.replace("\\", "/")
             for imp in fi.imports:
-                resolved = _resolve_import_to_file(imp, source, all_files)
+                resolved = _resolve_import_to_file(imp, source, all_files) or resolve_path_import(imp, source, by_path)
                 if resolved and resolved in file_to_partition:
                     target_label = file_to_partition[resolved]
                     if target_label != pm.label:
@@ -503,12 +496,13 @@ def _build_file_graph(
             node_index[norm] = len(node_index)
 
     file_set = set(node_index.keys())
+    by_path = path_import_index(file_set)
     out_edges: dict[int, list[int]] = {i: [] for i in range(len(node_index))}
     for fi in all_files:
         source = fi.rel_path.replace("\\", "/")
         src_idx = node_index[source]
         for imp in fi.imports:
-            resolved = _resolve_import_to_file(imp, source, file_set)
+            resolved = _resolve_import_to_file(imp, source, file_set) or resolve_path_import(imp, source, by_path)
             if resolved and resolved in node_index:
                 tgt_idx = node_index[resolved]
                 if tgt_idx != src_idx and tgt_idx not in out_edges[src_idx]:

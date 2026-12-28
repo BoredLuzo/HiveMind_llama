@@ -51,6 +51,8 @@ TOKEN_ENV_VAR = "HIVEMIND_TG_TOKEN"
 
 
 STOP_WAIT_S = 10.0
+ALBUM_WAIT_S = 1.0  # without another photo for so long, an album is complete
+MAX_IMAGES = 8  # what the engine takes in one run
 
 
 class StartupError(RuntimeError):
@@ -523,6 +525,7 @@ class Gateway:
         # (safe by default); the first settings fetch corrects it.
         self.phone_restricted = True
         self._bg_tasks: set[asyncio.Task] = set()
+        self._albums: dict[str, list[gw_auth.ParsedUpdate]] = {}  # albums that still arrive
 
     # -- outbound (always via send()) ------------------------------------
 
@@ -1315,15 +1318,56 @@ class Gateway:
         """Download a photo/image document and run it with the caption.
 
         Same owner/private/rate gates as text (they ran before this call).
-        The engine takes up to 8 images per run; each is capped here by
-        bytes so a 50 MP scan does not blow the request body.
+        Telegram sends every photo of an album on its own and the caption with
+        one of them: the first waits for the others, all become one run.
         """
+        photos = [p]
+        if p.media_group_id:
+            photos = self._albums.setdefault(p.media_group_id, [])
+            photos.append(p)
+            if len(photos) > 1:
+                return
+            seen = 0
+            while seen < len(photos):
+                seen = len(photos)
+                await asyncio.sleep(ALBUM_WAIT_S)
+            del self._albums[p.media_group_id]
+            photos.sort(key=lambda photo: photo.message_id or 0)
         if not await self._image_in_enabled():
             await self.reply(p.chat_id,
                              "Images are off. Enable 'Images in' in HiveMind's "
                              "settings (or image_in in the gateway config).",
                              reply_to_message_id=p.message_id)
             return
+        caption = next((t for photo in photos if (t := (photo.text or "").strip())), "")
+        if len(caption) > self.cfg.max_text_chars:
+            await self.reply(p.chat_id,
+                             f"❌ Caption too long ({len(caption)} > "
+                             f"{self.cfg.max_text_chars} characters).",
+                             reply_to_message_id=p.message_id)
+            return
+        images = [url for photo in photos[:MAX_IMAGES] if (url := await self._image_url(photo))]
+        if not images:
+            return
+        # no caption: describe it. The model answers in the chat language
+        # it is prompted with, so this stays neutral.
+        one = len(images) == 1
+        await self.reply(p.chat_id, "🖼 Got it - looking at the image..." if one
+                         else f"🖼 Got it - looking at {len(images)} images"
+                              + (f" (of {len(photos)}, more do not fit into one run)" if len(photos) > MAX_IMAGES else "") + "...",
+                         reply_to_message_id=p.message_id)
+        withimg = gw_auth.ParsedUpdate(
+            update_id=p.update_id, kind=p.kind, from_id=p.from_id,
+            chat_id=p.chat_id, chat_type=p.chat_type,
+            text=caption or ("Describe this image." if one else "Describe these images."),
+            date=p.date, is_forwarded=p.is_forwarded,
+            message_id=p.message_id, callback_id=p.callback_id,
+            images=tuple(images))
+        await self.start_owner_run(withimg)
+
+    async def _image_url(self, p: gw_auth.ParsedUpdate) -> str:
+        """The photo as the engine takes it, capped by bytes so a 50 MP scan does
+        not blow the request body. "" after telling the owner what was wrong."""
         cap = int(getattr(self.cfg, "image_max_bytes", 10 * 1024 * 1024))
         try:
             blob = await self.api.download_file(p.image_file_id, max_bytes=cap)
@@ -1331,11 +1375,11 @@ class Gateway:
             await self.reply(p.chat_id,
                              f"❌ Could not download the image: {exc}",
                              reply_to_message_id=p.message_id)
-            return
+            return ""
         if not blob:
             await self.reply(p.chat_id, "❌ The image arrived empty.",
                              reply_to_message_id=p.message_id)
-            return
+            return ""
         import base64 as _b64
         mime = (p.image_mime or "image/jpeg").lower()
         data_url = f"data:{mime};base64," + _b64.b64encode(blob).decode("ascii")
@@ -1346,27 +1390,8 @@ class Gateway:
                              "smaller (Telegram compresses photos in chat, "
                              "'send as file' does not).",
                              reply_to_message_id=p.message_id)
-            return
-        caption = (p.text or "").strip()
-        if len(caption) > self.cfg.max_text_chars:
-            await self.reply(p.chat_id,
-                             f"❌ Caption too long ({len(caption)} > "
-                             f"{self.cfg.max_text_chars} characters).",
-                             reply_to_message_id=p.message_id)
-            return
-        if not caption:
-            # no caption: describe it. The model answers in the chat language
-            # it is prompted with, so this stays neutral.
-            caption = "Describe this image."
-        await self.reply(p.chat_id, "🖼 Got it - looking at the image...",
-                         reply_to_message_id=p.message_id)
-        withimg = gw_auth.ParsedUpdate(
-            update_id=p.update_id, kind=p.kind, from_id=p.from_id,
-            chat_id=p.chat_id, chat_type=p.chat_type,
-            text=caption, date=p.date, is_forwarded=p.is_forwarded,
-            message_id=p.message_id, callback_id=p.callback_id,
-            images=(data_url,))
-        await self.start_owner_run(withimg)
+            return ""
+        return data_url
 
     async def handle_document(self, p: gw_auth.ParsedUpdate) -> None:
         """Extract a PDF/text document and run it as prompt text.

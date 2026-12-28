@@ -158,7 +158,7 @@ async def _duo_run_finalize(ctx, ps):
                                              commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
         if _ac_final:
             yield await ctx.emit({"type": "status", "content": _ac_final})
-        if _ac_final and _ac_final.startswith("✅"):
+        if ctx.committed or (_ac_final or "").startswith("✅"):
             _push_out = await _auto_push_after_commit(ps._ws_str)
             if _push_out:
                 yield await ctx.emit({"type": "status", "content": _push_out})

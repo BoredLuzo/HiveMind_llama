@@ -302,6 +302,7 @@ var _micChunks = [];
 // tts_enabled is on. Audio is fetched as WAV, converted to speed 1.08 by the
 // engine (WSOLA), and played once - never autoplayed.
 var _ttsAudio = null;
+var _ttsTurn = 0;  // counts the stops: a voice that arrives after one is not played
 
 function _revokeAudioUrl(el) {
   if (el && el._blobUrl) {
@@ -365,27 +366,26 @@ function _ttsErrorText(j) {
 async function voiceSpeakText(text, btn) {
   // manual playback takes over the audio element: stop the read-aloud pump,
   // otherwise its current clip is killed without an 'ended' event and the queue
-  // stops forever.
-  if (typeof _readAloudStop === 'function') _readAloudStop();
+  // stops forever. On the answer that is being spoken the click means stop.
+  var wasPlaying = !!(btn && btn.classList && btn.classList.contains('playing'));
+  _readAloudStop();
+  if (wasPlaying) return;
   text = String(text || '').trim();
   if (!text) { showStatus('Nothing to speak'); return; }
   if (!(S && S.ttsEnabled)) { showStatus('Text to speech is off in the settings'); return; }
-  if (_ttsAudio && btn && btn.classList && btn.classList.contains('playing')) {
-    _voiceStopAudio();
-    btn.classList.remove('playing');
-    return;
-  }
   if (btn && btn.classList) btn.classList.add('playing');
   showStatus('Speaking...');
+  var turn = _ttsTurn;
   try {
     var speakCap = Math.max(3600, (S && S.ttsMaxChars) || 600);
     var blob = await _ttsFetchBlob(text.slice(0, speakCap), {});
-    _voiceStopAudio();
+    if (turn !== _ttsTurn) return;  // stopped while the voice was still being made
     _ttsAudio = _ttsAudioFromBlob(blob);
     _ttsAudio.onended = function () { if (btn && btn.classList) btn.classList.remove('playing'); };
     _ttsAudio.onerror = function () { if (btn && btn.classList) btn.classList.remove('playing'); };
     await _ttsAudio.play();
   } catch (e) {
+    if (turn !== _ttsTurn) return;
     if (btn && btn.classList) btn.classList.remove('playing');
     showStatus('TTS failed: ' + (e && e.message ? e.message : e));
   }
@@ -704,27 +704,31 @@ function _ttsAudioFromBlob(blob) {
 function _readAloudNext() {
   var cur = _raPending;
   _raPending = null;
-  if (!cur) { _readAloudBusy = false; return; }
+  if (!cur) { _readAloudBusy = false; _voiceStopAudio(); return; }
   _readAloudBusy = true;
+  var turn = _ttsTurn;
   // PREFETCH: start the following chunk now, so playback continues without a
   // synthesis pause. It runs while this one is audible.
   var follow = _raTakeNext();
   if (follow) _raPending = _raFetch(follow);
   cur.promise.then(function (blob) {
+    if (turn !== _ttsTurn) return;
     _voiceStopAudio();
+    // the speaker of the answer shows that it is read out, and stops it
+    var speakers = document.querySelectorAll('#chat .amsg-foot .msg-speak');
+    if (speakers.length && (cur.kind === 'direct' || cur.kind === 'fazit')) speakers[speakers.length - 1].classList.add('playing');
     _ttsAudio = _ttsAudioFromBlob(blob);
     _ttsAudio.onended = function () { _readAloudNext(); };
     _ttsAudio.onerror = function () { _readAloudNext(); };
     return _ttsAudio.play();
   }).catch(function (e) {
+    if (turn !== _ttsTurn) return;
     var msg = (e && e.message ? e.message : String(e));
     showStatus('Read aloud failed: ' + msg);
     // A broken engine fails for every sentence; retrying the rest of the queue
     // just burns a synthesis round trip each time, so drop the queue and say so.
     if (/voice engine|no audio|translate table/i.test(msg)) {
-      _readAloudQueue.length = 0;
-      _raPending = null;
-      _readAloudBusy = false;
+      _readAloudStop();
       return;
     }
     _readAloudNext();
@@ -732,6 +736,7 @@ function _readAloudNext() {
 }
 
 function _readAloudStop() {
+  _ttsTurn++;
   _readAloudQueue = [];
   _raPending = null;
   _readAloudBusy = false;
@@ -1172,7 +1177,7 @@ async function voiceToggleMic() {
   }
 }
 
-// Escape cancels a running recording without transcribing.
+// Escape cancels a running recording without transcribing, or stops the voice.
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('keydown', function (ev) {
     if (ev.key !== 'Escape') return;
@@ -1187,6 +1192,8 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
         if (_micStream) _micStream.getTracks().forEach(function (tr) { tr.stop(); });
       } catch (e) { /* already stopped */ }
       showStatus('Recording cancelled');
+    } else if (_ttsAudio || _readAloudBusy) {
+      _readAloudStop();
     }
   });
 }
