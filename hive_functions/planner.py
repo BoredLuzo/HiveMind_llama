@@ -57,6 +57,9 @@ _PLAN_OVERRUN_LINE = re.compile(
 _PLAN_HOLD_CHARS = 96  # withhold window so the marker is seen before streaming
 
 
+_TAG_START_RE = re.compile(r"(?:</?(?:t(?:h(?:i(?:nk?)?)?)?)?)?\Z")
+
+
 def _plan_overrun_index(full: str, committed_len: int) -> int | None:
     """Index in `full` where the plan switches into an implementation block,
     or None. `full` = already-emitted plan text + withheld tail."""
@@ -918,6 +921,7 @@ async def _llm_stream(
     _plan_hold = ""  # withheld plan tail for the overrun guard
     _plan_overrun = False  # plan cut early because the model ran into implementation
     in_think = False
+    _tag_start = ""  # "<", "</th": may become a think tag, waits for the next piece
     hit_timeout = False
 
     # message chars (~chars/3), completion chunks accumulated live, emit
@@ -1116,13 +1120,13 @@ async def _llm_stream(
 
                     if cont_tok:
                         # Fallback: <think/>-tag detection
-                        if not in_think:
-                            if "<think" in cont_tok:
-                                in_think = True
-                            elif cont_tok.rstrip().endswith("<") or cont_tok.rstrip().endswith("<t") or cont_tok.rstrip().endswith("<th"):
-                                thinking_chunks.append(cont_tok)
-                                _think_chars += len(cont_tok)
-                                continue
+                        cont_tok = _tag_start + cont_tok
+                        _tag_start = _TAG_START_RE.search(cont_tok)[0]
+                        cont_tok = cont_tok[:len(cont_tok) - len(_tag_start)]
+                        if not cont_tok:
+                            continue
+                        if "<think" in cont_tok:
+                            in_think = True
                         if in_think:
                             thinking_chunks.append(cont_tok)
                             _think_chars += len(cont_tok)
@@ -1211,6 +1215,8 @@ async def _llm_stream(
                 except Exception as _e:
                     logger.debug("[PLANNER] usage_meta emit skipped: %s", _e)
 
+            if not in_think:
+                _plan_hold += _tag_start
             # Flush the withheld tail (kept back for the overrun guard) — unless
             # the plan was cut at an implementation overrun.
             if _plan_hold:

@@ -146,6 +146,27 @@ def test_thinking_cap_ignored_after_content_started():
              f"timeout={to} content={c!r}")
 
 
+# ── A "<" in the plan is text, <think> in the content is thinking ─────────
+def test_angle_brackets_stay_in_the_plan():
+    def run(*pieces):
+        t, c, _ = _run_stream([_delta_line(None, p) for p in pieces], use_thinking=False, wall_timeout=600.0)
+        return t, c
+    cases = {
+        "placeholder": (("1. Return 'Hello,", " <", "name", ">", "!'"), ("", "1. Return 'Hello, <name>!'")),
+        "tags": (("1. Add ", "<", "table", ">", "<", "th", ">", "x", "</", "th", ">"), ("", "1. Add <table><th>x</th>")),
+        "before a new line": (("1. if a", " <\n", " b"), ("", "1. if a <\n b")),
+        "at the end": (("1. Use a", " <"), ("", "1. Use a <")),
+        "thinking in pieces": (("<", "think", ">", "hm a < b", "</", "think", ">", "1. Go"), ("hm a < b", "1. Go")),
+        "thinking whole": (("<think>", "hm", "</think>", "1. Go"), ("hm", "1. Go")),
+    }
+    for name, (pieces, want) in cases.items():
+        got = run(*pieces)
+        if got == want:
+            ok(f"angle_brackets: {name}")
+        else:
+            fail(f"angle_brackets: {name}", f"{got!r} instead of {want!r}")
+
+
 # ── T3: NT-Modus (use_thinking=False) mit Thinking-Loop -> NT-Cap ──────────
 def test_nt_mode_thinking_loop_capped():
     # NT-Cap = 2500 est tokens -> 7500 chars. 700 Deltas à 12 Zeichen.
@@ -179,6 +200,7 @@ if __name__ == "__main__":
     test_thinking_budget_cap_breaks_early()
     test_thinking_budget_cap_respects_headroom()
     test_thinking_cap_ignored_after_content_started()
+    test_angle_brackets_stay_in_the_plan()
     test_nt_mode_thinking_loop_capped()
     test_zero_budget_caps_relative_to_max_tokens()
     print("\n" + "=" * 60)

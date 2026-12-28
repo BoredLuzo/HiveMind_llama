@@ -440,12 +440,15 @@ def _distilled_execution_steps(subtasks=None, plan_content: str = "",
     if steps:
         return "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))[:max_chars]
     out: list[str] = []
+    _done = False  # below "Completed Tasks": no work for the coder
     for _ln in str(plan_content or "").splitlines():
         _s = _ln.strip()
         if not _s:
             continue
         _low = _s.lower()
-        if _s.startswith("#") or _low.startswith(
+        if _s.startswith("#"):
+            _done = "completed task" in _low
+        if _done or _s.startswith("#") or _low.startswith(
                 ("completed tasks", "open tasks", "plan:", "risk")):
             continue
         out.append(_s.lstrip("-* ").strip())

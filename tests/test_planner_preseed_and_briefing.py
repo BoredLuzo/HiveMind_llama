@@ -34,7 +34,7 @@ from core.duo_helpers import (  # noqa: E402
     append_planner_preseed,
     build_preseed_context,
 )
-from core.duo.preflight import _inject_plan_into_coder_msgs  # noqa: E402
+from core.duo.preflight import _distilled_execution_steps, _inject_plan_into_coder_msgs  # noqa: E402
 from hive_functions.planner import (  # noqa: E402
     apply_scaffold_guard,
     make_planner_analysis_sys,
@@ -190,6 +190,10 @@ def test_plan_injection_dedup() -> None:
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "Implement robot_name.py"},
     ]
+    steps = _distilled_execution_steps(None, "## Plan: x\n### Open Tasks\n1. Create a.py\n### Completed Tasks\n"
+                                       "- [x] b.py is there\n- [ ] None\n\n### Summary\nFirst a.py.")
+    check("finished work is no step for the coder", steps == "1. Create a.py\nFirst a.py.", repr(steps))
+
     injected_once = _inject_plan_into_coder_msgs(
         msgs_clean, plan, chunking=False, is_first_outer_round=True,
     )
