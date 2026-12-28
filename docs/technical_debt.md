@@ -226,11 +226,6 @@ rounds, 2,637 tool calls):
 - [ ] **A5 · P3 — `init_runtime_deps` with 12 optional parameters**
   (`tools/handlers/_shared.py`): a typed dataclass would show who owns what.
 
-- [ ] **A6 · P3 — Two rollback classes**: `WorkspaceTransaction`
-  (`tools/workspace.py`) and `FileTransaction`
-  (`hive_functions/pre_explore/tooling.py`) differ on purpose, as noted in both
-  headers. Merge only with a proven common contract.
-
 - [ ] **P3 · P3 — Startup preload blocks the boot** (`startup_preload_enabled`,
   off by default): the warmup is awaited instead of running in the background.
 

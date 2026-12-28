@@ -51,7 +51,6 @@ _EXPLORE_TOOLS = [
 
 _RE_STRIP_THINK = re.compile(r"<think[^>]*>[\s\S]*?</think(?:ing)?>", re.DOTALL)
 
-from .tooling import _DummyTx
 from .context import _MAX_FALLBACK_FILES
 from .tooling import _SKIP_DIRS
 from .context import _SKIP_FILE_PREFIXES
@@ -366,7 +365,7 @@ async def _explore_partition(
         elif max_unique_reads > 0 and len(_seen_files) >= max_unique_reads:
             fc = f"[read cap reached ({max_unique_reads}) — skipped]"
         else:
-            fc = await _exec_tool("read_file", {"path": _fp_abs}, workspace, _DummyTx(),
+            fc = await _exec_tool("read_file", {"path": _fp_abs}, workspace,
                                   max_read=MAX_FILE_CHARS)
 
         if _norm_fp not in _seen_files:
@@ -497,7 +496,7 @@ async def _explore_partition(
                         ):
                             _one_res.append(f"[list_dir]\n{_EXCLUDE_MSG}")
                         else:
-                            fc = await _exec_tool("list_dir", {"path": str(_ld_abs)}, workspace, _DummyTx())
+                            fc = await _exec_tool("list_dir", {"path": str(_ld_abs)}, workspace)
                             _one_res.append(f"[list_dir]\n{fc}")
                 elif tn == "write_contract":
                     _ta = ta or {}
@@ -569,6 +568,8 @@ async def _explore_partition(
                             contract_done = True
                             _one_res.append(f"[write_contract accepted (fallback parse) — {len(_toml_content)} chars]")
                             await _emit_tok(f"contract({len(_toml_content)} chars)")
+                else:
+                    _one_res.append(f"[{tn} ignored: only read_file and write_contract work here]")
                 _tr_text = "\n\n".join(_one_res) if _one_res else "[ok]"
                 _msg_tr = {"role": "tool", "tool_call_id": _tc_id, "name": tn, "content": _tr_text}
                 msgs.append(_msg_tr)

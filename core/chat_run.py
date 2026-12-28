@@ -218,7 +218,7 @@ async def run_stream(
             if _rewind_at and chat_id:
                 try:
                     chat_rewind.keep_run(chat_id, _rewind_at, _run_files.run_start)
-                except Exception as _rw_err:  # the answer matters more than the copies
+                except (OSError, ValueError, TypeError, KeyError, AttributeError) as _rw_err:  # the answer matters more
                     logger.warning("[REWIND] this run cannot be taken back: %s", _rw_err)
             try:
                 from tools.browser import (

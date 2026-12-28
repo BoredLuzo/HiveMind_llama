@@ -109,7 +109,7 @@ async def _try_resume(chat_id: str, emit_fn) -> tuple[dict | None, list]:
         return None, []
 
     _resume_ctx = str(data.get("explore_ctx", "") or "").strip()
-    if len(_resume_ctx) < 30:
+    if len(_resume_ctx) < 30 and not data["resume"].get("chunks_done"):
         logger.info(
             "[resume] weak explore_ctx (%d chars) — discard resume, re-explore, chat=%s",
             len(_resume_ctx), chat_id,
@@ -120,12 +120,14 @@ async def _try_resume(chat_id: str, emit_fn) -> tuple[dict | None, list]:
     r                = data["resume"]
     chunks_done      = r.get("chunks_done", [])
     chunks_remaining = r.get("chunks_remaining", [])
+    changed          = r.get("changed_files")
     _sse = await emit_fn({
         "type": "system",
         "msg": (
             f"▶ Resuming: {len(chunks_done)}/{r.get('chunks_total', '?')} chunks already done.\n"
             f"Done: {', '.join(chunks_done) or '—'}\n"
             f"Continuing with: {chunks_remaining[0].get('title', 'Chunk') if chunks_remaining else '—'}"
+            + (f"\nChanged since then: {', '.join(changed)}" if changed else "")
         ),
     })
     logger.info("[resume] Starting resume: %d chunks remaining, chat=%s",

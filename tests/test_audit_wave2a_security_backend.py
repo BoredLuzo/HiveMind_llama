@@ -98,20 +98,20 @@ def test_pre_explore_containment() -> None:
         (ws / "src").mkdir()
         (ws / "src" / "main.py").write_text("x = 1\n", encoding="utf-8")
 
-        r_sec = asyncio.run(T._exec_tool("read_file", {"path": ".env"}, str(ws), T._DummyTx()))
+        r_sec = asyncio.run(T._exec_tool("read_file", {"path": ".env"}, str(ws)))
         check("_exec_tool(read_file) blocks .env secret path",
               "[ERROR:SECRET]" in r_sec and "12345" not in r_sec, r_sec)
 
-        r_out = asyncio.run(T._exec_tool("list_dir", {"path": ".."}, str(ws), T._DummyTx()))
+        r_out = asyncio.run(T._exec_tool("list_dir", {"path": ".."}, str(ws)))
         check("_exec_tool(list_dir) blocks parent directory escape",
               "[ERROR:CONTAINMENT]" in r_out, r_out)
 
-        r_ls = asyncio.run(T._exec_tool("list_dir", {"path": "."}, str(ws), T._DummyTx()))
+        r_ls = asyncio.run(T._exec_tool("list_dir", {"path": "."}, str(ws)))
         check("_exec_tool(list_dir) filters .env from workspace listing",
               "main.py" in r_ls or "dir src" in r_ls)
         check("_exec_tool(list_dir) omits .env entry", ".env" not in r_ls, r_ls)
 
-        r_ff = asyncio.run(T._exec_tool("find_files", {"pattern": "*", "path": "."}, str(ws), T._DummyTx()))
+        r_ff = asyncio.run(T._exec_tool("find_files", {"pattern": "*", "path": "."}, str(ws)))
         check("_exec_tool(find_files) omits .env entry", ".env" not in r_ff, r_ff)
 
         # Verify partition.py denies outside list_dir and passes resolved _fp_abs for read_file

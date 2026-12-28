@@ -1,11 +1,10 @@
-"""Pre-explore: tool execution (exec_tool, FileTransaction) (part of hive_functions/pre_explore)."""
+"""Pre-explore: the read-only tools of an explorer (part of hive_functions/pre_explore)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import asyncio
 import os
-import re
 
 from utils.file import is_secret_path, _is_junction
 
@@ -29,76 +28,6 @@ def _path_has_excluded_dir(path_str: str) -> bool:
     if _name.startswith('.hivemind') or _name.startswith('.hive'):
         return True
     return any(p in _EXCLUDE_DIRS for p in parts)
-
-
-class _DummyTx:
-    def capture(self, *a): pass
-    def rollback(self): return []
-    def commit(self): pass
-    def begin(self): pass
-
-
-def _apply_patch(original, patch):
-    rx = re.compile(r"<<<< SEARCH\s*\n(.*?)\n==== REPLACE\s*\n(.*?)\n>>>> END", re.DOTALL)
-    out = original
-    for m in rx.finditer(patch):
-        old, new = m.group(1), m.group(2)
-        if old in out:
-            out = out.replace(old, new, 1)
-    return out
-
-
-class FileTransaction:
-    """Pre-explore snapshot/rollback.
-
-    CAPTURE SEMANTICS: FIRST-WINS on purpose - rollback must restore the
-    file as it was BEFORE pre-explore started, not an intermediate write.
-    `tools/workspace.py:WorkspaceTransaction` is the re-capturing sibling for
-    fix loops; do not merge them without the pre-explore failure-path tests
-    (deep audit 2026-11-07).
-    """
-    def __init__(self):
-        self._snap: dict[str, str | None] = {}
-        self._on = False
-
-    def begin(self):
-        self._on = True
-        self._snap.clear()
-
-    def capture(self, filepath):
-        if not self._on:
-            return
-        p = Path(filepath).resolve()
-        k = str(p)
-        if k in self._snap:
-            return
-        try:
-            self._snap[k] = p.read_text("utf-8", errors="replace") if p.exists() else None
-        except OSError:
-            pass
-
-    def rollback(self):
-        if not self._on:
-            return []
-        done = []
-        for k, c in self._snap.items():
-            p = Path(k)
-            try:
-                if c is None:
-                    p.exists() and p.unlink()
-                    done.append(p.name)
-                else:
-                    p.write_text(c, "utf-8")
-                    done.append(p.name)
-            except OSError:
-                pass
-        self._snap.clear()
-        self._on = False
-        return done
-
-    def commit(self):
-        self._snap.clear()
-        self._on = False
 
 
 def _check_contained(
@@ -136,7 +65,8 @@ def _check_contained(
     return None
 
 
-async def _exec_tool(name, args, workspace, tx, max_read=30000, bash_to=60.0):
+async def _exec_tool(name, args, workspace, max_read=30000):
+    """An explorer only reads: there is nothing here that writes or runs a command."""
     def _r(p):
         pp = Path(p)
         return pp if pp.is_absolute() else Path(workspace) / pp
@@ -153,49 +83,6 @@ async def _exec_tool(name, args, workspace, tx, max_read=30000, bash_to=60.0):
             return c[:max_read] + f"\n... [{len(c)} chars]" if len(c) > max_read else c
         except Exception as e:
             return _tool_err("READ", str(e), name)
-
-    if name == "edit_file":
-        p, c = args.get("path", ""), args.get("edits") or ""
-        if not p:
-            return _tool_err("ARG", "path required", name)
-        try:
-            fp = _r(p)
-            tx.capture(fp)
-            fp.parent.mkdir(parents=True, exist_ok=True)
-            await asyncio.to_thread(fp.write_text, c, "utf-8")
-            return f"OK: {len(c)} chars -> {p}"
-        except Exception as e:
-            return _tool_err("WRITE", str(e), name)
-
-    if name == "patch_file":
-        p, patch = args.get("path", ""), args.get("patch", "")
-        if not p or not patch:
-            return _tool_err("ARG", "path+patch required", name)
-        try:
-            fp = _r(p)
-            tx.capture(fp)
-            orig = await asyncio.to_thread(fp.read_text, "utf-8", errors="replace")
-            await asyncio.to_thread(fp.write_text, _apply_patch(orig, patch), "utf-8")
-            return f"OK: patched {p}"
-        except Exception as e:
-            return _tool_err("PATCH", str(e), name)
-
-    if name == "run_bash":
-        cmd = args.get("command", args.get("cmd", ""))
-        if not cmd:
-            return _tool_err("ARG", "command required", name)
-        try:
-            proc = await asyncio.create_subprocess_shell(
-                cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=workspace)
-            o, e = await asyncio.wait_for(proc.communicate(), timeout=bash_to)
-            r = o.decode(errors="replace")
-            if e:
-                r += f"\n[stderr]: {e.decode(errors='replace')}"
-            return r[:10000] + "..." if len(r) > 10000 else (r or "(no output)")
-        except asyncio.TimeoutError:
-            return f"[TIMEOUT] >{bash_to}s"
-        except Exception as e:
-            return _tool_err("BASH", str(e), name)
 
     if name == "list_dir":
         p = args.get("path", workspace)

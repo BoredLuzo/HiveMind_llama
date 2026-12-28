@@ -325,17 +325,12 @@ def resume_block_is_valid(resume_block: dict) -> bool:
     return True
 
 
-def validate_resume_files(ctx_files: dict, workspace: str) -> bool:
-    """Check that all files in a resume snapshot still match on disk.
-
-    Returns False if any file has been modified since the snapshot was taken,
-    which would make the resume unsafe.
-    """
-    for _p, _cached in ctx_files.items():
-        if not file_signature_matches(_p, _cached, allow_missing=False):
-            logger.warning("[resume] File snapshot mismatch: %s — resume discarded", _p)
-            return False
-    return True
+def changed_resume_files(ctx_files: dict, workspace: str) -> list[str]:
+    """The files of a resume snapshot that are different or gone on disk."""
+    root = str(Path(workspace).resolve()) if workspace else ""
+    return [str(_p).removeprefix(root).replace("\\", "/").lstrip("/")
+            for _p, _cached in ctx_files.items()
+            if not file_signature_matches(_p, _cached, allow_missing=False)]
 
 
 def load_resume_data(chat_context: dict) -> dict | None:
@@ -358,7 +353,11 @@ def load_resume_data(chat_context: dict) -> dict | None:
         return None
 
     _ctx_files = chat_context.get("files", {}) if isinstance(chat_context.get("files", {}), dict) else {}
-    if not validate_resume_files(_ctx_files, ws):
+    _changed = changed_resume_files(_ctx_files, ws)
+    # A finished part is never thrown away: the open part changes these files itself,
+    # and so may the user. Only with nothing finished yet is a new plan the better start.
+    if _changed and not r.get("chunks_done"):
+        logger.warning("[resume] Files changed and no part done — resume discarded: %s", _changed)
         return None
 
     _norm_chunks = normalize_resume_chunks(r.get("chunks_remaining", []))
@@ -366,6 +365,7 @@ def load_resume_data(chat_context: dict) -> dict | None:
         return None
     r = dict(r)
     r["chunks_remaining"] = _norm_chunks
+    r["changed_files"] = _changed
     return {"resume": r, "workspace": ws, "explore_ctx": chat_context.get("explore_ctx", "")}
 
 
@@ -397,7 +397,8 @@ def build_resume_block(
         "ts": time.time(),
         "files": _resume_files,
         "resume": {
-            "chunks_total": chunks_total,
+            # a resumed run counts only its own parts, the finished ones came with it
+            "chunks_total": max(chunks_total, len(chunks_done) + len(_resume_chunks)),
             "chunks_done": chunks_done,
             "chunks_remaining": _resume_chunks,
             "written_files": written_files,
@@ -609,6 +610,8 @@ class ChunkState:
     send_files: list[str] = field(default_factory=list)  # SEND-FILE-RESUME: explicit send_file queue
     coder_outputs: list[str] = field(default_factory=list)
     completion_notes: list[str] = field(default_factory=list)
+
+    done_before: int = 0  # parts an earlier run finished, coder_outputs holds none of theirs
 
     # Self-fix / re-awaken state
     test_retries: int = 0
@@ -907,7 +910,7 @@ class ChunkState:
         combined = (
             "\n\n".join(
                 f"--- Step {i+1}: {self.done_tasks[i] if i < len(self.done_tasks) else '?'} ---\n{o}"
-                for i, o in enumerate(self.coder_outputs)
+                for i, o in enumerate(self.coder_outputs, start=self.done_before)
             ) if self.coder_outputs else fallback_coder_out
         )
         if self.completion_notes:
@@ -927,8 +930,10 @@ class ChunkState:
             The dict returned by ``load_resume_data()``.
         """
         _rb = resume_data["resume"]
-        self.done_tasks = list(_rb.get("chunks_done", []))
-        self.written_files = list(_rb.get("written_files", []))
+        # in place: the runner holds these two lists as well
+        self.done_tasks[:] = _rb.get("chunks_done", [])
+        self.written_files[:] = _rb.get("written_files", [])
+        self.done_before = len(self.done_tasks)
         # SEND-FILE-RESUME: restore the explicit send_file queue (validated,
         # stringified, capped at 50 — mirrors build_resume_block).
         self.send_files = [str(p) for p in _rb.get("pending_send_files", []) if str(p).strip()][:50]

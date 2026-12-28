@@ -83,7 +83,7 @@ async def with_its_own_command(tmp: Path) -> None:
                        "".join([str(t) async for t in client.chat_stream("org/Model-1", question)])]
         expected = f"org/Model-1 --pack={pack} --listen {slot.port} --window 8192 {{other}}"
         check("a program starts with its own command and gets the name it knows", answers == [expected] * 2, str(answers))
-    except Exception as exc:
+    except (RuntimeError, OSError, ValueError) as exc:
         check("a program starts with its own command and gets the name it knows", False, f"{type(exc).__name__} {str(exc)[:300]}")
     finally:
         slot.kill()

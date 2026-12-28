@@ -172,7 +172,8 @@ async def _duo_run_finalize(ctx, ps):
             _n_items_safe = ps._n_items
             _loop_items_safe = ps._loop_items or [{"title": ctx.user_input}]
             if _di_safe < _n_items_safe:
-                if not _load_resume_block(ctx.chat_id):
+                _saved = _load_resume_block(ctx.chat_id)
+                if not _saved or _saved["resume"].get("changed_files"):  # or written before the last changes
                     _rem_d2 = open_parts(_loop_items_safe, _di_safe, ctx.user_input)
                     if _rem_d2:
                         _write_resume_block(

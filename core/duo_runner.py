@@ -4047,6 +4047,11 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             has_explore_ctx=_explore_has_contents,
             read_only=_is_read_only_request(ctx.user_input or ""),
         ) + _coder_dyn_hints + build_image_desc_block(getattr(ctx, "image_description", None))
+        if _resume_data and _resume_data["resume"].get("changed_files"):
+            _duo_coder_sys += (
+                "\n\n[RESUMED RUN]: changed on disk since this run stopped: "
+                + ", ".join(_resume_data["resume"]["changed_files"][:20])
+                + ". The open subtask may be half done. Read them before you write.")
         # VISION-TRUTH GATE pre-prompt (2026-10-04): read currently loaded
         # slot truth so STRICT-VISION never claims [VISION] before the slot
         # confirms vision_active=True. Only downgrade pre-prompt if NO mmproj

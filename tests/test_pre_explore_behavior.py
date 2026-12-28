@@ -14,6 +14,7 @@ runner. This suite drives the remaining pure helpers:
   * sequential timeout: budget and the partitions kept
   * explore cache signature follows raw worker settings
   * saving what was explored keeps the rest of the chat's side file
+  * an explorer only reads
 """
 import asyncio
 import sys
@@ -236,5 +237,35 @@ check("cache signature changes with a worker ctx written as text",
       _sig("8k") != _sig("16k") and "0" not in (_sig("8k"), _sig(8192))
       and _sig(8192) == _sig(8192),
       f" ({_sig('8k')}/{_sig('16k')})")
+
+
+# ── an explorer only reads ─────────────────────────────────────────────────
+async def _busy_explorer(ws):
+    """An explorer that writes, edits and runs a command before it reads."""
+    from hive_functions.pre_explore import partition as PART
+    asked = []
+    tries = [("write_file", {"path": "new.py", "content": "x"}), ("edit_file", {"path": "a.py", "edits": "gone"}),
+             ("run_bash", {"command": "echo hi > ran.txt"}), ("read_file", {"path": "a.py"})]
+
+    async def _llm(_mdl, _port, msgs, **_kw):
+        asked.append([dict(m) for m in msgs])
+        if len(asked) == 1:
+            return {"content": "", "tool_calls": [{"name": n, "args": a} for n, a in tries]}
+        return {"content": '[contract]\nsummary="ok"', "tool_calls": []}
+
+    with mock.patch.object(PART, "_llm", _llm):
+        await PART._explore_partition(
+            part={"label": "root", "paths": ["a.py"]}, slot={"model": "m:1b", "port": 1}, worker_idx=0, worker_total=1,
+            sid="w0", workspace=str(ws), tree_ctx="a.py", msg_cap=8, aborted_fn=lambda: False, emit_fn=None)
+    return {m["name"]: m["content"] for m in asked[1] if m.get("role") == "tool"}
+
+
+with tempfile.TemporaryDirectory(prefix="hm_readonly_") as _td:
+    (Path(_td) / "a.py").write_text("SIZE = 1\n", encoding="utf-8")
+    _said = asyncio.run(_busy_explorer(Path(_td)))
+    _left = {p.name: p.read_text("utf-8") for p in Path(_td).iterdir()}
+check("an explorer that tries to write or run something changes nothing and is told so",
+      _left == {"a.py": "SIZE = 1\n"} and "SIZE = 1" in _said["read_file"]
+      and all("ignored" in _said[n] for n in ("write_file", "edit_file", "run_bash")), f" ({_left}/{_said})")
 
 sys.exit(h.finish("pre_explore_behavior"))

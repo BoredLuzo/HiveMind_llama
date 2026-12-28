@@ -3,7 +3,9 @@ committed, what is left for the next run and what the coder is asked then."""
 import asyncio
 import copy
 import dataclasses
+import json
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -12,7 +14,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from tests._duo_engine import MODEL, PORT, _build, _post_bodies, _script, _sse, scripted_engine  # noqa: E402
+from tests._duo_engine import MODEL, PORT, _TASK_COMPLETE, _build, _post_bodies, _script, _sse, scripted_engine  # noqa: E402
 from tests._harness import Harness  # noqa: E402
 
 h = Harness(style="summary", pad=True)
@@ -187,6 +189,66 @@ async def _stop_during_helper():
     return NS(seconds=time.monotonic() - t0, ended=ended, out=ps.break_out)
 
 
+async def _stopped_twice(edited):
+    """Four parts, saved and loaded as in a real chat: stopped in the second part, stopped
+    again in the third, then finished. With edited, a finished file is changed by hand in between."""
+    import re
+    import core.duo_runner as DR
+    from context import chat, project_state, resume
+    from context.chat_util import _make_messages
+    from hive_functions import chunking
+    from hive_functions.planner import PlannerResult
+    tmp = Path(tempfile.mkdtemp(prefix="hm_parts_"))
+    r = NS(plans=0, worked=[], asked=[], told=[], end=None)
+    chat.init_chat_context(tmp / "sessions")
+    resume.init_resume_deps(build_resume_block_fn=chunking.build_resume_block, load_resume_data_fn=chunking.load_resume_data,
+                            clear_abort_event_fn=mock.AsyncMock(), is_aborted_fn=lambda *_a: False)
+
+    async def _planner(**_kw):
+        r.plans += 1
+        return PlannerResult(subtasks=[f"file: {n}.py | touch: {n}" for n in "abcd"], plan_content="", thinking="")
+
+    async def _run(stop_in):
+        ctx, now = _build([]), NS(stop=False, wrote=None)
+        ctx.chat_id, ctx.workspace, ctx.make_messages, ctx.aborted = "parts", str(tmp), _make_messages, lambda: now.stop
+        ctx.duo_config = dataclasses.replace(ctx.duo_config, agentic_mode=True, planner=True, chunking=True)
+        r.worked.append([])
+
+        async def _emit(ev):
+            r.told.append(str(ev.get("msg") or ""))
+            return ""
+
+        def _step():
+            """Writes the file of the part it is asked for, then ends the part."""
+            text = "\n".join(str(m.get("content")) for m in _post_bodies[-1]["messages"])
+            part = re.findall(r"YOUR SUBTASK \(\d+/\d+\):\nfile: (\w)", text)[-1]
+            if part == now.wrote:
+                now.stop = part == stop_in
+                call = _TASK_COMPLETE
+            else:
+                now.wrote = part
+                r.worked[-1].append(part)
+                r.asked.append(text)
+                call = {"id": f"w{len(_post_bodies)}", "type": "function", "index": 0, "function": {
+                    "name": "write_file", "arguments": json.dumps({"path": f"{part}.py", "content": f"print({len(_post_bodies)})\n"})}}
+            return _sse({"choices": [{"delta": {"tool_calls": [call]}}]}, {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]})
+
+        ctx.emit, _script[:] = _emit, [_step] * 40
+        with mock.patch.object(DR, "run_planner", _planner), \
+                mock.patch.object(project_state.ProjectStateManager.__init__, "__defaults__", (tmp / "projects",)):
+            async for _ in DR.run_code_duo(ctx):
+                pass
+        _script.clear()
+        r.end = ctx.duo_stop_reason
+
+    await _run("b")
+    if edited:
+        (tmp / "a.py").write_text("print('changed by hand')\n", encoding="utf-8")
+    await _run("c")
+    await _run(None)
+    return r
+
+
 with scripted_engine():
     _stops = {(when, mode): asyncio.run(_stopped_in_a_part(when, mode == "agentic"))
               for when, mode in (("writing", "agentic"), ("tool", "agentic"), ("tests", "agentic"), ("second", "agentic"),
@@ -194,6 +256,7 @@ with scripted_engine():
     _repair = asyncio.run(_first_part_repaired())
     _push_runs = [asyncio.run(_pushed(stop)) for stop in (False, True)]
     _stopped = asyncio.run(_stop_during_helper())
+    _twice = {edited: asyncio.run(_stopped_twice(edited)) for edited in (False, True)}
 
 for (_when, _mode), _r in _stops.items():
     check(f"{_mode}: a part that was stopped ({_when}) is left for the next run, with its files and without a commit",
@@ -203,5 +266,16 @@ check("a run that committed on the way pushes once at its end, a stopped one doe
 check("the repair of the first part sees the file as it is now, not as it was before the run",
       "Tests FAILED" in _repair and "SIZE = 2" in _repair and "SIZE = 1" not in _repair, _repair[-900:])
 check("Stop ends the helper too", _stopped.out and _stopped.ended == ["helper"] and _stopped.seconds < 3, repr(_stopped))
+
+for _edited, _r in _twice.items():
+    _name = "with a finished file changed by hand" if _edited else "stopped twice"
+    check(f"a run in parts, {_name}: one plan, and no finished part is done again",
+          (_r.plans, _r.worked, _r.end) == (1, [["a", "b"], ["b", "c"], ["c", "d"]], "completed"), f"{_r.plans} {_r.worked} {_r.end}")
+    check(f"... {_name}: the last parts know every finished one",
+          all(f"\u2713 file: {n}.py" in _r.asked[-1].partition("Already completed:")[2] for n in "abc")
+          and any("Resuming: 2/4" in t for t in _r.told), _r.asked[-1][-700:] + str([t for t in _r.told if t]))
+check("the user and the coder hear which file changed in the meantime",
+      any("Changed since then: a.py" in t for t in _twice[True].told) and "changed on disk since this run stopped: a.py" in _twice[True].asked[2]
+      and not any("hanged since then: a.py" in t for t in _twice[False].told), str([t for t in _twice[True].told if t]))
 
 sys.exit(h.finish("duo_stop"))
