@@ -102,7 +102,7 @@ HiveMind can connect to any custom local or OpenAI-compatible voice server witho
 
 ## Duplex: talk with your own voice engine
 
-Speech to text and Text to speech are the built-in helpers. **Duplex** is separate from them (*Configs → Voice → Duplex*): one engine hears, thinks and speaks. The microphone stays open, the voice plays as it is made, and talking into it silences it at once. Question and answer are written into the chat as normal text, and the tools of the Direct chat work as usual, with the same questions before risky actions.
+Speech to text and Text to speech are the built-in helpers. **Duplex** is separate from them (*Configs → Voice → Duplex*): one engine hears, thinks and speaks. The microphone stays open, the voice plays as it is made, and talking into it silences it at once. Question and answer are written into the chat as normal text. What has to be read, such as code or links, is shown there instead of being spoken (when *Direct Chat Tools* is not off). The tools of the Direct chat work as usual, with the same questions before risky actions.
 
 **What the engine must offer:** the WebSocket `/v1/realtime` on the port of its other endpoints, with the messages of the OpenAI Realtime API (16-bit PCM). HiveMind knows no model names here, any engine that speaks it works:
 

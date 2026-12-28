@@ -198,6 +198,23 @@ def free_hands(page, engine: TalkEngine) -> None:
     last = [e.inner_text() for e in page.locator("#chat .abody").all()][-2:]
     check("what the tool leads to is an answer of its own", last == ["Four.", "Then not."], str(last))
 
+    engine.send(type="input_audio_buffer.speech_stopped", item_id="u5", silence_ms=400)
+    engine.send(type="conversation.item.input_audio_transcription.completed", item_id="u5", transcript="Write the code")
+    answer(engine, "a7", "Here it is.", 0)
+    engine.send(type="response.function_call_arguments.done", response_id="ra7", item_id="f7", call_id="c7",
+                name="show_text", arguments=json.dumps({"text": "```python\nprint('<b>')\n```"}))
+    engine.send(type="response.done", response={"id": "ra7", "status": "completed"})
+    result = [engine.next()["type"], engine.next()["type"]]
+    answer(engine, "a8", "Anything else?", 0)
+    engine.send(type="response.done", response={"id": "ra8", "status": "completed"})
+    page.wait_for_timeout(200)
+    last = page.locator("#chat .abody").last
+    check("code is shown as code, inside what the voice says", result == ["conversation.item.create", "response.create"]
+          and last.locator("pre").all_inner_texts() == ["print('<b>')"] and last.locator(".tool-call-chip").count() == 0
+          and last.inner_text().index("Here it is.") < last.inner_text().index("print(") < last.inner_text().index("Anything else?"),
+          repr(last.inner_text()))
+    check("and saved, so that the next question knows it", soon(lambda: "print('<b>')" in saved()[-1][1]), str(saved()[-1:]))
+
     page.wait_for_function("!S.agentPaused")
     page.fill("#input", "And typed?")
     page.press("#input", "Enter")
@@ -210,7 +227,7 @@ def free_hands(page, engine: TalkEngine) -> None:
           and hint() == "Message...", hint())
     check("everything said is saved", soon(
         lambda: [t for r, t in saved() if r == "user"] == ["Tell me a story", "What time is it?", "Thanks a lot",
-                                                           "Two plus two?", "And typed?"]), str(saved()))
+                                                           "Two plus two?", "Write the code", "And typed?"]), str(saved()))
 
 
 def held_button(page, engine: TalkEngine) -> None:

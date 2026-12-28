@@ -283,6 +283,14 @@ var _TALK_ON = {
   'response.function_call_arguments.done': function(m, t) { _talkOpenAnswer(); t.tools.push(S.curAgent); t.called = true; },
   'tool_call': function(m, t) { _talkTool(m, t.tools[0]); },
   'tool_result': function(m, t) { _talkTool(m, t.tools.shift()); _talkSave(); },
+  'talk.show': function(m, t) {  // code and the like: to read, not to hear
+    var el = document.createElement('div');
+    el.className = 'coder-md-text';
+    el.innerHTML = _mdRender(m.text);
+    t.tools.shift().body.appendChild(el);
+    scrollBtmIfNearBottom(120);
+    _talkSave();
+  },
   'response.done': function(m, t) {
     if ((m.response || {}).status === 'failed') showStatus('The engine could not answer.');
     var goesOn = t.called || t.tools.indexOf(S.curAgent) >= 0;  // with the result of its tool, which may be there already

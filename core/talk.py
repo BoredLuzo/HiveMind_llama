@@ -34,6 +34,17 @@ _RESULT_TOKENS = 2000
 _STEP_S = 60.0  # the engine has this long for each step until the talk is open
 _NOT_SPOKEN = {"ask_user", "task_complete"}  # the model just asks; a talk has no end to report
 
+# Everything the model writes is spoken, so what has to be read takes this way into the chat.
+_SHOW = {"type": "function", "function": {
+    "name": "show_text",
+    "description": "Show text in the chat instead of speaking it: code, commands, links, tables, anything to read or copy.",
+    "parameters": {"type": "object", "required": ["text"], "properties": {
+        "text": {"type": "string", "description": "The complete text in Markdown, code in a fenced block"}}}}}
+_SHOW_NOTE = (
+    " Code, commands, links and tables cannot be spoken: call show_text with the complete text and say in one short "
+    "sentence what it is. The user sees nothing of them otherwise, so never just say that you wrote something."
+)
+
 # for an engine that does not bring its own instructions
 _SPOKEN = (
     "You talk with the user by voice: what you write is spoken aloud. Write plain spoken sentences, "
@@ -213,7 +224,8 @@ class _Talk:
 
         created = (await answer("session.created")).get("session") or {}
         prompt, tools = await asyncio.to_thread(self._prompt_and_tools, model, created.get("instructions") or _SPOKEN)
-        session = {"type": "realtime", "instructions": prompt, "output_modalities": ["text", "audio"]}
+        session = {"type": "realtime", "instructions": prompt, "output_modalities": ["text", "audio"],
+                   "max_output_tokens": 4096}  # a file or a piece of code is longer than what is spoken
         if tools:
             session["tools"] = tools
         ready = await update(session)
@@ -251,6 +263,9 @@ class _Talk:
         self.dir, self.lock, _ = _resolve_direct_workspace(self.ctx)
         tools = [t for t in (_direct_tool_list(self.ctx, model, self.mode) if self.mode else [])
                  if t["function"]["name"] not in _NOT_SPOKEN]
+        if tools:
+            tools.append(_SHOW)
+            spoken += _SHOW_NOTE
         self.tools = _tool_names(tools)
         prompt = "\n\n".join(filter(None, (
             build_soul_prompt_layer(load_soul(state._HIVEMIND_ROOT / "server.py"), style_only=True),
@@ -316,6 +331,12 @@ class _Talk:
         from sse.events import make_tool_call_event, make_tool_result_event
         from tools.runner import _run_inline_tool
         async with self.one_tool:
+            if name == "show_text" and name in self.tools:
+                text = str(args.get("text") or "").strip()
+                await self.page.send_json({"type": "talk.show", "text": text})
+                return {"type": "function_call_output", "call_id": call_id,
+                        "output": "The user sees it in the chat now." if text
+                        else "[TOOL_ERROR] show_text: the text is missing or was cut off"}
             await self.page.send_json(make_tool_call_event(name, args))
             try:
                 if name not in self.tools:

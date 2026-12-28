@@ -124,6 +124,8 @@ def what_the_engine_gets(engine: TalkEngine) -> None:
         names = [t.get("name") for t in first["tools"]]
         check("the Direct tools, flat, without the card question",
               "get_datetime" in names and "ask_user" not in names, str(names))
+        check("and a way to show what cannot be spoken, which it is told to use",
+              "show_text" in names and "show_text" in first["instructions"].split("SPOKEN CONVERSATION")[1])
         check("instructions and tools come once",
               [set(s) & {"instructions", "tools"} for s in engine.sessions[1:]] == [set()])
         page.send_json({"type": "input_audio_buffer.append", "audio": "AAAA"})
@@ -159,6 +161,14 @@ def tools(engine: TalkEngine) -> None:
         check("then all results together", [a["item"]["call_id"], b["item"]["call_id"]] == ["c1", "c2"]
               and b["item"]["type"] == "function_call_output" and "here" in b["item"]["output"], str(b))
         check("and one request to go on", then["type"] == "response.create" and engine.next(0.3)["type"] == "(nothing)")
+
+        call(engine, "r5", "c5", "show_text", text="```\nprint(1)\n```")
+        call(engine, "r5", "c6", "show_text")
+        check("code goes to the page as it is", until(page, "talk.show")[0]["text"] == "```\nprint(1)\n```")
+        engine.send(type="response.done", response={"id": "r5", "status": "completed"})
+        shown, empty = engine.next()["item"], engine.next()["item"]
+        check("and the engine learns whether it is there", "sees it" in shown["output"] and "TOOL_ERROR" in empty["output"]
+              and engine.next()["type"] == "response.create", f"{shown} {empty}")
 
         call(engine, "r2", "c3", "format_disk")
         engine.send(type="response.done", response={"id": "r2", "status": "cancelled"})
