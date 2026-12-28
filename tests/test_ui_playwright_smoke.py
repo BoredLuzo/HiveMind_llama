@@ -2069,6 +2069,30 @@ def main() -> int:
                       and "ctx-cut warn" in mask_cut_ui["emergency"]["cls"],
                       repr(mask_cut_ui))
 
+                # 8l. The page is still starting: the engine has no model yet, the settings come late.
+                late, sent = {**payloads["settings"], "mode": "code_duo", "chat_autosave_enabled": False, "duo_planner_enabled": True, "ui_quickstart_done": True}, []
+
+                def starting_page():
+                    early = context.new_page()
+                    early.route("**/models", lambda route: route.fulfill(json={"models": []}))
+                    early.route("**/settings", lambda route: (time.sleep(1), route.fulfill(json=late)))
+                    early.route("**/stream", lambda route: (sent.append(route.request.post_data_json), route.abort()))
+                    early.goto(base_url + "/", wait_until="domcontentloaded")
+                    early.wait_for_function("typeof sendMsg === 'function' && typeof loadSettings === 'function'")
+                    return early
+
+                early = starting_page()
+                early.evaluate("document.getElementById('input').value = 'hello'; sendMsg(); sendMsg(); null")
+                early.wait_for_timeout(3000)
+                check("8l. a message sent while the page starts goes out once, with the saved settings",
+                      [(b["mode"], b["duo_planner"]) for b in sent] == [("code_duo", True)],
+                      repr([(b["mode"], b["duo_planner"]) for b in sent]))
+                early.close()
+                early = starting_page()
+                early.wait_for_timeout(4000)
+                check("8m. the settings do not wait for a first model", early.evaluate("S.duoPlannerEnabled === true"))
+                early.close()
+
                 with lock:
                     unmocked = list(unexpected_routes)
                 check(

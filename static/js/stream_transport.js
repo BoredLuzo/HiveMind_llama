@@ -1497,6 +1497,7 @@ async function _retryLastPromptNewChat() {
 async function _runCheckBlocks() {
   var problems = [];
   try {
+    if (!S._lastSettings) await loadSettings();  // the page is still starting
     if (typeof flushQueuedSettingsNow === 'function') await flushQueuedSettingsNow();
     var ws = (typeof _gitWs === 'function') ? _gitWs() : (S.workspace || '');
     var r = await fetch('/run/preflight?mode=' + encodeURIComponent(S.mode || 'auto')

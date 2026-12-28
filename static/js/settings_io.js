@@ -899,39 +899,38 @@ async function loadModels() {
   var wasEmpty = !S.models.length;
   S.models = await _fetchModels();
   if (S.models.length) { refreshAllSelects(); populateDuoModelGroup(); return; }
+  _retry();  // nobody waits for it: the page and its settings work without a model
 
-  // Retry with growing wait times: 1s → 3s → 8s → 15s
-  var delays = [1000, 3000, 8000, 15000];
-  for (var ri = 0; ri < delays.length; ri++) {
-    // dot shows warn status during retry
-    var dot = document.getElementById('h-dot');
-    if (dot && ri >= 1) dot.className = 'warn';
-    await new Promise(function(r) { setTimeout(r, delays[ri]); });
-    var m2 = await _fetchModels();
-    if (m2.length) {
-      S.models = m2;
-      refreshAllSelects();
-      // IMPORTANT: re-render agent cards if they were built with empty S.models before
-      // (happens on slow Windows startup where Ollama becomes ready only after the server)
-      if (wasEmpty) {
-        try {
-          var sResp = await fetch('/settings');
-          var sData = await sResp.json();
-          if (sData.agents && Object.keys(sData.agents).length) {
-            renderAgentCards(sData.agents);
-          }
-        } catch(e) {}
+  async function _retry() {
+    // Retry with growing wait times: 1s → 3s → 8s → 15s
+    var delays = [1000, 3000, 8000, 15000];
+    for (var ri = 0; ri < delays.length; ri++) {
+      // dot shows warn status during retry
+      var dot = document.getElementById('h-dot');
+      if (dot && ri >= 1) dot.className = 'warn';
+      await new Promise(function(r) { setTimeout(r, delays[ri]); });
+      var m2 = await _fetchModels();
+      if (m2.length) {
+        S.models = m2;
+        refreshAllSelects();
+        // IMPORTANT: re-render agent cards if they were built with empty S.models before
+        // (happens on slow Windows startup where Ollama becomes ready only after the server)
+        if (wasEmpty) {
+          try {
+            var sResp = await fetch('/settings');
+            var sData = await sResp.json();
+            if (sData.agents && Object.keys(sData.agents).length) {
+              renderAgentCards(sData.agents);
+            }
+          } catch(e) {}
+        }
+        if (dot) dot.className = 'on';
+        return;
       }
-      if (dot) dot.className = 'on';
-      return;
     }
-  }
-  // All retries failed → show the error
-  var dot2 = document.getElementById('h-dot');
-  if (dot2) { dot2.className = 'err'; dot2.title = 'Backend unreachable — console (F12) for details'; }
-  var cardsEl2 = document.getElementById('agent-cards');
-  if (cardsEl2 && cardsEl2.innerHTML.includes('Load models')) {
-    cardsEl2.innerHTML = '<div class="empty" style="color:#e05">&#9888; No models loaded.<br><span style="font-size:9px">F12 → Console for error details. Check whether models.json exists and llama-server starts.</span></div>';
+    // All retries failed → show the error
+    var dot2 = document.getElementById('h-dot');
+    if (dot2) { dot2.className = 'err'; dot2.title = 'Backend unreachable — console (F12) for details'; }
   }
 }
 
