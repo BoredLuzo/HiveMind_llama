@@ -1121,7 +1121,7 @@ async def _llm_stream(
                     if cont_tok:
                         # Fallback: <think/>-tag detection
                         cont_tok = _tag_start + cont_tok
-                        _tag_start = _TAG_START_RE.search(cont_tok)[0]
+                        _tag_start = next(_TAG_START_RE.finditer(cont_tok))[0]
                         cont_tok = cont_tok[:len(cont_tok) - len(_tag_start)]
                         if not cont_tok:
                             continue

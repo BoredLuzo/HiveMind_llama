@@ -313,6 +313,8 @@ the file.
 - `model` is the name in HiveMind and is sent with every request. If the engine serves
   several models, it has to be the name the engine uses (its alias).
 - `num_ctx` is the context you started the engine with. HiveMind cannot change it.
+- `capabilities` says what the model can do. Without `"tool_call": true` it gets no tools
+  and Code mode cannot change files.
 - The engine must run on this PC and must not ask for an API key.
 - HiveMind does not free its memory. Close other models if your graphics card is full.
 
