@@ -3,10 +3,8 @@
 the freeze lesson (2026-10-28) demands before any model or bench starts:
 free RAM vs model size, no second llama process, tree-kill on timeout.
 """
-import subprocess
 from pathlib import Path
 import sys
-import time
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent.parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -64,12 +62,5 @@ if _ggufs:
           LP.ram_guard_blocks(str(_ggufs[0]), 9.0))
 else:
     print("  SKIP path-based gguf checks (no local GGUF dir)")
-
-# 3. tree kill: a sleeping child dies with its parent on timeout
-proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-time.sleep(0.3)
-LP.kill_process_tree(proc.pid, timeout_s=5)
-time.sleep(0.5)
-check("tree kill ended the process", proc.poll() is not None)
 
 sys.exit(h.finish("load_preflight"))

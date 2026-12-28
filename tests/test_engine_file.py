@@ -5,6 +5,7 @@ Run: python tests/test_engine_file.py
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -21,7 +22,7 @@ from fastapi.testclient import TestClient
 from backend import llama_models as lm
 from backend.custom_engine import allowed_engine_bin_stems
 from backend.model_ready import model_problem
-from core.talk import add_running_engine, engines
+from core.talk import add_running_engine, engines, status
 from model_configs import models_registry
 from routers import models as models_router
 from tests._harness import Harness
@@ -60,7 +61,8 @@ def main() -> int:
               rescan() - before == {"my-voice:custom", "my-server:custom"} and problems() == [])
         check("its model file is found", lm.resolve_model_path("my-voice:custom") == gguf)
         with mock.patch.object(os, "access", lambda path, mode: mode != os.X_OK):
-            check("on Linux a program without the right to run is named", "chmod" in str(model_problem("my-voice:custom")))
+            check("on Linux a program without the right to run is named with the command that helps",
+                  "chmod" in str(problems()) and "chmod" in asyncio.run(status({"duplex_model": "my-voice:custom"}))["problem"], str(problems()))
         check("both are ready to load", model_problem("my-voice:custom") is None and model_problem("my-server:custom") is None)
         check("the one that can talk is offered for Duplex", engines() == [{"name": "my-voice:custom", "file": "voice.json"}])
 

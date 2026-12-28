@@ -11,8 +11,7 @@ Covers the guards around the single browser thread and the page setup:
      the paused flag only flips when at least one frame accepted the call.
   4. _close_unexpected_popup(): popups opened by the page are closed, the main page
      never is, and a failing close is swallowed.
-  5. _ensure_page(): route guard + popup handler are wired on the browser context
-     (page fallback without a context), a closed page is relaunched, and failed
+  5. _ensure_page(): route guard + popup handler are wired on the browser context, a closed page is relaunched, and failed
      launches / failed page setups release the browser and Playwright.
 
 Offline: Playwright, browser, context and page are fakes - nothing is launched.
@@ -250,6 +249,9 @@ class _Ctx:
     def on(self, event, handler):
         self.handlers[event] = handler
 
+    def new_cdp_session(self, _page):
+        return mock.Mock(send=lambda _method: {"frameTree": {"frame": {"id": "main"}}})
+
 
 class _Page:
     def __init__(self, ctx):
@@ -273,8 +275,7 @@ class _Page:
 
 
 class _Browser:
-    def __init__(self, with_ctx=True, fail_new_page=False):
-        self.with_ctx = with_ctx
+    def __init__(self, fail_new_page=False):
         self.fail_new_page = fail_new_page
         self.pages: list[_Page] = []
         self.closed = 0
@@ -282,7 +283,7 @@ class _Browser:
     def new_page(self):
         if self.fail_new_page:
             raise RuntimeError("new_page failed")
-        page = _Page(_Ctx() if self.with_ctx else None)
+        page = _Page(_Ctx())
         self.pages.append(page)
         return page
 
@@ -356,16 +357,6 @@ with mock.patch.dict(sys.modules, _fake_playwright(_pw)):
     check("5h a closed page triggers a relaunch: old browser closed, old Playwright stopped",
           _page2 is not _page1 and len(_pw.launches) == 2 and _br1.closed == 1
           and _pw.stopped == 1 and _tb._browser is _br2)
-_tb._reset_state()
-
-# no browser context available: the page itself gets the route guard, no popup handler
-_pw = _Pw([_Browser(with_ctx=False)])
-with mock.patch.dict(sys.modules, _fake_playwright(_pw)):
-    _page3 = _tb._ensure_page()
-    check("5i without a context the page routes the guard itself and no 'page' handler is wired",
-          _page3.context is None and _tb._page is _page3
-          and _page3.routes == [("**/*", _tb._apply_route_guard)]
-          and "page" not in _page3.handlers)
 _tb._reset_state()
 
 # missing browser build: retry with the full chromium channel

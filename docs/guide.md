@@ -416,6 +416,10 @@ listing them as separate models.
 - **Stop** ends a run. If the task is split into subtasks, the current one is
   finished first, and a second click stops at once. A paused or stopped run can be
   resumed.
+- **Go back in a chat** (off by default, *Tools & Optionals*): a button on each of your
+  messages takes the chat back to before it. On request the files that the later runs
+  changed with their tools go back too, also without git. A file that somebody else
+  changed since stays and is named. What shell commands changed stays as it is.
 - **Context meter** shows how full the context is and warns at 70% and 90%.
 - **Presets** save all settings, agent cards and prompts under one name. They are
   stored in `presets.json` and `custom_prompts/`. Copy both to move them to
@@ -439,6 +443,9 @@ All of these are optional. Each has its own page:
   active audio-capable model slot. Nothing is downloaded before you turn it on.
   [Setup](voice_setup.md), [licences](voice_licenses.md),
   [Hugging Face token](huggingface_token.md)
+- **Duplex:** talk with your own voice engine: the microphone stays open, and you can
+  interrupt the voice. It needs an engine that offers `/v1/realtime`.
+  [Setup](voice_setup.md)
 - **Telegram:** start runs from your phone with text, voice notes, photos or PDFs,
   get files and results back, and approve actions. Only your paired account gets
   an answer. [Setup and commands](gateway_setup.md)

@@ -46,9 +46,18 @@ if os.name != "nt" or __import__("tools.handlers.exec_tools", fromlist=["x"])._w
         check(f"{name} tests behind something that types for them are {name}", red is code, out)
         red, out = bash(f"cd . || exit; python test_{name}.py | tail -1")
         check(f"{name} tests in the last pipe of a line are {name}", red is code, out)
-    for behind in ("grep head", "tee head.log", "sed 's/a;b/c/'", "\\\n tail -1"):
+    for behind in ("grep head", "tee head.log", "sed 's/a;b/c/'", "\\\n tail -1", "head -1", "grep -q failed", 'grep "a\\" ; b"'):
         red, out = bash(f"python test_red.py 2>&1 | {behind}")
         check(f"red tests are red before: {behind}", red, out)
+    for command in ("python.exe test_red.py | tail -1", "# don't stop\npython test_red.py | sed 's/1/2/'", "yes | python test_red.py | tail -1",
+                    "python -u test_red.py | tail -1", "python -m unittest test_red | tail -1"):
+        check(f"red tests are red: {command}", bash(command)[0], bash(command)[1])
+    (TMP / "test_long.py").write_text("for n in range(40000): print(n, 'passed')\n", "utf-8")
+    for behind in ("head -1", "grep -q passed", "grep --quiet passed", "sed 1q", "& head -1"):
+        red, out = bash(f"python test_long.py |{behind}")
+        check(f"green tests with a long output are green before: {behind}", not red, out)
+    red, out = bash("grep pytest test_red.py | wc -l")
+    check("looking for the word pytest runs no tests", not red and out.strip().endswith("0"), out)
     red, out = bash("python test_green.py 2>&1 | grep FAILED")
     check("green tests without a FAILED line are green", not red, out)
     red, out = bash("python test_green.py | cat | head -1")
@@ -146,6 +155,11 @@ if os.name == "nt" and __import__("tools.handlers.exec_tools", fromlist=["x"])._
     for command in ("mkdir -p ../hm_out/{a,b}", "touch ../hm_{a,b}.txt"):
         red, out = bash(command)
         check(f"{command} stays in the workspace", red and not list(TMP.parent.glob("hm_[oab]*")), out)
+    (TMP / "src").mkdir(exist_ok=True)
+    before = sorted(p.name for p in TMP.rglob("*"))
+    for command in ("mkdir -p src/x/../{a,b}", "touch src/x/../e.txt # note"):
+        red, out = bash(command)
+        check(f"{command}: no file with a name nobody meant", red and sorted(p.name for p in TMP.rglob("*")) == before, out)
     red, out = bash("mkdir ch{1..3}")
     check("two dots in braces are a range", (TMP / "ch2").is_dir(), out)
 
@@ -164,6 +178,12 @@ free = [n for n in list(opened)[:5] if is_secret_path(ws / n)] + [n for n in lis
 check("the same without a workspace", not free, str(free))
 found = str(asyncio.run(_run_inline_tool("search_code", {"pattern": "signIn"}, str(ws))))
 check("it can be written and is found", "login.js" in found and "ERROR" not in out, out[:200] + found[:200])
+(ws / "sessions").mkdir()
+(ws / "sessions" / "c1.json").write_text("{}", "utf-8")
+(ws / "src/sessions/data.json").write_text("{}", "utf-8")
+listed = [str(asyncio.run(_run_inline_tool("list_dir", {"path": path}, str(ws)))) for path in ("src/sessions", "sessions")]
+check("its folder can be listed, a folder of chats stays locked",
+      "login.js" in listed[0] and "data.json" not in listed[0] and "c1.json" not in listed[1] and "DENIED" in listed[1], str(listed))
 
 # -- model defaults: back to automatic means the field is gone
 from model_configs import models_registry as R  # noqa: E402

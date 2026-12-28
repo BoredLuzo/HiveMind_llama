@@ -30,9 +30,11 @@ SPEC = {"key": "demo:1b", "desc": "demo", "repo": "demo/demo",
                      "size": 50, "required": True}]}
 
 
-def run(on_disk: dict[str, int], failing: str = "", *flags: str, free_gb: float = 100.0,
+def run(on_disk: dict[str, int], failing: str = "", *flags: str, room: float = 100.0,
         in_repo: tuple = (), sha256: str = "") -> tuple[int, dict[str, int], str]:
-    """Run the downloader; *failing* is the repo file whose download fails."""
+    """Run the downloader; *failing* is the repo file whose download fails, *room* the GB
+    that are free when the parts are added up."""
+    free = iter((100.0, room))
     with tempfile.TemporaryDirectory() as td:
         root, models = Path(td) / "root", Path(td) / "models"
         root.mkdir()
@@ -49,7 +51,7 @@ def run(on_disk: dict[str, int], failing: str = "", *flags: str, free_gb: float 
         out = io.StringIO()
         with mock.patch.multiple(
                 fm, ROOT=root, SPECS=[SPEC], download_file=_download,
-                disk_space_free_gb=lambda _p: free_gb, _persist_models_dir=lambda _p: None,
+                disk_space_free_gb=lambda _p: next(free), _persist_models_dir=lambda _p: None,
                 _seed_spec_default_profile=lambda _s: None, write_models_json=lambda _p: 0,
                 _hf_lfs_sha256=lambda _r, _p: sha256,
                 list_repo_files=lambda _r: [{"type": "file", "path": MAIN, "size": 30}, *in_repo]), \
@@ -77,6 +79,11 @@ check("the table named in the catalog replaces the larger one of the repo", rc =
 SAME = hashlib.sha256(b"x" * 50).hexdigest()
 rc, files, out = run({"other-00002-of-00002.gguf": 50}, "table.gguf", sha256=SAME)
 check("the same table is not downloaded twice", rc == 0 and files.get(PART2) == 50, out[-300:])
+gb = lambda size: size / 1024 ** 3  # noqa: E731
+rc, files, out = run({"other-00002-of-00002.gguf": 50}, "table.gguf", sha256=SAME, room=1 + gb(40))
+check("nor does it need room on the disk", rc == 0 and files.get(PART2) == 50, out[-300:])
+rc, files, out = run({"other-00002-of-00002.gguf": 50}, "table.gguf", sha256=SAME, room=0.5)
+check("without room for the rest nothing is left behind", rc == 1 and list(files) == ["other-00002-of-00002.gguf"], out[-300:])
 rc, files, out = run({"other-00002-of-00002.gguf": 50}, "table.gguf", sha256="0" * 64)
 check("a different table of the same size is downloaded", rc == 1 and PART2 not in files, out[-300:])
 

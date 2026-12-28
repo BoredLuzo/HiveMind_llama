@@ -623,12 +623,12 @@ def _apply_route_guard(route) -> None:
         route.continue_()
 
 
-def _guard_every_hop(session, event: dict) -> None:
+def _guard_every_hop(session, main_frame: str, event: dict) -> None:
     """The route guard sees only the first address of a redirect. The browser
     asks here before each request it sends, for frames, workers and scripts too."""
     url = str(event["request"]["url"])
     try:
-        blocked = _guard_browser_url(url)
+        blocked = _guard_browser_url(url, page=event.get("resourceType") == "Document" and event.get("frameId") == main_frame)
     except _pw_exc() as _guard_err:
         logger.warning("[browser] hop guard failed closed: %s", _guard_err)
         blocked = "guard error"
@@ -726,15 +726,13 @@ def _ensure_page():
         _page.on("console", lambda m: _console_msgs.append(f"[{m.type}] {m.text}"))
         _page.on("pageerror", lambda e: _pageerrors.append(str(e)))
 
-        _ctx = getattr(_page, "context", None)
-        if _ctx is not None and callable(getattr(_ctx, "route", None)):
-            _ctx.route("**/*", _apply_route_guard)
-            if callable(getattr(_ctx, "on", None)):
-                _ctx.on("page", _close_unexpected_popup)
-        else:
-            _page.route("**/*", _apply_route_guard)
+        _ctx = _page.context
+        _ctx.route("**/*", _apply_route_guard)
+        _ctx.on("page", _close_unexpected_popup)
         _hops = _browser.new_browser_cdp_session()
-        _hops.on("Fetch.requestPaused", lambda event: _guard_every_hop(_hops, event))
+        _tree = _ctx.new_cdp_session(_page).send("Page.getFrameTree")
+        _main_frame = _tree["frameTree"]["frame"]["id"]
+        _hops.on("Fetch.requestPaused", lambda event: _guard_every_hop(_hops, _main_frame, event))
         _hops.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
         _page_ok = True
     finally:

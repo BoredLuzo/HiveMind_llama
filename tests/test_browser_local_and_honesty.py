@@ -202,8 +202,14 @@ def _real_browser() -> None:
              "/worker": "<p id=o>-</p><script>new Worker('/w.js').onmessage = e => o.textContent = e.data</script>"}
     closed = serve(lambda path: (reached.append(path), ("http://127.0.0.1:%d/ok" % dev if path == "/back" else "", "SECRET"))[1])
     dev = serve(lambda path: (pages.update(ws=1) if path == "/ws" else None) or (f"http://127.0.0.1:{closed}/secret" if path.startswith("/away") else
-                              f"http://127.0.0.1:{closed}/back" if path == "/bounce" else "/ok" if path == "/moved" else "",
+                              f"http://127.0.0.1:{closed}/back" if path == "/bounce" else f"http://127.0.0.1:{outside}/page" if path == "/out" else "/ok" if path == "/moved" else "",
                               pages.get(path, "")))
+
+    outside = serve(lambda path: (reached.append(path), ("", "SECRET"))[1])  # stands for the internet
+    guard = _B._guard_browser_url
+
+    def off(url, *, page=False):
+        return "internet pages are switched off" if page and f":{outside}/" in url else guard(url, page=page)
 
     def go(**args) -> str:
         try:
@@ -224,9 +230,17 @@ def _real_browser() -> None:
                 _B._page.wait_for_timeout(400)
             check("nor one in a frame or a worker", not reached, repr(reached))
             go(action="navigate", url=base + "/ok")
+            page = _B._page
+            with mock.patch.object(_B, "_guard_browser_url", off):
+                page.evaluate("u => { location.href = u }", base + "/out")
+                page.wait_for_timeout(300)
+                said = go(action="snapshot")
+            check("a redirect to the internet is stopped before it goes out, the open page stays",
+                  not reached and "fine" in said and "switched off" in said, f"{reached} {said[:300]}")
+            reached.clear()
+            go(action="navigate", url=base + "/ok")
             said = go(action="evaluate", script=ask % "e", js=ask % "e")
             check("nor one that a script of the page asks for", not reached and "SECRET" not in said, f"{reached} {said[:200]}")
-            page = _B._page
             socket = "new Promise(k => { const s = new WebSocket('ws://%s/ws'); s.onerror = s.onclose = () => k(1) })"
             page.evaluate(socket % f"127.0.0.1:{dev}")
             check("a WebSocket to the allowed server goes out", pages.pop("ws", 0))

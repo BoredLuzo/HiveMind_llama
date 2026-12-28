@@ -90,16 +90,3 @@ def bash_argv(cmd: str, workspace: str | Path) -> list[str] | None:
     _log.debug("Routing bench command for %s into container %s", workspace, info["container"])
     return ["docker", "exec", "-w", cwd, str(info["container"]),
             "bash", "-lc", body]
-
-
-def python_argv(workspace: str | Path) -> list[str] | None:
-    """Docker-exec argv for a stdin-fed Python snippet, or None."""
-    info = container_info(workspace)
-    if info is None:
-        return None
-    cwd = str(info.get("cwd") or "/testbed")
-    activate = str(info.get("activate") or "").strip()
-    prefix = (activate.rstrip() + " ") if activate else ""
-    _log.debug("Routing bench command for %s into container %s", workspace, info["container"])
-    return ["docker", "exec", "-i", "-w", cwd, str(info["container"]),
-            "bash", "-lc", prefix + "python3 -"]

@@ -7,7 +7,6 @@ import logging
 import httpx
 import re
 from collections.abc import Sequence
-from itertools import takewhile
 import time
 from typing import Callable
 from hive_functions.memory import ToolContextLRU, _recall_marker
@@ -718,6 +717,7 @@ def _validate_compression_summary(summary: str,
     
 
 _SUMMARY_RE = re.compile(r"\[CONTEXT SUMMARY[^\]]*\]\n(.*?)\n\[END SUMMARY\]", re.DOTALL)
+_LOCAL = "## State Reconstruction (compression model unavailable)\n"
 _NOTED = "**What you noted so far:**\n"
 _FAILED = "**The last command failed, this is still open:**\n"
 _RUNNING = "**Background processes that run:**\n"
@@ -746,10 +746,12 @@ def _handover(older: Sequence, tail: Sequence) -> str:
         text = _session_msg_text(m).strip()
         if m.get("role") == "user":
             for before in _SUMMARY_RE.findall(text):
-                before, _, rest = before.partition(_FAILED)
-                failed = rest.partition(_RUNNING)[0].partition("\nContinue implementing")[0].strip()
-                _, own, listed = before.partition(_NOTED)
-                notes = list(takewhile(lambda n: n.startswith("- "), listed.splitlines())) if own else [before[:2500]]
+                before = before.partition("\nContinue implementing")[0].partition(_RUNNING)[0]
+                before, _, failed = before.partition(_FAILED)
+                failed = failed.strip()
+                frame, own, listed = before.partition(_NOTED)
+                listed = listed if own else "" if _LOCAL in frame else frame[:2500]  # what a model summed up
+                notes = [line for line in listed.splitlines() if line.strip()]
         elif m.get("role") == "assistant" and text:
             said = " ".join(_RE_THINK_BLOCK.sub("", text).split())
             notes += ["- " + said[:600]] if said else []
@@ -777,7 +779,7 @@ def _build_local_fallback_summary(original_task: str, written_files: list,
     import re as _re_fb
     _fb_parts = _re_fb.findall(r'partition\s*=\s*"([^"]+)"', explore_ctx or "")
     _summary = (
-        f"## State Reconstruction (compression model unavailable)\n\n"
+        f"{_LOCAL}\n"
         f"**Original Task:** {original_task[:300]}\n\n"
         f"**Written Files:** {_fallback_files}\n"
         f"**Completed Subtasks:** {_fallback_done}\n"

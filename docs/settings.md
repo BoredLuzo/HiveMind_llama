@@ -80,7 +80,7 @@ its comment) in either file, then re-run the generator.
 | `duo_evict_on_pause` | bool | `False` | yes | While a run waits for an ask_user answer the coder sits in VRAM untouched. On a small card that blocks every other model load; this releases it until the run resumes. Off by default - the reload costs a few seconds. Approval cards keep the model… |
 | `duo_evict_planner_on_coder` | bool | `True` | yes | Unload the planner when the coder phase starts and the models differ (frees VRAM for coder ctx; costs one reload when switching back). |
 | `duo_git_autocommit` | bool | `False` | yes | Commit the changed files after a Code run. |
-| `duo_git_checkpoints` | bool | `False` | yes | Safety snapshots that Undo can go back to. Not commits: they do not show in the git history and are never pushed (refs/hivemind/checkpoints/). |
+| `duo_git_checkpoints` | bool | `False` | yes | Safety snapshots that the Git panel can restore. Not commits: they do not show in the git history and are never pushed (refs/hivemind/checkpoints/). |
 | `duo_image_mode` | null | `None` | yes | Duo image plan: how the agentic duo run handles attached images. None = derived (active vision_model.json -> "preprocess", else "direct"); explicit "direct"/"preprocess" wins. duo_image_to_planner/_coder are the per-role switches for… |
 | `duo_image_to_coder` | bool | `False` | yes | Give attached images directly to the coder. |
 | `duo_image_to_planner` | bool | `False` | yes | Give attached images directly to the planner. |

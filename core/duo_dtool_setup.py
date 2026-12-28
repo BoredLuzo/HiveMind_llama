@@ -2,8 +2,7 @@
 
 Runs when a round is a tool round: coder tool-payload budget (ctx /
 max_tokens), prefill-cost log, read-tool timeout, pass-explore-files
-bridge message, read-guard pre-population (pre-explore + persisted
-.context.json), explore-fallback and goal-pin, and the `_dtool_msgs`
+bridge message, read-guard pre-population, explore-fallback and goal-pin, and the `_dtool_msgs`
 assembly. Verbatim code motion — no logic changes. Outputs flow back
 through `ps`; the runner consumes them for the tool payload.
 """

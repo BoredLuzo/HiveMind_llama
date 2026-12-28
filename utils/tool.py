@@ -546,19 +546,24 @@ def salvage_truncated_write_args(raw: str, tool_name: str = "write_file") -> dic
 # A run_bash command that runs tests.
 TEST_COMMAND_RE = re.compile(
     r"\b(pytest|npm\s+(run\s+)?test|vitest|jest|cargo\s+test|go\s+test|mvn\s+test|dotnet\s+test)\b"
-    r"|\bpython3?\s+\S*test\S*\.py\b",
+    r"|\bpython[\d.]*(\.exe)?\s+(-\w+\s+)*(unittest\b|\S*test\S*\.py\b)",
     re.IGNORECASE,
 )
+# head, `grep -q` and `sed 5q` stop reading early, which ends the tests with an error of
+# their own. Behind tests they read on.
+_READ_ON = ('for _c in head grep sed; do eval "$_c() { command $_c \\"\\$@\\"; set -- \\$?; '
+            '[ ! -p /dev/stdin ] || cat > /dev/null; return \\$1; }"; done\n')
 
 
 def with_test_status(cmd: str) -> str:
     """For bash: `pytest | tail` ends with the result of pytest, not with the one of
-    tail. Only when the tests stand first in the last pipe, and not for `head` and
-    `grep -q`: they close the pipe early, which would look like a failure."""
-    plain = re.sub(r"'[^']*'|\"[^\"]*\"", lambda text: re.sub(r"[\n;&|]", " ", text[0]), cmd.replace("\\\n", " "))
-    first, pipe, rest = re.split(r"\n|;|&&|\|\|", plain.rstrip(" ;\n"))[-1].partition("|")
-    if pipe and TEST_COMMAND_RE.search(first) and not re.search(r"(^|\|)\s*(head\b|grep\s+-\w*q)", rest):
-        return cmd + "\nexit ${PIPESTATUS[0]}"
+    tail. Only for the last pipe of the command."""
+    plain = re.sub(r"'[^']*'|\"(\\.|[^\"\\])*\"|(?<!\S)#[^\n]*",  # quoted text and comments divide nothing
+                   lambda text: re.sub(r"[\n;&|]", " ", text[0]), cmd.replace("\\\n", " "))
+    steps = re.split(r"\n|;|&&|\|\|", plain.rstrip(" ;\n"))[-1].split("|")
+    for n, step in enumerate(steps[:-1]):
+        if TEST_COMMAND_RE.search(step) and not re.match(r"\s*(git\s+)?([ef]?grep|rg)\b", step):
+            return f"{_READ_ON}{cmd}\nexit ${{PIPESTATUS[{n}]}}"
     return cmd
 
 

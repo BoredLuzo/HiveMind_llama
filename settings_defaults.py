@@ -466,7 +466,7 @@ DEFAULT_SETTINGS = {
     # I) GIT, SANDBOX & SYSTEM
     # ════════════════════════════════════════════════════════════════════════
     "duo_git_autocommit":      False,  # Commit the changed files after a Code run.
-    # Safety snapshots that Undo can go back to. Not commits: they do not show
+    # Safety snapshots that the Git panel can restore. Not commits: they do not show
     # in the git history and are never pushed (refs/hivemind/checkpoints/).
     "duo_git_checkpoints":     False,
     # Whether the model may push (git_push) and create GitHub repos

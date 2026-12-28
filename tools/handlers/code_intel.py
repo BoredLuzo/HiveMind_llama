@@ -152,10 +152,15 @@ async def _inline_tool_edit_ast(args: dict, workspace: Path, workspace_lock: str
 async def _inline_tool_list_dir(args: dict, workspace: Path, workspace_lock: str | None) -> str:
     raw_path = str(args.get("path", ".") or ".")
     p = _inline_resolve_path(workspace, raw_path)
-    if err := _inline_check_workspace(p, workspace_lock, "list_dir"):
+    err = _inline_check_workspace(p, workspace_lock, "list_dir")
+    if err and not ("SECRET_PATH_DENIED" in err and p.is_dir()):
         return err
     try:
         items = await asyncio.to_thread(lambda: sorted(p.iterdir(), key=lambda x: (x.is_file(), x.name)))
+        if err:  # source code in a folder called sessions: what may be read is shown
+            items = [i for i in items if not _inline_check_workspace(i, workspace_lock, "list_dir")]
+            if not items:
+                return err
         _notice = None
         if len(items) > 200:
             _notice = f"[OUTPUT TRUNCATED: showing 200 of {len(items)} entries. Use list_dir on a subdirectory or find_files to narrow scope.]"

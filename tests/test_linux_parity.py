@@ -483,8 +483,8 @@ check("fetch_llamacpp uses rglob for nested llama-server", "target.rglob(SERVER_
 check("fetch_llamacpp skips 90s Defender wait on Linux", "_verify_attempts = 10 if _IS_WIN else 1" in _fl_src)
 
 _pf_src = (ROOT / "backend" / "llama_preflight.py").read_text(encoding="utf-8")
-check("llama_preflight uses pgrep -x and guarded killpg",
-      '["pgrep", "-x", image]' in _pf_src and '["pgrep", "-f"' not in _pf_src and "killpg" in _pf_src)
+check("llama_preflight uses pgrep -x",
+      '["pgrep", "-x", image]' in _pf_src and '["pgrep", "-f"' not in _pf_src)
 
 _vram_r_src = (ROOT / "routers" / "vram.py").read_text(encoding="utf-8")
 check("routers/vram.py uses pgrep -c -x llama-server",

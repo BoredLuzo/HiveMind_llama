@@ -70,7 +70,7 @@ async def status(cfg: dict) -> dict:
     if model:
         port = custom_engine_profile(model).get("external_port")
         if not_ready := await first_model_problem([model]):
-            problem = not_ready.reason
+            problem = f"{not_ready.reason} {not_ready.fix}"
         elif port and not await manager._port_alive(int(port)):
             problem = f"Nothing answers on port {port}. Start your engine."
     return {"model": model, "problem": problem, "engines": await asyncio.to_thread(engines),

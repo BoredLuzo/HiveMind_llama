@@ -3271,25 +3271,13 @@ async def _duo_handle_approved_chunk(
         "type": "status",
         "content": f"\u2713 {di + 1}/{n_items}: {subtask[:50]}" + (f" ({_rem} more)" if _rem else " (done)"),
     })
-    _ac_out = await _auto_commit_chunk(
-        ctx.user_input, subtask, ws_str,
-        ctx.duo_config.git_autocommit,
-        files=list(cs.written_files[-20:]),
-        commit_allowed=getattr(ctx, "workspace_commit_allowed", True),
-    )
-    if _ac_out:
-        yield await ctx.emit({"type": "status", "content": _ac_out})
-    out["critic_issues"] = cs.critic_issues
-    _duo_test_feedback = bool(ctx.duo_config.test_feedback_chunk)
     if ctx.step_skipped() and not is_ctx_aborted(ctx):
         ctx.clear_step_skip()
         yield await ctx.emit({
             "type": "status",
             "content": f"⏭ Auto-test skipped for chunk {di + 1}",
         })
-        out["action"] = "advance_break" if is_last else "advance"
-        return
-    if _duo_test_feedback and cs.has_written_files and not is_ctx_aborted(ctx):
+    elif ctx.duo_config.test_feedback_chunk and cs.has_written_files and not is_ctx_aborted(ctx):
         _ws_path = eff_run_ws(getattr(ctx, "workspace", ""), state.get("_ws_str", ""))
         _at = await _run_auto_test_gate(
             cs, workspace=_ws_path, di=di, n_items=n_items,
@@ -3299,16 +3287,21 @@ async def _duo_handle_approved_chunk(
         )
         for _ev in _at.events:
             yield await ctx.emit(_ev)
-        if is_ctx_aborted(ctx):  # its tests did not end, so it is not done
-            out["action"] = "break"
-        elif _at.is_clean:
-            cs.mark_chunk_done(subtask)
-            out["action"] = "advance_break" if is_last else "advance"
-        elif _at.action == ChunkAction.CONTINUE:
+        if _at.action == ChunkAction.CONTINUE and not is_ctx_aborted(ctx):
             out["action"] = "continue"
-        else:
-            out["action"] = "advance_break" if is_last else "advance"
+            return
+    if is_ctx_aborted(ctx):  # its tests did not end, so it is not done
+        out["action"] = "break"
         return
+    _ac_out = await _auto_commit_chunk(
+        ctx.user_input, subtask, ws_str,
+        ctx.duo_config.git_autocommit,
+        files=list(cs.written_files[-20:]),
+        commit_allowed=getattr(ctx, "workspace_commit_allowed", True),
+    )
+    if _ac_out:
+        yield await ctx.emit({"type": "status", "content": _ac_out})
+    cs.mark_chunk_done(subtask)
     out["action"] = "advance_break" if is_last else "advance"
 
 
@@ -5697,20 +5690,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 if not coder_out and _tool_round_error_text:
                     coder_out = _tool_round_error_text
                 _remaining_items_hs = open_parts(_loop_items, _di, ctx.user_input)
-                if ctx.chat_id and _remaining_items_hs:
-                    _write_resume_block(
-                        chat_id=ctx.chat_id,
-                        workspace=_ws_str,
-                        chunks_total=_n_items,
-                        chunks_done=_done_tasks,
-                        chunks_remaining=_remaining_items_hs,
-                        written_files=_written_files,
-                        last_summary=" | ".join(_done_tasks),
-                        plan_msgs=[],
-                        explore_ctx=_explore_ctx,
-                        halt_reason="tool_round_error",
-                        pending_send_files=list(_pending_send_files),
-                    )
+                if ctx.chat_id and _remaining_items_hs:  # written after the loop
                     yield await ctx.emit({
                         "type": "status",
                         "content": (
@@ -5955,7 +5935,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         # The block of the last part that ended does not know what came after it.
         if is_ctx_aborted(ctx) or _duo_hard_stop:
             _halt_fn(ctx, _ws_str, _explore_ctx, _done_tasks, _written_files, _di, _loop_items, _n_items,
-                     "aborted" if is_ctx_aborted(ctx) else "hard_stop", _pending_send_files)
+                     "aborted" if is_ctx_aborted(ctx) else "tool_round_error" if _tool_round_runtime_error else "hard_stop",
+                     _pending_send_files)
 
         # SPLIT 2.3 (2026-11-05): run-timeout token + final verification hard
         # stop moved to core/duo_finalgate._duo_final_verify_gate (state syncs

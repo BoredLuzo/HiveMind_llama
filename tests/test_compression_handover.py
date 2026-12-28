@@ -62,6 +62,15 @@ check("a second time: the notes of both are there, once",
       second.count("The parser drops the last token") == 1 and "The lexer is fine." in second, second[-900:])
 check("a command that works by now is not reported as failed", "TS2304" not in second)
 
+silent = compress(HEAD + reads(1, 8), True)  # nothing noted yet
+noted = compress(silent + turn(20, "The lexer is fine.", "x") + reads(21, 6), True)
+third = text(compress(noted + reads(31, 6), True))
+check("a note that came after a summary without notes is there after the next one too", third.count("The lexer is fine.") == 1, third[-900:])
+check("the frame of a summary is no note", third.count("**Original Task:**") == 1, third[-900:])
+model_first = compress(noted + turn(30, "", "x") + reads(31, 6), False)
+check("notes of a model are there after two without one",
+      "Notes on hello.py." in text(compress(compress(model_first + reads(41, 6), True) + reads(51, 6), True)))
+
 listed = text(compress(HEAD + [m for n in range(60) for m in [
     {"role": "assistant", "content": "", "tool_calls": [{"id": f"r{n}", "type": "function", "function": {
         "name": "read_file", "arguments": f'{{"path": "src/f{n}.py"}}'}}]},

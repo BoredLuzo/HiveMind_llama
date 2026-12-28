@@ -19,9 +19,10 @@
 - **The coder can read a file again when its content is no longer in front of it:** in the next part of a run, after the same prompt was sent once more, and after a compression. It was told that the content was in its context and had to guess.
 - **Critic without chunking: a rejection leads to a second round instead of an endless loop.** The coder now gets what the reviewer said, *Iterations* is the limit, and a result that was rejected to the end is not called completed. A short answer that needs no review ends the run instead of starting a round with made-up criticism.
 - **Critic with chunking: *Iterations* is the limit for each part.** A part could be rejected again and again until the time limit, with *Until Finished* for up to 24 hours. Now the run stops with the reason and can be resumed.
+- **Critic with chunking: a part is committed after its tests, not before.** Code with red tests was in the history already. A part that is done also counts as done when the tests for each part are off.
 - **Critic: a changed text or image file needs no green test,** as in agentic runs. In both, a readme changed after the tests no longer asks for them once more.
 - **Critic: a short first answer is no longer approved unseen while the test for its change is missing.**
-- **A fresh install does an agentic task once, with all its tool rounds.** It went through the whole task twice, with a few rounds each.
+- **An agentic run does its task once, with all its tool rounds.** A fresh install went through the whole task twice, with a few rounds each. *Iterations* counts for Critic and Pipeline only.
 - **Stop also ends the repair helper,** which could go on for up to 15 minutes.
 - **A stopped run without parts remembers its task.** The next run was told to go on with "None".
 - **A run without a round limit keeps it after a new plan;** the extra rounds had set it to 64.
@@ -36,7 +37,7 @@
 - **A role without a model says so.** Its card showed the first model of the list, but a run ended with "No model is selected", and saving a preset stored a model nobody had chosen.
 - **The workspace field shows the folder the next run works in.** With *Force UI Workspace* on it showed the folder of the open chat while the run wrote to the set one. *Retry in new chat* stays in the project of the chat when the switch is off, and a resumed run tests in the folder it writes to.
 - **A run whose tests are red no longer ends as "completed".** The end says that the tests are not green and how many fail, in the browser, in the notification and on the phone.
-- **`pytest | tail` is red when pytest is red.** `run_bash` reported the result of `tail`, which always works, so failed tests counted as passed.
+- **`pytest | tail` is red when pytest is red,** also before `head`, `grep` and others. `run_bash` reported the result of the last command, which mostly works, so failed tests counted as passed.
 - **`run_tests` goes by the exit code.** A green run with a test called "locks after 3 failed logins" was reported as red.
 - **After a compression the coder still knows what it found out.** With one slot, the normal case, only the task and the file names were left. Now its own notes, a command that still fails and running background processes stay, also after the second time.
 - **Long Direct chats get their summary again.** The request for it was larger than the context, failed every time, and the model saw only the first six questions.

@@ -156,7 +156,7 @@ def user_file_problems() -> list[str]:
         elif gguf or data.get("server_bin"):
             problem = model_problem(model)
             if problem:
-                out.append(f"{path.name}: {problem.reason}")
+                out.append(f"{path.name}: {problem.reason} {problem.fix}")
     return out
 
 

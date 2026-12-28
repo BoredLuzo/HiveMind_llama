@@ -85,9 +85,7 @@ async def _stopped_in_a_part(when, agentic=True):
     r.left, r.done = [p["title"] for p in last["chunks_remaining"]], last["chunks_done"]
     r.files = [Path(f).name for f in last["written_files"]]
     done = parts[:1] if when == "second" else []
-    # with a reviewer a part is committed when it is approved, before its tests
-    committed = parts[:1] if when == "second" or (when, agentic) == ("tests", False) else []
-    r.right = (r.stopped and r.end == "aborted" and r.commits == committed and r.left == parts[len(done):] and r.done == done
+    r.right = (r.stopped and r.end == "aborted" and r.commits == done and r.left == parts[len(done):] and r.done == done
                and r.files == ["a.py", "b.py"][:1 + len(done)])
     return r
 
@@ -167,7 +165,7 @@ async def _stop_during_helper():
 with scripted_engine():
     _stops = {(when, mode): asyncio.run(_stopped_in_a_part(when, mode == "agentic"))
               for when, mode in (("writing", "agentic"), ("tool", "agentic"), ("tests", "agentic"), ("second", "agentic"),
-                                 ("writing", "critic"), ("tool", "critic"), ("review", "critic"), ("tests", "critic"))}
+                                 ("writing", "critic"), ("tool", "critic"), ("review", "critic"), ("tests", "critic"), ("second", "critic"))}
     _repair = asyncio.run(_first_part_repaired())
     _stopped = asyncio.run(_stop_during_helper())
 
