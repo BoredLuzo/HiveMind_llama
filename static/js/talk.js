@@ -11,7 +11,7 @@
 //   sources  sounds that are planned or playing
 
 function talkCapable() {
-  return !!(S.duplexEnabled && S.duplexModel) && (S.mode === 'auto' || S.mode === 'simple');
+  return !!(S.duplexEnabled && S.duplexModel) && S.mode === 'simple';
 }
 
 function _talkShow(state) {
@@ -350,7 +350,7 @@ async function duplexRefresh(rescan) {
     sel.value = S.duplexModel;
     var ready = own && !st.problem, typed = ((S.currentAssignments || {}).direct || {}).model;
     line.style.color = ready ? '#6ee7a8' : '#f5c451';
-    line.textContent = ready ? 'Ready. Click the microphone in the chat, in the modes Auto and Chat.'
+    line.textContent = ready ? 'Ready. Choose the mode Chat and click the microphone.'
         + (typed && typed !== S.duplexModel ? ' What you type afterwards goes to ' + typed
           + '. If your graphics card has room for one model only, choose the engine as the Direct model too.' : '')
       : own ? st.problem

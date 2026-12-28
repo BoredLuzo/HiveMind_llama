@@ -102,7 +102,7 @@ HiveMind can connect to any custom local or OpenAI-compatible voice server witho
 
 ## Duplex: talk with your own voice engine
 
-Speech to text and Text to speech are the built-in helpers. **Duplex** is separate from them (*Configs → Voice → Duplex*): one engine hears, thinks and speaks. It works in the modes Chat and Auto, not in Code or Pipeline. The microphone stays open, the voice plays as it is made, and talking into it silences it at once. Question and answer are written into the chat as normal text. What has to be read, such as code or links, is shown there instead of being spoken (when *Direct Chat Tools* is not off). The tools of the Direct chat work as usual, with the same questions before risky actions.
+Speech to text and Text to speech are the built-in helpers. **Duplex** is separate from them (*Configs → Voice → Duplex*): one engine hears, thinks and speaks. It works in the mode Chat only. The microphone stays open, the voice plays as it is made, and talking into it silences it at once. Question and answer are written into the chat as normal text. What has to be read, such as code or links, is shown there instead of being spoken (when *Direct Chat Tools* is not off). The tools of the Direct chat work as usual, with the same questions before risky actions.
 
 **What the engine must offer:** the WebSocket `/v1/realtime` on the port of its other endpoints, with the messages of the OpenAI Realtime API (16-bit PCM). HiveMind knows no model names here, any engine that speaks it works:
 
@@ -130,7 +130,7 @@ Speech to text and Text to speech are the built-in helpers. **Duplex** is separa
      HiveMind starts the program with `--model <gguf> --host 127.0.0.1 --port <port> --ctx-size <n> --serve` and waits until `GET /health` answers with 200. More arguments go into `"server_extra_args": ["--name", "value"]`. For a program with other arguments write the whole command into `"server_args"` ([how](guide.md#another-engine)), or start it yourself and add it by its port.
 
    - **A model that runs with the llama.cpp of HiveMind** needs no file: *Model Profiles → `talk: on`* (needs a build with `/v1/realtime`).
-3. Click the microphone in the chat, in the modes Auto and Chat, and wait until it pulses. Loading a model can take a minute: the chat counts the seconds, **Esc** or Stop cancels. Then just talk. Click it again to end. Use a headset, or the voice interrupts itself. **Esc** silences the voice, and typed text goes into the conversation too.
+3. Choose the mode Chat, click the microphone and wait until it pulses. Loading a model can take a minute: the chat counts the seconds, **Esc** or Stop cancels. Then just talk. Click it again to end. Use a headset, or the voice interrupts itself. **Esc** silences the voice, and typed text goes into the conversation too.
 
 With **Speech to text** on as well, a right click on the microphone swaps between talking and dictating (or sending the recording, with *Direct audio to model*). **Remove** deletes the file of an own engine; the program and the model stay on your disk.
 

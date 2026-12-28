@@ -32,7 +32,7 @@ import settings as settings_module
 
 settings_module.SETTINGS_FILE = TMP / "settings.json"
 settings_module.SETTINGS_FILE.write_text(json.dumps({
-    "mode": "auto", "ui_quickstart_done": True, "duplex_enabled": True, "chat_autosave_enabled": True,
+    "mode": "simple", "ui_quickstart_done": True, "duplex_enabled": True, "chat_autosave_enabled": True,
     "direct_tools_tier": "full"}), encoding="utf-8")
 
 import uvicorn
@@ -213,7 +213,7 @@ def free_hands(page, engine: TalkEngine) -> None:
           and last.locator("pre").all_inner_texts() == ["print('<b>')"] and last.locator(".tool-call-chip").count() == 0
           and last.inner_text().index("Here it is.") < last.inner_text().index("print(") < last.inner_text().index("Anything else?"),
           repr(last.inner_text()))
-    check("and saved, so that the next question knows it", soon(lambda: "print('<b>')" in saved()[-1][1]), str(saved()[-1:]))
+    check("and saved, so that the next question knows it", soon(lambda: any("print('<b>')" in t for _, t in saved()[-1:])), str(saved()[-1:]))
 
     page.wait_for_function("!S.agentPaused")
     page.fill("#input", "And typed?")
@@ -321,8 +321,8 @@ def the_card(page, engine: TalkEngine) -> None:
 
 def other_ways(page, engine: TalkEngine) -> None:
     modes = page.evaluate("""() => ['auto', 'simple', 'code_duo', 'pipeline'].map(m => { S.mode = m; return _micMode(); })""")
-    check("other modes keep the dictation", modes == ["talk", "talk", "dictate", "dictate"], str(modes))
-    page.evaluate("S.mode = 'auto'")
+    check("other modes keep the dictation", modes == ["dictate", "talk", "dictate", "dictate"], str(modes))
+    page.evaluate("S.mode = 'simple'")
     page.click("#mic-btn", button="right")
     check("without speech to text there is nothing to swap", page.evaluate("_micMode()") == "talk")
     page.evaluate("S.sttEnabled = true")
@@ -352,7 +352,7 @@ def other_ways(page, engine: TalkEngine) -> None:
     page.click("#mic-btn")
     check("a talk can be ended after the mode was switched", soon(lambda: page.evaluate("!S.talk")))
     check("then the button follows the new mode", not page.locator("#mic-btn").is_visible())
-    page.evaluate("setMode('auto')")
+    page.evaluate("setMode('simple')")
     page.evaluate("newChat()")
     start_talk(page)
     engine.send(type="conversation.item.input_audio_transcription.completed", item_id="d1", transcript="Delete me")
