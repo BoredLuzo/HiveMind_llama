@@ -179,8 +179,8 @@ class ToolExecResult:
     last_run_bash_failure: dict | None = None
     changed_since_failure: set = field(default_factory=set)
     recent_focus_paths_updated: list = field(default_factory=list)
-    last_tool_name: str = ""       # for plan tracker
-    last_tool_result: str = ""     # for plan tracker
+    last_tool_name: str = ""
+    last_tool_result: str = ""
     task_complete_called: bool = False
     # SEND-FILE: validated paths the model asked to deliver. The runner
     # holds them until the final verification has passed, then emits the

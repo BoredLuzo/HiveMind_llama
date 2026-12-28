@@ -14,9 +14,10 @@ runner. This suite drives the remaining pure helpers:
   * sequential timeout: budget and the partitions kept
   * explore cache signature follows raw worker settings
   * saving what was explored keeps the rest of the chat's side file
-  * an explorer only reads
+  * an explorer only reads, and the coder after it works undisturbed
 """
 import asyncio
+import dataclasses
 import sys
 import tempfile
 from pathlib import Path
@@ -267,5 +268,48 @@ with tempfile.TemporaryDirectory(prefix="hm_readonly_") as _td:
 check("an explorer that tries to write or run something changes nothing and is told so",
       _left == {"a.py": "SIZE = 1\n"} and "SIZE = 1" in _said["read_file"]
       and all("ignored" in _said[n] for n in ("write_file", "edit_file", "run_bash")), f" ({_left}/{_said})")
+
+
+# ── the coder after an exploration ─────────────────────────────────────────
+async def _coder_after(explored):
+    """What a run tells its coder on the way through eight ordinary tool calls."""
+    import core.duo_runner as DR
+    from context.chat_util import _make_messages
+    from hive_functions.planner import PlannerResult
+    from tests._duo_engine import _build, _post_bodies, _script, scripted_engine
+    ctx = _build([])
+    ws = Path(ctx.workspace)
+    for name in ("app.py", "util.py"):
+        (ws / name).write_text("SIZE = 1\n", encoding="utf-8")
+    ctx.user_input, ctx.make_messages = "Make SIZE 2 in app.py and util.py", _make_messages
+    ctx.duo_config = dataclasses.replace(ctx.duo_config, pre_explore=explored, planner=True, tool_rounds=12)
+
+    async def _explore(**_kw):
+        return ("## Codebase Architecture Map\napp.py and util.py hold SIZE. Plan: 1. edit app.py 2. edit util.py", [], [], [])
+
+    async def _plan(**_kw):
+        return PlannerResult(subtasks=[], plan_content="1. Edit app.py: SIZE = 2\n2. Edit util.py: SIZE = 2", thinking="")
+
+    calls = [("read_file", {"path": "app.py"}), ("read_file", {"path": "util.py"}), ("run_bash", {"cmd": "python app.py"}),
+             ("write_file", {"path": "app.py", "content": "SIZE = 2\n"}), ("run_bash", {"cmd": "python app.py"}),
+             ("write_file", {"path": "util.py", "content": "SIZE = 2\n"}), ("run_bash", {"cmd": "python util.py"}),
+             ("run_bash", {"cmd": "python -c \"import app, util\""})]
+    with scripted_engine():
+        first = len(_post_bodies)
+        _script[:] = [("", c) for c in calls] + [("", True)] * 6
+        with mock.patch.object(PE, "run_pre_explore", _explore), mock.patch.object(DR, "run_planner", _plan):
+            async for _ in DR.run_code_duo(ctx):
+                pass
+        _script.clear()
+    last = _post_bodies[-1]["messages"]
+    work = last[next(i for i, m in enumerate(last) if m["role"] == "assistant"):]
+    return {"requests": len(_post_bodies) - first, "end": ctx.duo_stop_reason, "seen": "hold SIZE" in str(last),
+            "extra": [str(m.get("content"))[:120] for m in work if m["role"] in ("user", "system")]}
+
+
+_plain, _explored = asyncio.run(_coder_after(False)), asyncio.run(_coder_after(True))
+check("after an exploration the coder works through ordinary tool calls as undisturbed as without one",
+      _explored["seen"] and not _plain["seen"] and _explored["end"] == "completed"
+      and (_explored["requests"], _explored["extra"]) == (_plain["requests"], _plain["extra"]), f" ({_plain}/{_explored})")
 
 sys.exit(h.finish("pre_explore_behavior"))

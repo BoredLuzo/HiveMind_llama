@@ -103,13 +103,13 @@ def test_anchor_carries_full_plan_body():
     # body, no truncation. Every visual detail survives compression.
     from core.duo.preflight import _build_plan_anchor_text
     long_plan = "Full plan:\n" + PLAN_DETAILS + "\n" + ("more detail line\n" * 120)
-    anchor = _build_plan_anchor_text(SUBTASK_TITLES, None, plan_content=long_plan)
+    anchor = _build_plan_anchor_text(SUBTASK_TITLES, plan_content=long_plan)
     assert "PLAN:\nFull plan:" in anchor
     assert "red top half" in anchor and "XY42" in anchor
     assert anchor.endswith("more detail line")  # nothing cut
     assert "more detail line" in anchor
     # empty plan -> unchanged legacy behavior
-    assert _build_plan_anchor_text(SUBTASK_TITLES, None) == ", ".join(SUBTASK_TITLES)
+    assert _build_plan_anchor_text(SUBTASK_TITLES) == ", ".join(SUBTASK_TITLES)
 
 
 def test_vision_note_replacement_survives_compression():

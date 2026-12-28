@@ -38,7 +38,6 @@ jobs:
           python tests/test_duo_core_tier.py
           python tests/test_duo_round_gate.py
           python tests/test_duo_finish_round.py
-          python tests/test_duo_plan_round.py
           python tests/test_truncated_write_salvage.py
           python tests/test_duo_ctx_meter.py
           python tests/test_duo_explore_gate.py

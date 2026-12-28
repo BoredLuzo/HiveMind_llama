@@ -240,7 +240,7 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                         "startup_preload_coder", "startup_preload_judge_in_agentic",
                         "searxng_enabled", "tool_profile", "budget_schema_budget",
                         "budget_tool_result_cap", "judge_bias",
-                        "duo_candidate_models",
+                        "duo_candidate_models", "plan_tracker_classifier",
                         "duo_planner_separate_effort",
                         "git_branch",
                         "max_concurrent_models", "allow_cpu_offload",

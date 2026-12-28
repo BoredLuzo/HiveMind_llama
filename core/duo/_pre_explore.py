@@ -261,7 +261,6 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
     _explore_ctx: str = ""
     _pre_explore_msgs: list = []
     _tree_ctx: str = ""
-    _plan_tracker = None
     _workers_were_loaded = False # PRE-EXPLORE-GATE-FIX
     _use_parallel = False        # PRE-EXPLORE-GATE-FIX
     _worker_slots: list = []     # PRE-EXPLORE-GATE-FIX
@@ -480,7 +479,6 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
         "_parallel_explore_ran": _parallel_explore_ran,
         "_duo_pre_explore_user_explicit": _duo_pre_explore_user_explicit,
         "_contracts_raw": _contracts_raw,
-        "_plan_tracker": _plan_tracker,
         "_worker_slots": _worker_slots,
         "_workers_were_loaded": _workers_were_loaded,
         "_use_parallel": _use_parallel,
@@ -508,7 +506,6 @@ async def _phase_pre_explore_cache(ctx, state: dict):
     # Initialise it up front.
     _xparallel_results: list = []
     _contracts_raw = state.get("_contracts_raw") or []
-    _plan_tracker = state.get("_plan_tracker")
     _touched_paths = state.get("_touched_paths") or set()
     _ck = state.get("_ck", "")
     _xexplore_mdl_early = state.get("_xexplore_mdl_early") or exec_mdl
@@ -569,22 +566,16 @@ async def _phase_pre_explore_cache(ctx, state: dict):
                         _pre_explore_msgs = []
                         _contracts_raw = []
                     else:
-                        from core.plan_tracker import build_tracker_from_contracts
-                        _plan_tracker = build_tracker_from_contracts(_contracts_raw, workspace=_ws_str)
-                        if _plan_tracker and _plan_tracker.total == 0:
-                            _plan_tracker = None
                         for _ct in _contracts_raw:
                             if _ct.get("touched_by_task") == "yes":
                                 for _f in _ct.get("files_read", []):
                                     _touched_paths.add(str(_f).replace("\\", "/").lower())
                 except Exception as _cache_hit_err:
                     logger.warning("[PRE-EXPLORE-CACHE-HIT] post-parse failed: %s", _cache_hit_err)
-                    _plan_tracker = None
     state.update({
         "_explore_ctx": _explore_ctx,
         "_pre_explore_msgs": _pre_explore_msgs,
         "_contracts_raw": _contracts_raw,
-        "_plan_tracker": _plan_tracker,
         "_touched_paths": _touched_paths,
         "_ck": _ck,
         "_xexplore_mdl_early": _xexplore_mdl_early,
@@ -996,7 +987,6 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                 "content": "💾 Chat context saved — next input starts immediately"})
     ctx.clear_step_skip(ctx.run_id)
 
-    _plan_tracker = None
     _contracts_raw = []
     if _explore_ctx and not _explore_ctx.startswith("["):
         try:
@@ -1019,13 +1009,8 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                 )
                 _explore_ctx = ""
                 _pre_explore_msgs = []
-            from core.plan_tracker import build_tracker_from_contracts, PlanTracker
-            _plan_tracker = build_tracker_from_contracts(_contracts_raw, workspace=_ws_str)
-            if _plan_tracker and _plan_tracker.total == 0:
-                _plan_tracker = None
         except Exception as _fb_err:
-            logger.warning("[PRE-EXPLORE] plan tracker from contracts failed, running without one: %s", _fb_err)
-            _plan_tracker = None
+            logger.warning("[PRE-EXPLORE] reading the contracts failed, running without them: %s", _fb_err)
     # CONTRACT-MERGE: merge freshly parsed contracts with persisted
     # contracts from .context.json. New partitions added, existing
     # updated, partitions with no surviving files pruned.
@@ -1060,18 +1045,10 @@ async def _phase_pre_explore_finalize(ctx, state: dict):
                 })
             except Exception as _exc_s:
                 logger.debug("[PRE-EXPLORE] suppressed error at L1061: %s", _exc_s)
-    if _plan_tracker is None and _explore_ctx and not _explore_ctx.startswith("["):
-        try:
-            from core.plan_tracker import PlanTracker
-            _plan_tracker = PlanTracker([{"step": 1, "file": "?", "action": (ctx.user_input or "")[:80]}])
-        except Exception as _fb_err:
-            logger.warning("[PRE-EXPLORE] fallback plan tracker failed, running without one: %s", _fb_err)
-            _plan_tracker = None
     state.update({
         "_explore_ctx": _explore_ctx,
         "_pre_explore_msgs": _pre_explore_msgs,
         "_touched_paths": _touched_paths,
-        "_plan_tracker": _plan_tracker,
         "_contracts_raw": _contracts_raw,
         "_duo_pinned": _duo_pinned,
     })
@@ -1089,7 +1066,6 @@ _PE_SHARED = (
     "_lsm_workers",
     "_parallel_explore_ran",
     "_partitions",
-    "_plan_tracker",
     "_planned_workers",
     "_pre_explore_msgs",
     "_resume_data",
@@ -1734,7 +1710,6 @@ async def _pe_run_parallel(ctx, state: dict, sc: dict):
     _lsm_workers = sc["_lsm_workers"]
     _parallel_explore_ran = sc["_parallel_explore_ran"]
     _partitions = sc["_partitions"]
-    _plan_tracker = sc["_plan_tracker"]
     _planned_workers = sc["_planned_workers"]
     _pre_explore_msgs = sc["_pre_explore_msgs"]
     _resume_data = sc["_resume_data"]
@@ -2210,7 +2185,6 @@ async def _pe_run_parallel(ctx, state: dict, sc: dict):
                             state["_explore_ctx"] = _explore_ctx
                             state["_tree_ctx"] = _tree_ctx
                             state["_resume_data"] = _resume_data
-                            state["_plan_tracker"] = _plan_tracker
                             state["_contracts_raw"] = _contracts_raw
                             state["_pre_explore_msgs"] = _pre_explore_msgs
                             state["_use_parallel"] = _use_parallel
@@ -2252,7 +2226,6 @@ async def _pe_run_parallel(ctx, state: dict, sc: dict):
             "_lsm_workers": _lsm_workers,
             "_parallel_explore_ran": _parallel_explore_ran,
             "_partitions": _partitions,
-            "_plan_tracker": _plan_tracker,
             "_planned_workers": _planned_workers,
             "_pre_explore_msgs": _pre_explore_msgs,
             "_resume_data": _resume_data,
@@ -2577,7 +2550,6 @@ async def _phase_pre_explore(ctx, state: dict):
     _parallel_explore_ran = state["_parallel_explore_ran"]
     _duo_pre_explore_user_explicit = state["_duo_pre_explore_user_explicit"]
     _contracts_raw = state["_contracts_raw"]
-    _plan_tracker = state["_plan_tracker"]
     _worker_slots = state["_worker_slots"]
     _workers_were_loaded = state["_workers_were_loaded"]
     _use_parallel = state["_use_parallel"]
@@ -2592,7 +2564,6 @@ async def _phase_pre_explore(ctx, state: dict):
     _explore_ctx = state["_explore_ctx"]
     _pre_explore_msgs = state["_pre_explore_msgs"]
     _contracts_raw = state["_contracts_raw"]
-    _plan_tracker = state["_plan_tracker"]
     _touched_paths = state["_touched_paths"]
     _ck = state["_ck"]
     _xexplore_mdl_early = state["_xexplore_mdl_early"]
@@ -2674,7 +2645,6 @@ async def _phase_pre_explore(ctx, state: dict):
         _contracts_raw = _sc["_contracts_raw"]
         _explore_ctx = _sc["_explore_ctx"]
         _partitions = _sc["_partitions"]
-        _plan_tracker = _sc["_plan_tracker"]
         _pre_explore_msgs = _sc["_pre_explore_msgs"]
         _resume_data = _sc["_resume_data"]
         _static_map_task = _sc["_static_map_task"]
@@ -2710,7 +2680,6 @@ async def _phase_pre_explore(ctx, state: dict):
         _explore_ctx = state["_explore_ctx"]
         _pre_explore_msgs = state["_pre_explore_msgs"]
         _touched_paths = state["_touched_paths"]
-        _plan_tracker = state["_plan_tracker"]
         _contracts_raw = state["_contracts_raw"]
         _duo_pinned = state["_duo_pinned"]
 
@@ -2727,7 +2696,6 @@ async def _phase_pre_explore(ctx, state: dict):
     state["_explore_ctx"] = _explore_ctx
     state["_tree_ctx"] = _tree_ctx
     state["_resume_data"] = _resume_data
-    state["_plan_tracker"] = _plan_tracker
     state["_contracts_raw"] = _contracts_raw
     state["_pre_explore_msgs"] = _pre_explore_msgs
     state["_use_parallel"] = _use_parallel

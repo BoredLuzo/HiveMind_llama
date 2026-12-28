@@ -404,7 +404,6 @@ def test_duo_compress_cycle_reanchor_and_reset() -> None:
             _n_items=1,
             _partial_compression=False,
             _plan_result=None,
-            _plan_tracker=None,
             _seen_explore_paths=set(),
             _subtasks=[],
             _tool_ctx_lru=_LRU(),

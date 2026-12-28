@@ -526,7 +526,7 @@ def coder_briefing_text(thinking: str, plan_content: str = "",
     return body, BRIEFING_PLAN_ONLY, _est_tokens(body, model)
 
 
-def _build_plan_anchor_text(subtasks: list, plan_tracker, plan_content: str = "") -> str:
+def _build_plan_anchor_text(subtasks: list, plan_content: str = "") -> str:
     # FULL PLAN (2026-10-04, user decision, translated: "600 is too little,
     # the finished plan must be passed along as a whole"): the anchor is the ONLY part of
     # the plan that survives compression (verified in
@@ -538,15 +538,6 @@ def _build_plan_anchor_text(subtasks: list, plan_tracker, plan_content: str = ""
     _base = ""
     if subtasks:
         _base = ", ".join(str(t) for t in subtasks)
-    elif plan_tracker is not None and getattr(plan_tracker, "total", 0) > 0:
-        _anchor_steps = []
-        _pt_plan = getattr(plan_tracker, "_plan", None)
-        for _aps in (getattr(_pt_plan, "steps", None) or []):
-            _aps_paths = ", ".join(getattr(_aps, "expected_paths", []) or []) or "?"
-            _anchor_steps.append(
-                f"step {getattr(_aps, 'id', '?')}: {getattr(_aps, 'intent', '') or ''} → {_aps_paths}"
-            )
-        _base = "; ".join(_anchor_steps)
     _plan = str(plan_content or "").strip()
     if _plan:
         _base = (_base + "\nPLAN:\n" + _plan) if _base else ("PLAN:\n" + _plan)

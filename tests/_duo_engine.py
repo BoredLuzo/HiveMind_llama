@@ -178,7 +178,7 @@ def _build(monkey_events: list):
         aborted=lambda: False,
         is_aborted_chat=lambda *a: False,
         step_skipped=lambda: False,
-        clear_step_skip=lambda: None,
+        clear_step_skip=lambda *a: None,
         collect_done_metrics=lambda: {},
         done_event=lambda *a, **kw: {"type": "done",
                                      "elapsed": a[0] if a else 0,

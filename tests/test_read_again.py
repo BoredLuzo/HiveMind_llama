@@ -67,7 +67,7 @@ async def compress(msgs):
         _comp_llm_cfg="", _comp_llm_timeout_s=30, _compress_local_only=True, _compress_threshold=2000, _di=0, _done_tasks=[],
         _dport=8101, _dtc=None, _dtool_ctx=32768, _dtool_sys_eff="SYS", _explore_ctx="", _goal_pin_msg=None,
         _guard_decision=NS(reason="threshold"), _guard_tokens=float(tokens), _last_test_status="", _lifetime_tool_rounds=30,
-        _max_tool_rounds=64, _n_items=1, _partial_compression=False, _plan_result=None, _plan_tracker=None,
+        _max_tool_rounds=64, _n_items=1, _partial_compression=False, _plan_result=None,
         _seen_explore_paths=set(), _subtasks=[], _tool_ctx_lru=ToolContextLRU(), _written_files=[], _ws_str=str(ws),
         _MAX_COMPRESSIONS=80, _compress_fail_streak=0, _ctx_compressions=0, _ctx_critical_warned=False, _ctx_full_skips=0,
         _ctx_pressure_warned=False, _dtool_msgs=list(msgs), _est_tokens=tokens, _explore_only_rounds=0,

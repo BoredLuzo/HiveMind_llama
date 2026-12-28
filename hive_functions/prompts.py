@@ -347,9 +347,7 @@ UNTIL-FINISHED — ACTIVE:
 - Stop ONLY when: (a) all plan steps are done and verified, or (b) all fixable
   errors are exhausted — then report the concrete blocker.
 - Before task_complete: re-read the plan and the project documentation/spec for
-  the remaining steps. Confirm nothing is missing. If task_complete is deferred
-  because steps are still open, continue with the next step — do not retry the
-  same call.
+  the remaining steps. Confirm nothing is missing.
 - No test suite? Verify the changed behavior with ONE functional smoke check per
   affected step (no ad-hoc test files) and say which check passed.
 - If the same error repeats 3x without progress: declare blocker and stop.
@@ -358,18 +356,6 @@ UNTIL-FINISHED — ACTIVE:
 If you receive [GRACE ROUND]: the tool budget is truly exhausted. Call
 task_complete with the current state (completed, blockers, build_status) and
 report what is unfinished — do not start new work.
-"""
-
-
-DUO_CODER_REPLAN = """
-[REPLAN MODE]
-Your previous plan deviated from expected progress. You are now replanning.
-RULES:
-- Do not continue executing the old plan.
-- Check written_files above to assess what is already done.
-- Identify the root cause of the deviation — one sentence.
-- Your next tool call must either: (a) directly fix the blocking issue, or (b) call task_complete with build_status='blocked' and the blocker in blockers.
-- Do not output text describing your replan. Execute it immediately with a tool call.
 """
 
 
@@ -751,7 +737,6 @@ PROMPTS = {
     "duo_coder_unexplored": DUO_CODER_UNEXPLORED,
     "duo_coder_auto_test": DUO_CODER_AUTO_TEST,
     "duo_coder_until_finished": DUO_CODER_UNTIL_FINISHED,
-    "duo_coder_replan":    DUO_CODER_REPLAN,
     "duo_critic_code":    DUO_CRITIC_CODE,
     "duo_critic_general": DUO_CRITIC_GENERAL,
     "duo_synthesizer":    DUO_SYNTHESIZER,

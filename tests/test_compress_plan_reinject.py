@@ -75,7 +75,7 @@ def test_reinject_in_summary():
         model="test-model", port=1, client=client,
         system_prompt="sys", original_task="Task X",
         written_files=["a.py"], done_tasks=["Implement add"],
-        keep_recent_msgs=0, plan_state="Plan: step 2/3",
+        keep_recent_msgs=0,
         plan_anchor_text=_ANCHOR,
     ))
     result = asyncio.run(_compress_tool_context(
@@ -83,7 +83,7 @@ def test_reinject_in_summary():
         model="test-model", port=1, client=_MockClient("summary add subtract router done"),
         system_prompt="sys", original_task="Task X",
         written_files=["a.py"], done_tasks=["Implement add"],
-        keep_recent_msgs=0, plan_state="Plan: step 2/3",
+        keep_recent_msgs=0,
         plan_anchor_text=_ANCHOR,
     ))
     _compressed, _, _ = result
@@ -106,7 +106,7 @@ def test_reinject_in_fallback():
         model="test-model", port=1, client=_FailClient(),
         system_prompt="sys", original_task="Task X",
         written_files=["a.py"], done_tasks=["Implement add"],
-        keep_recent_msgs=0, plan_state="Plan: step 2/3",
+        keep_recent_msgs=0,
         plan_anchor_text=_ANCHOR,
     ))
     _compressed, _, _ = result

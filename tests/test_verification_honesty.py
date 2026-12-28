@@ -116,29 +116,6 @@ check("2c next read returns real content after eviction",
       "function one()" in out and "UNCHANGED" not in out)
 _tr._read_signatures.pop(key, None)
 
-# ── 3. PlanTracker.should_advance gating ─────────────────────────────────
-from core.plan_tracker import PlanTracker, Plan, PlanStep  # noqa: E402
-
-plan = Plan(steps=[
-    PlanStep(id="s1", intent="edit a", expected_paths=["src/a.py"]),
-    PlanStep(id="s2", intent="run anything"),
-], current_step_id="s1")
-t = PlanTracker(plan=plan)
-
-check("3a read_file never advances",
-      t.should_advance("read_file", "content", touched_paths=["src/a.py"]) is False)
-check("3b error result never advances",
-      t.should_advance("edit_file", "[TOOL_ERROR x]", touched_paths=["src/a.py"]) is False)
-check("3c edit outside the step scope does not advance",
-      t.should_advance("edit_file", "ok", touched_paths=["other/z.py"]) is False)
-check("3d successful edit on the expected path advances",
-      t.should_advance("edit_file", "ok wrote", touched_paths=["src/a.py"]) is True)
-t.advance("edit_file")
-check("3e advance moves to the next step",
-      t._plan.current_step_id == "s2" and "s1" in t._plan.completed_step_ids)
-check("3f step without expected paths advances on any successful run",
-      t.should_advance("run_tests", "[TEST-RESULT] 3 passed", touched_paths=[]) is True)
-
 # ── 4. run_bash wedge keying ─────────────────────────────────────────────
 from hive_functions.memory import ToolContextLRU             # noqa: E402
 from core.tool_exec_helpers import _track_focus_path         # noqa: E402

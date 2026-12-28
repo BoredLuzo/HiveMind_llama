@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**328 settings keys.**
+**327 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -241,7 +241,6 @@ its comment) in either file, then re-run the generator.
 | `pipeline_vision_direct` | bool | `False` | yes | Feed images directly to multimodal pipeline agents? |
 | `pipeline_vision_roles` | object | `{}` | yes | Per-role direct-image flags, e.g. {"analyst": true}. |
 | `pipeline_websearch_enabled` | bool | `True` | yes | Web search in Pipeline runs. |
-| `plan_tracker_classifier` | str | `heuristic` | - |  |
 | `planner_reasoning_effort` | str | `auto` | yes | Independent sidebar reasoning effort for the Code Duo Planner ("auto" follows Planner Thinking + planner model default). |
 | `prefetch_agent_avgs` | object | `{}` | - |  |
 | `prefetch_lead_seconds` | float | `8.0` | yes | How many seconds before an agent is due its model starts loading. |

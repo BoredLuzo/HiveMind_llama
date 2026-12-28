@@ -12,7 +12,7 @@ Covers:
   6. Read-Ladder: range-read neutrality, failed/SKIP exclusion, run_tests/edit_ast/lsp_format
      reset, suppressed saturation gating.
   7. loop_recoveries reset on write + write_file soft recovery enabled.
-  8. apply_patch/edit_ast in preflight, duo_explore_gate, plan_tracker + _EDIT_NO_CHANGE_MARKERS.
+  8. apply_patch/edit_ast in preflight, duo_explore_gate + _EDIT_NO_CHANGE_MARKERS.
   9. lsp_format._apply_text_edits EOF without trailing newline & same-position order.
  10. filter_secret_search_rows non-greedy match (URL port leak) & workspace forwarding.
  11. Windows rm shim: junction safety (rmdir without target recursion) & rmtree error surfacing.
@@ -41,7 +41,6 @@ if os.name == "nt":
 from tests._harness import Harness  # noqa: E402
 from context.compression import evict_stale_reads_for_path  # noqa: E402
 from core import duo_explore_gate as DEG  # noqa: E402
-from core import plan_tracker as PT  # noqa: E402
 from core import tool_exec_helpers as TEH  # noqa: E402
 from core import tool_executor as TE  # noqa: E402
 from core.tool_exec_helpers import ToolRoundState  # noqa: E402
@@ -273,10 +272,6 @@ def test_8_allowlists_and_noop_markers() -> None:
           '"apply_patch", "edit_ast", "lsp_format"' in pf_src)
     check("8b duo_explore_gate _WRITE_TOOLS includes apply_patch/edit_ast/run_tests",
           {"apply_patch", "edit_ast", "lsp_format", "run_tests"} <= DEG._WRITE_TOOLS)
-    check("8c plan_tracker maps apply_patch & advances on it",
-          PT._TOOL_OP_MAP.get("apply_patch") == "edit"
-          and PT._TOOL_OP_MAP.get("run_tests") == "run"
-          and "apply_patch" in PT.PlanTracker._ADVANCING_TOOLS)
     for code in ("EDIT_FILE_OLD_TEXT_NOT_FOUND", "EDIT_FILE_NOT_UNIQUE", "WRITE_FILE_NOOP", "APPLY_PATCH_FAILED"):
         tool_name = "apply_patch" if "PATCH" in code else ("write_file" if "WRITE" in code else "edit_file")
         check(f"8d _is_no_change_result detects {code}",

@@ -138,7 +138,6 @@ def _make_state(msgs: list[dict], **overrides) -> _DuoCompressCycleState:
         _n_items=2,
         _partial_compression=False,
         _plan_result=None,
-        _plan_tracker=None,
         _seen_explore_paths={"a.py"},
         _subtasks=["step 1", "step 2"],
         _tool_ctx_lru=_FakeLRU(),

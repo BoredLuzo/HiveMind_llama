@@ -46,13 +46,11 @@ if os.name == "nt":
 from tests._harness import Harness  # noqa: E402
 from core import duo_dtool_setup as DDS  # noqa: E402
 from core import duo_helpers as DH  # noqa: E402
-from core import duo_plan_round as DPR  # noqa: E402
 from core import send_files as SF  # noqa: E402
 from core import tool_exec_helpers as TEH  # noqa: E402
 from core import tool_executor as TE  # noqa: E402
 from core import wedge_handoff as WH  # noqa: E402
 from core.agentic_duo_state import DuoRoundState  # noqa: E402
-from core.plan_tracker import Plan, PlanStep, PlanTracker  # noqa: E402
 from hive_functions import chunking as CH  # noqa: E402
 from hive_functions import prompts as PR  # noqa: E402
 from hive_functions import test_runner as TRN  # noqa: E402
@@ -537,17 +535,13 @@ _tc_out = asyncio.run(MISC._inline_tool_task_complete(
 check("9b task_complete preserves legacy status='blocked' + reason='...'",
       "Build: blocked" in _tc_out and "missing API key" in _tc_out)
 
-_rp_txt = PlanTracker(plan=Plan(steps=[PlanStep(id="1", intent="fix")], current_step_id="1")).replan_prompt()
-check("9c prompts/setup/replan use valid formats without contradictory instructions",
+check("9c prompts/setup use valid formats without contradictory instructions",
       "Prefix every file path" not in Path(DDS.__file__).read_text(encoding="utf-8")
-      and "status='blocked'" not in _rp_txt
       and "edit_file or edit_file" not in PR.AGENTIC_CODER_SYSTEM
       and "Git Bash or PowerShell on Windows" in PR.DUO_CODER_BASE
       and "Do NOT read more than 2 files" not in PR.DUO_CODER_BASE
       and "no re-read needed" not in PR.DUO_CODER_BASE
       and "status=blocked and reason" not in PR.DUO_CODER_AUTONOMOUS
-      and "status=blocked and a clear reason" not in PR.DUO_CODER_REPLAN
-      and "SEARCH/REPLACE edits" not in PR.DUO_CODER_NO_CHUNK
-      and DPR._duo_plan_tracker_round is not None)
+      and "SEARCH/REPLACE edits" not in PR.DUO_CODER_NO_CHUNK)
 
 sys.exit(h.finish("wave3_guards_tools_prompts"))

@@ -9,7 +9,6 @@ enabled:
   3. the LAST chunk passes the critic gate like every other
      (the old `_approved or _is_last` waved it through unreviewed)
   4. iteration budget: verified NOT coupled to subtask count
-     (replan bonus is once-only, capped; documented, no code change)
 Structural pins - the loop is covered by the executor/duo suites."""
 import sys
 from pathlib import Path

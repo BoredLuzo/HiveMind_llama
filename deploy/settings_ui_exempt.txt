@@ -25,4 +25,3 @@ automations_enabled
 duo_caps
 duo_runtime_profile
 duo_worker_slots
-plan_tracker_classifier

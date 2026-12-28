@@ -71,7 +71,6 @@ def _run_compress(plan_anchor_text, summary_text):
         written_files=["a.py", "b.py"],
         done_tasks=["a.py"],
         keep_recent_msgs=0,
-        plan_state="Plan: step 1/3 - first",
         plan_anchor_text=plan_anchor_text,
     ))
     return client, result
@@ -168,37 +167,21 @@ def test_validate_empty_anchor_and_partition_regression():
 
 
 def test_real_duo_runner_anchor_path():
-    """Point 3: REAL duo_runner anchor-building path - real PlanTracker/PlanStep
-    objects go through the non-chunking branch (subtasks empty, tracker present)."""
+    """The anchor a run builds: its parts, or the plan it was given."""
     from core.duo.preflight import _build_plan_anchor_text
-    from core.plan_tracker import PlanTracker
-
-    tracker = PlanTracker([
-        {"step": 1, "file": "a.py", "action": "Implement add"},
-        {"step": 2, "file": "b.py", "action": "Implement subtract"},
-    ])
-    anchor = _build_plan_anchor_text([], tracker)
-    if all(s in anchor for s in ("Implement add", "a.py", "Implement subtract", "b.py")):
-        ok("D1: non-chunking - real PlanTracker -> anchor with intent+path content")
-    else:
-        fail("D1: anchor empty/generic", repr(anchor))
-    if "step 1:" in anchor and "step 2:" in anchor:
-        ok("D2: both step ids present")
-    else:
-        fail("D2: step ids missing", repr(anchor))
-    anchor_c = _build_plan_anchor_text(["Implement add", "Implement subtract"], None)
+    anchor_c = _build_plan_anchor_text(["Implement add", "Implement subtract"])
     if anchor_c == "Implement add, Implement subtract":
         ok("D3: chunking branch -> subtask comma list")
     else:
         fail("D3: chunking list wrong", repr(anchor_c))
-    if _build_plan_anchor_text([], None) == "":
-        ok("D4: no PlanTracker -> empty anchor (no crash)")
+    if _build_plan_anchor_text([]) == "":
+        ok("D4: no plan -> empty anchor")
     else:
-        fail("D4: None case wrong")
-    if _build_plan_anchor_text([], PlanTracker()) == "":
-        ok("D5: PlanTracker without steps -> empty anchor")
+        fail("D4: anchor without a plan")
+    if "1. Edit a.py" in _build_plan_anchor_text([], plan_content="1. Edit a.py"):
+        ok("D5: the plan of a run without parts is the anchor")
     else:
-        fail("D5: empty tracker wrong")
+        fail("D5: plan missing")
 
 
 def main():

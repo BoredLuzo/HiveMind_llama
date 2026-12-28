@@ -807,7 +807,6 @@ async def _compress_tool_context(
     done_tasks: list,
     goal_pin: dict | None = None,
     keep_recent_msgs: int = 12,
-    plan_state: str = "",
     plan_anchor_text: str = "",
     last_test_status: str = "",
     explore_ctx: str = "",
@@ -949,7 +948,6 @@ async def _compress_tool_context(
         f"ORIGINAL TASK: {original_task}\n\n"
         f"ALREADY WRITTEN FILES: {', '.join(written_files) if written_files else 'none'}\n"
         f"COMPLETED SUBTASKS: {', '.join(done_tasks) if done_tasks else 'none'}\n"
-        + (f"Current plan state: {plan_state}\n" if plan_state else "")
         + (f"LAST TEST RUN: {last_test_status}\n" if last_test_status else "")
         + (f"PROGRESS: round {tool_rounds} of ~{max_tool_rounds}\n" if max_tool_rounds else "")
         + "\n"
@@ -1138,7 +1136,6 @@ async def _compress_tool_context(
         "content": (
             f"TASK: {original_task}\n\n"
             + _plan_reinject
-            + (f"[PLAN STATE: {plan_state}]\n\n" if plan_state else "")
             + (f"[LAST TEST: {last_test_status[:120]}]\n" if last_test_status else "") +
             f"[CONTEXT SUMMARY — previous tool calls compressed]\n{_summary}\n"
             f"[END SUMMARY]\n\n"

@@ -168,7 +168,6 @@ from core.duo_coder_preloop import (
 from core.duo_plan_approval import plan_until_approved
 from core.duo_task_complete_gate import (
     _DuoTaskCompleteGateState, _duo_task_complete_gate,
-    build_plan_reorientation,
 )
 from core.duo_loop_guards import (
     _DuoLoopGuardsState, _duo_loop_guards,
@@ -195,9 +194,7 @@ from core.duo_helpers import (
     _sum_edit_lines, _build_dropped_tool_retry, _log_msgsig_drift,
     resolve_coder_tool_mode, _READONLY_CODER_NOTE,
 )
-from core.plan_tracker import build_tracker_from_planner as _build_tracker_from_planner
-from core.plan_tracker import derive_step_title as _derive_step_title
-from core.plan_tracker import PlanTracker
+from hive_functions.planner import derive_step_title as _derive_step_title
 
 if TYPE_CHECKING:
     from context.project_state import ProjectState
@@ -329,9 +326,6 @@ from core.duo_round_gate import (
     _grace_round_gate, _max_rounds_gate, _run_auto_test_gate,
     _tool_budget_gate,
 )
-from core.duo_plan_round import (
-    _DuoPlanRoundState, _duo_plan_tracker_round,
-)
 from core.truncated_write_salvage import salvage_truncated_writes
 from core.duo_ctx_meter import _ctx_meter_round, _ctx_shrink_round
 from core.duo_explore_gate import (
@@ -369,7 +363,6 @@ class _DuoPlannerPhaseState:
     plan_port: int | None = None
     plan_ctx_final: int | None = None
     duo_timed_out: bool = False
-    plan_tracker: "PlanTracker | None" = None
     denied: bool = False  # duo_plan_approval: the user gave no go
 
 async def _duo_planner_phase(
@@ -396,7 +389,6 @@ async def _duo_planner_phase(
     _plan_port = ps.plan_port
     _plan_ctx_final = ps.plan_ctx_final
     _duo_timed_out = ps.duo_timed_out
-    _plan_tracker = ps.plan_tracker
     try:
         from core.model_sampling import (
             is_positive_effort as _plan_is_pos_re,
@@ -1135,13 +1127,6 @@ async def _duo_planner_phase(
                     except Exception as _exc_s:
                         logger.debug("[DUO] suppressed error at L1125: %s", _exc_s)
 
-                # PATCH-1: enrich the plan tracker from the planner result.
-                if _plan_tracker is None or _plan_tracker.total <= 1:
-                    _enriched = _build_tracker_from_planner(_plan_result, _contracts_raw if _contracts_raw else None, workspace=_ws_str)
-                    if _enriched is not None and _enriched.total > 0:
-                        _plan_tracker = _enriched
-                        logger.debug("[PlanTracker] Enriched from planner: %d steps", _plan_tracker.total)
-
         if not ctx.duo_config.chunking and _subtasks:
             # CHUNKING-OFF HONESTY (2026-10-26, live): say it here, where the
             # subtasks actually go away, and read the RUN flag. The body can set
@@ -1200,7 +1185,6 @@ async def _duo_planner_phase(
         ps.plan_port = _plan_port
         ps.plan_ctx_final = _plan_ctx_final
         ps.duo_timed_out = _duo_timed_out
-        ps.plan_tracker = _plan_tracker
 
 
 @dataclasses.dataclass
@@ -3187,35 +3171,17 @@ def _duo_post_tool_round_checks(
     return invalid_tool_retries, False, None, _last_test_status
 
 
-async def _duo_post_round_nudges(
+def _duo_post_round_nudges(
     ctx,
     *,
-    state: dict,
     dtool_msgs: list,
-    plan_tracker,
     gate_vetoed: bool,
     verify_streak_nudged: bool,
     limit_warned: bool,
     max_tool_rounds: int,
     total_tool_rounds: int,
-    out: dict,
-):
-    """Inject checkpoint re-orientation, verify-streak, and round-limit hints."""
-    _cp_sig = ""
-    for _cpm in reversed(dtool_msgs):
-        if (
-            _cpm.get("role") == "tool"
-            and _cpm.get("name") == "task_complete"
-            and str(_cpm.get("content") or "").startswith("[task_complete: CHECKPOINT")
-        ):
-            _cp_sig = str(_cpm.get("content") or "")[:240]
-            break
-    if _cp_sig and _cp_sig != state.get("_tc_checkpoint_doc_sig"):
-        state["_tc_checkpoint_doc_sig"] = _cp_sig
-        _cp_doc = build_plan_reorientation(ctx.user_input, plan_tracker)
-        if _cp_doc:
-            dtool_msgs.append({"role": "user", "content": _cp_doc})
-            yield await ctx.emit({"type": "status", "content": "\U0001f4cb Plan re-injected after checkpoint"})
+) -> tuple[bool, bool]:
+    """Append the verify-streak and round-limit hints; which of the two were given."""
     _vf_streak_cur = int(getattr(ctx.exec_ctrl, "verify_fail_streak", 0) or 0)
     if _vf_streak_cur == 0:
         verify_streak_nudged = False
@@ -3244,8 +3210,7 @@ async def _duo_post_round_nudges(
                     "then stop. Do NOT start new large operations."
                 ),
             })
-    out["verify_streak_nudged"] = verify_streak_nudged
-    out["limit_warned"] = limit_warned
+    return verify_streak_nudged, limit_warned
 
 
 async def _duo_handle_approved_chunk(
@@ -3693,7 +3658,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
     _explore_ctx = state.get("_explore_ctx", "")
     _tree_ctx = state.get("_tree_ctx", "")
     _resume_data = state.get("_resume_data")
-    _plan_tracker = state.get("_plan_tracker")
     _contracts_raw = state.get("_contracts_raw", [])
     _pre_explore_msgs = state.get("_pre_explore_msgs", [])
     _use_parallel = state.get("_use_parallel", False)
@@ -3868,7 +3832,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 planner_fallback_reason=_planner_fallback_reason, planner_parse_mode=_planner_parse_mode,
                 planner_context_trimmed=_planner_context_trimmed, plan_guard_quality=_plan_guard_quality,
                 planner_model=_planner_model, img_plan=_img_plan, duo_timed_out=_duo_timed_out,
-                plan_tracker=_plan_tracker,
             )
             try:
                 async for _ev in plan_until_approved(
@@ -3898,7 +3861,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 _plan_port = _plan_ps.plan_port
                 _plan_ctx_final = _plan_ps.plan_ctx_final
                 _duo_timed_out = _plan_ps.duo_timed_out
-                _plan_tracker = _plan_ps.plan_tracker
             if _plan_ps.denied:
                 # no resume block: "continue" would start the coder without a go
                 async for _ev in _abort_preloop(
@@ -4198,7 +4160,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         
         ctx.exec_ctrl = ExecutionController(max_iterations=_n_items)
         
-        _accumulated_replan_bonus: int = 0
         _est_tokens = 0
         _guard_tokens: float = 0.0
         _parts: list = []
@@ -4404,7 +4365,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _dtool_ctx=_dtool_ctx,
                     _coder_input=_coder_input,
                     _explore_ctx=_explore_ctx,
-                    _plan_tracker=_plan_tracker,
                     _is_first_outer_round=_is_first_outer_round,
                     _goal_summary=_goal_summary,
                     _duo_timed_out=_duo_timed_out,
@@ -4612,14 +4572,12 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _duo_ws=_duo_ws, _stored_threshold=_stored_threshold,
                         duo_rounds=duo_rounds,
                         _duo_runtime_profile=_duo_runtime_profile,
-                        _accumulated_replan_bonus=_accumulated_replan_bonus,
                         _cached_coder_port=_cached_coder_port,
                         include_view_image=_allow_view_image,
                     )
                     _xtools_ws = _budg_ps.xtools_ws
                     _compress_threshold = _budg_ps.compress_threshold
                     _max_tool_rounds = _budg_ps.max_tool_rounds
-                    _max_tool_rounds_cfg = _budg_ps.max_tool_rounds_cfg
                     _loop_detected = False
                     _inner_pause_aborted = False
                     _chunk_budget_exhausted = False
@@ -4644,10 +4602,8 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     _dr_invalid_tool_retries = 0     # tracks rounds where ALL tool-calls were rejected
                     _dr_dropped_tool_retries = 0     # DROPPED-FIX: rounds where tool-calls had malformed JSON args
                     _limit_warned = False  # round-limit warning: inject only once
-                    _replan_bonus_granted = False  # extra rounds: grant once per run
                     _ctx_full_skips = 0  # consecutive min-viable-budget skips (stop guard)
                     _last_force_compress_round = -10  # STORM-GUARD (2026-10-30): last CTX-FULL force round
-                    _replan_count = 0              # hard cap: max replans per run
                     _grace_round_active = False  # budget exhaustion grace round
                     _grace_round_used   = False  # hard exit if model ignores grace prompt
                     _verify_warned      = False  # only inject verify warning once per run
@@ -4785,8 +4741,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         note_fix=ctx.fixes.append,
                         evict_model=partial(evict_model_handler, ctx),
                     )
-                    # Dynamic bound: honors in-loop replan bonuses to _max_tool_rounds
-                    # while keeping the +2 ceiling for the grace + nudge-retry rounds.
+                    # +2: room for the grace round and the retry after a nudge.
                     _dr = -1
                     while _dr + 1 < _max_tool_rounds + 2:
                         _dr += 1
@@ -4997,7 +4952,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 _n_items=_n_items,
                                 _partial_compression=_partial_compression,
                                 _plan_result=_plan_result,
-                                _plan_tracker=_plan_tracker,
                                 _seen_explore_paths=_seen_explore_paths,
                                 _subtasks=_subtasks,
                                 _tool_ctx_lru=_tool_ctx_lru,
@@ -5417,10 +5371,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             dr_tcs=_dr_tcs,
                             eff_run_ws=_eff_run_ws,
                         )
-                        # Track written files
-                        # Plan tracker references
-                        _last_tool_name = _exec_result.last_tool_name
-                        _last_tool_result = _exec_result.last_tool_result
                         (
                             _dr_invalid_tool_retries,
                             _inv_loop_hit,
@@ -5462,10 +5412,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                                 completion_unverified=_completion_unverified,
                                 duo_deadline_at=_duo_deadline_at,
                                 grace_round_active=_grace_round_active,
-                                plan_tracker=_plan_tracker,
-                                di=_di,
-                                n_items=_n_items,
-                                user_input=ctx.user_input,
                             )
                             async for _ev in _duo_task_complete_gate(ctx, _tc_ps):
                                 yield _ev
@@ -5549,53 +5495,17 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             break
                         if _eg.nudge_message:
                             _dtool_msgs.append({"role": "user", "content": _eg.nudge_message})
-                        _nudge_out: dict = {}
-                        async for _ng_ev in _duo_post_round_nudges(
+                        _verify_streak_nudged, _limit_warned = _duo_post_round_nudges(
                             ctx,
-                            state=state,
                             dtool_msgs=_dtool_msgs,
-                            plan_tracker=_plan_tracker,
                             gate_vetoed=_gate_vetoed,
                             verify_streak_nudged=_verify_streak_nudged,
                             limit_warned=_limit_warned,
                             max_tool_rounds=_max_tool_rounds,
                             total_tool_rounds=_total_tool_rounds,
-                            out=_nudge_out,
-                        ):
-                            yield _ng_ev
+                        )
                         _text_reply = ""  # more work followed, it was not the final answer
-                        _verify_streak_nudged = _nudge_out["verify_streak_nudged"]
-                        _limit_warned = _nudge_out["limit_warned"]
                         _tool_round_durations.append(round(max(0.0, time.monotonic() - _round_t0), 3))
-                        # PATCH-1: Plan tracker — update progress per tool round
-                        # extended with deviation detection: hard/soft rules, streak tracking,
-                        if _plan_tracker is not None and not _plan_tracker.is_finished:
-                            _pt_ps = _DuoPlanRoundState(
-                                replan_count=_replan_count,
-                                replan_bonus_granted=_replan_bonus_granted,
-                                max_tool_rounds=_max_tool_rounds,
-                                accumulated_replan_bonus=_accumulated_replan_bonus,
-                            )
-                            try:
-                                async for _pt_ev in _duo_plan_tracker_round(
-                                    ctx, _plan_tracker,
-                                    last_tool_name=_last_tool_name,
-                                    last_tool_result=_last_tool_result,
-                                    file_changes=_file_changes,
-                                    written_files=_written_files,
-                                    dtool_msgs=_dtool_msgs,
-                                    max_tool_rounds_cfg=_max_tool_rounds_cfg,
-                                    ps=_pt_ps,
-                                ):
-                                    yield _pt_ev
-                            finally:
-                                _replan_count = _pt_ps.replan_count
-                                _replan_bonus_granted = _pt_ps.replan_bonus_granted
-                                _max_tool_rounds = _pt_ps.max_tool_rounds
-                                _accumulated_replan_bonus = _pt_ps.accumulated_replan_bonus
-                            _pt_action = _pt_ps.action
-                            if _pt_action == "continue":
-                                continue
                     else:
                         _chunk_budget_exhausted = True  # the wrap-up round brought no task_complete
                 except Exception as _dce:

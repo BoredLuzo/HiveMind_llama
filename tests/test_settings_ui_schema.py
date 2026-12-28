@@ -467,7 +467,6 @@ def _test_duo_compress_mode_wiring() -> None:
             _n_items=1,
             _partial_compression=partial_compression,
             _plan_result=None,
-            _plan_tracker=None,
             _seen_explore_paths={"a.py"},
             _subtasks=["step 1"],
             _tool_ctx_lru=lru or _FakeLRUWithEntries([]),

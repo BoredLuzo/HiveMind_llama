@@ -2,13 +2,11 @@
 """Wave 14, Wave 15 & Quality Guardrails regression tests.
 
 Covers:
-1. PlanTracker.replace_plan() preserves completed_step_ids as list[str] so subsequent
-   .append() / step completion does not crash with AttributeError.
-2. core/duo/preflight.py:warm_workers_after_run propagates asyncio.CancelledError.
-3. routers/git.py:_github_repo_state handles missing/empty repo _name safely.
-4. core/tool_arg_compact.py compaction helpers + core/tool_executor.py re-exports.
-5. core/duo_runner.py extracted _collect_written_files_for_critic helper.
-6. deploy/pyright_baseline.py covers >= 210 files and ruff.toml enables B006/B015/B018/B025/B033/E711/E712/E721.
+1. core/duo/preflight.py:warm_workers_after_run propagates asyncio.CancelledError.
+2. routers/git.py:_github_repo_state handles missing/empty repo _name safely.
+3. core/tool_arg_compact.py compaction helpers + core/tool_executor.py re-exports.
+4. core/duo_runner.py extracted _collect_written_files_for_critic helper.
+5. deploy/pyright_baseline.py covers >= 210 files and ruff.toml enables B006/B015/B018/B025/B033/E711/E712/E721.
 """
 from __future__ import annotations
 
@@ -27,35 +25,6 @@ from tests._harness import Harness  # noqa: E402
 
 h = Harness(style="plain", pad=True)
 check = h.check
-
-
-def _test_plan_tracker_replan_list_type() -> None:
-    import core.plan_tracker as pt
-    from core.plan_tracker import Plan, PlanStep, PlanTracker
-
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-        ws = Path(td)
-        (ws / "a.py").write_text("x = 1\n", encoding="utf-8")
-        (ws / "b.py").write_text("y = 2\n", encoding="utf-8")
-        s1 = PlanStep(id="1", intent="write a", expected_paths=["a.py"])
-        s2 = PlanStep(id="2", intent="write b", expected_paths=["b.py"])
-        tracker = PlanTracker(plan=Plan(intent="demo", steps=[s1, s2]), workspace=str(ws))
-        tracker._plan.completed_step_ids.append("1")
-
-        s1_new = PlanStep(id="1", intent="write a", expected_paths=["a.py"])
-        s3_new = PlanStep(id="3", intent="write c", expected_paths=["c.py"])
-        with mock.patch.object(pt, "_parse_planner_steps", return_value=[s1_new, s3_new]):
-            tracker.rebuild_from_plan("1. Update a.py\n2. Create c.py\n")
-
-        check("G1: rebuild_from_plan keeps completed_step_ids as a list (not set)",
-              isinstance(tracker._plan.completed_step_ids, list)
-              and tracker._plan.completed_step_ids == ["1"],
-              f"got={tracker._plan.completed_step_ids!r}")
-
-        # Must allow subsequent .append() without AttributeError
-        tracker._plan.completed_step_ids.append("3")
-        check("G1: completed_step_ids supports .append() after replan",
-              tracker._plan.completed_step_ids == ["1", "3"])
 
 
 async def _test_preflight_warm_workers_propagates_cancel() -> None:
@@ -149,7 +118,6 @@ def _test_guardrails_config() -> None:
 
 
 def main() -> int:
-    _test_plan_tracker_replan_list_type()
     asyncio.run(_test_preflight_warm_workers_propagates_cancel())
     asyncio.run(_test_git_repo_state_missing_name())
     _test_tool_arg_compact_and_reexports()

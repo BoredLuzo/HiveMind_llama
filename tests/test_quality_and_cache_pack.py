@@ -181,7 +181,7 @@ def _run_compress_probe(*, slot_np: int | None, duo_mode: str = "auto", light_fi
         _dtool_sys_eff="SYS", _explore_ctx="", _goal_pin_msg=None,
         _guard_decision=SimpleNamespace(reason="threshold"), _guard_tokens=4000.0,
         _last_test_status="", _lifetime_tool_rounds=3, _max_tool_rounds=20,
-        _n_items=1, _partial_compression=False, _plan_result=None, _plan_tracker=None,
+        _n_items=1, _partial_compression=False, _plan_result=None,
         _seen_explore_paths=set(), _subtasks=[], _tool_ctx_lru=_FakeLRU(),
         _written_files=[], _ws_str="", _MAX_COMPRESSIONS=5, _compress_fail_streak=0,
         _ctx_compressions=0, _ctx_critical_warned=False, _ctx_full_skips=0,

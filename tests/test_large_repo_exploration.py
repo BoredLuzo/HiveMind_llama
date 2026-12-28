@@ -18,7 +18,6 @@ from core.duo_compress_cycle import (  # noqa: E402
 )
 from core.duo_ctx_meter import _ctx_meter_round, _ctx_shrink_round  # noqa: E402
 from core.duo_explore_gate import _explore_round_gate  # noqa: E402
-from core.plan_tracker import Plan, PlanStep, PlanTracker  # noqa: E402
 from core.tool_exec_helpers import ToolRoundState, _track_same_file_read  # noqa: E402
 from core.tool_guards import make_tool_context_compactor  # noqa: E402
 from tests._harness import Harness  # noqa: E402
@@ -194,60 +193,7 @@ async def _run_all() -> None:
             _files_read_in_run.reset(tok_r)
             _files_seen_in_run.reset(tok_s)
 
-        # ── 4. PlanTracker: 420 consecutive unrelated file reads never stall ──
-        plan_obj = Plan(
-            id="p1",
-            intent="optimize quantumflux calculation",
-            allowed_paths=["pkg_13/mod_419.py"],
-            steps=[
-                PlanStep(
-                    id="1",
-                    intent="optimize quantumflux calculation",
-                    keywords=["quantumflux", "service419", "compute_419"],
-                    expected_ops=["read", "edit"],
-                    expected_paths=["pkg_13/mod_419.py"],
-                )
-            ],
-            current_step_id="1",
-        )
-        tracker = PlanTracker(plan=plan_obj, workspace=str(ws))
-        any_replan = False
-        for i in range(total_files):
-            rel = f"pkg_{i // 30:02d}/mod_{i:03d}.py"
-            tracker.tick(
-                tool_name="read_file",
-                tool_result=f"[{rel} total lines: 3]\nclass Service{i}: pass",
-                touched_paths=[rel],
-                file_changes_count=0,
-            )
-            if tracker.needs_replan():
-                any_replan = True
-                break
-        check(
-            "PlanTracker allows 420 consecutive unrelated reads without replan/stall",
-            not any_replan and tracker._plan.deviation.status != "DEVIATES",
-            f"any_replan={any_replan} status={tracker._plan.deviation.status} streak={tracker._plan.deviation.streak}",
-        )
-
-        # Unrelated edit outside allowed_paths MUST still trigger hard DEVIATES
-        tracker.tick(
-            tool_name="edit_file",
-            tool_result="Edited pkg_00/mod_000.py",
-            touched_paths=["pkg_00/mod_000.py"],
-            file_changes_count=1,
-        )
-        tracker.tick(
-            tool_name="edit_file",
-            tool_result="Edited pkg_00/mod_001.py",
-            touched_paths=["pkg_00/mod_001.py"],
-            file_changes_count=2,
-        )
-        check(
-            "PlanTracker still flags out-of-scope edits as DEVIATES + needs_replan",
-            tracker._plan.deviation.status == "DEVIATES" and tracker.needs_replan(),
-        )
-
-        # ── 5. Explore gate + masking sync + same-file-read across 420 files ──
+        # ── 4. Explore gate + masking sync + same-file-read across 420 files ──
         seen_explore: set[str] = set()
         explore_rounds = 0
         trs = ToolRoundState()

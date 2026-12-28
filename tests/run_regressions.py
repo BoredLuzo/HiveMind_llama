@@ -330,7 +330,6 @@ SUITES = [
     ("duo_split_integrity",    "tests/test_duo_split_integrity.py",        30),
     ("duo_round_gate",         "tests/test_duo_round_gate.py",             30),
     ("duo_finish_round",       "tests/test_duo_finish_round.py",           30),
-    ("duo_plan_round",         "tests/test_duo_plan_round.py",             30),
     ("truncated_write_salvage", "tests/test_truncated_write_salvage.py",   30),
     ("duo_ctx_meter",          "tests/test_duo_ctx_meter.py",              30),
     ("duo_ctx_shrink",         "tests/test_duo_ctx_shrink.py",             30),

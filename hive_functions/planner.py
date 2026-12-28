@@ -2009,3 +2009,73 @@ async def run_inloop_planner(
         logger.warning("Thinking-Planning-Step HTTP %d", _plan_resp.status_code)
         _fb = fallback_planner_steps(task, max_steps=max(3, min(6, step_cap)))
         return _fb, "", True
+
+
+# PLAN-STEP-TITLE (2026-09-17): display-side parser for a raw planner step
+# line: file: is mandatory, ALL other fields are free-form pipe segments (the
+# contract wants touch:/decision:, small models emit read:/fix:/... — all
+# accepted as intent text).
+_STEP_DISPLAY_RE = re.compile(
+    r"^\s*(?:\d+[\.\)]\s*)?file:\s*(?P<file>[^|]+?)\s*(?:\|\s*(?P<rest>.*?))?\s*$"
+)
+_STEP_INTENT_KEYS = ("touch", "decision", "read", "fix", "change", "action", "implement")
+
+
+def derive_step_title(raw: str, max_len: int = 110) -> str:
+    """Concise, human-readable display title for one planner step line.
+
+    The raw step is a pipe-field contract ("1. file: src/x.py | touch: Foo.bar
+    | decision: add hook | risk: signature break") — fine as the coder
+    contract, unreadable as a UI task title. Returns "<file>: <intent text>"
+    (intent = first touch/decision/read-style field), with sensible fallbacks.
+    DISPLAY ONLY: callers must keep shipping the raw line to the coder.
+    """
+    s = str(raw or "").strip()
+    m = _STEP_DISPLAY_RE.match(s)
+    if not m:
+        return (s[:max_len] + "…") if len(s) > max_len else s
+    file_part = m.group("file").strip().rstrip(".,;")
+    intent = ""
+    fallback_intent = ""
+    # INTENT-PRIORITY (2026-09-21): known keys first; then the FIRST unknown
+    # non-risk segment. Planners invent their own verbs ("modify:", "update:")
+    # — the fixed whitelist stamped five identical "Implement changes to
+    # index.html" titles over five distinct steps (live: FPS-optimization
+    # plan with "| modify: canvas resolution …" lines). risk is last resort.
+    for part in (m.group("rest") or "").split("|"):
+        k, _, v = part.partition(":")
+        v = v.strip()
+        if not v:
+            continue
+        if k.strip().lower() in _STEP_INTENT_KEYS:
+            intent = v
+            break
+        if not fallback_intent and k.strip().lower() != "risk":
+            fallback_intent = v
+    if not intent:
+        intent = fallback_intent
+    if not intent:
+        for part in (m.group("rest") or "").split("|"):
+            k, _, v = part.partition(":")
+            if k.strip().lower() == "risk" and v.strip():
+                intent = v.strip()
+                break
+    if file_part and intent:
+        title = f"{file_part}: {intent}"
+    elif file_part:
+        # FALLBACK-TITLE (2026-09-20): small planners emit free-form rest
+        # text without a recognized intent key ("1. file: index.html — make
+        # the canvas responsive to full HD screens"). Use that text as the
+        # intent instead of stamping every step with the same generic
+        # "Implement changes to <file>" (live: six identical task titles).
+        _loose = re.sub(
+            r"^(?:implement\s+changes?\s*(?:to|for|in)?\s*(?:to|for|in)?\s*[:\-]?\s*|implement\s+[:\-]?\s*)",
+            "", (m.group("rest") or "").strip(), flags=re.IGNORECASE)
+        _loose = _loose.strip(" |:–-")
+        if _loose:
+            title = f"{file_part}: {_loose[:64]}"
+        else:
+            title = f"Implement changes to {file_part}"
+    else:
+        title = s
+    return (title[:max_len] + "…") if len(title) > max_len else title

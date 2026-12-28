@@ -214,11 +214,10 @@ class _DuoToolBudgetsState:
     xtools_ws: list = dataclasses.field(default_factory=list)
     compress_threshold: int = 0
     max_tool_rounds: int = 0
-    max_tool_rounds_cfg: int = 0
 async def _duo_resolve_tool_budgets(
     ctx, state, ps: _DuoToolBudgetsState, *,
     exec_mdl, _dtool_ctx, _duo_out_budget, _duo_ws, _stored_threshold,
-    duo_rounds, _duo_runtime_profile, _accumulated_replan_bonus,
+    duo_rounds, _duo_runtime_profile,
     _cached_coder_port, include_view_image: bool = False,
 ):
     # CODE-MOTION (duo-runner-split): the BUDGETS resolve (REAL-CPT probe,
@@ -230,7 +229,6 @@ async def _duo_resolve_tool_budgets(
     _xtools_ws = ps.xtools_ws
     _compress_threshold = ps.compress_threshold
     _max_tool_rounds = ps.max_tool_rounds
-    _max_tool_rounds_cfg = ps.max_tool_rounds_cfg
     try:
         # BUDGETS (2026-10-14, redesign of audit phase 6):
         # ONE resolve per run from measured sizes only — n_ctx,
@@ -318,9 +316,8 @@ async def _duo_resolve_tool_budgets(
             ctx.duo_config.until_finished,
             settings=ctx.settings,
             profile=_duo_runtime_profile,
-        ) + _accumulated_replan_bonus
+        )
     finally:
         ps.xtools_ws = _xtools_ws
         ps.compress_threshold = _compress_threshold
         ps.max_tool_rounds = _max_tool_rounds
-        ps.max_tool_rounds_cfg = _max_tool_rounds_cfg

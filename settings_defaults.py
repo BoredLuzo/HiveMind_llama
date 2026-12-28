@@ -358,7 +358,6 @@ DEFAULT_SETTINGS = {
     # CODER LIFETIME: evict (default) = release the coder slot at run end so
     # VRAM is freed unless the user explicitly sets "keep" in Configs.
     "duo_coder_after_run":     "evict",
-    "plan_tracker_classifier": "heuristic",
 
     # ════════════════════════════════════════════════════════════════════════
     # G) CODER & MODEL SLOTS
@@ -905,7 +904,6 @@ SETTINGS_INTERNAL_KEYS = frozenset({
     "duo_runtime_profile",
     "duo_worker_slots",
     "models_dir",
-    "plan_tracker_classifier",
     "prefetch_agent_avgs",
     "safe_profile_matrix_file",
     "safe_profile_policy",

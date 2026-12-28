@@ -23,7 +23,6 @@ import re
 import httpx
 
 if TYPE_CHECKING:
-    from core.plan_tracker import PlanTracker
     from hive_functions.planner import PlannerResult
 
 from context.compression import (
@@ -366,7 +365,6 @@ async def _duo_compress_cycle(ctx, ps):
     _n_items = ps._n_items
     _partial_compression = ps._partial_compression
     _plan_result = ps._plan_result
-    _plan_tracker = ps._plan_tracker
     _seen_explore_paths = ps._seen_explore_paths
     _subtasks = ps._subtasks
     _tool_ctx_lru = ps._tool_ctx_lru
@@ -446,21 +444,12 @@ async def _duo_compress_cycle(ctx, ps):
         else ""
     )
     _sys_for_compress = str(_live_sys or _dtool_sys_eff)
-    _plan_state = ""
-    if _plan_tracker and _plan_tracker.total > 0:
-        _cur = _plan_tracker._current_step()
-        _cur_label = _cur.intent if _cur else "?"
-        _done = len(_plan_tracker._plan.completed_step_ids)
-        _plan_state = (
-            f"Plan: step {_done + 1}/{_plan_tracker.total} "
-            f"— {_cur_label}"
-        )
     # PLAN-ANCHOR-FIX (2.2): anchor text via pure module function
     # (testable, identical logic — see _build_plan_anchor_text).
     # BODY-EXCERPT: plan_content rides along so visual
     # details survive local-only compression.
     _plan_anchor_text = _build_plan_anchor_text(
-        _subtasks, _plan_tracker,
+        _subtasks,
         plan_content=(getattr(_plan_result, "plan_content", "") or "")
         if _plan_result is not None else "")
     # CACHE-FRIENDLY partial vs full (2026-09-04):
@@ -592,7 +581,6 @@ async def _duo_compress_cycle(ctx, ps):
         keep_recent_msgs=(18 if ctx.duo_config.until_finished else 12),
         ctx_tokens=int(_dtool_ctx or 0),
         tail_tool_max_chars=int(ctx.settings.get("duo_compress_tail_tool_max_chars", 8000) or 0),
-        plan_state=_plan_state,
         plan_anchor_text=_plan_anchor_text,
         last_test_status=_last_test_status,
         explore_ctx=_explore_ctx,
@@ -1189,7 +1177,6 @@ class _DuoCompressCycleState:
     _n_items: int = 1
     _partial_compression: bool = False
     _plan_result: "PlannerResult | None" = None
-    _plan_tracker: "PlanTracker | None" = None
     _seen_explore_paths: set = dataclasses.field(default_factory=set)
     _subtasks: list = dataclasses.field(default_factory=list)
     _tool_ctx_lru: object = None

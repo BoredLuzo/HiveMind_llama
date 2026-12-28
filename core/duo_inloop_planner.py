@@ -10,7 +10,6 @@ log, _inloop_plan_text for the session epilogue carry).
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING
 
 import asyncio
 import httpx
@@ -20,8 +19,6 @@ from functools import partial
 
 from backend.llama_client import LlamaError
 
-if TYPE_CHECKING:
-    from core.plan_tracker import PlanTracker
 from hive_functions.loop_machine import AgentState
 from hive_functions.planner import (
     fallback_planner_steps, make_thinking_planner_sys, run_inloop_planner,
@@ -55,7 +52,6 @@ async def _duo_inloop_planner(ctx, ps):
     _dtool_ctx = ps._dtool_ctx
     _coder_input = ps._coder_input
     _explore_ctx = ps._explore_ctx
-    _plan_tracker = ps._plan_tracker
     _is_first_outer_round = ps._is_first_outer_round
     _goal_summary = ps._goal_summary
     _duo_timed_out = ps._duo_timed_out
@@ -264,28 +260,6 @@ async def _duo_inloop_planner(ctx, ps):
         if _inloop_plan_thinking and not _inloop_plan_fallback:
             _plan_label = "Plan (from thinking)" if not _inloop_plan_text else "Plan"
 
-        # PATCH-1: rebuild the plan tracker from inloop planner output.
-        if (_plan_tracker is not None
-                and _inloop_plan_text
-                and not _inloop_plan_fallback):
-            try:
-                _plan_tracker.rebuild_from_plan(_inloop_plan_text)
-                logger.debug("[PlanTracker] Rebuilt from inloop planner: %d steps", _plan_tracker.total)
-                logger.info(
-                    "[PlanTracker] Inloop planner produced %d parseable step(s) (fallback=%s)",
-                    _plan_tracker.total,
-                    _inloop_plan_fallback,
-                )
-            except (GeneratorExit, asyncio.CancelledError,
-                    KeyboardInterrupt, SystemExit):
-                raise
-            except (OSError, RuntimeError, ValueError, TypeError,
-                    KeyError, AttributeError, IndexError) as _err:
-                logger.debug(
-                    "[DUO] Suppressed error at plan-tracker rebuild: %s",
-                    _err, exc_info=True
-                )
-
         # PLAN-CONTRACT (2026-11-04): the visible plan stays raw
         # for the UI/phone, but the coder gets concrete steps
         # without planner markdown headings - otherwise it
@@ -305,7 +279,7 @@ async def _duo_inloop_planner(ctx, ps):
         })
         if _inloop_plan_fallback:
             logger.warning(
-                "[PlanTracker] Inloop planner fallback active -- no parseable plan from the 35B "
+                "[INLOOP-PLANNER] fallback active -- no parseable plan from the 35B "
                 "(plan_text_len=%d, plan_thinking_len=%d)",
                 len(_inloop_plan_text) if _inloop_plan_text else 0,
                 len(_inloop_plan_thinking) if _inloop_plan_thinking else 0,
@@ -327,7 +301,6 @@ class _DuoInloopPlannerState:
     _dtool_ctx: int = 0
     _coder_input: str = ""
     _explore_ctx: str = ""
-    _plan_tracker: "PlanTracker | None" = None
     _is_first_outer_round: bool = False
     _goal_summary: str = ""
     _duo_timed_out: bool = False

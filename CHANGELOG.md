@@ -14,6 +14,7 @@
 
 ### Fixed
 - **A resumed run in parts never starts over with finished ones.** When a file of the run had changed in the meantime, by hand or by the part that was cut off, the saved state was dropped without a word: a new plan, and part 1 again. Now it goes on with the first open part, and you and the coder are told which files changed. After a second stop the parts from before the first one stay in the list as well.
+- **After a pre-exploration the coder is no longer told to plan again.** A step counter compared every tool call with the plan and took harmless ones, such as running the program, for leaving it. It is gone, together with the check for open steps in *Until Finished*, which only worked after a pre-exploration. The plan, the parts, the tests at the end and the guard against loops stay.
 - **An explorer that tries to write or run something is told that it only reads.** Nothing was ever written, but the answer was "ok".
 - **A mistake in a file of `model_configs/user/` stays with that file.** A wrong value, such as a list instead of an object or a port that is no number, is named by *Rescan GGUFs* and the file is left out. Files saved with a byte order mark work, and two files for one model are named. A file that cannot be read is no longer written over by a save, and on Linux an engine without the right to run is named with the command that helps.
 - **The closing text of a run in several parts is about the whole run.** The last part spoke only of itself and could end with "no changes needed" although an earlier part had changed files.
