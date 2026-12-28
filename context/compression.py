@@ -848,22 +848,22 @@ async def _compress_tool_context(
         # (system sits at [0] and is rebuilt separately below as _system_msg).
         _older_msgs = list(messages[:_cut])
         _recent_tail_msgs = list(messages[_cut:])
-    elif _keep_recent > 0 and int(ctx_tokens or 0) > 0 and len(_history_msgs) >= 4:
+    elif _keep_recent > 0 and int(ctx_tokens or 0) > 0:
         # CTX-SCALED TAIL (5% of ctx, clamped 1k..8k tokens): scales recent
-        # verbatim messages with context size and keeps at least the newest turn
-        # even on short high-token runs (instead of dropping the entire tail).
+        # verbatim messages with context size and keeps at least the newest turn:
+        # a file read last and dropped here is read again, over and over.
         _tail_tok_budget = max(1024, min(8192, int(int(ctx_tokens) * 0.05)))
-        _max_tail_msgs = min(_keep_recent, len(_history_msgs) - 2)
+        _max_tail_msgs = max(1, min(_keep_recent, len(_history_msgs) - 2))
         _tail_acc: list = []
         _tail_toks = 0
         for _cand_m in reversed(_history_msgs):
-            if len(_tail_acc) >= _max_tail_msgs:
-                break
             _cm_tok = max(1, _estimate_ctx_tokens([_cand_m]))
             # A tool result without its call would be thrown away below, so the
             # call comes along even when a notice stands after the result.
-            if (len(_tail_acc) >= 2 and _tail_acc[-1].get("role") != "tool"
-                    and (_tail_toks + _cm_tok) > _tail_tok_budget):
+            if any(_m.get("role") == "assistant" for _m in _tail_acc) and (
+                    len(_tail_acc) >= _max_tail_msgs
+                    or (len(_tail_acc) >= 2 and _tail_acc[-1].get("role") != "tool"
+                        and (_tail_toks + _cm_tok) > _tail_tok_budget)):
                 break
             _tail_acc.append(_cand_m)
             _tail_toks += _cm_tok

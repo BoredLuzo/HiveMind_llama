@@ -52,6 +52,9 @@
 - **Windows: the shell keeps `/tmp/...` in texts.** A search for it found nothing, and a Dockerfile or `.env` written by the shell got the temp folder of the PC. `mkdir` and `touch` with `{a,b}`, `$VAR` or a comment are left to Git Bash; they made folders with these names.
 - **The agent mode of `/v1/chat/completions` takes an answer as the answer.** It asked for a tool up to three times more and could lose the answer.
 - **Going back in a chat waits while another chat works,** because both could change the same files.
+- **The planner keeps every "<".** It dropped the sign wherever a piece of the answer began with it: `<table><th>` became `table>th>`, and the coder worked with that.
+- **A long run with a small context no longer reads the same file again and again.** The summary threw away what the coder had just read, so it read it once more, without an end. What it did last now always stays.
+- **A message or a change made while the page starts counts.** The message went out in Auto without your settings, a mode chosen in the first moment jumped back, and with no model loaded the settings took up to 27 seconds.
 
 ## [1.8.9] - 2026-12-27
 

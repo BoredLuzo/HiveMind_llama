@@ -5019,6 +5019,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                             _prev_ctx_comp = _ctx_compressions
                             async for _ev in _duo_compress_cycle(ctx, _cc_ps):
                                 yield _ev
+                            _can_compress = _can_compress and not _cc_ps.nothing_older
                             _MAX_COMPRESSIONS = _cc_ps._MAX_COMPRESSIONS
                             _compress_fail_streak = _cc_ps._compress_fail_streak
                             _ctx_compressions = _cc_ps._ctx_compressions

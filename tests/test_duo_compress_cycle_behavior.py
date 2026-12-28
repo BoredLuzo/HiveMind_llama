@@ -340,4 +340,65 @@ check("6d Stop ends a running summary at once and keeps the context",
       time.monotonic() - _t0 < 5 and _ps_stop.stop is True
       and len(_ps_stop._dtool_msgs) == len(_big_msgs()) and "Context compressed" not in _said, _said)
 
+
+# ── 7. A small context: what was read last is there in the next round ───────
+def _rounds(refused: bool = False):
+    """The coder reads a file, the context is over the limit after every round."""
+    msgs, seen, streak = _big_msgs()[:2], [], 0
+    for n in range(8):
+        msgs = [*msgs, {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": f"r{n}", "function": {"name": "read_file", "arguments": '{"path": "a.py"}'}}]},
+                {"role": "tool", "name": "read_file", "tool_call_id": f"r{n}", "content": f"text of round {n}\n" + "y = 2\n" * 150}]
+        ps = _make_state(msgs, _force_compress_next=refused, _compress_fail_streak=streak)
+        ctx = _make_ctx(until_finished=True)
+        asyncio.run(_drain(_duo_compress_cycle(ctx, ps)))
+        msgs, streak = ps._dtool_msgs, ps._compress_fail_streak
+        text = "\n".join(str(m.get("content") or "") for m in msgs)
+        seen.append((f"text of round {n}" in text, ps.stop, _CC._estimate_ctx_tokens(msgs)))
+        if ps.stop:
+            break
+    return seen
+
+
+_seen = _rounds()
+check("7a the file read last stays, the coder need not read it again", all(s[0] for s in _seen), str(_seen))
+check("7b the run goes on and the context does not grow", len(_seen) == 8 and not _seen[-1][1]
+      and _seen[-1][2] < _seen[1][2] * 1.5, str(_seen))
+_seen = _rounds(refused=True)
+check("7c the only file goes when the engine refuses the context", not _seen[0][0] and not _seen[0][1], str(_seen))
+
+
+# ── 8. A whole run of the coder with 8k context, two thirds full from the start ─
+async def _small_context_run():
+    import json
+    from tests import _duo_engine as E
+    ctx = E._build([])
+    ctx.duo_config.until_finished = True
+    for n in range(4):
+        Path(ctx.workspace, f"n{n}.txt").write_text("a line of prose\n" * 60, "utf-8")
+    ids = []
+
+    def read_it() -> bytes:
+        if not E._post_bodies[-1].get("tools"):  # asked for a summary, not the coder
+            E._script.insert(0, read_it)
+            return b"{}"
+        ids.append(f"read-{len(ids)}")
+        return E._sse({"choices": [{"delta": {"tool_calls": [{"id": ids[-1], "type": "function", "index": 0, "function": {
+                          "name": "read_file", "arguments": json.dumps({"path": f"n{len(ids) - 1}.txt"})}}]}}]},
+                      {"choices": [{"delta": {}, "finish_reason": "tool_calls"}],
+                       "usage": {"completion_tokens": 30, "prompt_tokens": 5700}})
+    E._post_bodies.clear()
+    E._script[:] = [read_it] * 4 + [("", True)] * 8
+    async for _ in __import__("core.duo_runner", fromlist=["x"]).run_code_duo(ctx):
+        pass
+    E._script.clear()
+    asked = [{m.get("tool_call_id") for m in b.get("messages") or []} for b in E._post_bodies if b.get("tools")]
+    return [i in a for i, a in zip(ids, asked[1:])]
+
+
+from tests._duo_engine import scripted_engine  # noqa: E402
+with scripted_engine():
+    _there = asyncio.run(_small_context_run())
+check("8 the coder sees what it did last, also when hardly any room is left", _there == [True] * 4, str(_there))
+
 sys.exit(h.finish("duo_compress_cycle_behavior"))

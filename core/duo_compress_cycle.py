@@ -389,6 +389,8 @@ async def _duo_compress_cycle(ctx, ps):
     _rule_compress_used = ps._rule_compress_used
     _total_tool_rounds = ps._total_tool_rounds
 
+    _nothing_older = False
+
     def _sync_state() -> None:
         """Write every field the runner consumes; every exit calls this.
 
@@ -408,6 +410,7 @@ async def _duo_compress_cycle(ctx, ps):
         ps._force_compress_next = _force_compress_next
         ps._llm_compress_fails = _llm_compress_fails
         ps._loop_detected = _loop_detected
+        ps.nothing_older = _nothing_older
         ps._partial_escalated = _partial_escalated
         ps._rule_compress_fails = _rule_compress_fails
         ps._rule_compress_used = _rule_compress_used
@@ -695,6 +698,18 @@ async def _duo_compress_cycle(ctx, ps):
             _sync_state()
             ps.stop = True
             return
+        if _comp_mode != "partial" and (_res[2] or {}).get("noop"):
+            # Only the newest turn is there. It stays, the next round has an older one.
+            # When the engine refuses the context, it has to go.
+            if _compress_reason != "force":
+                yield await ctx.emit({
+                    "type": "ctx_meter", "est_tokens": int(_coder_real_prompt_tokens[0] or _est_tokens),
+                    "real_tokens": int(_coder_real_prompt_tokens[0]), "ctx_limit": int(_dtool_ctx), "compressing": False})
+                _nothing_older = True
+                _sync_state()
+                return
+            _comp_kwargs["keep_recent_msgs"] = 0
+            _res = await _summarize(messages=_dtool_msgs) or _res
         _dtool_msgs, _condensed_files, _compress_usage = _res
         # MINI-SHRINK-RETRY (2026-09-07): if the full compression
         # barely shrank (<15% of the before value), an early
@@ -1197,5 +1212,6 @@ class _DuoCompressCycleState:
     _rule_compress_used: bool = False
     _total_tool_rounds: int = 0
     decode_tps: float = 0.0  # the coder's speed in the last round
+    nothing_older: bool = False  # only the newest turn is there: go on with a smaller answer
     stop: bool = False
     carry: dict = dataclasses.field(default_factory=dict)
