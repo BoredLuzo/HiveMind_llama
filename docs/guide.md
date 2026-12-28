@@ -503,7 +503,8 @@ All of these are optional. Each has its own page:
   [Setup](voice_setup.md), [licences](voice_licenses.md),
   [Hugging Face token](huggingface_token.md)
 - **Duplex:** talk with your own voice engine: the microphone stays open, and you can
-  interrupt the voice. It needs an engine that offers `/v1/realtime`.
+  interrupt the voice. It works in the modes Chat and Auto and needs an engine that
+  offers `/v1/realtime`.
   [Setup](voice_setup.md)
 - **Telegram:** start runs from your phone with text, voice notes, photos or PDFs,
   get files and results back, and approve actions. Only your paired account gets
