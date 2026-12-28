@@ -276,7 +276,9 @@ class ModelSlot:
                     if r.status_code == 200:
                         try:
                             body = r.json()
-                            if body.get("status") == "ok":
+                            # other engines: {"status": "healthy"}, {"loaded": true}
+                            if (body.get("status", "ok") in ("ok", "healthy", "ready", "running")
+                                    and body.get("loaded") is not False):
                                 _server_hint = str(body.get("server", "")).lower()
                                 if "mcp" in _server_hint:
                                     return False

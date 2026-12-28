@@ -268,7 +268,8 @@ async def start_custom_engine_process(
     elif isinstance(extra_raw, list):
         extra_args = [str(tok).strip() for tok in extra_raw if str(tok).strip()]
 
-    probed_flags = await asyncio.to_thread(_probe_custom_bin_flags, bin_path)
+    own_args = ce_prof.get("server_args")  # the whole command, for a program with other arguments
+    probed_flags = None if own_args else await asyncio.to_thread(_probe_custom_bin_flags, bin_path)
 
     def _supports_flag(prof_key: str, flag_name: str) -> bool:
         override = ce_prof.get(prof_key)
@@ -356,6 +357,9 @@ async def start_custom_engine_process(
         *mtp_args,
         *extra_args,
     ]
+    if own_args:
+        values = {"{model}": gguf_path, "{port}": slot.port, "{ctx}": num_ctx}
+        cmd = [str(bin_path)] + [re.sub(r"\{(model|port|ctx)\}", lambda m: str(values[m[0]]), str(a)) for a in own_args]
 
     log_path = (
         _REPO_ROOT / "logs"

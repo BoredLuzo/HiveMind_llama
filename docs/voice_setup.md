@@ -127,7 +127,7 @@ Speech to text and Text to speech are the built-in helpers. **Duplex** is separa
      }
      ```
 
-     HiveMind starts the program with `--model <gguf> --host 127.0.0.1 --port <port> --ctx-size <n> --serve` and waits until `GET /health` answers with 200. More arguments go into `"server_extra_args": ["--name", "value"]`. A program with other arguments: start it yourself and add it by its port.
+     HiveMind starts the program with `--model <gguf> --host 127.0.0.1 --port <port> --ctx-size <n> --serve` and waits until `GET /health` answers with 200. More arguments go into `"server_extra_args": ["--name", "value"]`. For a program with other arguments write the whole command into `"server_args"` ([how](guide.md#another-engine)), or start it yourself and add it by its port.
 
    - **A model that runs with the llama.cpp of HiveMind** needs no file: *Model Profiles → `talk: on`* (needs a build with `/v1/realtime`).
 3. Click the microphone in the chat, in the modes Auto and Chat, and wait until it pulses. Loading a model can take a minute: the chat counts the seconds, **Esc** or Stop cancels. Then just talk. Click it again to end. Use a headset, or the voice interrupts itself. **Esc** silences the voice, and typed text goes into the conversation too.

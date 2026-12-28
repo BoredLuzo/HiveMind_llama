@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -29,6 +30,64 @@ from tests._harness import Harness
 
 h = Harness()
 check = h.check
+
+
+ENGINE = """
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port, name = int(sys.argv[sys.argv.index("--listen") + 1]), sys.argv[1]
+ready = time.time() + 1
+
+
+class Engine(BaseHTTPRequestHandler):
+    def answer(self, code, body):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
+
+    def do_GET(self):
+        self.answer(200, {"loaded": time.time() > ready} if self.path == "/health" else {"data": [{"id": name}]})
+
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if asked.get("model") != name or time.time() < ready:
+            return self.answer(404, {"error": "no such model"})
+        text = " ".join(sys.argv[1:])
+        self.answer(200, b"data: " + json.dumps({"choices": [{"delta": {"content": text}}]}).encode() + b"\\n\\ndata: [DONE]\\n\\n"
+                    if asked.get("stream") else {"choices": [{"message": {"content": text}}]})
+
+
+HTTPServer(("127.0.0.1", port), Engine).serve_forever()
+"""
+
+
+async def with_its_own_command(tmp: Path) -> None:
+    """A program that knows none of the arguments HiveMind usually gives, and insists on its model name."""
+    from backend.custom_engine import start_custom_engine_process
+    from backend.llama_client import LlamaClient, manager
+    from backend.llama_slots import ModelSlot
+    (tmp / "engine.py").write_text(ENGINE, encoding="utf-8")
+    pack = tmp / "my model.pack"
+    pack.write_bytes(b"PACK")
+    slot, client = ModelSlot(0), LlamaClient()
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        slot.port = free.getsockname()[1]
+    profile = {"server_bin": sys.executable, "num_ctx": 8192, "server_args": [
+        str(tmp / "engine.py"), "org/Model-1", "--pack={model}", "--listen", "{port}", "--window", "{ctx}", "{other}"]}
+    try:
+        await asyncio.wait_for(start_custom_engine_process(manager, slot, "org/Model-1", pack, 8192, 1, profile), 30)
+        with mock.patch.object(manager, "ensure_loaded", mock.AsyncMock(return_value=slot.port)):
+            question = [{"role": "user", "content": "hi"}]
+            answers = [await asyncio.wait_for(client.chat("org/Model-1", question), 10),
+                       "".join([str(t) async for t in client.chat_stream("org/Model-1", question)])]
+        expected = f"org/Model-1 --pack={pack} --listen {slot.port} --window 8192 {{other}}"
+        check("a program starts with its own command and gets the name it knows", answers == [expected] * 2, str(answers))
+    except Exception as exc:
+        check("a program starts with its own command and gets the name it knows", False, f"{type(exc).__name__} {str(exc)[:300]}")
+    finally:
+        slot.kill()
+        await client.close()
 
 
 def main() -> int:
@@ -100,6 +159,8 @@ def main() -> int:
             {"model": "program:custom", "server_bin": str(program), "gguf": str(other)}), encoding="utf-8-sig")
         wrong = {"a list": "[]", "a text": '"x"', "nothing": "null",
                  "capabilities": '{"model": "bad:custom", "external_port": 8098, "capabilities": ["realtime"]}',
+                 "command": '{"model": "bad:custom", "external_port": 8098, "server_args": "--port {port}"}',
+                 "command without the port": '{"model": "bad:custom", "external_port": 8098, "server_args": ["--port", "8080"]}',
                  **{f"port {p}": '{"model": "bad:custom", "external_port": %s}' % p
                     for p in ('"abc"', "[8099]", "true", "80.5", "70000", "-1", '"0"')}}
         for what, content in wrong.items():
@@ -135,6 +196,12 @@ def main() -> int:
         write("twin.json", model="Good:custom")
         check("two files for one model are named", problems() == [
             "twin.json: good.json is for Good:custom too. Keep one of the two files."], str(problems()))
+        for key, value in (("server_args", ["{port}"]), ("server_bin", "C:/x.exe")):
+            answer = page.put("/models/profile/good:custom", json={key: value})
+            check(f"the page cannot set what is started: {key}", answer.status_code == 400, answer.text)
+        (user / "running2.json").write_text(json.dumps({"model": "org/Model-1", "external_port": 8097}), encoding="utf-8")
+        check("the name may be any name the engine knows", "org/Model-1" in rescan())
+    asyncio.run(with_its_own_command(tmp))
     lm.invalidate_caches()
     models_registry.refresh()
     return h.finish("engine_file")

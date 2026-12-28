@@ -228,7 +228,8 @@ In the UI you can pin a model, unload it or give it an idle timeout.
 
 ## Adding your own models
 
-Three ways, easiest first.
+Three ways, easiest first. They use the llama.cpp that comes with HiveMind. For a
+model that needs another engine see [Another engine](#another-engine).
 
 ### 1. Drop a GGUF in
 
@@ -288,6 +289,61 @@ Field notes:
   (`none`/`mmap`/`mlock`/`mmap+mlock`) — KV quantization and loader mode.
 
 The wizard writes all of these for you.
+
+### Another engine
+
+llama.cpp is the engine of HiveMind and needs none of this. A model that only runs in
+another engine can be connected, if that engine offers the OpenAI interface
+(`/v1/chat/completions` with streaming and tool calls). HiveMind has no special code
+for any of them, and it does not install or update them.
+
+**Easiest: start the engine yourself.** Save a small file in `model_configs/user/`, one
+per model, and press *Rescan GGUFs*. That adds the model, or says what is wrong with
+the file.
+
+```json
+{
+  "model": "qwen4-strata:custom",
+  "external_port": 8080,
+  "num_ctx": 32768,
+  "capabilities": { "thinking": true, "tool_call": true }
+}
+```
+
+- `model` is the name in HiveMind and is sent with every request. If the engine serves
+  several models, it has to be the name the engine uses (its alias).
+- `num_ctx` is the context you started the engine with. HiveMind cannot change it.
+- The engine must run on this PC and must not ask for an API key.
+- HiveMind does not free its memory. Close other models if your graphics card is full.
+
+**HiveMind starts the engine.** Then the file names the program (`server_bin`), the model
+file (`gguf`, any format the engine reads) and the arguments (`server_args`). `{model}`,
+`{port}` and `{ctx}` are filled in, and the port has to be one of them. Write paths
+with `/`.
+
+```json
+{
+  "model": "qwen4-basalt:custom",
+  "server_bin": "C:/basalt/bin/basalt.exe",
+  "gguf": "D:/models/Qwen4-35B-A3B-NVFP4.basalt",
+  "server_args": ["serve", "{model}", "--port", "{port}", "--max-context", "{ctx}"],
+  "num_ctx": 32768,
+  "capabilities": { "thinking": true, "tool_call": true }
+}
+```
+
+It counts as started when `GET /health` and `GET /v1/models` answer with 200 and it does
+not say `"loaded": false`. The program has to stay open until it is stopped; one that
+starts a server and ends is a case for the first way. Without `server_args` it gets the
+arguments of llama.cpp: `--model`, `--host`, `--port`, `--ctx-size` and `--serve`.
+
+| Engine | What to know |
+|---|---|
+| [Strata](https://github.com/niko1221/strata) | Start it yourself with `strata launch --no-api-key`, it uses port 8080. |
+| [Basalt](https://github.com/jesdga95/basalt) | Both ways. It needs an NVIDIA card of the Blackwell generation and its own `.basalt` model files. |
+
+These two are written after the documentation of the projects and were not tried out with
+HiveMind.
 
 ### Sizing a model
 

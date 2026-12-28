@@ -92,6 +92,9 @@ def read_file(path: Path) -> dict:
         raise ValueError("the file must hold one object in { }")
     if not isinstance(data.get("capabilities") or {}, dict):
         raise ValueError('"capabilities" must be an object, for example {"realtime": true}')
+    args = data.get("server_args") or ["{port}"]
+    if not isinstance(args, list) or not any("{port}" in str(arg) for arg in args):
+        raise ValueError('"server_args" must be a list with the port, for example ["--port", "{port}"]')
     port = data.get("external_port")
     if port and not (str(port).isdecimal() and 1 <= int(port) <= 65535):
         raise ValueError('"external_port" must be a whole number from 1 to 65535')

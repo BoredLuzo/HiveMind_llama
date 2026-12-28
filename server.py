@@ -882,6 +882,7 @@ async def _startup():
                 _wr = await _wc.post(
                     f"http://127.0.0.1:{_warmup_port}/v1/chat/completions",
                     json={
+                        "model": _planner_warmup_model,
                         "messages": [{"role": "user", "content": "warmup"}],
                         "max_tokens": 1,
                         "temperature": 0.0,

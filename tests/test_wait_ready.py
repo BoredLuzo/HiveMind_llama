@@ -32,8 +32,9 @@ from backend.llama_slots import ModelSlot  # noqa: E402
 
 class _Handler(BaseHTTPRequestHandler):
     # behavior knobs per scenario
-    mode = "json_ok"          # json_ok | mcp | plain | flaky | models_down
+    mode = "json_ok"          # json_ok | mcp | plain | flaky | models_down | other_engine
     hits = {"health": 0}
+    body: dict = {}  # of another engine
 
     def log_message(self, *a):
         pass
@@ -41,8 +42,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             _Handler.hits["health"] += 1
-            if _Handler.mode == "json_ok":
-                body = json.dumps({"status": "ok", "server": "llama.cpp"}).encode()
+            if _Handler.mode in ("json_ok", "other_engine"):
+                body = json.dumps({"status": "ok", "server": "llama.cpp"} if _Handler.mode == "json_ok" else _Handler.body).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -119,6 +120,12 @@ check("1c plain-text health -> fallback ladder, ready after 3 stable polls",
 
 ok, _ = asyncio.run(_run("flaky", 8))
 check("1d alternating health -> fallback stays not ready", ok is False)
+
+for body, ready in (({"loaded": True}, True), ({"status": "healthy"}, True), ({"loaded": False}, False),
+                    ({"status": "loading"}, False), ({"status": "ok", "loaded": False}, False)):
+    _Handler.body = body
+    ok, _ = asyncio.run(_run("other_engine", 10 if ready else 2))
+    check(f"1f another engine answers {body}: ready {ready}", ok is ready)
 
 ok, _ = asyncio.run(_run("models_down", 6))
 check("1e models probe down -> not ready", ok is False)

@@ -743,6 +743,8 @@ def _build_payload(messages: list, temperature: float, max_tokens: int,
         "frequency_penalty": 0.0,
         "cache_prompt":      cache_prompt,
     }
+    if model:  # llama.cpp needs no name, an engine with several models does
+        payload["model"] = model
     # SIDE-CALL SAMPLER, OPT-IN ONLY (2026-10-30, audit fix): this used to
     # be applied unconditionally, which silently rewrote the sampler of the
     # MAIN chat path (chat_stream -> _build_payload) to temp 0.7 / top_p 0.8

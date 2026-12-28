@@ -5,6 +5,7 @@
 - **Stop after the plan** (*Planner → Stop after the plan*, `duo_plan_approval`, off by default): you see the plan before the coder starts, in the browser and on the phone. Give the go, or write what should change and the planner plans again. Without a go nothing is changed. Automations do not stop.
 - **Go back in a chat** (*Tools & Optionals → Go back in a chat*, `chat_rewind_enabled`, off by default): a button on each of your messages cuts the chat before it and puts its text back into the input. On request the files that the later runs changed are as they were before, in any folder, with or without git. A file that someone else changed since, or between two runs, is named and stays. What shell commands or a Duplex conversation changed is not taken back.
 - **An own engine is one file.** A profile in `model_configs/user/` can name its model file (`"gguf"`), so an entry in `models.json` is no longer needed. *Rescan GGUFs* adds it and says what is wrong with it, deleting the file removes it.
+- **Other engines are easier to connect.** `"server_args"` in the file of an engine is its whole command, so that a program does not need to know the arguments of llama.cpp. An engine that says `"loaded": true` or `"healthy"` instead of `"status": "ok"` counts as started, and every request names its model. llama.cpp stays the engine of HiveMind. Guide: *Another engine*, with examples for Strata and Basalt.
 - **Swift Qwen4 35B-A3B in the model downloader** (`qwen4:35b-a3b-swift`): a finetune that thinks shorter, with the same size and needs as the normal Qwen4, which stays. Whoever has one of the two does not download the 21.8 GB n-gram table again.
 
 ### Changed
@@ -43,7 +44,7 @@
 - **Long Direct chats get their summary again.** The request for it was larger than the context, failed every time, and the model saw only the first six questions.
 - **A tool call with a crooked path is not run twice.** It ran, but was taken out of the history as "never executed", so the model called it again.
 - **With Pre-Explore the coder learns that the tests of the first part are red.** The repair started with the files as they were before the run and without a word about the tests.
-- **Source code is not locked because of its name.** Files such as `src/sessions/login.ts`, `credentials.py` and `.env.example` could not be read, and the search left them out without a word. Chats, keys and passwords stay locked.
+- **Source code is not locked because of its name.** Files such as `src/sessions/login.ts`, `credentials.py` and `.env.example` could not be read, their folder could not be searched, and the search left them out without a word. Chats, keys and passwords stay locked.
 - **A deleted chat stays deleted,** also while it still answers or talks. It was saved again a moment later. When deleting fails, the page says so.
 - **Duplex: a conversation can always be ended.** After a switch to Agentic the microphone button was gone while the conversation went on.
 - **Model Defaults: "automatic" is saved.** A field that was set back kept its old value.
