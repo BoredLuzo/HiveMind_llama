@@ -550,7 +550,7 @@ TEST_COMMAND_RE = re.compile(
     re.IGNORECASE,
 )
 # Commands that only name tests: `cat pytest.ini`, `echo pytest`.
-_NO_TESTS_RE = re.compile(r"\s*(git|[ef]?grep|rg|cat|echo|printf|ls|find|head|tail|which|pip3?)\b")
+_NO_TESTS_RE = re.compile(r"\s*(git|[ef]?grep|rg|cat|echo|printf|ls|find|head|tail|sed|awk|which|pip3?)\b")
 # head, `grep -q` and `sed 5q` stop reading early, which would end the tests with an error,
 # red and green ones alike. tee reads on (cat: for a tee that has no -p).
 _READ_ON = " { tee -p /dev/null 2>/dev/null || cat; } |"
@@ -562,7 +562,7 @@ def with_test_status(cmd: str) -> str:
     # What divides nothing becomes blank, every character keeps its place: lines that go on,
     # the text of a heredoc, comments, separators in quotes.
     plain = re.sub(r"\\\n|(?<=\|)\s*\n", lambda m: " " * len(m[0]), cmd)
-    plain = re.sub(r"(?<!<)(<<-?\s*(['\"]?)(\w+)\2[^\n]*)(\n.*?\n\s*\3)(?=\n|$)",
+    plain = re.sub(r"(?<!<)(<<-?\s*(['\"]?)([\w-]+)\2[^\n]*)(\n.*?\n\s*\3)(?=\n|$)",
                    lambda m: m[1] + " " * len(m[4]), plain, flags=re.DOTALL)
     plain = re.sub(r"'[^']*'|\"(\\.|[^\"\\])*\"|(?<!\S)#[^\n]*",
                    lambda m: " " * len(m[0]) if m[0][0] == "#" else re.sub(r"[\n;&|]", " ", m[0]), plain).rstrip(" ;\n")

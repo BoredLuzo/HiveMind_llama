@@ -160,6 +160,7 @@ def main() -> int:
         wrong = {"a list": "[]", "a text": '"x"', "nothing": "null",
                  "capabilities": '{"model": "bad:custom", "external_port": 8098, "capabilities": ["realtime"]}',
                  "command": '{"model": "bad:custom", "external_port": 8098, "server_args": "--port {port}"}',
+                 "an empty command": '{"model": "bad:custom", "external_port": 8098, "server_args": []}',
                  "command without the port": '{"model": "bad:custom", "external_port": 8098, "server_args": ["--port", "8080"]}',
                  **{f"port {p}": '{"model": "bad:custom", "external_port": %s}' % p
                     for p in ('"abc"', "[8099]", "true", "80.5", "70000", "-1", '"0"')}}
@@ -201,6 +202,13 @@ def main() -> int:
             check(f"the page cannot set what is started: {key}", answer.status_code == 400, answer.text)
         (user / "running2.json").write_text(json.dumps({"model": "org/Model-1", "external_port": 8097}), encoding="utf-8")
         check("the name may be any name the engine knows", "org/Model-1" in rescan())
+        route = "/models/profile/org/Model-1"
+        saved = page.put(route, json={"num_ctx": 4096}).json()
+        check("and Model Profiles can open, save and delete it", saved.get("file") == "running2.json"
+              and page.get(route).json().get("profile", {}).get("num_ctx") == 4096
+              and page.delete(route).json().get("deleted") and not (user / "running2.json").exists(), str(saved))
+        check("a name is no path", [page.put(f"/models/profile/{name}", json={"num_ctx": 4096}).status_code
+                                    for name in ("%2Fetc%2Fx", "a%2F..%2Fb", "a%5Cb")] == [400] * 3)
     asyncio.run(with_its_own_command(tmp))
     lm.invalidate_caches()
     models_registry.refresh()

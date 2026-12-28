@@ -317,7 +317,7 @@ the file.
 - HiveMind does not free its memory. Close other models if your graphics card is full.
 
 **HiveMind starts the engine.** Then the file names the program (`server_bin`), the model
-file (`gguf`, any format the engine reads) and the arguments (`server_args`). `{model}`,
+file (`gguf`, one file in any format the engine reads) and the arguments (`server_args`). `{model}`,
 `{port}` and `{ctx}` are filled in, and the port has to be one of them. Write paths
 with `/`.
 
@@ -334,7 +334,8 @@ with `/`.
 
 It counts as started when `GET /health` and `GET /v1/models` answer with 200 and it does
 not say `"loaded": false`. The program has to stay open until it is stopped; one that
-starts a server and ends is a case for the first way. Without `server_args` it gets the
+starts a server and ends is a case for the first way, and so is an engine that reads a
+folder instead of a file. Without `server_args` it gets the
 arguments of llama.cpp: `--model`, `--host`, `--port`, `--ctx-size` and `--serve`.
 
 | Engine | What to know |

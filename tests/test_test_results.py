@@ -57,7 +57,8 @@ if os.name != "nt" or __import__("tools.handlers.exec_tools", fromlist=["x"])._w
     for command in ("python.exe test_red.py | tail -1", "# don't stop\npython test_red.py | sed 's/1/2/'", "yes | python test_red.py | tail -1",
                     "python -u test_red.py | tail -1", "python -m unittest test_red | tail -1",
                     "python -W ignore test_red.py | tail -1", "python -X utf8 test_red.py | tail -1",
-                    "python test_red.py <<'EOF' | tail -1\nhi | there\nEOF"):
+                    "python test_red.py <<'EOF' | tail -1\nhi | there\nEOF",
+                    "python test_red.py <<'END-1' | tail -1\nhi\nEND-1"):
         check(f"red tests are red: {command}", bash(command)[0], bash(command)[1])
     (TMP / "test_long.py").write_text("for n in range(40000): print(n, 'passed')\n", "utf-8")
     for behind in ("head -1", "grep -q passed", "grep --quiet passed", "sed 1q", "& head -1"):
@@ -66,7 +67,7 @@ if os.name != "nt" or __import__("tools.handlers.exec_tools", fromlist=["x"])._w
     red, out = bash("grep pytest test_red.py | wc -l")
     check("looking for the word pytest runs no tests", not red and out.strip().endswith("0"), out)
     (TMP / "pytest.ini").write_text("[pytest]\n", "utf-8")
-    for command in ("cat pytest.ini | grep -q nothing", "echo pytest | grep -q nothing"):
+    for command in ("cat pytest.ini | grep -q nothing", "echo pytest | grep -q nothing", "sed 1q pytest.ini | grep -q nothing"):
         check(f"nothing found is not reported as found: {command}", "exit 1" in bash(command)[1], bash(command)[1])
     red, out = bash("yes | head -1; printf 'one\\ntwo\\n' | { head -1 test_red.py > /dev/null; cat; }; python test_green.py | tail -1")
     check("the commands before the tests work as always", not red and "y\none\ntwo\n1 passed" in out, out)

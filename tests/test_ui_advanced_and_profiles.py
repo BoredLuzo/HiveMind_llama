@@ -165,7 +165,6 @@ def _test_models_profile_api() -> None:
             # 1c: Path traversal and invalid slug checks -> 400
             bad_names_http = [
                 "..%2F..%2Fetc%2Fpasswd",
-                "foo%2Fbar",
                 "foo%5Cbar",
                 ".hidden",
                 "bad;cmd",

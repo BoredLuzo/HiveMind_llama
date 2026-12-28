@@ -92,7 +92,7 @@ def read_file(path: Path) -> dict:
         raise ValueError("the file must hold one object in { }")
     if not isinstance(data.get("capabilities") or {}, dict):
         raise ValueError('"capabilities" must be an object, for example {"realtime": true}')
-    args = data.get("server_args") or ["{port}"]
+    args = data.get("server_args", ["{port}"])
     if not isinstance(args, list) or not any("{port}" in str(arg) for arg in args):
         raise ValueError('"server_args" must be a list with the port, for example ["--port", "{port}"]')
     port = data.get("external_port")
@@ -755,11 +755,11 @@ def _validate_user_slug(model_name: str) -> tuple[str, str]:
     clean = (model_name or "").strip()
     if not clean:
         raise ValueError("model_name must not be empty")
-    if "/" in clean or "\\" in clean or ".." in clean or clean.startswith("."):
+    if "\\" in clean or ".." in clean or clean.startswith("."):
         raise ValueError(f"Unsafe model_name for user profile: {model_name!r}")
     if any(ord(c) < 32 or c in '<>"|?*' for c in clean):
         raise ValueError(f"Invalid control/filename characters in model_name: {model_name!r}")
-    slug = clean.replace(":", "_")
+    slug = clean.replace(":", "_").replace("/", "_")
     if ".." in slug or not _SAFE_SLUG_RE.fullmatch(slug):
         raise ValueError(f"Invalid slug derived from model_name: {model_name!r}")
     return clean, slug

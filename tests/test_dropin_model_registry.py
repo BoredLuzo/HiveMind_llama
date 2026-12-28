@@ -152,7 +152,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
               and mr.get_profile("ship-test:7b").get("moe_cpu_experts") == 30)
 
         bad_slugs_blocked = True
-        for bad in ("", "   ", "../evil", "a/b", "a\\b", ".hidden", "bad;cmd", "x..y"):
+        for bad in ("", "   ", "../evil", "a\\b", ".hidden", "bad;cmd", "x..y"):
             try:
                 mr.save_user_profile(bad, {"num_ctx": 4096})
                 bad_slugs_blocked = False
