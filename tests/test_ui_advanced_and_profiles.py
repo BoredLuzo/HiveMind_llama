@@ -363,6 +363,76 @@ def _test_models_profile_api() -> None:
                       r_models.status_code == 200
                       and d_models.get("models") == ["ship-model:7b"]
                       and profs.get("ship-model:7b", {}).get("source") == "shipped")
+
+            # 1j: In real catalog mode (_MODELS_DIR == _DEFAULT_MODELS_DIR), only installer GGUFs show 'shipped'
+            mr._MODELS_DIR = mr._DEFAULT_MODELS_DIR
+            mr.refresh()
+            lora_gguf = _write_gguf_v3(
+                models_dir / "output_lora.gguf",
+                [
+                    ("general.architecture", 8, "qwen4exp"),
+                    ("general.name", 8, "Output LoRA Merge"),
+                    ("qwen4exp.block_count", 4, 41),
+                    ("qwen4exp.context_length", 4, 32768),
+                    ("qwen4exp.embedding_length", 4, 2048),
+                    ("qwen4exp.attention.head_count", 4, 16),
+                    ("qwen4exp.attention.head_count_kv", 4, 4),
+                    ("qwen4exp.expert_count", 4, 256),
+                    ("qwen4exp.expert_used_count", 4, 8),
+                ],
+            )
+            inst_gguf = _write_gguf_v3(
+                models_dir / "Qwen3.5-4B-Q4_K_M.gguf",
+                [
+                    ("general.architecture", 8, "qwen35"),
+                    ("general.name", 8, "Qwen3.5 4B"),
+                    ("qwen35.block_count", 4, 32),
+                    ("qwen35.context_length", 4, 32768),
+                    ("qwen35.embedding_length", 4, 2560),
+                    ("qwen35.attention.head_count", 4, 16),
+                    ("qwen35.attention.head_count_kv", 4, 4),
+                ],
+            )
+            gm.clear_cache()
+
+            def _fake_resolve(name: str, quiet: bool = False):
+                if name == "output-lora":
+                    return lora_gguf
+                if name == "qwen3.5:4b-mtp":
+                    return inst_gguf
+                return None
+
+            with mock.patch("backend.llama_models.resolve_model_path", side_effect=_fake_resolve), \
+                 mock.patch("backend.llama_models.list_available_models", return_value=["output-lora", "qwen3.5:4b-mtp"]):
+                d_lora = client.get("/models/profile/output-lora").json()
+                d_inst = client.get("/models/profile/qwen3.5:4b-mtp").json()
+                d_both = {p["name"]: p for p in (client.get("/models").json().get("profiles") or [])}
+            check("1j UI profile source shows 'shipped' only for installer GGUFs; output-lora shows 'gguf_auto' while keeping Qwen4 tuning",
+                  d_lora.get("source") == "gguf_auto"
+                  and d_lora.get("file") is None
+                  and (d_lora.get("profile") or {}).get("jinja") is True
+                  and d_inst.get("source") == "shipped"
+                  and d_both.get("output-lora", {}).get("source") == "gguf_auto"
+                  and d_both.get("qwen3.5:4b-mtp", {}).get("source") == "shipped",
+                  f"lora={d_lora.get('source')} inst={d_inst.get('source')} both={d_both}")
+
+            # 1k: Raw LoRA adapter sidecar (general.type == 'adapter') is skipped during GGUF index scan
+            raw_adapter = _write_gguf_v3(
+                models_dir / "sidecar-output-lora.gguf",
+                [
+                    ("general.architecture", 8, "qwen4exp"),
+                    ("general.type", 8, "adapter"),
+                    ("adapter.type", 8, "lora"),
+                ],
+            )
+            gm.clear_cache()
+            lm.invalidate_caches()
+            scanned_names = lm.list_available_models(True)
+            check("1k raw LoRA adapter GGUF (general.type == 'adapter') is excluded from available models scan",
+                  gm.probe_adapter_gguf(raw_adapter) is True
+                  and gm.probe_adapter_gguf(lora_gguf) is False
+                  and "sidecar-output-lora" not in scanned_names,
+                  f"scanned={scanned_names}")
         finally:
             mr._MODELS_DIR = orig_models_dir
             mr.USER_DIR = orig_user_dir

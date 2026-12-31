@@ -99,7 +99,7 @@ Recent rating events:
 
 Active agents: {agents_summary}
 
-Formulate a precise self-understanding for Hivemind (max. 400 words).
+Formulate a precise self-understanding for Hivemind (max. 120 words).
 Answer ONLY with the new text, no preamble, no JSON."""
 
 
@@ -147,13 +147,13 @@ async def maybe_evolve_soul(
         w     = "; ".join(e.get("weaknesses", [])[:2])
         log_lines.append(f"  {rater}→{rated}: score={score}" + (f" | {w}" if w else ""))
 
-    log_summary     = f"Ø {avg_score:.2f} / {len(recent)} Ratings\n" + "\n".join(log_lines)
+    log_summary     = f"avg {avg_score:.2f} / {len(recent)} ratings\n" + "\n".join(log_lines)
     agents_summary  = ", ".join(f"{k}={v}" for k, v in agents.items()
                                 if k not in ("duo_coder", "duo_critic", "vision"))
     current_text    = soul.get("selbstverstaendnis", "(empty)")
 
     prompt = _EVOLUTION_PROMPT.format(
-        current=current_text[:600],
+        current=current_text[:2000],
         log_summary=log_summary,
         agents_summary=agents_summary,
     )
@@ -164,6 +164,7 @@ async def maybe_evolve_soul(
             messages=[{"role": "user", "content": prompt}],
             temperature=0.4,
             max_tokens=600,
+            think=False,
         )
         new_text = new_text.strip()
         if not new_text or len(new_text) < 50:

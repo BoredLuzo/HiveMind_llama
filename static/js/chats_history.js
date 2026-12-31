@@ -1,13 +1,30 @@
 // HiveMind UI module: New Chat, Images & Vision UI, Chat Autosave/History & Duo Image Plan UI.
 // -- New Chat ---------------------------------------------------
 async function newChat() {
-  if (S.talk) await talkStop();
-  if (S.streaming) {  // end the run as Stop does, which saves what is shown
-    S.followUpQueue = [];
-    await stopStream();
-    for (var _i = 0; _i < 60 && (S.streaming || S._chatPersistBusy); _i++) await new Promise(function(r) { setTimeout(r, 50); });
-  }
   var _epoch = (S._chatSwitchEpoch = (S._chatSwitchEpoch || 0) + 1);
+  S._newChatPending = true;
+  try {
+    if (S.talk) {
+      await talkStop();
+      if (S._chatSwitchEpoch !== _epoch) return;
+    }
+    if (S.streaming) {  // end the run as Stop does, which saves what is shown
+      S.followUpQueue = [];
+      if (!S.currentRunId && S._runAbortCtrl) {
+        try { S._runAbortCtrl.abort(); } catch (_e) {}
+        S._runAbortCtrl = null;
+      } else {
+        await stopStream();
+      }
+      for (var _i = 0; _i < 60 && (S.streaming || S._chatPersistBusy); _i++) {
+        if (S._chatSwitchEpoch !== _epoch) return;
+        await new Promise(function(r) { setTimeout(r, 50); });
+      }
+      if (S._chatSwitchEpoch !== _epoch) return;
+    }
+  } finally {
+    if (S._chatSwitchEpoch === _epoch) S._newChatPending = false;
+  }
   // READ-ALOUD (2026-10-18): starting a new chat silenced nothing - the previous
   // answer kept playing while the new chat was already empty. Stop the clip, the
   // queue and the prefetched request here.
@@ -499,12 +516,14 @@ function renderRunStatsLine(stats, footEl) {
     if (!blocks.length) return;
     var lastBlock = blocks[blocks.length - 1];
     foot = lastBlock.querySelector(':scope > .amsg-foot') || lastBlock.querySelector('.amsg-foot');
+    if (foot && foot.dataset.chunkStats === '1' && !stats.chunk) return;
     if (!foot) {
       foot = document.createElement('div');
       foot.className = 'amsg-foot';
       lastBlock.appendChild(foot);
     }
   }
+  if (stats.chunk) foot.dataset.chunkStats = '1';
   var old = foot.querySelector('.msg-stats');
   if (old) old.remove();
   var line = _fmtStatsLine(stats);
@@ -599,6 +618,9 @@ function _autosaveChatMessage() {
     } else if (el.classList.contains('run-end')) {
       msgs.push({role: 'assistant', agent: 'Run', part: true, content: el.innerText.trim(),
                  html: el.outerHTML, ts: Date.now()});
+    } else if (el.classList.contains('chunk-window')) {
+      msgs.push({role: 'assistant', agent: 'Chunk', part: true, content: (el.textContent || '').trim(),
+                 html: el.outerHTML, ts: Date.now()});
     } else if (el.classList.contains('steer-note')) {
       // STEER CARD PERSISTENCE (2026-10-06): save as an assistant part —
       // the existing restore path renders it as it looked, no new format.
@@ -638,7 +660,9 @@ function _autosaveChatMessage() {
   if (S._lastRunStats && !S._lastRunStats._saved) {
     for (var _i = msgs.length - 1; _i >= 0; _i--) {
       if (msgs[_i].role === 'assistant' && !msgs[_i].part) {
-        msgs[_i].stats = S._lastRunStats;
+        if (!msgs[_i].stats || !msgs[_i].stats.chunk) {
+          msgs[_i].stats = S._lastRunStats;
+        }
         S._lastRunStats._saved = true;
         break;
       }
@@ -741,7 +765,7 @@ async function renameChat(chatId, newTitle) {
           // Concurrent turns (e.g. from phone) exist on server: do not bump
           // S.currentRev while DOM is stale, or next autosave would overwrite them.
           S._chatDomStaleFrom409 = true;
-          if (!S.busy && typeof loadChat === 'function') {
+          if (!S.busy && !S._newChatPending && typeof loadChat === 'function') {
             loadChat(chatId, true);
           }
         }
@@ -842,7 +866,7 @@ async function _persistCurrentChatNow(silent) {
   try {
     if (S.currentChatId) {
       if (S._chatDomStaleFrom409) {
-        if (!S.busy && typeof loadChat === 'function') {
+        if (!S.busy && !S._newChatPending && typeof loadChat === 'function') {
           S._chatDomStaleFrom409 = false;
           await loadChat(S.currentChatId, true);
         }
@@ -866,7 +890,7 @@ async function _persistCurrentChatNow(silent) {
         // SERVER WINS: reload server state into DOM when idle; while busy,
         // mark DOM stale without bumping S.currentRev so post-stream save
         // cannot overwrite concurrent phone turns.
-        if (!S.busy && typeof loadChat === 'function') {
+        if (!S.busy && !S._newChatPending && typeof loadChat === 'function') {
           S._chatDomStaleFrom409 = false;
           await loadChat(S.currentChatId, true);
           showStatus('Chat changed elsewhere - reloaded the saved version.');
@@ -910,12 +934,8 @@ async function _persistCurrentChatNow(silent) {
 }
 
 // -- Go back in the chat ----------------------------------------
-// The button on each own message (setting chat_rewind_enabled) asks what to
-// take back; the server cuts the saved chat and puts the files back.
-function setChatRewind(on) {
-  document.body.classList.toggle('rewind-on', !!on);
-}
-
+// The button on each own message asks for confirmation before going back;
+// the server cuts the saved chat and puts the files back.
 function _msgRewindBtn() {
   var b = _msgCopyBtn('user', 'Go back to before this message');
   b.classList.remove('msg-copy-user');
@@ -927,16 +947,27 @@ function _msgRewindBtn() {
   return b;
 }
 
+var _rewindReq = 0;
+
 async function _rewindAsk(el) {
   document.querySelectorAll('.rewind-card').forEach(function(c) { c.remove(); });
   if (S.streaming || S.talk) { showStatus('Stop the run or the conversation first.'); return; }
-  if (!await persistCurrentChat(true) || !el.isConnected) return;
-  var url = '/chats/' + S.currentChatId + '/rewind';
+  var req = ++_rewindReq;
+  if (S.chatAutosave) {
+    if (!await persistCurrentChat(true) || req !== _rewindReq || !el.isConnected || S.streaming || S.talk) return;
+  }
+  var chatId = S.currentChatId, baseRev = S.currentRev || 0;
+  var url = chatId ? '/chats/' + chatId + '/rewind' : '';
   var files = [];
-  try {
-    var r = await fetch(url + '?at=' + el.dataset.ts);
-    files = (await r.json()).files || [];
-  } catch (e) { showStatus('Going back is not possible: ' + e.message); return; }
+  if (chatId) {
+    try {
+      var r = await fetch(url + '?at=' + el.dataset.ts);
+      var j = await r.json().catch(function() { return {}; });
+      if (req !== _rewindReq || !el.isConnected || S.streaming || S.talk || S.currentChatId !== chatId) return;
+      if (!r.ok) { showStatus('Going back is not possible: ' + (j.error || 'HTTP ' + r.status)); return; }
+      files = j.files || [];
+    } catch (e) { showStatus('Going back is not possible: ' + e.message); return; }
+  }
   var back = files.filter(function(f) { return !f.keep; });
   var card = document.createElement('div');
   card.className = 'rewind-card';
@@ -944,7 +975,8 @@ async function _rewindAsk(el) {
     return '<li title="' + esc(f.path) + '">' + esc(f.path.split(/[\\/]/).slice(-2).join('/'))
       + (f.keep ? ' <i>stays: ' + esc(f.keep) + '</i>' : '') + '</li>';
   }).join('');
-  card.innerHTML = '<div>Go back to before this message? It and all that follows leave the chat for good.</div>'
+  card.innerHTML = '<div class="rewind-warn">\u26a0 Go back in this chat?</div>'
+    + '<div>This message and everything after it will be removed from the chat for good.</div>'
     + (list ? '<ul>' + list + '</ul>' : '')
     + '<div class="hint">' + (files.length ? 'Changes made by shell commands are not in this list.'
       : 'No file changes to take back are known. Changes made by shell commands stay.') + '</div>'
@@ -952,7 +984,7 @@ async function _rewindAsk(el) {
   var btn = function(label, withFiles) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'btn'; b.textContent = label;
-    b.onclick = withFiles === undefined ? function() { card.remove(); } : function() { _rewindGo(el, card, url, withFiles); };
+    b.onclick = withFiles === undefined ? function() { card.remove(); } : function() { _rewindGo(el, card, url, withFiles, chatId, baseRev); };
     card.querySelector('.rewind-btns').appendChild(b);
   };
   if (back.length) btn('Chat and ' + back.length + (back.length === 1 ? ' file' : ' files'), true);
@@ -962,17 +994,42 @@ async function _rewindAsk(el) {
   card.scrollIntoView({block: 'nearest'});
 }
 
-async function _rewindGo(el, card, url, withFiles) {
+async function _rewindGo(el, card, url, withFiles, chatId, baseRev) {
+  if (S.streaming || S.talk || S.currentChatId !== chatId || !el.isConnected) { card.remove(); return; }
   card.querySelectorAll('button').forEach(function(b) { b.disabled = true; });
+  var _localCut = function() {
+    var promptTxt = (el.querySelector('.bubble') || {}).textContent || '';
+    var cur = el;
+    while (cur) { var next = cur.nextSibling; cur.remove(); cur = next; }
+    var inpLocal = document.getElementById('input');
+    if (inpLocal && !inpLocal.value.trim()) { inpLocal.value = promptTxt; inpLocal.dispatchEvent(new Event('input')); inpLocal.focus(); }
+    showStatus('Went back.');
+  };
+  if (!chatId) {
+    _localCut();
+    return;
+  }
   var nth = Array.from(document.querySelectorAll('#chat .msg-user')).indexOf(el);
   try {
-    var r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({at: +el.dataset.ts, nth: nth, files: withFiles, base_rev: S.currentRev || 0})});
+    var _postRewind = function(rev) {
+      return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({at: +el.dataset.ts, nth: nth, files: withFiles, base_rev: rev})});
+    };
+    var r = await _postRewind(baseRev);
     var out = await r.json();
+    if (!r.ok && r.status === 404 && !S.chatAutosave) {
+      if (!withFiles) { _localCut(); return; }
+      if (await persistCurrentChat(true)) {
+        r = await _postRewind(S.currentRev || 0);
+        out = await r.json();
+      }
+    }
     if (!r.ok) throw new Error(out.error || 'the server answered ' + r.status);
-    await loadChat(S.currentChatId);
-    var inp = document.getElementById('input');
-    if (inp && !inp.value.trim()) { inp.value = out.prompt; inp.dispatchEvent(new Event('input')); inp.focus(); }
+    if (S.currentChatId === chatId) {
+      await loadChat(chatId);
+      var inp = document.getElementById('input');
+      if (S.currentChatId === chatId && inp && !inp.value.trim()) { inp.value = out.prompt; inp.dispatchEvent(new Event('input')); inp.focus(); }
+    }
     showStatus('Went back.' + (withFiles ? ' Files put back: ' + out.restored.length + '.' : '')
       + (out.left.length ? ' Left as they are: ' + out.left.map(function(f) { return f.path + ' (' + f.keep + ')'; }).join(', ') : ''));
     loadChatHistory();
@@ -1070,6 +1127,9 @@ async function loadChatHistory() {
     const c  = document.getElementById('chat-history-list');
     if (!c) return;
     const chats = d.chats || [];
+    if (typeof _registerKnownWorkspaces === 'function') {
+      _registerKnownWorkspaces(chats.map(function(ch) { return ch && ch.workspace; }));
+    }
     if (!chats.length) {
       c.innerHTML = '<div class="empty">No saved chats yet.</div>';
       return;
@@ -1153,6 +1213,7 @@ async function loadChat(chatId, live) {
     // Clear session and reload
     if (!live) await fetch('/memory/clear_session', {method:'POST'});
     if (S._chatSwitchEpoch !== _epoch) return;
+    if (!live && typeof _readAloudStop === 'function') _readAloudStop();
     document.getElementById('chat').innerHTML = '';
     _chatFollow = true;
 
@@ -1187,7 +1248,7 @@ async function loadChat(chatId, live) {
     (chat.messages || []).forEach(function(msg) {
       if (msg.role === 'user') {
         addUserMsg(msg.content, (msg.images || []).map(function(i) { return { preview: i.preview }; }), msg.ts);
-      } else if ((msg.agent === 'Run' || msg.agent === 'Files') && msg.part) {
+      } else if ((msg.agent === 'Run' || msg.agent === 'Files' || msg.agent === 'Chunk') && msg.part) {
         document.getElementById('chat').insertAdjacentHTML('beforeend', _sanitizeChatHtml(msg.html));
       } else if (msg.role === 'assistant') {
         // CHAT-STRUCTUR-FIX (2026-08-07): gespeicherte Live-Struktur wiederherstellen

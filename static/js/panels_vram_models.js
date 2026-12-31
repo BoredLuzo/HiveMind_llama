@@ -1206,15 +1206,17 @@ async function preloadPipelineModels() {
   var btn = (typeof event !== 'undefined' && event) ? event.target : null;
   if (btn) { btn.disabled=true; btn.textContent='Loading...'; }
   try {
-    var d = await (await fetch('/vram/preload_pipeline', {method:'POST'})).json();
+    var _r = await fetch('/vram/preload_pipeline', {method:'POST'});
+    var d = await _r.json();
     var failed = Object.keys(d.results || {}).filter(function(m) { return d.results[m] !== 'loaded'; });
-    if (!d.ok) window._showErrorToast('Not loaded: ' + (failed.map(function(m) { return m + ': ' + d.results[m]; }).join('; ') || d.error));
+    if (!d.ok) window._showErrorToast('Not loaded: ' + (failed.map(function(m) { return m + ': ' + d.results[m]; }).join('; ') || d.error || d.detail || ('HTTP ' + _r.status)));
     setTimeout(function() {
       refreshVram();
       if (btn) { btn.disabled=false; btn.innerHTML='&#9654; Load pipeline'; }
     }, 2500);
   } catch(e) {
     if (btn) { btn.disabled=false; btn.innerHTML='&#9654; Load pipeline'; }
+    if (window._showErrorToast) window._showErrorToast('Not loaded: ' + (e && e.message || e));
   }
 }
 

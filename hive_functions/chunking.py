@@ -669,7 +669,7 @@ class ChunkState:
         # The text the last part ends with is the answer to the user. Without this it
         # spoke only of its own part ("no changes needed") after part 1 had made them.
         closing = ""
-        if subtask and n_items > 1 and di == n_items - 1:
+        if subtask and (n_items > 1 or self.done_before > 0) and di == n_items - 1:
             closing = (
                 "\n\n[CLOSING ANSWER] This is the last subtask: the text you end with goes to the user "
                 "and is about the whole run, not only about this subtask.\n"
@@ -812,8 +812,9 @@ class ChunkState:
             chat_history=_load_chat_context(chat_id) if chat_id else None,
         )
 
-        if _class["type"] == "dependency" and _class["confidence"] > 0.8:
-            # Dependency error — tell coder to install, then rerun test (no retry count)
+        if _class["type"] == "dependency" and _class["confidence"] > 0.8 and self.test_retries < self.max_test_retries:
+            # Dependency error — tell coder to install, then rerun test (bounded by max_test_retries)
+            self.test_retries += 1
             from hive_functions.test_runner import _extract_missing_package
             _pkg = _extract_missing_package(test_result.raw_output, test_result.language)
             if subtask and subtask in self.done_tasks:
@@ -825,8 +826,9 @@ class ChunkState:
                 f"Raw error:\n{test_result.inject_msg}"
             )
             return ChunkAction.CONTINUE
-        elif _class["type"] == "compile" and _class["confidence"] > 0.8:
-            # Compilation error — inject file:line + error, request fix
+        elif _class["type"] == "compile" and _class["confidence"] > 0.8 and self.test_retries < self.max_test_retries:
+            # Compilation error — inject file:line + error, request fix (bounded by max_test_retries)
+            self.test_retries += 1
             _files = ", ".join(_class["affected_files"][:3]) or "unknown"
             if subtask and subtask in self.done_tasks:
                 self.done_tasks.remove(subtask)

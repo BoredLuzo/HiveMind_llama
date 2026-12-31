@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import time
 
 from core.duo.preflight import _distilled_execution_steps
 from infra import run_control
@@ -39,18 +40,23 @@ async def plan_until_approved(ctx, ps, planner_phase, **inputs):
         if (not ctx.settings.get("duo_plan_approval") or ctx.settings.get("headless")
                 or ps.planner_fallback_reason == "planner_step_skipped"):  # "Skip" is a go as well
             return
+        if ps.duo_timed_out:
+            return
         plan, answer = plan_text(ps, ctx.duo_config.chunking), ""
         if not ctx.aborted():
             question = f'Plan ready. Answer "go" to start the coder, or write what should change.\n\n{plan}'
             await run_control.initiate_pause(ctx.run_id, question)
             card = {"tool": TOOL, "question": question, "decision_id": run_control.get_decision_id(ctx.run_id)}
             _pending_approvals[str(ctx.run_id)] = {"kind": "ask", "preview": question[:300], **card}
+            _wait_t0 = time.monotonic()
             try:
                 yield await ctx.emit({"type": "agent_asking", "run_id": ctx.run_id, **card})
                 yield await ctx.emit({"type": "status", "content": "📋 Plan ready. Waiting for your go…"})
                 notify_agent_needs_input(str(ctx.run_id), "The plan is ready")
                 answer = (await run_control.wait_for_resume(ctx.run_id, timeout_s=WAIT_S)).strip()
             finally:
+                if inputs.get("_duo_deadline_at", 0) > 0:
+                    inputs["_duo_deadline_at"] += time.monotonic() - _wait_t0
                 _pending_approvals.pop(str(ctx.run_id), None)
                 run_control.cleanup_pause(ctx.run_id)
             yield await ctx.emit({"type": "agent_resumed"})

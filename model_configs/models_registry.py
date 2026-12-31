@@ -46,7 +46,8 @@ from pathlib import Path
 logger = logging.getLogger("hivemind.models_registry")
 
 _THIS_DIR = Path(__file__).resolve().parent
-_MODELS_DIR = _THIS_DIR / "models"
+_DEFAULT_MODELS_DIR = _THIS_DIR / "models"
+_MODELS_DIR = _DEFAULT_MODELS_DIR
 USER_DIR = _THIS_DIR / "user"
 _ARCH_COMPAT_FILE = _THIS_DIR / "arch_compat.json"
 
@@ -90,14 +91,16 @@ def read_file(path: Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8-sig"))  # some Windows editors put a mark in front
     if not isinstance(data, dict):
         raise ValueError("the file must hold one object in { }")
-    if not isinstance(data.get("capabilities") or {}, dict):
+    if "capabilities" in data and data["capabilities"] not in (None, []) and not isinstance(data["capabilities"], dict):
         raise ValueError('"capabilities" must be an object, for example {"realtime": true}')
-    args = data.get("server_args", ["{port}"])
-    if not isinstance(args, list) or not any("{port}" in str(arg) for arg in args):
-        raise ValueError('"server_args" must be a list with the port, for example ["--port", "{port}"]')
+    if data.get("server_args") is not None:
+        args = data["server_args"]
+        if not isinstance(args, list) or not any("{port}" in str(arg) for arg in args):
+            raise ValueError('"server_args" must be a list with the port, for example ["--port", "{port}"]')
     port = data.get("external_port")
-    if port and not (str(port).isdecimal() and 1 <= int(port) <= 65535):
-        raise ValueError('"external_port" must be a whole number from 1 to 65535')
+    if port is not None and port != "":
+        if isinstance(port, bool) or not (str(port).isdecimal() and 1 <= int(port) <= 65535):
+            raise ValueError('"external_port" must be a whole number from 1 to 65535')
     return data
 
 
@@ -942,11 +945,15 @@ def delete_user_profile(model_name: str) -> bool:
             _, slug = _validate_user_slug(clean)
         except ValueError:
             return False
-        candidate = USER_DIR / f"{slug}.json"
-        if candidate.is_file():
-            target = candidate
-
-    if target is None or not target.is_file():
+        cand = USER_DIR / f"{slug}.json"
+        if not cand.is_file():
+            return False
+        try:
+            read_file(cand)
+            return False  # valid profile belonging to another model
+        except (OSError, ValueError):
+            target = cand
+    if not target.is_file():
         return False
 
     try:

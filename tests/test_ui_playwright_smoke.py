@@ -1313,6 +1313,7 @@ def main() -> int:
                       and blocks["open"] == [True, True] and blocks["closed"] == [False, False] and blocks["own"],
                       repr((loaded, blocks))[:300])
                 page.click('button.tab[data-p="configs"]')
+                page.click("#chat-view-cfg-card summary")
                 page.select_option("#ui-thinking-blocks-sel", "open")
                 for _ in range(40):
                     if payloads.get("saved", {}).get("ui_thinking_blocks"):

@@ -488,11 +488,32 @@ async def an_answer_that_broke_off_after_a_card():
           "The zoom level is kept now." in p.tg.sent[-1]["text"], str([m["text"][:80] for m in p.tg.sent]))
 
 
+async def image_guards_and_album_leak():
+    eng = Engine()
+    p = Phone(eng)
+    await p._update({"message": {"message_id": 700, "date": int(time.time()), "caption": "/status",
+                                 "media_group_id": "cmd-alb-1",
+                                 "photo": [{"file_id": "f-cmd", "file_unique_id": "u-cmd", "width": 10, "height": 10}],
+                                 "from": {"id": OWNER}, "chat": {"id": OWNER, "type": "private"}}})
+    check("album photo with command caption does not leak gw._albums",
+          "cmd-alb-1" not in p.gw._albums, str(p.gw._albums))
+    p.gw.bridge.own_approval_pending = lambda: True
+    sent_before = len(p.tg.sent)
+    from hivemind_gateway import auth as gw_auth
+    upd = gw_auth.ParsedUpdate(
+        update_id=701, kind="message", from_id=OWNER, chat_id=OWNER, chat_type="private",
+        text="1", date=int(time.time()), is_forwarded=False, message_id=701, callback_id=None, images=("data:image/png;base64,AA==",))
+    await p.gw.start_owner_run(upd)
+    check("start_owner_run refuses image injection while approval is pending",
+          not eng.runs and len(p.tg.sent) == sent_before + 1 and "image was not sent" in p.tg.sent[-1]["text"],
+          str(p.tg.sent[sent_before:]))
+
+
 async def main():
     await an_album()
     for part in (during_a_run, the_chat_stays, answering_a_pc_run, after_a_stopped_run, effort_buttons, settings_card,
                  setup_edge_cases, after_a_restart, without_a_network, the_closing_answer, an_answer_that_broke_off,
-                 an_answer_that_broke_off_after_a_card):
+                 an_answer_that_broke_off_after_a_card, image_guards_and_album_leak):
         await asyncio.wait_for(part(), 60)
 
 asyncio.run(main())

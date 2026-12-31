@@ -170,6 +170,22 @@ def find_models_dir(cfg: dict | None = None) -> Path:
 MODELS_DIR = find_models_dir(_BOOT_CFG)
 
 
+def sync_runtime_models_dir(cfg: dict | None = None) -> Path:
+    """Update MODELS_DIR across llama_config and value-importing modules."""
+    from backend.runtime_flags import _broadcast_attr
+
+    global MODELS_DIR
+    MODELS_DIR = find_models_dir(cfg)
+    _broadcast_attr("MODELS_DIR", MODELS_DIR)
+    try:
+        import backend.llama_models as _lm
+        _lm.MODELS_DIR = MODELS_DIR
+        _lm.invalidate_caches()
+    except (ImportError, AttributeError):
+        pass
+    return MODELS_DIR
+
+
 # ── Server-Ports ──────────────────────────────────────────────────────────────
 
 # Per-instance llama ports (2026-10-01): two HiveMind copies on one machine

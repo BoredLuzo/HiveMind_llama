@@ -856,20 +856,27 @@ def _build_duo_coder_sys(ctx, has_plan: bool, has_subtasks: bool, has_explore_ct
             )
     except (AttributeError, TypeError, ValueError):
         pass
-    if has_subtasks:
-        parts.append(PROMPTS.get("duo_coder_chunking", ""))
+    if read_only:
+        parts.append(
+            "READ-ONLY MODE: inspect files with your read-only tools and answer directly "
+            "in plain text — do NOT attempt edits, writes, or shell changes."
+        )
     else:
-        parts.append(PROMPTS.get("duo_coder_no_chunk", ""))
+        if has_subtasks:
+            parts.append(PROMPTS.get("duo_coder_chunking", ""))
+        else:
+            parts.append(PROMPTS.get("duo_coder_no_chunk", ""))
     if has_explore_ctx:
         parts.append(PROMPTS.get("duo_coder_explored", ""))
     else:
         parts.append(PROMPTS.get("duo_coder_unexplored", ""))
-    if ctx.duo_config.test_feedback_chunk or ctx.duo_config.test_feedback_final:
-        parts.append(PROMPTS.get("duo_coder_auto_test", ""))
-    if ctx.duo_config.until_finished:
-        parts.append(PROMPTS.get("duo_coder_until_finished", ""))
-    if bool((getattr(ctx, "settings", None) or {}).get("duo_concise_write_thinking", False)):
-        parts.append(CONCISE_WRITE_THINKING_HINT)
+    if not read_only:
+        if ctx.duo_config.test_feedback_chunk or ctx.duo_config.test_feedback_final:
+            parts.append(PROMPTS.get("duo_coder_auto_test", ""))
+        if ctx.duo_config.until_finished:
+            parts.append(PROMPTS.get("duo_coder_until_finished", ""))
+        if bool((getattr(ctx, "settings", None) or {}).get("duo_concise_write_thinking", False)):
+            parts.append(CONCISE_WRITE_THINKING_HINT)
     sys_prompt = "\n\n".join(p for p in parts if p)
     # RUNTIME-ENV LINE (2026-09-30): DUO_CODER_BASE promises an OS/runtime
     # note "appended to this system prompt" and a workspace root "stated in

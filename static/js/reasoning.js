@@ -399,6 +399,7 @@ function toggleReasoningEffortMenu(ev) {
   if (typeof document === 'undefined') return;
   closeSidebarMainEffortMenu();
   closePlannerReasoningEffortMenu();
+  if (typeof closeComposerMenus === 'function') closeComposerMenus();
   var menu = document.getElementById('effort-menu');
   var trig = document.getElementById('effort-trigger');
   if (!menu || !trig) return;
@@ -407,6 +408,7 @@ function toggleReasoningEffortMenu(ev) {
   trig.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
   if (willOpen) {
     _renderReasoningEffortUI(S.reasoningEffort);
+    if (typeof _clampMenuToViewport === 'function') _clampMenuToViewport(menu);
   }
 }
 
@@ -944,12 +946,20 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     if (pwrap && (!ev || !ev.target || (typeof pwrap.contains === 'function' && !pwrap.contains(ev.target)))) {
       closePlannerReasoningEffortMenu();
     }
+    var cmWrap = document.getElementById('composer-mode-wrap');
+    var cwWrap = document.getElementById('composer-ws-wrap');
+    var inMode = cmWrap && ev && ev.target && typeof cmWrap.contains === 'function' && cmWrap.contains(ev.target);
+    var inWs = cwWrap && ev && ev.target && typeof cwWrap.contains === 'function' && cwWrap.contains(ev.target);
+    if (!inMode && !inWs && typeof closeComposerMenus === 'function') {
+      closeComposerMenus();
+    }
   });
   document.addEventListener('keydown', function(ev) {
     if (ev && ev.key === 'Escape') {
       closeReasoningEffortMenu();
       closeSidebarMainEffortMenu();
       closePlannerReasoningEffortMenu();
+      if (typeof closeComposerMenus === 'function') closeComposerMenus();
     }
   });
 }

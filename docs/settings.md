@@ -4,7 +4,7 @@ Generated from `settings.py` + `settings_defaults.py` (`DEFAULT_SETTINGS`) by
 `python deploy/gen_settings_docs.py` - do not edit by hand; edit the default (and
 its comment) in either file, then re-run the generator.
 
-**327 settings keys.**
+**326 settings keys.**
 
 | Key | Type | Default | UI | Note |
 |---|---|---|---|---|
@@ -22,7 +22,6 @@ its comment) in either file, then re-run the generator.
 | `automations_enabled` | bool | `True` | - | engine-owned scheduled runs (UI tab "Automations"). False is the kill switch; jobs live in automations.json, not here. |
 | `browser_internet_enabled` | bool | `False` | yes | The browser tool may open pages on the internet. Off = only local dev servers and files of the workspace. |
 | `chat_autosave_enabled` | bool | `True` | yes | UI-side only: gates the browser's chat autosave - it flushes the chat json before /stream and after edits. The engine never reads it, and that is intentional: persistence is a client decision. Listed here so the checkbox is discoverable and round-trips through… |
-| `chat_rewind_enabled` | bool | `False` | yes | Go back to before one of your messages: the chat is cut there and the files that the later runs changed can be put back. Keeps a copy of each changed file next to the chat. |
 | `constraint_mode` | bool | `True` | yes | Pipeline: later passes only fix what the critic found instead of rewriting the answer. |
 | `ctx_overrides` | object | `{...}` | yes | Context size in tokens per role or model. The agent cards write the role values. |
 | `debug_api_enabled` | bool | `False` | yes | /debug/tasks returns asyncio task stacks with file paths, /debug/models registry and filesystem internals, /thinking/debug and /budget/debug expose internals - all on an unauthenticated loopback API. Off by default; the router is not even mounted… |
@@ -108,7 +107,7 @@ its comment) in either file, then re-run the generator.
 | `duo_planner_enabled` | bool | `True` | yes | Planner on/off for the request path (server.py reads this key). DEFAULT-PLANNER: plan first. The planner shares the coder context (duo_planner_use_coder_ctx), so this costs no second model load. |
 | `duo_planner_ensure_load_timeout_s` | int | `300` | yes | Longest wait in seconds until the planner model is loaded. |
 | `duo_planner_max_steps` | int | `0` | yes | Most steps in a plan (0 = the planner decides). |
-| `duo_planner_max_tokens` | int | `8000` | yes | PLANNER-OUTPUT-BUDGET (0.99.2, user decision): visible task budget |
+| `duo_planner_max_tokens` | int | `8000` | yes | Maximum visible output token budget for the planner. |
 | `duo_planner_model` | null | `None` | yes | Own model for the planner. Empty = the coder's model. |
 | `duo_planner_thinking_budget` | int | `8000` | yes | Thinking budget of the planner. 4k was too tight for complex plans. |
 | `duo_planner_thinking_timeout_s` | int | `600` | yes | Time limit in seconds for a plan with thinking. |
@@ -130,7 +129,7 @@ its comment) in either file, then re-run the generator.
 | `duo_read_timeout` | int | `390` | yes | Longest wait in seconds for the next piece of model output during coder tool rounds. |
 | `duo_repo_memory_enabled` | bool | `True` | yes | Show the coder notes from earlier runs in the same project. |
 | `duo_rounds_balanced_cap` | int | `3` | yes | Most coder and critic rounds in Critic-Duo with the balanced profile. |
-| `duo_run_bash_build_timeout_s` | int | `600` | yes | Time limit in seconds for build and install commands in run_bash. |
+| `duo_run_bash_build_timeout_s` | int | `600` | yes | Time limit in seconds for build, install, test, and download/fetch commands in run_bash. |
 | `duo_run_timeout_critical_seconds` | int | `900` | yes | Time limit in seconds of a run with the critical profile. |
 | `duo_run_timeout_seconds` | int | `420` | yes | Time limit in seconds of a Code run when Until Finished is off. |
 | `duo_runtime_profile` | str | `balanced` | - |  |
@@ -174,7 +173,7 @@ its comment) in either file, then re-run the generator.
 | `duo_worker_slots` | int | `2` | - |  |
 | `duo_write_chars_per_token` | float | `2.5` | yes | truncated at the output-token limit (finish_reason=length -> DROPPED -> loop), coupled to the token budget: max_chars ~ budget_tokens * factor - overhead. Step; cap 3.3 (documented measured value). |
 | `duo_write_guard_enabled` | bool | `True` | yes | WRITE-GUARD duo_full: blocks write_file on existing files never seen in this run (rollback lever like duo_error_rollup / duo_pin_static_map). False = old behavior (blind write_file allowed). |
-| `duplex_enabled` | bool | `False` | yes | The microphone button holds a conversation in the Auto and Chat modes. |
+| `duplex_enabled` | bool | `False` | yes | The microphone button holds a conversation in the Chat mode. |
 | `duplex_model` | str | `` | yes | The engine for it, a model whose profile says "realtime": true. |
 | `exploration_agent` | object | `{...}` | yes | Models that read the project before planning, one entry per explorer. |
 | `git_auto_push` | bool | `False` | yes | Push after every automatic commit. |
@@ -232,7 +231,7 @@ its comment) in either file, then re-run the generator.
 | `mem_watch_enabled` | bool | `True` | yes | [MEM] commit-charge snapshots at startup/load/evict/run-end. |
 | `mode` | str | `chat` | yes | chat, auto, pipeline or code_duo. "simple" is the old name of chat. |
 | `model_capability_overrides` | object | `{}` | yes | Per model: correct what HiveMind assumes about tools, thinking or vision. |
-| `models_dir` | str | `` | - |  |
+| `models_dir` | str | `` | yes | Folder scanned for .gguf model files (empty = models/ inside HiveMind). |
 | `moe_cache_mib` | int | `0` | yes | opt-in llama.cpp --moe-cache-mib. Keeps hot MoE experts in VRAM (decode only, small batches). 0 = off. Vulkan builds can crash at load (#30697); the loader retries once without the flag. |
 | `moe_cpu_experts` | object | `{}` | yes | Per model: how many expert layers of a MoE model stay in system RAM. Empty = the model profile decides. |
 | `mtp_draft_n_max` | int | `2` | yes | Maximum speculative draft tokens per step for MTP models. |
@@ -334,4 +333,4 @@ its comment) in either file, then re-run the generator.
 | `vram_refresh_interval_s` | int | `8` | yes | UI-side only: VRAM panel refresh interval (static/app.js). The engine never reads it; listed so the postSettings key is discoverable. |
 | `websearch_auto_trigger` | bool | `True` | yes | Pipeline searches the web by itself when the question needs it. Off = only with /search. |
 | `workspace` | str | `` | yes | Project folder for Code, and for Chat when its workspace access is set to the project folder. Empty = the isolated default workspace. |
-| `workspace_force_ui` | bool | `True` | yes | On = runs always use the workspace set here. Off = a project path in the prompt can win. Chat mode ignores this. |
+| `workspace_force_ui` | bool | `True` | yes | On = all chats use the workspace set here. Off = each saved chat keeps its own workspace. Chat mode ignores this. |

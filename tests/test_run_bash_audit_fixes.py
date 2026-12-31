@@ -395,6 +395,105 @@ def test_12_quote_aware_ps_helpers() -> None:
           et._has_unquoted_token('echo "ok" 2>&1', "2>&1"))
 
 
+def test_13_win_mkdir_touch_false_positives() -> None:
+    """Audit #8: allow safe absolute brace mkdir, quoted $ touch, and comment &; still block outside."""
+    orig_plat = et.sys.platform
+    et.sys.platform = "win32"
+    try:
+        with tempfile.TemporaryDirectory(prefix="hm_rb_mt_") as td:
+            ws = Path(td)
+            outside = Path(td).parent / ("hm_rb_outside_" + ws.name)
+            # 1. mkdir -p <ws>/sub/{x,y} (braces outside quotes so bash expands them)
+            r_brace = asyncio.run(et._inline_tool_run_bash(
+                {"cmd": f'mkdir -p "{ws.as_posix()}/sub/"{{x,y}}'}, ws, str(ws)))
+            check("13a mkdir -p with workspace abs path and braces succeeds",
+                  ("[run_bash: exit 0" in r_brace or "[exit 0 - created" in r_brace)
+                  and (ws / "sub" / "x").is_dir() and (ws / "sub" / "y").is_dir(),
+                  f"res={r_brace!r}")
+            # 2. touch 'it is $5.txt'
+            r_sq = asyncio.run(et._inline_tool_run_bash(
+                {"cmd": "touch 'it is $5.txt'"}, ws, str(ws)))
+            check("13b touch with single-quoted $ succeeds",
+                  "[exit 0 - touched" in r_sq and (ws / "it is $5.txt").exists(),
+                  f"res={r_sq!r}")
+            # 3. touch a.txt # tom & jerry
+            r_cmt = asyncio.run(et._inline_tool_run_bash(
+                {"cmd": "touch a.txt # tom & jerry"}, ws, str(ws)))
+            check("13c touch with trailing comment containing & succeeds",
+                  "[exit 0 - touched" in r_cmt and (ws / "a.txt").exists(),
+                  f"res={r_cmt!r}")
+            # 4. mkdir -p <outside>/{x,y} MUST STILL be blocked
+            r_out = asyncio.run(et._inline_tool_run_bash(
+                {"cmd": f'mkdir -p "{outside.as_posix()}/"{{x,y}}'}, ws, str(ws)))
+            check("13d mkdir -p outside workspace with braces is blocked",
+                  ("mkdir error" in r_out or "PATH_OUTSIDE_WORKSPACE" in r_out) and not outside.exists(),
+                  f"res={r_out!r}")
+    finally:
+        et.sys.platform = orig_plat
+
+
+def test_14_long_command_and_explicit_timeout() -> None:
+    """Fetch/download/clone/sync commands get build timeout (600s); explicit timeout overrides and clamps."""
+    seen: list[int] = []
+
+    async def _capture_stream(cmd, timeout_s, cwd, env, line_cap=300):
+        seen.append(timeout_s)
+        return "ok", "", 0, False
+
+    with tempfile.TemporaryDirectory(prefix="hm_rb_long_to_") as td:
+        ws = Path(td)
+        with mock.patch.object(et, "_stream_proc", side_effect=_capture_stream):
+            for label, cmd in (
+                ("fetch script", "python fetch_data.py"),
+                ("curl download", "curl -O https://example.com/a.bin"),
+                ("git clone", "git clone https://example.com/r.git"),
+                ("uv sync", "uv sync"),
+                ("hf download", "hf download org/model"),
+            ):
+                seen.clear()
+                asyncio.run(et._inline_tool_run_bash({"cmd": cmd}, ws, str(ws)))
+                check(f"14a {label} uses 600s timeout", seen == [600], f"seen={seen!r}")
+
+            for label, args, expected in (
+                ("explicit 300s", {"cmd": "python slow_job.py", "timeout": 300}, 300),
+                ("clamp high", {"cmd": "python slow_job.py", "timeout": 99999}, 3600),
+                ("clamp low", {"cmd": "python slow_job.py", "timeout": 2}, 10),
+                ("bool ignored", {"cmd": "echo hi", "timeout": True}, 90),
+                ("invalid ignored", {"cmd": "echo hi", "timeout": "abc"}, 90),
+                ("plain default", {"cmd": "echo hi"}, 90),
+                ("local curl stays 90s", {"cmd": "curl http://localhost:3000/health"}, 90),
+                ("fetchUsers.js stays 90s", {"cmd": "node src/fetchUsers.js"}, 90),
+            ):
+                seen.clear()
+                asyncio.run(et._inline_tool_run_bash(args, ws, str(ws)))
+                check(f"14b {label} -> {expected}s", seen == [expected], f"seen={seen!r}")
+
+
+def test_15_missing_cwd_fallback_and_lock() -> None:
+    """When workspace is deleted: unlocked falls back to parent cwd; locked refuses RUN_BASH_CWD_MISSING."""
+    with tempfile.TemporaryDirectory(prefix="hm_rb_mcwd_") as td:
+        missing = Path(td) / "gone_ws"
+        # Unlocked: echo ok runs in parent dir and notes the missing workspace
+        r_echo = asyncio.run(et._inline_tool_run_bash({"cmd": "echo ok"}, missing, None))
+        check("15a unlocked missing cwd runs echo ok with note",
+              "[run_bash: exit 0]" in r_echo
+              and "ok" in r_echo
+              and "did not exist; ran in" in r_echo,
+              f"res={r_echo!r}")
+        # Unlocked: recreating the deleted workspace succeeds
+        r_mk = asyncio.run(et._inline_tool_run_bash(
+            {"cmd": f'mkdir -p "{missing.as_posix()}"'}, missing, None))
+        check("15b unlocked missing cwd allows mkdir to recreate workspace",
+              ("[run_bash: exit 0" in r_mk or "[exit 0 - created" in r_mk) and missing.is_dir(),
+              f"res={r_mk!r}")
+        missing.rmdir()
+        # Locked: refuse to run outside the workspace lock
+        r_lock = asyncio.run(et._inline_tool_run_bash({"cmd": "echo ok"}, missing, str(missing)))
+        check("15c locked missing cwd returns RUN_BASH_CWD_MISSING",
+              "RUN_BASH_CWD_MISSING" in r_lock and "no longer exists" in r_lock,
+              f"res={r_lock!r}")
+
+
 def main() -> int:
     test_1_drive_path_rewrite_preserves_sed_grep_awk()
     test_2_stream_proc_head_tail_banner()
@@ -408,6 +507,9 @@ def main() -> int:
     test_10_preserve_leading_indent_on_line1()
     test_11_grep_no_match_not_error()
     test_12_quote_aware_ps_helpers()
+    test_13_win_mkdir_touch_false_positives()
+    test_14_long_command_and_explicit_timeout()
+    test_15_missing_cwd_fallback_and_lock()
     return h.finish("run_bash_audit_fixes")
 
 

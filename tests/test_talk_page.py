@@ -290,6 +290,7 @@ def the_card(page, engine: TalkEngine) -> None:
         return page.text_content("#duplex-status") or ""
 
     page.click(".tab:has-text('Configs')")
+    page.click("#voice-card summary")
     page.click("#duplex-setup summary")
     page.fill("#duplex-name", "second")
     page.fill("#duplex-port", str(engine.port))

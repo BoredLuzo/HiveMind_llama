@@ -2306,8 +2306,8 @@ def _enforce_read_write_guards(
                     f"Action: write_file BLOCKED on '{raw_path}'\n"
                     f"Reason: File has not been read in this session.\n"
                     f"Fix: Call read_file('{raw_path}') first, then use edit_file to modify it.\n"
-                    f"Note: This file already exists. write_file is only for creating "
-                    f"NEW files — use edit_file (old_text/new_text) to modify it instead."
+                    f"Note: Read existing files with read_file first (prefer edit_file for "
+                    f"targeted changes, or write_file after reading for a full rewrite)."
                 )
             return _normalize_meta_paths(
                 f"[TOOL_ERROR: READ_REQUIRED]\n"
@@ -2369,8 +2369,8 @@ def _enforce_read_write_guards(
                 f"(only a symbol index may have been in context — not its content).\n"
                 f"Fix: Call read_file('{raw_path}') first, then modify it with "
                 f"edit_file(path, old_text, new_text) or apply_patch.\n"
-                f"Note: write_file with full content is only for creating NEW files.\n"
-                f"      To disable this guard set duo_write_guard_enabled=false."
+                f"Note: Read existing files with read_file first (prefer edit_file for "
+                f"targeted changes, or write_file after reading for a full rewrite)."
             )
     elif name == "apply_patch" and (args.get("patch") or args.get("diff")):
         _guard_active_ap = (not _is_external_dispatch() and _read_guard_enabled()
@@ -2434,7 +2434,7 @@ def _enforce_read_write_guards(
                     f"[SKIP: '{args.get('path')}' already read in this session. "
                     f"The full content is in your context above. "
                     f"Do NOT call read_file on this path again. "
-                    f"Use edit_file or write_file directly.]"
+                    f"Use the content already in context instead of re-reading.]"
                 )
                 _record_read_file_stat(_rp_str, len(_skip_msg))
                 return _skip_msg

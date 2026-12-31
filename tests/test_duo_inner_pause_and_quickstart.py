@@ -279,6 +279,29 @@ def _run_contract_checks() -> None:
           "Chat (Recommended)" in qs_html_part
           and "Auto (Recommended)" not in qs_html_part
           and "if (_qsFirstRun) curMode = 'simple';" in qs_js)
+    check("quickstart 1.9 includes Models Folder scan, GPU Auto-Pick, Workspace chips, Chunking, Browser internet, and Duplex",
+          all(el in qs_html_part for el in (
+              'id="qs-models-dir-details"',
+              'id="qs-models-dir"',
+              'id="qs-scan-gguf-btn"',
+              'id="qs-autopick-btn"',
+              'id="qs-ws-chips"',
+              'id="qs-chunking"',
+              'id="qs-browser-internet"',
+              'id="qs-duplex-enabled"',
+              'id="qs-duplex-model"',
+              'so the Git panel can restore your files',
+          ))
+          and "function qsAutoPickModels(" in qs_js
+          and "function _qsApplyFirstRunDetectedVram(" in qs_js
+          and "function qsEnableChatProjectAccess(" in qs_js
+          and "_rememberKnownWorkspace(wsVal)" in qs_js
+          and "patch.duo_planner_enabled = true" in qs_js
+          and "duplex_enabled:" in qs_js
+          and "browser_internet_enabled:" in qs_js)
+    from backend import llama_config as _lc_mod
+    check("llama_config exposes sync_runtime_models_dir for live models_dir updates",
+          callable(getattr(_lc_mod, "sync_runtime_models_dir", None)))
 
     css = (ROOT / "static" / "style.css").read_text(encoding="utf-8", errors="replace")
     qs_css_part = css.split("/* Quick-Start Onboarding Modal", 1)[-1]

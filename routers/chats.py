@@ -1050,15 +1050,24 @@ async def update_chat(chat_id: str, req: Request):
         if _ws_raw:
             _ws_exp = Path(_ws_raw).expanduser()
             if not _ws_exp.is_dir():
-                logger.warning(
-                    "[CHATS-GUARD] workspace '%s' does not exist - rejected "
-                    "(previous value stays active)", _ws_raw[:120],
-                )
-                return JSONResponse({
-                    "error": f"Workspace path does not exist: {_ws_raw}",
-                }, status_code=400)
-            _ws_raw = str(_ws_exp)
-        data["workspace"] = _ws_raw
+                if "messages" in data:
+                    logger.warning(
+                        "[CHATS-GUARD] workspace '%s' does not exist - keeping previous value so messages still save",
+                        _ws_raw[:120],
+                    )
+                    data.pop("workspace", None)
+                else:
+                    logger.warning(
+                        "[CHATS-GUARD] workspace '%s' does not exist - rejected "
+                        "(previous value stays active)", _ws_raw[:120],
+                    )
+                    return JSONResponse({
+                        "error": f"Workspace path does not exist: {_ws_raw}",
+                    }, status_code=400)
+            else:
+                data["workspace"] = str(_ws_exp)
+        else:
+            data["workspace"] = _ws_raw
     now = datetime.now().isoformat(timespec="seconds")
 
     # ATOMIC UPDATE (2026-10-03 review fix): load, mutate and save under
@@ -1133,18 +1142,19 @@ async def rewind_chat(chat_id: str, req: Request):
     """Cut the chat before its user message number `nth` (from 0), sent at
     `at`; `files`: also put back what the runs from there on changed."""
     from core import chat_rewind
-    from infra.run_control import get_active_chat_run, get_active_top_run_id
+    from infra.run_control import get_active_chat_run, get_active_top_run_id, get_top_run_lock
     if not _CHAT_ID_RE.fullmatch(chat_id):
         return JSONResponse({"error": "invalid chat_id"}, status_code=400)
     data = await req.json()
     at, nth = data.get("at"), data.get("nth")
     if type(at) is not int or type(nth) is not int or nth < 0:
         return JSONResponse({"error": "at and nth must be numbers"}, status_code=400)
+    await asyncio.to_thread(_ensure_cache)
     if get_active_chat_run(chat_id):
         return JSONResponse({"error": "A run is working in this chat. Stop it first."}, status_code=409)
-    if data.get("files") and get_active_top_run_id():
+    _with_files = bool(data.get("files"))
+    if _with_files and (get_active_top_run_id() or get_top_run_lock().locked()):
         return JSONResponse({"error": "Another chat is working. Wait for it or stop it, then go back."}, status_code=409)
-    await asyncio.to_thread(_ensure_cache)
 
     def _cut():
         with _get_chat_save_lock(chat_id):
@@ -1160,15 +1170,25 @@ async def rewind_chat(chat_id: str, req: Request):
                 chat_rewind.forget_after_cut(chat_id, at)
             return {"prompt": str(msgs[i].get("content") or ""), "conflict": bool(saved.get("conflict"))}
 
+    if _with_files:
+        async with get_top_run_lock():
+            if get_active_chat_run(chat_id):
+                return JSONResponse({"error": "A run is working in this chat. Stop it first."}, status_code=409)
+            if get_active_top_run_id():
+                return JSONResponse({"error": "Another chat is working. Wait for it or stop it, then go back."}, status_code=409)
+            cut = await asyncio.to_thread(_cut)
+            if cut is None:
+                return JSONResponse({"error": "This message is not in the saved chat."}, status_code=404)
+            if cut["conflict"]:
+                return JSONResponse({"error": "The chat changed elsewhere. Open it again."}, status_code=409)
+            files = await asyncio.to_thread(chat_rewind.restore_files, chat_id, at)
+            return {"ok": True, "prompt": cut["prompt"], **files}
     cut = await asyncio.to_thread(_cut)
     if cut is None:
         return JSONResponse({"error": "This message is not in the saved chat."}, status_code=404)
     if cut["conflict"]:
         return JSONResponse({"error": "The chat changed elsewhere. Open it again."}, status_code=409)
-    files = {"restored": [], "left": []}
-    if data.get("files"):
-        files = await asyncio.to_thread(chat_rewind.restore_files, chat_id, at)
-    return {"ok": True, "prompt": cut["prompt"], **files}
+    return {"ok": True, "prompt": cut["prompt"], "restored": [], "left": []}
 
 
 @router.delete("/{chat_id}")
@@ -1185,25 +1205,37 @@ async def delete_chat(chat_id: str):
     chat = await asyncio.to_thread(_pop_chat)
     if chat:
         def _delete_files():
-            try:
+            from core import chat_rewind
+            with _get_chat_save_lock(chat_id), chat_rewind._lock_for(chat_id):
                 p = Path(chat.get("_file", "")) if chat.get("_file") else None
-                if p and p.exists():
-                    p.unlink()
-                if p:
-                    ctx_p = p.with_suffix(".context.json")
-                    if ctx_p.exists():
-                        ctx_p.unlink()
-                    _ctx_interrupted_cache.pop(str(ctx_p), None)
-                _bdir = _blob_dir(chat_id)
-                shutil.rmtree(_bdir, ignore_errors=True)
-                _blob_size_cache.pop(str(_bdir), None)
                 try:
-                    from context.chat import clear_chat_images as _clear_imgs
-                    _clear_imgs(chat_id)
-                except (ImportError, OSError):
+                    if p and p.exists():
+                        p.unlink()
+                except OSError as exc:
+                    return str(exc)
+                try:
+                    if p:
+                        ctx_p = p.with_suffix(".context.json")
+                        if ctx_p.exists():
+                            ctx_p.unlink()
+                        _ctx_interrupted_cache.pop(str(ctx_p), None)
+                    _bdir = _blob_dir(chat_id)
+                    shutil.rmtree(_bdir, ignore_errors=True)
+                    _blob_size_cache.pop(str(_bdir), None)
+                    try:
+                        from context.chat import clear_chat_images as _clear_imgs
+                        _clear_imgs(chat_id)
+                    except (ImportError, OSError):
+                        pass
+                except OSError:
                     pass
-            except OSError:
-                pass
+                return None
 
-        await asyncio.to_thread(_delete_files)
+        err = await asyncio.to_thread(_delete_files)
+        if err:
+            def _restore_chat():
+                with _cache_lock:
+                    _chats_cache[chat_id] = chat
+            await asyncio.to_thread(_restore_chat)
+            return JSONResponse({"ok": False, "error": f"Could not delete chat: {err}"}, status_code=500)
     return {"ok": True}

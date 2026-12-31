@@ -383,21 +383,30 @@ async function renderBaseConfigs() {
 
 // The form shows what the role uses now. Saving keeps the fields that were not touched.
 async function loadLearnedForm() {
-  var model = cfgState.currentModel, agent = document.getElementById('cfg-agent-sel').value;
+  cfgState.learned = null;
+  var selEl = document.getElementById('cfg-agent-sel');
+  var model = cfgState.currentModel, agent = selEl ? selEl.value : '';
   if (!model || !agent) return;
-  var d = await (await fetch('/model_configs/learned/' + encodeURIComponent(model) + '/' + agent)).json();
-  if (model !== cfgState.currentModel || agent !== document.getElementById('cfg-agent-sel').value) return;  // changed meanwhile
-  var own = d.is_learned ? d.config : {}, now = Object.assign({temperature: 0.3, max_tokens: 400}, d.base, own);
-  var show = function(id, value) {
-    var el = document.getElementById(id);
-    el.value = value;
-    el.dispatchEvent(new Event('input'));
-    return el.value;  // a slider rounds
-  };
-  cfgState.learned = {model: model, agent: agent, own: own, shown: {
-    temperature: show('lcfg-temp-sl', now.temperature), max_tokens: show('lcfg-tok-sl', now.max_tokens)}};
-  show('lcfg-prompt', own.system_prompt_override || '');
-  show('lcfg-notes', own.notes || '');
+  try {
+    var res = await fetch('/model_configs/learned/' + encodeURIComponent(model) + '/' + encodeURIComponent(agent));
+    if (!res.ok) return;
+    var d = await res.json();
+    if (model !== cfgState.currentModel || !selEl || agent !== selEl.value) return;  // changed meanwhile
+    var own = d.is_learned ? d.config : {}, now = Object.assign({temperature: 0.3, max_tokens: 400}, d.base, own);
+    var show = function(id, value) {
+      var el = document.getElementById(id);
+      if (!el) return '';
+      el.value = value;
+      el.dispatchEvent(new Event('input'));
+      return el.value;  // a slider rounds
+    };
+    cfgState.learned = {model: model, agent: agent, own: own, shown: {
+      temperature: show('lcfg-temp-sl', now.temperature), max_tokens: show('lcfg-tok-sl', now.max_tokens)}};
+    show('lcfg-prompt', own.system_prompt_override || '');
+    show('lcfg-notes', own.notes || '');
+  } catch (e) {
+    console.warn('[learned] loadLearnedForm failed:', e);
+  }
 }
 
 async function renderLearnedConfigs(model) {
@@ -455,7 +464,10 @@ async function renderLearnedConfigs(model) {
 
 async function saveLearned() {
   var form = cfgState.learned;
-  if (!form) { alert('No model selected.'); return; }
+  var curAgent = document.getElementById('cfg-agent-sel');
+  if (!form || form.model !== cfgState.currentModel || !curAgent || form.agent !== curAgent.value) {
+    alert('Wait until the role settings finish loading.'); return;
+  }
   var model = form.model, agent = form.agent, payload = Object.assign({}, form.own);
   var temp   = document.getElementById('lcfg-temp-sl').value;
   var tokens = document.getElementById('lcfg-tok-sl').value;
@@ -1213,7 +1225,7 @@ function _skillsUrl(base) {
 }
 
 function refreshAllSkillsUIs(skipListId) {
-  ['skills-list', 'skills-list-soul', 'skills-list-models'].forEach(function(id) {
+  ['skills-list', 'skills-list-soul'].forEach(function(id) {
     if (id === skipListId) return;
     const el = document.getElementById(id);
     if (!el) return;
@@ -1528,11 +1540,16 @@ function openSkillsPage() {
   if (btn) setSoulTab('skills', btn);
 }
 
-// The Models tab has the same list; it loads when the tab opens.
-document.addEventListener('DOMContentLoaded', function() {
-  const mt = document.querySelector('.tab[data-p="models"]');
-  if (mt) mt.addEventListener('click', function() { loadSkillsUI('skills-list-models'); });
-});
+function openAgentsSkills() {
+  if (document.body.classList.contains('sidebar-collapsed')) {
+    if (typeof toggleSidebar === 'function') toggleSidebar();
+    else document.body.classList.remove('sidebar-collapsed');
+  }
+  const tab = document.querySelector('.tab[data-p="agents"]');
+  if (tab) tab.click();
+  const el = document.getElementById('skills-list');
+  if (el && el.scrollIntoView) el.scrollIntoView({behavior: 'smooth', block: 'center'});
+}
 
 // key: 'enabled' (the skill is on) or 'auto' (added by its trigger)
 async function toggleSkill(el, name, key) {
@@ -1555,7 +1572,7 @@ async function toggleSkill(el, name, key) {
     const data = await r.json();
     if (!data.ok) { revert(); showInfo('⚠ Skill toggle failed'); }
     else {
-      const host = el.closest ? el.closest('#skills-list, #skills-list-soul, #skills-list-models') : null;
+      const host = el.closest ? el.closest('#skills-list, #skills-list-soul') : null;
       refreshAllSkillsUIs(host ? host.id : undefined);
     }
   } catch (e) {

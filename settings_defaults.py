@@ -47,9 +47,9 @@ DEFAULT_SETTINGS = {
     # A) WORKSPACE & BASICS
     # ════════════════════════════════════════════════════════════════════════
     "workspace":               "",  # Project folder for Code, and for Chat when its workspace access is set to the project folder. Empty = the isolated default workspace.
-    "workspace_force_ui":      True,  # On = runs always use the workspace set here. Off = a project path in the prompt can win. Chat mode ignores this.
+    "workspace_force_ui":      True,  # On = all chats use the workspace set here. Off = each saved chat keeps its own workspace. Chat mode ignores this.
     "server_port":             8001,
-    "models_dir":              "",
+    "models_dir":              "",  # Folder scanned for .gguf model files (empty = models/ inside HiveMind).
     "agents":                  DEFAULT_AGENT_CFG,  # Model, temperature, output budget and thinking per role. The agent cards edit this.
     # CARD-BOOKKEEPING (written by the agent-card save path; read by presets)
     "agents_user_model_choice": {},
@@ -231,7 +231,7 @@ DEFAULT_SETTINGS = {
     "duo_until_finished_max_hours": 24,
     "duo_rounds_balanced_cap": 3,  # Most coder and critic rounds in Critic-Duo with the balanced profile.
     "duo_read_timeout":        390,  # Longest wait in seconds for the next piece of model output during coder tool rounds.
-    "duo_run_bash_build_timeout_s": 600,  # Time limit in seconds for build and install commands in run_bash.
+    "duo_run_bash_build_timeout_s": 600,  # Time limit in seconds for build, install, test, and download/fetch commands in run_bash.
     "duo_llm_slow_timeout_s":  300,  # Longest wait in seconds for model output in Chat, critic and vision calls.
     "duo_max_tool_rounds_runtime_cap": 300,  # Upper limit for tool rounds of a run when Until Finished is off.
     "duo_max_tool_rounds":     64,  # Tool rounds of a run when Until Finished is off (the balanced profile uses 70 % of it).
@@ -335,7 +335,7 @@ DEFAULT_SETTINGS = {
     "duo_planner_max_steps":   0,  # Most steps in a plan (0 = the planner decides).
     "duo_thinking_per_chunk":  False,  # Think again before each step when the plan runs in chunks.
     "disable_thinking_in_planner": False,  # Planner does not think unless Planner Thinking is on.
-    # PLANNER-OUTPUT-BUDGET (0.99.2, user decision): visible task budget
+    # Maximum visible output token budget for the planner.
     "duo_planner_max_tokens":  8000,
     # Planner on/off for the request path (server.py reads this key).
     # DEFAULT-PLANNER: plan first. The planner shares the coder context
@@ -555,7 +555,7 @@ DEFAULT_SETTINGS = {
     "stt_custom_url":           "",
     "stt_custom_model":         "",  # Model name sent to the custom speech-to-text server. Empty = whisper-1.
     # --- Voice: duplex, a spoken conversation with an engine that hears and speaks itself ---
-    "duplex_enabled":           False,  # The microphone button holds a conversation in the Auto and Chat modes.
+    "duplex_enabled":           False,  # The microphone button holds a conversation in the Chat mode.
     "duplex_model":             "",  # The engine for it, a model whose profile says "realtime": true.
     # --- Voice: text-to-speech (Pocket TTS, Underdog Woof, Active Audio Slot, or Custom HTTP) ---
     # Opt-in like STT: nothing starts until tts_enabled is on.
@@ -622,7 +622,6 @@ DEFAULT_SETTINGS = {
     "duo_websearch_max_calls": 20,  # Most web searches per run.
     "duo_install_max_calls":   3,  # Most package installs per run.
     "duo_websearch_timeout_seconds": 20,  # Time limit in seconds for one web search (5 to 60).
-    "chat_rewind_enabled":     False,  # Go back to before one of your messages: the chat is cut there and the files that the later runs changed can be put back. Keeps a copy of each changed file next to the chat.
     "browser_internet_enabled": False,  # The browser tool may open pages on the internet. Off = only local dev servers and files of the workspace.
 
     # ════════════════════════════════════════════════════════════════════════
@@ -903,7 +902,6 @@ SETTINGS_INTERNAL_KEYS = frozenset({
     "duo_caps",
     "duo_runtime_profile",
     "duo_worker_slots",
-    "models_dir",
     "prefetch_agent_avgs",
     "safe_profile_matrix_file",
     "safe_profile_policy",
@@ -920,6 +918,7 @@ SETTINGS_SCHEMA_EXCLUDED_KEYS = SETTINGS_INTERNAL_KEYS | frozenset({
 # Compact UI schema metadata overrides for Advanced/Engine settings and toggles.
 # Keys not listed here infer type/default/description/group cleanly from DEFAULT_SETTINGS.
 SETTINGS_UI_META = {
+    "models_dir": {"group": "engine", "apply_mode": "live"},
     "llama_kv_cache_type": {"group": "engine", "apply_mode": "next_load", "choices": ["q4_0", "q8_0", "f16"]},
     "llama_max_slots": {"group": "engine", "apply_mode": "restart", "min": 1, "max": 8, "step": 1},
     "llama_gpu_device": {"group": "engine", "apply_mode": "next_load", "min": 0, "max": 16, "step": 1},

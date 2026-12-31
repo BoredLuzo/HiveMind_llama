@@ -793,9 +793,11 @@ function _apEnsureBottomPin() {
 // during a pause loses the SSE stream, but the run keeps waiting
 // server-side. The run ID survives in sessionStorage, the card
 // re-renders and the decision reaches the waiting gate.
-if (typeof sessionStorage !== 'undefined') {
-  try { S.currentRunId = S.currentRunId || sessionStorage.getItem('hm_run_id') || ''; } catch (e) {}
-}
+try {
+  if (typeof sessionStorage !== 'undefined') {
+    S.currentRunId = S.currentRunId || sessionStorage.getItem('hm_run_id') || '';
+  }
+} catch (e) {}
 if (typeof document !== 'undefined') {
   setInterval(function() {
   if (document.hidden || !S.currentRunId) return;
@@ -1461,8 +1463,13 @@ function _perfOnDone(d) {
 // RETRY (2026-08-31): resend the last prompt — used by the retry button
 // on error/abort runs. Rebuilds the user bubble and calls sendMsg().
 function _retryLastPrompt() {
-  var _lp = S.lastPrompt;
-  if (!_lp || S.streaming) return;
+  var _lp = S.lastPrompt || '';
+  var _lImgs = Array.isArray(S.lastPromptImgs) ? S.lastPromptImgs.slice() : [];
+  var _lAud = Array.isArray(S.lastPromptAudio) ? S.lastPromptAudio.slice() : [];
+  if ((!_lp && !_lImgs.length && !_lAud.length) || S.streaming) return;
+  S.pendingImgs = _lImgs;
+  S.pendingAudio = _lAud;
+  if (typeof renderImgPreview === 'function') renderImgPreview();
   var _inp = document.getElementById('input');
   if (_inp) { _inp.value = _lp; }
   sendMsg();
@@ -1472,8 +1479,10 @@ function _retryLastPrompt() {
 // clears session/DOM via newChat() (S.lastPrompt stays preserved)
 // and then sends again. Help after errors with broken context.
 async function _retryLastPromptNewChat() {
-  var _lp = S.lastPrompt;
-  if (!_lp || S.streaming) return;
+  var _lp = S.lastPrompt || '';
+  var _lImgs = Array.isArray(S.lastPromptImgs) ? S.lastPromptImgs.slice() : [];
+  var _lAud = Array.isArray(S.lastPromptAudio) ? S.lastPromptAudio.slice() : [];
+  if ((!_lp && !_lImgs.length && !_lAud.length) || S.streaming) return;
   // A first-turn failure has no context to reset. Retrying in a new chat
   // only created duplicate one-message history entries; reuse the chat.
   var _hasAssistant = (S.currentChatMessages || []).some(function(m) {
@@ -1485,6 +1494,9 @@ async function _retryLastPromptNewChat() {
   await newChat();
   S.currentChatWorkspace = _ws;  // the same project, not the one of the setting
   showRunWorkspace();
+  S.pendingImgs = _lImgs;
+  S.pendingAudio = _lAud;
+  if (typeof renderImgPreview === 'function') renderImgPreview();
   var _inp = document.getElementById('input');
   if (_inp) { _inp.value = _lp; }
   sendMsg();
@@ -1497,7 +1509,7 @@ async function _retryLastPromptNewChat() {
 async function _runCheckBlocks() {
   var problems = [];
   try {
-    if (!S._lastSettings) await loadSettings();  // the page is still starting
+    if (!S._settingsLoaded) await loadSettings();  // the page is still starting
     if (typeof flushQueuedSettingsNow === 'function') await flushQueuedSettingsNow();
     var ws = (typeof _gitWs === 'function') ? _gitWs() : (S.workspace || '');
     var r = await fetch('/run/preflight?mode=' + encodeURIComponent(S.mode || 'auto')
@@ -1594,6 +1606,7 @@ async function sendMsg() {
   }
 
   _readAloudStop();  // the answer before
+  document.querySelectorAll('.rewind-card').forEach(function(c) { c.remove(); });
   const imgs = S.pendingImgs.slice();
   const audioClips = (S.pendingAudio || []).slice();
   S.pendingImgs = [];
@@ -1612,7 +1625,9 @@ async function sendMsg() {
     el.id = '';
   });
   S.lastPrompt = txt;
-  addUserMsg(txt || (audioClips.length ? '\uD83C\uDFA4 Audio clip' : ''), imgs);
+  S.lastPromptImgs = imgs.slice();
+  S.lastPromptAudio = audioClips.slice();
+  const _promptTs = addUserMsg(txt || (audioClips.length ? '\uD83C\uDFA4 Audio clip' : ''), imgs);
 
   S.streaming = true;
   S.currentRunId = null;
@@ -1628,7 +1643,7 @@ async function sendMsg() {
   S._routeMultiAgent = false;
   S._lastRunStats = null;   // RUN-STATS: a new run must never inherit the old line
   if (S._runAbortCtrl) { S._runAbortCtrl.abort(); }
-  S._runAbortCtrl = new AbortController();
+  const _runAbortCtrl = (S._runAbortCtrl = new AbortController());
   _perfResetRuntimeState();
   _perfRender(false);
   // send button stays clickable while streaming — clicking it queues the
@@ -1750,11 +1765,13 @@ async function sendMsg() {
     }
 
     if (S.duoWebsearch) checkWebsearchStatus(true);
+    if (_runAbortCtrl.signal.aborted) return;
     const res = await fetch('/stream', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      signal: S._runAbortCtrl ? S._runAbortCtrl.signal : undefined,
+      signal: _runAbortCtrl.signal,
       body: JSON.stringify({
         q: txt,
+        prompt_ts: _promptTs,
         flush_ok: _flushOk,
         dom_messages: _flushOk ? undefined : S.currentChatMessages,
         images: imgs.map(function(i) { return i.b64; }),

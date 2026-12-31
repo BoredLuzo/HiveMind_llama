@@ -468,6 +468,19 @@ def cleanup_pause_state(run_id: str) -> None:
     _ABORT_DURING_PAUSE_SIGNALS.pop(run_id, None)
 
 
+def wake_loading_slots_for_run(run_id: str) -> None:
+    """Wake any model slot currently loading for the aborted active top-level run."""
+    if not run_id or run_id != _active_top_run_id:
+        return
+    try:
+        from backend.llama_server_manager import manager as _lsm
+        for _s in getattr(_lsm, "_slots", ()) or ():
+            if getattr(_s, "_loading", False) and getattr(_s, "_wait_abort_ev", None) is not None:
+                _s.abort_wait()
+    except (ImportError, AttributeError, RuntimeError):
+        pass
+
+
 async def abort_chat_run(chat_id: str) -> str:
     """Atomically set chat abort event and signal any currently claimed run_id."""
     cid = str(chat_id or "")
@@ -486,6 +499,7 @@ async def abort_chat_run(chat_id: str) -> str:
                 run_ev.set()
             if is_pause_pending(active_rid) and pause_abort_signal_pending(active_rid):
                 signal_abort_during_pause(active_rid)
+            wake_loading_slots_for_run(active_rid)
         return active_rid
 
 

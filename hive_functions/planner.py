@@ -57,7 +57,7 @@ _PLAN_OVERRUN_LINE = re.compile(
 _PLAN_HOLD_CHARS = 96  # withhold window so the marker is seen before streaming
 
 
-_TAG_START_RE = re.compile(r"(?:</?(?:t(?:h(?:i(?:nk?)?)?)?)?)?\Z")
+_TAG_START_RE = re.compile(r"(?:</?(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)?)?\Z", re.IGNORECASE)
 
 
 def _plan_overrun_index(full: str, committed_len: int) -> int | None:
@@ -1125,19 +1125,31 @@ async def _llm_stream(
                         cont_tok = cont_tok[:len(cont_tok) - len(_tag_start)]
                         if not cont_tok:
                             continue
-                        if "<think" in cont_tok:
-                            in_think = True
+                        if not in_think:
+                            _open_m = re.search(r"<think", cont_tok, re.IGNORECASE)
+                            if _open_m:
+                                _open_idx = _open_m.start()
+                                _pre_plan = cont_tok[:_open_idx]
+                                cont_tok = cont_tok[_open_idx:]
+                                in_think = True
+                                if _pre_plan:
+                                    _plan_hold += _pre_plan
                         if in_think:
-                            thinking_chunks.append(cont_tok)
-                            _think_chars += len(cont_tok)
+                            _end_m = re.search(r"</think(?:ing)?>", cont_tok, re.IGNORECASE)
+                            _tk_part = cont_tok[:_end_m.end()] if _end_m else cont_tok
+                            thinking_chunks.append(_tk_part)
+                            _think_chars += len(_tk_part)
                             if emit_fn:
                                 try:
-                                    await emit_fn({"type": "planner_thinking_token", "content": cont_tok})
+                                    await emit_fn({"type": "planner_thinking_token", "content": _tk_part})
                                 except Exception as _e:
                                     logger.debug("[PLANNER] thinking token emit skipped: %s", _e)
-                            if "</think" in cont_tok:
+                            if not _end_m:
+                                cont_tok = ""
+                            else:
                                 in_think = False
-                        else:
+                                cont_tok = cont_tok[_end_m.end():]
+                        if cont_tok:
                             # PLANNER-OVERRUN-GUARD: withhold a short tail, cut the
                             # plan if the model starts an "Implementation" section.
                             _plan_hold += cont_tok
@@ -1172,7 +1184,7 @@ async def _llm_stream(
                     if (
                         _think_cap_est > 0
                         and not content_chunks
-                        and not _plan_hold
+                        and not _plan_hold.strip()
                         and (_think_chars // 3) > _think_cap_est
                     ):
                         logger.warning(

@@ -31,7 +31,6 @@ from core.state import (
 )
 from core.duo_config import DuoConfig
 from core.run_context import RunContext
-from settings import load_settings
 from tools.workspace import new_transaction
 from core.stream import run_stream_orchestrated
 
@@ -164,6 +163,7 @@ async def run_stream(
     request_workspace: str = "",
     agentic_force: bool = False,
     audio: list | None = None,
+    prompt_ts: int = 0,
 ):
     """Serialize top-level runs so concurrent triggers do not thrash slot caches."""
     from infra.run_control import (
@@ -180,9 +180,15 @@ async def run_stream(
         _run_id_seen = ""
         _rewind_at = 0
         _run_files = new_transaction()  # every part of the run notes in it what it found
-        if chat_id and load_settings().get("chat_rewind_enabled"):
-            _rewind_at = await asyncio.to_thread(chat_rewind.prompt_time, chat_id)
         try:
+            if chat_id:
+                if prompt_ts and int(prompt_ts) > 0:
+                    _rewind_at = int(prompt_ts)
+                else:
+                    try:
+                        _rewind_at = await asyncio.to_thread(chat_rewind.prompt_time, chat_id)
+                    except (OSError, ValueError, TypeError, KeyError, AttributeError) as _rw_err:
+                        logger.warning("[REWIND] prompt_time failed: %s", _rw_err)
             _locked_stream = _run_stream_locked(
                 user_input,
                 images,
@@ -211,31 +217,33 @@ async def run_stream(
                             pass
                     yield _ev
         finally:
-            _rid_cleanup = _run_id_seen or get_active_top_run_id()
-            set_active_top_run_id("")
-            if _rid_cleanup:
-                _unregister_abort(_rid_cleanup)
-            if _rewind_at and chat_id:
-                try:
-                    chat_rewind.keep_run(chat_id, _rewind_at, _run_files.run_start)
-                except (OSError, ValueError, TypeError, KeyError, AttributeError) as _rw_err:  # the answer matters more
-                    logger.warning("[REWIND] this run cannot be taken back: %s", _rw_err)
             try:
-                from tools.browser import (
-                    close_browser as _close_browser,
-                    is_browser_open as _is_browser_open,
-                )
-                if _is_browser_open():
-                    _close_fut = asyncio.ensure_future(asyncio.to_thread(_close_browser, 5.0))
-                    _close_fut.add_done_callback(
-                        lambda f: f.exception() if not f.cancelled() else None
-                    )
+                if _rewind_at and chat_id:
                     try:
-                        await asyncio.shield(_close_fut)
-                    except asyncio.CancelledError:
-                        raise
-            except (ImportError, OSError, RuntimeError, TimeoutError):
-                pass
+                        await asyncio.to_thread(chat_rewind.keep_run, chat_id, _rewind_at, _run_files.run_start)
+                    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as _rw_err:  # the answer matters more
+                        logger.warning("[REWIND] this run cannot be taken back: %s", _rw_err)
+            finally:
+                _rid_cleanup = _run_id_seen or get_active_top_run_id()
+                set_active_top_run_id("")
+                if _rid_cleanup:
+                    _unregister_abort(_rid_cleanup)
+                try:
+                    from tools.browser import (
+                        close_browser as _close_browser,
+                        is_browser_open as _is_browser_open,
+                    )
+                    if _is_browser_open():
+                        _close_fut = asyncio.ensure_future(asyncio.to_thread(_close_browser, 5.0))
+                        _close_fut.add_done_callback(
+                            lambda f: f.exception() if not f.cancelled() else None
+                        )
+                        try:
+                            await asyncio.shield(_close_fut)
+                        except asyncio.CancelledError:
+                            raise
+                except (ImportError, OSError, RuntimeError, TimeoutError):
+                    pass
 
 
 async def _run_stream_locked(
@@ -254,6 +262,7 @@ async def _run_stream_locked(
     request_workspace: str = "",
     agentic_force: bool = False,
     audio: list | None = None,
+    prompt_ts: int = 0,
 ):
     # CYCLE-BREAK (2026-11-05): category-A names come from their home
     # modules now — server only re-exported them. The 15 real server-owned

@@ -310,8 +310,8 @@ async def set_vram_budget(req: Request):
         gb = float(gb)
     except (ValueError, TypeError):
         return {"ok": False, "error": f"Invalid value: {gb}"}
-    if not (1.0 <= gb <= 96.0):
-        return {"ok": False, "error": f"Value outside 1-96 GB: {gb}"}
+    if not (1.0 <= gb <= 256.0):
+        return {"ok": False, "error": f"Value outside 1-256 GB: {gb}"}
     await _state.persist_settings_update(
         lambda s: s.__setitem__("vram_budget_gb", gb), save_fn=save_settings
     )

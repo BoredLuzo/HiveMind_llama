@@ -254,11 +254,11 @@ def _cap_tool_result(result: str, max_chars: int | None = None,
             result[:cutoff]
             + "\n\n[...output truncated at "
             + str(max_chars)
-            + " chars. Use read_file to retrieve full content if needed.]"
+            + " chars. Narrow the command or query if you need the omitted part.]"
         )
     marker = (
         f"\n\n[...output truncated at {max_chars} chars (middle omitted). "
-        "Use read_file to retrieve full content if needed.]\n\n"
+        "Narrow the command or query if you need the omitted part.]\n\n"
     )
     keep = max(200, max_chars - len(marker))
     head_budget = int(keep * 0.65)
@@ -539,7 +539,7 @@ async def _handle_task_complete_call(
             _append_tool_footer(dtool_msgs, "[AUTO-TEST]" + _at_res[:1200])
             try:
                 await hooks.emit({"type": "token",
-                    "content": f"\n🧪 Auto-Test vor task_complete:\n{_at_res[:500]}\n"})
+                    "content": f"\n🧪 Auto-Test before task_complete:\n{_at_res[:500]}\n"})
             except Exception as exc:
                 _logger.debug("auto-test status emit skipped: %s", exc)
             if "[TEST-RESULT] ✅" in _at_res:
@@ -1382,12 +1382,17 @@ async def _execute_tool_round_impl(
                 _logger.warning(
                     "[RUN-BASH-TIMEOUT-GUARD] instant reject of repeat timed-out cmd: %s",
                     _norm_bash_cmd[:120])
+                _to_hints = []
+                if tool_mode == "duo_full":
+                    _to_hints.append("use start_background for servers")
+                if tool_mode != "duo_lean":
+                    _to_hints.append("run a non-blocking smoke test via run_python")
+                _to_hints.append("finish with task_complete")
                 _dresult = _tool_error_response(
                     "RUN_BASH_TIMEOUT",
                     f"Blocked duplicate run_bash call: `{_norm_bash_cmd[:160]}` already timed out "
                     "and no files have changed since. Do NOT re-run a blocking GUI/game main loop "
-                    "or server in run_bash — use start_background for servers, run a non-blocking "
-                    "smoke test via run_python, or finish with task_complete.",
+                    "or server in run_bash — " + ", ".join(_to_hints) + ".",
                     tool="run_bash", mode=tool_mode)
             else:
                 if _dname == "read_file":
@@ -1594,7 +1599,8 @@ async def _execute_tool_round_impl(
         )
 
         # Parse errors: decrement on successful write/patch
-        _note_successful_write(_dname, _dresult, result, round_state, _total_tool_errors, str(_dargs.get("path") or ""))
+        _written_target = _extract_apply_patch_paths(_dargs) if _dname == "apply_patch" else str(_dargs.get("path") or "")
+        _note_successful_write(_dname, _dresult, result, round_state, _total_tool_errors, _written_target)
         # ── File-change tracking ──
         await _track_file_changes(_dname, _dargs, _dresult, result, trs.file_changes,
                                    dtool_msgs, hooks, _is_git_repo, _ws_root)

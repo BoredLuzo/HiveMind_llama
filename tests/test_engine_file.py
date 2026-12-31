@@ -118,6 +118,10 @@ def main() -> int:
             "model": "my-server:custom", "external_port": 8099}), encoding="utf-8")
         check("a file adds its engine, with a program or a port",
               rescan() - before == {"my-voice:custom", "my-server:custom"} and problems() == [])
+        _compat = tmp / "compat.json"
+        _compat.write_text(json.dumps({"model": "compat:custom", "capabilities": []}), encoding="utf-8")
+        check("read_file allows empty capabilities=[]",
+              models_registry.read_file(_compat)["model"] == "compat:custom")
         check("its model file is found", lm.resolve_model_path("my-voice:custom") == gguf)
         with mock.patch.object(os, "access", lambda path, mode: mode != os.X_OK):
             check("on Linux a program without the right to run is named with the command that helps",
@@ -149,6 +153,21 @@ def main() -> int:
 
         can_talk = {"realtime": True}
         write("good.json", model="good:custom", capabilities=can_talk)
+        write("org_model.json", model="org/model")
+        check("delete_user_profile refuses to delete another model on slug collision",
+              models_registry.delete_user_profile("org:model") is False and (user / "org_model.json").is_file())
+        (user / "org_model.json").unlink()
+        (user / "null_args.json").write_text(json.dumps({"model": "nullargs:1b", "server_args": None}), encoding="utf-8")
+        check("read_file accepts server_args: null", models_registry.read_file(user / "null_args.json")["model"] == "nullargs:1b")
+        (user / "null_args.json").unlink()
+        (user / "zero_port.json").write_text(json.dumps({"model": "zero:1b", "external_port": 0}), encoding="utf-8")
+        try:
+            models_registry.read_file(user / "zero_port.json")
+            _zp_rejected = False
+        except ValueError:
+            _zp_rejected = True
+        check("read_file rejects external_port: 0", _zp_rejected)
+        (user / "zero_port.json").unlink()
         (tmp / "install" / "model_configs").mkdir(parents=True)
         shutil.copytree(user, tmp / "install" / "model_configs" / "user")
         user = tmp / "install" / "model_configs" / "user"
@@ -209,6 +228,25 @@ def main() -> int:
               and page.delete(route).json().get("deleted") and not (user / "running2.json").exists(), str(saved))
         check("a name is no path", [page.put(f"/models/profile/{name}", json={"num_ctx": 4096}).status_code
                                     for name in ("%2Fetc%2Fx", "a%2F..%2Fb", "a%5Cb")] == [400] * 3)
+        # Deleting a broken user file succeeds; deleting under a slug held by another valid model does not.
+        (user / "broken_custom.json").write_text("{bad json", encoding="utf-8")
+        check("broken user profile file can be deleted to reset",
+              models_registry.delete_user_profile("broken:custom") is True
+              and not (user / "broken_custom.json").exists())
+        (user / "clash_custom.json").write_text(json.dumps({"model": "other:custom", "external_port": 8098}), encoding="utf-8")
+        check("valid profile of another model sharing slug is not deleted",
+              models_registry.delete_user_profile("clash:custom") is False
+              and (user / "clash_custom.json").exists())
+        (user / "clash_custom.json").unlink()
+        (user / "twin.json").unlink(missing_ok=True)
+        (user / "inkling-2-mini-mix12g_custom.json").write_text(
+            json.dumps({"model": "inkling-2-mini-mix12g:custom", "server_bin": str(program)}),
+            encoding="utf-8",
+        )
+        check("dormant server_bin override without gguf or installed GGUF does not raise rescan error",
+              "inkling-2-mini-mix12g:custom" not in rescan() and problems() == [],
+              str(problems()))
+        (user / "inkling-2-mini-mix12g_custom.json").unlink()
     asyncio.run(with_its_own_command(tmp))
     lm.invalidate_caches()
     models_registry.refresh()

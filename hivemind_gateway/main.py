@@ -1327,11 +1327,13 @@ class Gateway:
             photos.append(p)
             if len(photos) > 1:
                 return
-            seen = 0
-            while seen < len(photos):
-                seen = len(photos)
-                await asyncio.sleep(ALBUM_WAIT_S)
-            del self._albums[p.media_group_id]
+            try:
+                seen = 0
+                while seen < len(photos):
+                    seen = len(photos)
+                    await asyncio.sleep(ALBUM_WAIT_S)
+            finally:
+                self._albums.pop(p.media_group_id, None)
             photos.sort(key=lambda photo: photo.message_id or 0)
         if not await self._image_in_enabled():
             await self.reply(p.chat_id,
@@ -1346,8 +1348,20 @@ class Gateway:
                              f"{self.cfg.max_text_chars} characters).",
                              reply_to_message_id=p.message_id)
             return
+        if self.bridge.mirror_intercept(caption or "image") or self.bridge.own_approval_pending():
+            await self.reply(p.chat_id,
+                             "⏳ A run or approval prompt is waiting - the image was not sent "
+                             "into it. Send it again afterwards.",
+                             reply_to_message_id=p.message_id)
+            return
         images = [url for photo in photos[:MAX_IMAGES] if (url := await self._image_url(photo))]
         if not images:
+            return
+        if self.bridge.mirror_intercept(caption or "image") or self.bridge.own_approval_pending():
+            await self.reply(p.chat_id,
+                             "⏳ A run or approval prompt is waiting - the image was not sent "
+                             "into it. Send it again afterwards.",
+                             reply_to_message_id=p.message_id)
             return
         # no caption: describe it. The model answers in the chat language
         # it is prompted with, so this stays neutral.
@@ -1500,6 +1514,12 @@ class Gateway:
         # texts belong to that run (approval answers / steering), they
         # never start a second run.
         if self.bridge.mirror_intercept(q):
+            if getattr(p, "images", ()):
+                await self.reply(_chat_id,
+                                 "⏳ A run or approval prompt is waiting - the image was not sent "
+                                 "into it. Send it again afterwards.",
+                                 reply_to_message_id=p.message_id)
+                return
             note = await self.bridge.mirror_send(q)
             await self.reply(_chat_id, note,
                              reply_to_message_id=p.message_id)
@@ -1508,6 +1528,12 @@ class Gateway:
         # it, anything else gets the waiting hint (the run is paused; a
         # second run would only get the busy note anyway).
         if self.bridge.own_approval_pending():
+            if getattr(p, "images", ()):
+                await self.reply(_chat_id,
+                                 "⏳ A run or approval prompt is waiting - the image was not sent "
+                                 "into it. Send it again afterwards.",
+                                 reply_to_message_id=p.message_id)
+                return
             note = await self.bridge.own_answer(q)
             await self.reply(_chat_id, note,
                              reply_to_message_id=p.message_id)
@@ -1804,7 +1830,9 @@ async def process_update(gw: Gateway, raw: dict) -> None:
             # the safety valve is never rate-limited
             await gw.handle_owner_update(p)
             return
-        if not gw.limiter.allow(str(p.from_id)):
+        _album_cont = (not cmd and p.kind == "message" and bool(p.image_file_id) and bool(p.media_group_id)
+                       and p.media_group_id in gw._albums)
+        if not _album_cont and not gw.limiter.allow(str(p.from_id)):
             log.warning("[RATE] owner hit the rate limit (drop)")
             await gw.reply(p.chat_id,
                            "⏳ Rate limit reached — wait a moment.",
@@ -1859,6 +1887,8 @@ async def process_update(gw: Gateway, raw: dict) -> None:
             # so the model answered "I cannot see an image". Route media to
             # its handlers; text keeps the old path.
             if p.kind == "message" and p.image_file_id:
+                if p.media_group_id:
+                    gw._albums.setdefault(p.media_group_id, [])
                 _spawn_media_task(gw.handle_image(p), "IMAGE")
                 return
             if p.kind == "message" and p.document_file_id:

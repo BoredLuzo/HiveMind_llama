@@ -42,7 +42,7 @@ def _load_vision_model_cfg() -> dict:
             return json.loads(VISION_MODEL_FILE.read_text(encoding="utf-8"))
         except Exception as _e:
             logger.warning("Vision config read failed: %s", _e)
-    return {"model": "", "enabled": False, "prompt": "Describe this image in detail. Include all relevant visual details, texts, diagrams, and structures."}
+    return {"model": "", "enabled": False, "prompt": ""}
 
 
 def _save_vision_model_cfg(cfg: dict):
@@ -88,22 +88,22 @@ def _build_vision_prompt(user_query: str, custom_prompt: str = "") -> str:
 
     if any(kw in q for kw in ["read", "extract", "written", "ocr", "scan", "text",
                               "table"]):
-        return (
+        return _lang_lock + (
             "Extract all visible text from this image.\n"
             "Preserve formatting, structure, and numbers exactly.\n"
             f"Request: {user_query}"
         )
 
-    if any(kw in q for kw in ["hot", "pretty", "attractive", "look", "fashion", "style",
+    if any(kw in q for kw in ["hot", "pretty", "attractive", "fashion",
                               "sexy", "outfit"]):
-        return (
+        return _lang_lock + (
             "Describe this image focused on visual aesthetics and appearance.\n"
             "Cover: style, clothing, expression, overall impression.\n"
             f"User question: {user_query}"
         )
 
     if any(kw in q for kw in ["what is", "what happens", "describe", "scene", "who is"]):
-        return (
+        return _lang_lock + (
             "Describe this scene precisely and in a structured way.\n"
             "Include: people, objects, actions, environment, relevant details.\n"
             f"User question: {user_query}"

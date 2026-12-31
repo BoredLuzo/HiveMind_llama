@@ -99,13 +99,32 @@ try:
         f" (ws={ws_explicit}, src={src_exp})",
     )
 
-    ws_duo_last, src_duo_last = WSR.resolve_workspace(
+    # Runtime env mutation (e.g. sync_env_workspace from an earlier project run)
+    # must NEVER hijack a later Isolated Temp run (empty UI/chat workspace).
+    WSR.sync_env_workspace(str(old_proj_dir))
+    ws_duo_after_run, src_duo_after_run = WSR.resolve_workspace(
         {"mode": "code_duo", "workspace": ""}, None, "build",
     )
     check(
-        "non-direct mode can still fall back to last_used",
-        src_duo_last == "last_used" and Path(ws_duo_last).resolve() == old_proj_dir.resolve(),
+        "non-direct mode with empty UI workspace ignores runtime-mutated HIVEMIND_WORKSPACE -> placeholder",
+        src_duo_after_run == "cwd_fallback" and Path(ws_duo_after_run).resolve() == ph_dir.resolve(),
+        f" (ws={ws_duo_after_run}, src={src_duo_after_run})",
     )
+
+    # Explicit server-startup HIVEMIND_WORKSPACE is still honored when set at launch
+    _orig_startup_env = WSR._STARTUP_ENV_WORKSPACE
+    try:
+        WSR._STARTUP_ENV_WORKSPACE = str(env_proj_dir)
+        ws_duo_last, src_duo_last = WSR.resolve_workspace(
+            {"mode": "code_duo", "workspace": ""}, None, "build",
+        )
+        check(
+            "non-direct mode with empty UI workspace honors server-startup HIVEMIND_WORKSPACE env",
+            src_duo_last == "env" and Path(ws_duo_last).resolve() == env_proj_dir.resolve(),
+            f" (ws={ws_duo_last}, src={src_duo_last})",
+        )
+    finally:
+        WSR._STARTUP_ENV_WORKSPACE = _orig_startup_env
 
     # Empty last_workspace and empty env -> never falls back to app root
     WSR._LAST_WS_FILE = tmp_root / "missing_last.json"

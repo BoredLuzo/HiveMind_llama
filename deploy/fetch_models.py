@@ -1098,9 +1098,13 @@ def write_models_json(models_dir: Path, out: Path | None = None) -> int:
     # Normal models first
     from backend.llama_models import _SPLIT_SHARD_RE, is_non_model_gguf  # noqa: E402
     try:
-        from backend.gguf_meta import probe_auxiliary_ngram_shard as _probe_aux_ngram  # noqa: E402
+        from backend.gguf_meta import (  # noqa: E402
+            probe_adapter_gguf as _probe_adapter,
+            probe_auxiliary_ngram_shard as _probe_aux_ngram,
+        )
     except ImportError:
         _probe_aux_ngram = None
+        _probe_adapter = None
     for g in ggufs:
         # SHARED RULE (2026-11-05 audit): one non-model check for every
         # writer — the private copy here missed 'projector'/'vision_encoder'.
@@ -1110,6 +1114,8 @@ def write_models_json(models_dir: Path, out: Path | None = None) -> int:
         if _sm_shard and int(_sm_shard.group(1)) > 1:
             continue
         if _probe_aux_ngram is not None and _probe_aux_ngram(g):
+            continue
+        if _probe_adapter is not None and _probe_adapter(g):
             continue
         # TAG-PIN (2026-09-12): a spec tag is authoritative — the filename
         # parser over-normalizes (unsloth names their MTP quants WITHOUT

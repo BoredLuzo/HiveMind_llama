@@ -98,6 +98,18 @@ cut = pick_turns(huge, 800)
 check("an anchor larger than the budget keeps its start and its end",
       cut.anchor and cut.anchor[0]["content"].startswith("START") and cut.anchor[0]["content"].rstrip().endswith("END")
       and estimate_ctx_tokens(cut.anchor[:1]) <= 800 + 20)
+duplex_long_tail = [
+    {"role": "user", "content": "hi"},
+    {"role": "assistant", "content": "hello"},
+    {"role": "user", "content": "explain primes"},
+    {"role": "assistant", "content": "PRIME_START " + ("detail " * 1200) + " PRIME_END"},
+]
+duplex_pick = pick_turns(duplex_long_tail, 1000, anchor=True, anchor_max_tokens=500)
+check("with anchor + oversized last reply, newest exchange is trimmed instead of dropped",
+      len(duplex_pick.anchor) == 2 and len(duplex_pick.recent) == 2
+      and duplex_pick.recent[0]["content"] == "explain primes"
+      and "PRIME_START" in duplex_pick.recent[1]["content"]
+      and not duplex_pick.dropped)
 
 from core.chat_history_seed import history_turns  # noqa: E402
 

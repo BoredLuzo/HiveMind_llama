@@ -183,18 +183,19 @@ async def _duo_coder_preloop(ctx, ps: _DuoCoderPreloopState):
             # WRITE-RULES-DEDUPE (2026-09-17): the full chunk/marker contract
             # also lives in the write_file/write_file_append tool descriptions
             # — the system block now carries only the per-model numbers.
-            _duo_coder_sys += (
-                f"\n\nWRITE RULES (soft target): write_file accepts at most ~{_wb_limit} "
-                f"characters per call (chunks well below ~{_wb_hint_safe}) and writes the "
-                f"COMPLETE file (create or overwrite). To change parts of an existing "
-                f"file: edit_file with old_text copied VERBATIM from your last read_file "
-                f"(must be unique in the file) and new_text as the replacement."
-                f"{_apply_patch_hint} NEVER drop "
-                f"existing module-level constants, functions, or imports when adding to a "
-                f"file; when moving a symbol to another module for backward compatibility, "
-                f"re-export it directly via `from new_module import symbol` (not a wrapper `def`)."
-                f"{_append_hint}{_sig_hint}"
-            )
+            if not _pre_ro:
+                _duo_coder_sys += (
+                    f"\n\nWRITE RULES (soft target): write_file accepts at most ~{_wb_limit} "
+                    f"characters per call (chunks well below ~{_wb_hint_safe}) and writes the "
+                    f"COMPLETE file (create or overwrite). To change parts of an existing "
+                    f"file: edit_file with old_text copied VERBATIM from your last read_file "
+                    f"(must be unique in the file) and new_text as the replacement."
+                    f"{_apply_patch_hint} NEVER drop "
+                    f"existing module-level constants, functions, or imports when adding to a "
+                    f"file; when moving a symbol to another module for backward compatibility, "
+                    f"re-export it directly via `from new_module import symbol` (not a wrapper `def`)."
+                    f"{_append_hint}{_sig_hint}"
+                )
         except (AttributeError, KeyError, IndexError, TypeError, ValueError) as exc:
             logger.debug("[DUO] write-hint block skipped: %s", exc)
 

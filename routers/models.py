@@ -233,15 +233,61 @@ def _update_models_cache(models: list[str]) -> None:
         _state.S_models_cache = models
 
 
+def _is_installer_downloaded_model(model_name: str, gguf_path=None) -> bool:
+    """Return True iff `model_name` matches an installer catalog spec and its GGUF file on disk."""
+    try:
+        from deploy.fetch_models import SPECS as _INSTALLER_SPECS, _spec_matches_file
+    except ImportError:
+        return False
+    canon, _ = _models_registry._normalize_model_key(model_name)
+    if not canon:
+        return False
+    canon_low = canon.lower()
+    path = gguf_path if gguf_path is not None else _llama_models.resolve_model_path(model_name, quiet=True)
+    if path is None:
+        return False
+    for spec in _INSTALLER_SPECS:
+        tag = str(spec.get("tag") or spec.get("key") or "").strip().lower()
+        if tag == canon_low and _spec_matches_file(spec, path):
+            return True
+    return False
+
+
+def _ui_profile_source(model_name: str, *, has_gguf: bool | None = None) -> str:
+    """Return UI/API profile badge source ('user', 'shipped', 'gguf_auto', or 'generic').
+
+    'shipped' is shown only for GGUFs downloaded via the HiveMind installer catalog
+    (unless `_MODELS_DIR` was pointed at a custom directory in tests). Local/merged
+    GGUFs (e.g. `output_lora.gguf`) still inherit family tuning but display 'gguf_auto'.
+    """
+    src = _models_registry.get_profile_source(model_name)
+    if src != "shipped":
+        return src
+    if _models_registry._MODELS_DIR != _models_registry._DEFAULT_MODELS_DIR:
+        return "shipped"
+    gguf_path = _llama_models.resolve_model_path(model_name, quiet=True)
+    if _is_installer_downloaded_model(model_name, gguf_path=gguf_path):
+        return "shipped"
+    if has_gguf is None:
+        if gguf_path is not None:
+            has_gguf = True
+        else:
+            try:
+                has_gguf = bool(_gguf_meta.read_gguf_metadata(model_name))
+            except (ImportError, OSError, ValueError, TypeError):
+                has_gguf = False
+    return "gguf_auto" if has_gguf else "generic"
+
+
 def _load_profile_payload(clean: str) -> dict:
     profile = _models_registry.get_profile(clean)
-    source = _models_registry.get_profile_source(clean)
     file_path = _models_registry.find_profile_file(clean)
     try:
         gguf = dict(_gguf_meta.read_gguf_metadata(clean) or {})
     except (ImportError, OSError, ValueError, TypeError) as exc:
         _logger.debug("read_gguf_metadata failed for %s: %s", clean, exc)
         gguf = {}
+    source = _ui_profile_source(clean, has_gguf=bool(gguf))
     gguf.pop("chat_template", None)
     return {
         "ok": True,
@@ -249,7 +295,7 @@ def _load_profile_payload(clean: str) -> dict:
         "source": source,
         "profile": profile,
         "gguf": gguf,
-        "file": file_path.name if file_path else None,
+        "file": file_path.name if (file_path and source in ("user", "shipped")) else None,
     }
 
 
@@ -263,7 +309,6 @@ def _build_models_profiles(models: list[str]) -> list[dict]:
 
     from model_configs.models_registry import (
         get_profile as _gp,
-        get_profile_source as _gps,
         is_mtp as _im,
         get_load_mode as _glm,
         get_thinking_budget as _gtb,
@@ -331,7 +376,7 @@ def _build_models_profiles(models: list[str]) -> list[dict]:
                 p["reasoning_effort"] = _re_clamped or (_re_norm if _re_norm in _r_levels else None)
             else:
                 p["reasoning_effort"] = None
-            p["source"] = _gps(_mname)
+            p["source"] = _ui_profile_source(_mname)
             _kv_bpt = _reg_prof.get("kv_bytes_per_token")
             if not _kv_bpt:
                 try:
@@ -449,7 +494,7 @@ async def put_model_profile_override(name: str, req: Request):
         return {
             "ok": True,
             "model": clean,
-            "source": _models_registry.get_profile_source(clean),
+            "source": _ui_profile_source(clean),
             "profile": _models_registry.get_profile(clean),
             "file": saved_path.name,
         }
@@ -476,7 +521,7 @@ async def delete_model_profile_override(name: str):
             "ok": True,
             "model": clean,
             "deleted": bool(deleted),
-            "source": _models_registry.get_profile_source(clean),
+            "source": _ui_profile_source(clean),
             "profile": _models_registry.get_profile(clean),
         }
 

@@ -621,6 +621,8 @@ async def _duo_planner_phase(
                 # otherwise still receive raw parts (or lose its raw flag).
                 _img_plan = resolve_image_plan(_planner_model, exec_mdl, ctx.settings, ctx)
             except Exception as _pre_load_err:
+                if is_ctx_aborted(ctx):
+                    return
                 logger.warning("Planner pre-load failed: %s", _pre_load_err, exc_info=True)
                 _err_short = short_load_error(_pre_load_err, max_lines=1)
                 # FALLBACK-RESOLVE (2026-09-07): the configured fallback
@@ -668,7 +670,7 @@ async def _duo_planner_phase(
         # P1-1 FIX: Port already captured from the first ensure_loaded call above.
         # Removed redundant second ensure_loaded (was wasting ~300-500ms on /health re-check).
         # Only try a lightweight re-resolution if the port was not captured (shouldn't happen).
-        if _plan_port is None:
+        if _plan_port is None and not is_ctx_aborted(ctx):
             try:
                 from backend.llama_server_manager import manager as _lsm_port_res
                 if _planner_effective_thinking:
@@ -1487,7 +1489,7 @@ async def _duo_critic_review(
 async def _commit_part(ctx, subtask: str, ws_str: str, written_files: list) -> str:
     """Commit what a part of the run wrote. The end of the run pushes when any part was committed."""
     out = await _auto_commit_chunk(
-        ctx.user_input, subtask, ws_str, ctx.duo_config.git_autocommit, files=list(written_files[-20:]),
+        ctx.user_input, subtask, ws_str, ctx.duo_config.git_autocommit, files=list(dict.fromkeys(written_files)),
         commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
     if out.startswith("\u2705"):
         ctx.committed = True
@@ -2967,7 +2969,9 @@ def _duo_validate_coder_tool_calls(
             usage=result.get("dr_usage_final"),
             thinking_parts=result.get("dr_thinking_parts") or [],
         )
-    if result.get("dr_finish_reason") == "length":
+    if result.get("dr_finish_reason") in ("length", "drift", "abort") or any(
+        isinstance(tc, dict) and tc.get("_salvage") for tc in _validated_tcs
+    ):
         salvage_truncated_writes(_validated_tcs, _drop_notices)
         _salvage_notes.clear()
     if _drop_notices and not _validated_tcs:  # defer when tools run
@@ -3861,6 +3865,13 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 _plan_port = _plan_ps.plan_port
                 _plan_ctx_final = _plan_ps.plan_ctx_final
                 _duo_timed_out = _plan_ps.duo_timed_out
+            if _duo_timed_out and ctx.settings.get("duo_plan_approval") and not ctx.settings.get("headless"):
+                async for _ev in _abort_preloop(
+                    ctx, "timeout", ["⏱ Planner timed out before producing a plan. The coder did not start."],
+                    _ws_str, _explore_ctx, [], [], resume=False,
+                ):
+                    yield _ev
+                return
             if _plan_ps.denied:
                 # no resume block: "continue" would start the coder without a go
                 async for _ev in _abort_preloop(
@@ -3988,6 +3999,22 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             _subtasks      = [c.get("title", str(c)) if isinstance(c, dict) else str(c)
                               for c in _resume_data["resume"].get("chunks_remaining", [])]
             if not _subtasks:
+                _subtasks = []
+
+        # If chunking is off, discard stale planner subtasks unless resuming a run.
+        if not ctx.duo_config.chunking and _subtasks:
+            if _resume_data and (len(_subtasks) > 1 or _done_tasks):
+                logger.debug("[CHUNKING-DEFENSIVE] preserving %d resumed subtask(s) despite chunking=False", len(_subtasks))
+            else:
+                if _resume_data and len(_subtasks) == 1:
+                    _saved_task = str(_subtasks[0]).strip()
+                    _ui_low = (ctx.user_input or "").strip().lower().rstrip(".!")
+                    if _saved_task:
+                        if _ui_low in ("continue", "weiter", "resume", "go", "go on", "mach weiter"):
+                            ctx.user_input = _saved_task
+                        elif _saved_task not in (ctx.user_input or ""):
+                            ctx.user_input = f"{_saved_task}\n\n[Follow-up]: {ctx.user_input}"
+                logger.debug("[CHUNKING-DEFENSIVE] ctx.duo_config.chunking=False but %d subtasks remain — clearing", len(_subtasks))
                 _subtasks = []
 
         # ── Build Coder System Prompt from modular blocks ───────────
@@ -4123,11 +4150,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
         )
 
         # ── Formal Execution State Machine (Phase F) ───────────────
-        # DEFENSIVE: If ctx.duo_config.chunking is off, ensure _subtasks is empty —
-        # prevents stale subtasks from resume or planner leaking through.
-        if not ctx.duo_config.chunking and _subtasks:
-            logger.debug("[CHUNKING-DEFENSIVE] ctx.duo_config.chunking=False but %d subtasks remain — clearing", len(_subtasks))
-            _subtasks = []
         _loop_items = _subtasks if _subtasks else [None] * duo_rounds
         _n_items    = len(_loop_items)   # cache len — computed 5x in loop else
         
@@ -4184,6 +4206,7 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 yield await ctx.emit({"type": "status", "content": _ck_out})
             # it is also used outside (cache invalidation, written_files tracking).
             _file_changes: dict = {}  # path → {"op": str, "lines": int}
+            _chunk_usage: dict = {"out": 0, "in": 0, "cached": 0, "gen_ms": 0.0, "reqs": 0}
             _ctrl_out: dict = {}
             async for _ctrl_ev in _duo_chunk_control_checks(
                 ctx,
@@ -4707,7 +4730,15 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                         _real_cached=_coder_real_cached_tokens,
                         _eq=_coder_event_q,
                         _msgs_ref=_dtool_msgs_ref,
+                        _cu=_chunk_usage,
                     ) -> str:
+                        if isinstance(event, dict) and event.get("type") == "usage_meta":
+                            if event.get("completion_tokens") or event.get("prompt_tokens"):
+                                _cu["out"] += int(event.get("completion_tokens") or 0)
+                                _cu["in"] += int(event.get("prompt_tokens") or 0)
+                                _cu["cached"] += int(event.get("cached_tokens") or 0)
+                                _cu["gen_ms"] += float(event.get("gen_ms") or 0.0)
+                                _cu["reqs"] += max(1, int(event.get("requests") or 1))
                         if isinstance(event, dict) and event.get("type") == "usage_meta" and event.get("prompt_tokens"):
                             _cur_msgs = _msgs_ref[0]
                             _new_real = int(event["prompt_tokens"])
@@ -5571,7 +5602,24 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                 _critic_files_out = _collect_written_files_for_critic(_parts_raw, _active_ws_critic)
                 if _critic_files_out:
                     coder_out = _critic_files_out
-            yield await ctx.emit({"type": "duo_coder_done", "elapsed": round(time.time() - _t, 1)})
+            _c_elapsed = round(time.time() - _t, 1)
+            _cd_payload: dict = {"type": "duo_coder_done", "elapsed": _c_elapsed}
+            if _chunking_active and (_chunk_usage["out"] or _chunk_usage["in"] or _c_elapsed > 0):
+                _c_gen_s = _chunk_usage["gen_ms"] / 1000.0
+                _c_tps = round(_chunk_usage["out"] / _c_gen_s, 1) if _c_gen_s > 0.05 and _chunk_usage["out"] > 0 else (
+                    round(_chunk_usage["out"] / _c_elapsed, 1) if _c_elapsed > 0.05 and _chunk_usage["out"] > 0 else 0.0
+                )
+                _cd_payload["stats"] = {
+                    "elapsed": _c_elapsed,
+                    "out": _chunk_usage["out"],
+                    "in": _chunk_usage["in"],
+                    "cached": _chunk_usage["cached"],
+                    "tps": _c_tps,
+                    "tps_kind": "decode" if _c_gen_s > 0.05 else "wall",
+                    "requests": _chunk_usage["reqs"],
+                    "model": str(exec_mdl or ""),
+                }
+            yield await ctx.emit(_cd_payload)
             if _file_changes or _written_files:
                 try:
                     await _pre_explore_cache_invalidate_workspace(_ws_str)
@@ -5697,8 +5745,6 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
             # provides deterministic quality control after each chunk.
             if ctx.duo_config.agentic_mode:
                 final_verdict = "Agentic — Auto-Test QC"
-                if _subtask and _subtask not in _done_tasks:
-                    _done_tasks.append(_subtask)
                 # ── Auto-Test Self-Fix (Agentic Path) ──────────────────────
                 # Delegates to ChunkState for the self-fix/re-awaken pattern.
                 critic_issues = []  # CROSS-CHUNK-CLEANUP
@@ -5722,11 +5768,11 @@ async def run_code_duo(ctx) -> AsyncIterator[dict]:
                     for _ev in _at.events:
                         yield await ctx.emit(_ev)
                     if is_ctx_aborted(ctx):  # its tests did not end, so it is not done
-                        if _subtask in _done_tasks:
-                            _done_tasks.remove(_subtask)
                         break
                     if _at.action == ChunkAction.CONTINUE:
                         continue  # re-run auto-test / fix round on same chunk, no _di bump
+                if _subtask and _subtask not in _done_tasks:
+                    _done_tasks.append(_subtask)
                 _ac_out = await _commit_part(ctx, _subtask, _ws_str, _cs.written_files)
                 if _ac_out:
                     yield await ctx.emit({"type": "status", "content": _ac_out})

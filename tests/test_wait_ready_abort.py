@@ -297,9 +297,40 @@ async def test_phase_preflight_finally_preserves_peer_loading():
           f" (loading={s._loading} model={s.model} term={spawn_terminated})")
 
 
+async def test_wake_loading_slots_on_active_run_abort():
+    from infra import run_control as _rc
+    _Handler.mode = "loading_503"
+    s = ModelSlot(0)
+    s.port = port
+    proc = _fake_proc()
+    s.process = proc
+    s._loading = True
+    fake_mgr = SimpleNamespace(_slots=[s])
+    prev_top = _rc.get_active_top_run_id()
+    try:
+        _rc.set_active_top_run_id("run-active-load")
+        with mock.patch("backend.llama_server_manager.manager", fake_mgr):
+            t0 = time.monotonic()
+            task = asyncio.create_task(
+                s.wait_ready(timeout=240.0, expected_process=proc, lifecycle_gen=s._lifecycle_gen)
+            )
+            await asyncio.sleep(0.12)
+            _rc.wake_loading_slots_for_run("other-run-id")
+            await asyncio.sleep(0.05)
+            check("4a unrelated run_id does not wake loading slot", not task.done())
+            _rc.wake_loading_slots_for_run("run-active-load")
+            res = await asyncio.wait_for(task, timeout=2.0)
+            dt = time.monotonic() - t0
+            check("4b active run abort wakes loading slot immediately",
+                  res is False and dt < 1.5, f" (res={res} dt={dt:.2f}s)")
+    finally:
+        _rc.set_active_top_run_id(prev_top)
+
+
 asyncio.run(test_wait_ready_abort_and_sem())
 asyncio.run(test_ensure_loaded_no_cpu_fallback_or_peer_kill())
 asyncio.run(test_phase_preflight_finally_preserves_peer_loading())
+asyncio.run(test_wake_loading_slots_on_active_run_abort())
 
 srv.shutdown()
 sys.exit(h.finish("wait_ready_abort"))

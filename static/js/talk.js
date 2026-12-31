@@ -36,6 +36,7 @@ async function talkStart() {
   if (S.streaming) { showStatus('A run is still working. Start the conversation when it is done.'); return; }
   if (typeof _readAloudStop === 'function') _readAloudStop();
   var t = S.talk = {items: {}, tools: [], sources: [], cur: null, playAt: 0};
+  document.querySelectorAll('.rewind-card').forEach(function(c) { c.remove(); });
   S.streaming = true;  // a run like any other: nothing else starts or changes the chat
   S._runIsDuo = false;
   S._lastRunStats = null;
@@ -284,10 +285,12 @@ var _TALK_ON = {
   'tool_call': function(m, t) { _talkTool(m, t.tools[0]); },
   'tool_result': function(m, t) { _talkTool(m, t.tools.shift()); _talkSave(); },
   'talk.show': function(m, t) {  // code and the like: to read, not to hear
+    var agent = t.tools.shift();
+    if (!agent || !m.text) return;
     var el = document.createElement('div');
     el.className = 'coder-md-text';
     el.innerHTML = _mdRender(m.text);
-    t.tools.shift().body.appendChild(el);
+    agent.body.appendChild(el);
     scrollBtmIfNearBottom(120);
     _talkSave();
   },
@@ -311,7 +314,7 @@ var _TALK_ON = {
     delete t.items[m.item_id];
     var body = el.closest('.abody'), msg = el.closest('.msg');
     el.remove();
-    if (!body || !body.children.length) {
+    if ((!body || !body.children.length) && !t.tools.some(function(a) { return a && a.body === body; })) {
       if (S.curAgent && S.curAgent.body === body) S.curAgent = null;
       msg.remove();
     }
@@ -416,7 +419,7 @@ function _talkLetGo() {
   if (!t || !t.holding) return;
   t.holding = false;
   t.spoke = Date.now() - t.heldSince >= 300;  // shorter is a tap, and a tap ends the conversation
-  if (!t.spoke) return;
+  if (!t.spoke) { _talkShow('listen'); return; }
   _talkSend({type: 'input_audio_buffer.commit'});
   _talkSend({type: 'response.create'});
   t.held = null;  // a new question, also when the engine never named the last one

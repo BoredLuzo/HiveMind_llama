@@ -1035,6 +1035,8 @@ function showRunWorkspace() {
   var el = document.getElementById('workspace-input');
   var pinned = S.wsForceUi && S.workspace && S.mode !== 'simple';
   if (el) el.value = (!pinned && S.currentChatWorkspace) || S.workspace || '';
+  if (typeof _syncComposerWsLabel === 'function') _syncComposerWsLabel();
+  if (typeof _renderComposerWsList === 'function') _renderComposerWsList();
 }
 
 async function testGitConfig() {
@@ -1108,6 +1110,7 @@ function jumpToGitConfig() {
   setTimeout(function() {
     var card = document.getElementById('git-cfg-card');
     if (!card) return;
+    if ('open' in card) card.open = true;
     card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     card.style.outline = '2px solid var(--amber)';
     card.style.outlineOffset = '3px';

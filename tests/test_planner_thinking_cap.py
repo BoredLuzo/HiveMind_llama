@@ -158,6 +158,8 @@ def test_angle_brackets_stay_in_the_plan():
         "at the end": (("1. Use a", " <"), ("", "1. Use a <")),
         "thinking in pieces": (("<", "think", ">", "hm a < b", "</", "think", ">", "1. Go"), ("hm a < b", "1. Go")),
         "thinking whole": (("<think>", "hm", "</think>", "1. Go"), ("hm", "1. Go")),
+        "close tag with plan text": (("<think>hm", "</think", ">1. file: a.py"), ("hm", "1. file: a.py")),
+        "prefix and inline think": (("1. ", "<think>hm</think>", "2. Go"), ("hm", "1. 2. Go")),
     }
     for name, (pieces, want) in cases.items():
         got = run(*pieces)
@@ -196,6 +198,27 @@ def test_zero_budget_caps_relative_to_max_tokens():
              f"timeout={to} content_len={len(c)} thinking_len={len(t)}")
 
 
+def test_inline_think_guard_and_split_close_tags():
+    # Inline <think> with leading newline must still trigger THINKING-BUDGET-GUARD
+    _loop = [_delta_line(None, "\n<think>")] + [_delta_line(None, "x" * 20) for _ in range(50)]
+    t, c, to = _run_stream(_loop, use_thinking=True, thinking_budget=100, wall_timeout=600.0)
+    if to and c == "" and t:
+        ok("inline_think_guard_fires_with_leading_newline")
+    else:
+        fail("inline_think_guard_fires_with_leading_newline", f"to={to} c={len(c)} t={len(t)}")
+
+    for label, chunks in (
+        ("split_</thinking>", ["<thinking>hm", "</thinking", ">1. file: a.py"]),
+        ("split_</thinki_ng>", ["<thinking>hm", "</thinki", "ng>1. file: a.py"]),
+        ("upper_</THINK>", ["<think>hm", "</THINK>1. file: a.py"]),
+    ):
+        t, c, to = _run_stream([_delta_line(None, ch) for ch in chunks], use_thinking=True, thinking_budget=500, wall_timeout=60.0)
+        if not to and "1. file: a.py" in c and "1. file: a.py" not in t:
+            ok(f"inline_think_close_{label}")
+        else:
+            fail(f"inline_think_close_{label}", f"to={to} t={t!r} c={c!r}")
+
+
 if __name__ == "__main__":
     test_thinking_budget_cap_breaks_early()
     test_thinking_budget_cap_respects_headroom()
@@ -203,6 +226,7 @@ if __name__ == "__main__":
     test_angle_brackets_stay_in_the_plan()
     test_nt_mode_thinking_loop_capped()
     test_zero_budget_caps_relative_to_max_tokens()
+    test_inline_think_guard_and_split_close_tags()
     print("\n" + "=" * 60)
     print(f"  {passed} passed, {failed} failed  (total {passed + failed})")
     print("=" * 60)

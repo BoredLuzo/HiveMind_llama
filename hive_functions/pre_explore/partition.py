@@ -37,7 +37,7 @@ _EXPLORE_TOOLS = [
         "description": (
             "Submit the completed partition contract after reading all assigned files. "
             "Call this EXACTLY ONCE when all files have been read. "
-            "Write a valid JSON object string. "
+            "Pass a JSON object (not a string) as the contract parameter. "
             "Required fields: partition, role, exports (list), files_read (list), "
             "touched_by_task (true/false), complexity_score (0.0-1.0), data_flow (string). "
             "Use forward slashes in all file paths."

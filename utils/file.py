@@ -263,10 +263,27 @@ def is_secret_path(p: Path | str, workspace_lock: Path | str | None = None) -> b
 _FOLDER_TOOLS = {"list_dir", "find_files", "search_code", "get_signatures"}
 
 
+_HOLD_SKIP_DIRS = frozenset({"node_modules", ".git", ".venv", "venv", "__pycache__", "dist", "build", ".next"})
+_HOLD_MAX_ENTRIES = 2000
+
+
 def _holds_source(p: Path, workspace_lock: Path | str | None) -> bool:
     """A folder called sessions may hold source code instead of chats."""
-    return any(_SOURCE_FILE_RE.search(name) and not is_secret_path(Path(folder, name), workspace_lock)
-               for folder, _, names in os.walk(p) for name in names)
+    if not p.is_dir():
+        return False
+    seen = 0
+    for folder, dirs, names in os.walk(p):
+        seen += 1
+        if seen > _HOLD_MAX_ENTRIES:
+            return False
+        dirs[:] = [d for d in dirs if d not in _HOLD_SKIP_DIRS and not is_link(Path(folder, d))]
+        for name in names:
+            seen += 1
+            if seen > _HOLD_MAX_ENTRIES:
+                return False
+            if _SOURCE_FILE_RE.search(name) and not is_secret_path(Path(folder, name), workspace_lock):
+                return True
+    return False
 
 
 def filter_secret_search_rows(output: str, workspace: str | Path | None = None) -> str:
@@ -506,14 +523,6 @@ def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
             tool=tool_name,
             details={"path": _prot_path},
         )
-    if is_secret_path(p, workspace_lock) and not (tool_name in _FOLDER_TOOLS and _holds_source(p, workspace_lock)):
-        from tools.errors import tool_error_response as _tool_error_response
-        return _tool_error_response(
-            "SECRET_PATH_DENIED",
-            f"Access to protected secret/credential file '{p.name}' is denied.",
-            tool=tool_name,
-            details={"path": str(p)},
-        )
     # Junction check — prevent sandbox escape via Windows directory junctions
     _check_p = p
     while True:
@@ -530,23 +539,28 @@ def _inline_check_workspace(p: Path, workspace_lock, tool_name=""):
         if _parent == _check_p:  # filesystem root reached
             break
         _check_p = _parent
-    if workspace_lock is None:
-        return None
-    if _inside(p, Path(workspace_lock)):
-        return None
-    # skills for all projects (~/.hivemind/skills and other agents'): read, never write
-    if tool_name == "read_file" and any(
-            (_d := safe_skills_dir(None, _f)) and _inside(p, _d) for _f in (".hivemind", *OTHER_SKILL_FOLDERS)):
-        return None
-    from tools.errors import tool_error_response as _tool_error_response
-    return _tool_error_response(
-        "PATH_OUTSIDE_WORKSPACE",
-        f"Path '{p}' is outside workspace '{workspace_lock}'. "
-        f"Write files with a RELATIVE path (e.g. 'index.html' or "
-        f"'src/main.py') — they are created inside the workspace root.",
-        tool=tool_name,
-        details={"path": str(p), "workspace": str(workspace_lock)},
-    )
+    _outside = workspace_lock is not None and not _inside(p, Path(workspace_lock))
+    _skill_read = _outside and tool_name == "read_file" and any(
+        (_d := safe_skills_dir(None, _f)) and _inside(p, _d) for _f in (".hivemind", *OTHER_SKILL_FOLDERS))
+    if _outside and not _skill_read:
+        from tools.errors import tool_error_response as _tool_error_response
+        return _tool_error_response(
+            "PATH_OUTSIDE_WORKSPACE",
+            f"Path '{p}' is outside workspace '{workspace_lock}'. "
+            f"Write files with a RELATIVE path (e.g. 'index.html' or "
+            f"'src/main.py') — they are created inside the workspace root.",
+            tool=tool_name,
+            details={"path": str(p), "workspace": str(workspace_lock)},
+        )
+    if is_secret_path(p, workspace_lock) and not (tool_name in _FOLDER_TOOLS and _holds_source(p, workspace_lock)):
+        from tools.errors import tool_error_response as _tool_error_response
+        return _tool_error_response(
+            "SECRET_PATH_DENIED",
+            f"Access to protected secret/credential file '{p.name}' is denied.",
+            tool=tool_name,
+            details={"path": str(p)},
+        )
+    return None
 
 
 def normalize_tool_path(file_path: str, workspace: str | Path | None = None) -> str:

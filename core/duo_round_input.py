@@ -97,6 +97,9 @@ async def _duo_coder_round_input(ctx, ps):
             logger.warning("[CHUNKING] Skipping empty chunk %s/%s", _di + 1, _n_items)
             ps.skip_round = True
             return
+    elif _cs.fix_override:
+        _coder_input = _cs.fix_override
+        _cs.fix_override = None
     elif _di == 0:
         _coder_input = ctx.user_input
         # IMAGE DESC moved to the coder SYSTEM prompt (2026-10-01):

@@ -40,17 +40,23 @@ function _boxPreCallReasoning(body) {
 function _dropLostText(text) {
   if (!S.curAgent) return;
   _flushTokenQueueSync();
+  S.curAgent._toolXmlCarry = '';
   var body = document.getElementById('ab-' + S.curAgent.tid) || S.curAgent.body;
+  if (!body) return;
   var raw = body._liveRaw || '';
-  if (raw.endsWith(text)) {
+  var clean = (typeof _stripToolCallXmlChunk === 'function') ? _stripToolCallXmlChunk(text) : text;
+  S.curAgent._toolXmlCarry = '';
+  if (typeof _sanitizeRuntimeToken === 'function') clean = _sanitizeRuntimeToken(clean);
+  var drop = raw.endsWith(text) ? text : (clean && raw.endsWith(clean) ? clean : '');
+  if (drop) {
     if (body._liveEl) body._liveEl.remove();
     _liveMdReset(body);
-    _liveMdAppend(body, raw.slice(0, raw.length - text.length));
+    _liveMdAppend(body, raw.slice(0, raw.length - drop.length));
     _liveMdRender(body, true);
     return;
   }
   var box = [].slice.call(body.querySelectorAll('.pre-call-reasoning')).pop();  // boxed for a tool call that broke off
-  if (box && box._raw === text.trim()) box.remove();
+  if (box && (box._raw === text.trim() || (clean && box._raw === clean.trim()))) box.remove();
 }
 
 var EVENT_HANDLERS = {
@@ -681,6 +687,7 @@ var EVENT_HANDLERS = {
 
   'tool_gen_reset': function(d) {
     _toolGenDone();
+    if (S.curAgent) S.curAgent._toolXmlCarry = '';
     if (d.text) _dropLostText(d.text);
     if (S._thinkBlockId) {
       var _tkRst = document.getElementById(S._thinkBlockId);
@@ -1009,6 +1016,10 @@ var EVENT_HANDLERS = {
     if (_chunkCount > 0) {
       S._planChunks = (Array.isArray(d.chunks) ? d.chunks : []).map(function(c){ return (c && c.title) ? c.title : String(c || ''); });
       _renderPlanChecklist();
+    } else {
+      S._planChunks = [];
+      var _oldChk = document.getElementById('plan-checklist');
+      if (_oldChk) _oldChk.remove();
     }
   },
 
@@ -1051,9 +1062,13 @@ var EVENT_HANDLERS = {
       var _cwHdr = document.createElement('div');
       _cwHdr.className = 'chunk-window-hdr';
       var _cwTotal = d.total > 1 ? ('<span class="cw-total">/ ' + d.total + '</span>') : '';
+      var _cwProg = d.total > 1
+        ? ('<span class="cw-progress">' + Math.max(0, d.n - 1) + ' done \u00b7 ' + Math.max(0, d.total - d.n) + ' left</span>')
+        : '';
       _cwHdr.innerHTML = '<div class="cw-dot"></div>'
         + '<span class="cw-num">Chunk ' + d.n + '</span>'
-        + _cwTotal;
+        + _cwTotal
+        + _cwProg;
       var _cwBody = document.createElement('div');
       _cwBody.className = 'chunk-window-body';
       // subtask text: title + possibly multiline description
@@ -1061,6 +1076,23 @@ var EVENT_HANDLERS = {
       _cwBody.textContent = _subtaskText;
       _cw.appendChild(_cwHdr);
       _cw.appendChild(_cwBody);
+      if (S._planChunks && S._planChunks.length > 1) {
+        var _det = document.createElement('details');
+        _det.className = 'cw-plan-details';
+        var _pLines = '';
+        for (var _pi = 0; _pi < S._planChunks.length; _pi++) {
+          var _pn = _pi + 1;
+          var _pCls = _pn < d.n ? 'chk-done' : (_pn === d.n ? 'chk-curr' : 'chk-pend');
+          var _pMark = _pn < d.n ? '\u2713' : (_pn === d.n ? '\u25b6' : '\u25cb');
+          _pLines += '<div class="chk-line ' + _pCls + '">'
+            + '<span class="chk-num">' + _pn + '</span>'
+            + '<span class="chk-txt">' + esc(_pMark) + ' ' + esc(String(S._planChunks[_pi] || '')) + '</span>'
+            + '</div>';
+        }
+        _det.innerHTML = '<summary>Subtask plan (' + d.n + ' / ' + S._planChunks.length + ')</summary>'
+          + '<div class="cw-plan-list">' + _pLines + '</div>';
+        _cw.appendChild(_det);
+      }
       document.getElementById('chat').appendChild(_cw);
     }
     scrollBtmIfNearBottom(120);
@@ -1260,6 +1292,10 @@ var EVENT_HANDLERS = {
     if (S._chunkingActive) {
       // chunking: close the coder block immediately — the next chunk gets its own block
       doneAgent(d.elapsed || '');
+      if (d.stats && typeof renderRunStatsLine === 'function') {
+        d.stats.chunk = true;
+        renderRunStatsLine(d.stats);
+      }
       S._coderElapsed = null;
     } else {
       if (S.curAgent) {
@@ -2119,7 +2155,8 @@ var EVENT_HANDLERS = {
     // RETRY-BUTTON (2026-08-31): offer a "Retry" on error/abort runs,
     // which resends the last prompt (help with coder-load failures etc.).
     var _retryReasons = { error: 1, aborted: 1, hard_stop: 1, tool_round_error: 1, timeout: 1, timeout_guard: 1, stuck_in_loop: 1, loop_detected: 1, blocked: 1, max_tool_rounds: 1, verification_required: 1, halted: 1, vram_guard: 1, model_load_failed: 1, runtime_error: 1, disconnect: 1 };
-    if (d.stop_reason && _retryReasons[d.stop_reason] && S.lastPrompt) {
+    var _hasRetryPayload = !!(S.lastPrompt || (S.lastPromptImgs && S.lastPromptImgs.length) || (S.lastPromptAudio && S.lastPromptAudio.length));
+    if (d.stop_reason && _retryReasons[d.stop_reason] && _hasRetryPayload) {
       var _rtWrap = document.createElement('div');
       _rtWrap.className = 'msg divider';
       _rtWrap.style.cssText = 'color:#c04040;border-color:rgba(200,64,64,.25);font-size:10px;font-weight:600;display:flex;align-items:center;gap:10px';

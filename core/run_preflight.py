@@ -137,12 +137,12 @@ def _workspace_problems(settings: dict, workspace: str) -> list[dict]:
         return [_problem(
             "warn",
             "No project folder is set: the agent works in an empty temporary folder.",
-            "Pick your project folder in the Workspace field of the sidebar.")]
+            "Pick your project folder in the Workspace selector below the chat input.")]
     if not Path(ws).expanduser().is_dir():
         return [_problem(
             "warn",
             f"The project folder {ws} does not exist on this PC.",
-            "Pick an existing folder in the Workspace field of the sidebar.")]
+            "Pick an existing folder in the Workspace selector below the chat input.")]
     return []
 
 

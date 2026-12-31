@@ -703,6 +703,7 @@ async function saveModelProfileOverride() {
     }
     await loadModelProfileInModal(model);
     if (typeof loadModels === 'function') await loadModels();
+    if (typeof duplexRefresh === 'function') duplexRefresh();
     if (cfgState && cfgState.currentTab === 'defaults' && cfgState.currentModel === model && typeof loadModelDefaults === 'function') {
       await loadModelDefaults(model);
     }
@@ -725,6 +726,7 @@ async function resetModelProfileOverride() {
     }
     await loadModelProfileInModal(model);
     if (typeof loadModels === 'function') await loadModels();
+    if (typeof duplexRefresh === 'function') duplexRefresh();
     if (cfgState && cfgState.currentTab === 'defaults' && cfgState.currentModel === model && typeof loadModelDefaults === 'function') {
       await loadModelDefaults(model);
     }
@@ -747,6 +749,7 @@ async function rescanModelProfiles() {
     }
     S.models = Array.isArray(data.models) ? data.models : [];
     if (typeof loadModels === 'function') await loadModels();
+    if (typeof duplexRefresh === 'function') duplexRefresh();
     if (typeof refreshCfgModelList === 'function') await refreshCfgModelList();
     if (typeof refreshAvailableModels === 'function') await refreshAvailableModels();
     var target = (_mpState.currentModel && S.models.indexOf(_mpState.currentModel) >= 0)

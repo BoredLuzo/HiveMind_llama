@@ -90,6 +90,14 @@ def test_last_part_answers_for_the_whole_run() -> None:
     check("3b a repair still starts with its own task", told(1, fix="Test x fails").startswith("Test x fails"))
     check("3c an earlier part gets no such note", "[CLOSING ANSWER]" not in told(0))
     check("3d nor does a run in one piece", "[CLOSING ANSWER]" not in told(0, n_items=1))
+    _resumed = ChunkState()
+    _resumed.load_from_resume({"resume": {"chunks_done": ["Rename the button"], "written_files": ["app/button.js"]}})
+    _resumed_txt = _resumed.prepare_coder_input(
+        user_input="Rename it", explore_ctx="", subtask="Check the page",
+        di=0, n_items=1, all_subtasks=["Check the page"])
+    check("3e a resumed single remaining chunk still gets [CLOSING ANSWER]",
+          "[CLOSING ANSWER]" in _resumed_txt and "Rename the button" in _resumed_txt,
+          _resumed_txt[-300:])
 
 
 def test_final_summary_turn_helper() -> None:

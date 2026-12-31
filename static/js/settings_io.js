@@ -246,18 +246,12 @@ function updateDirectWorkspaceUI() {
     hint.style.color = (wsMode === 'unlocked') ? 'var(--amber)' : 'var(--tx3)';
   }
   if (wsBlock && directWsSlot) {
-    var showWsInDirect = (appMode === 'simple' || appMode === 'auto')
-      && !!S.directToolsEnabled
-      && hasFileTier
-      && wsMode === 'workspace';
-    if (showWsInDirect) {
-      _ctxMoveTo(wsBlock, directWsSlot);
-      directWsSlot.style.display = 'block';
-    } else {
-      _ctxRestore(wsBlock);
-      directWsSlot.style.display = 'none';
-    }
+    // Workspace control now lives permanently in the composer Workspace popover.
+    // Keep the legacy slot hidden so existing IDs remain unique and stable.
+    directWsSlot.style.display = 'none';
   }
+  if (typeof _syncComposerWsLabel === 'function') _syncComposerWsLabel();
+  if (typeof _renderComposerWsList === 'function') _renderComposerWsList();
 }
 
 // DIRECT-ACTION-APPROVAL (2026-11-27): move the Action Approval + ask_user
@@ -877,7 +871,7 @@ async function loadModels() {
   // After a successful retry: re-render the agent cards so dropdowns show all models.
   async function _fetchModels() {
     try {
-      const p = S._modelsInFlight || (S._modelsInFlight = fetch('/models').then(function(r) { return r.json(); }).finally(function() { S._modelsInFlight = null; }));
+      const p = S._modelsInFlight || (S._modelsInFlight = fetch('/models').then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).finally(function() { S._modelsInFlight = null; }));
       const d = await p;
       // show server-side errors in the console
       if (d.error) console.warn('[/models] Server error:', d.error);
@@ -892,45 +886,56 @@ async function loadModels() {
         S.visionAllowlist = new Set(d.vision_preprocessing_allowlist);
         populateVisionAgentModelSel();
       }
+      if (d.error) _modelsFetchFailed = true;
       return d.models || [];
-    } catch(e) { console.error('[/models] fetch error:', e); return []; }
+    } catch(e) { _modelsFetchFailed = true; console.error('[/models] fetch error:', e); return []; }
   }
 
+  var _modelsFetchFailed = false;
   var wasEmpty = !S.models.length;
   S.models = await _fetchModels();
   if (S.models.length) { refreshAllSelects(); populateDuoModelGroup(); return; }
-  _retry();  // nobody waits for it: the page and its settings work without a model
+  if (!_modelsRetryActive) { _modelsRetryActive = true; _retry(); }  // nobody waits for it
 
   async function _retry() {
-    // Retry with growing wait times: 1s → 3s → 8s → 15s
-    var delays = [1000, 3000, 8000, 15000];
-    for (var ri = 0; ri < delays.length; ri++) {
-      // dot shows warn status during retry
-      var dot = document.getElementById('h-dot');
-      if (dot && ri >= 1) dot.className = 'warn';
-      await new Promise(function(r) { setTimeout(r, delays[ri]); });
-      var m2 = await _fetchModels();
-      if (m2.length) {
-        S.models = m2;
-        refreshAllSelects();
-        // IMPORTANT: re-render agent cards if they were built with empty S.models before
-        // (happens on slow Windows startup where Ollama becomes ready only after the server)
-        if (wasEmpty) {
-          try {
-            var sResp = await fetch('/settings');
-            var sData = await sResp.json();
-            if (sData.agents && Object.keys(sData.agents).length) {
-              renderAgentCards(sData.agents);
-            }
-          } catch(e) {}
+    try {
+      // Retry with growing wait times: 1s → 3s → 8s → 15s
+      var delays = [1000, 3000, 8000, 15000];
+      for (var ri = 0; ri < delays.length; ri++) {
+        // dot shows warn status during retry
+        var dot = document.getElementById('h-dot');
+        if (dot && ri >= 1) dot.className = 'warn';
+        await new Promise(function(r) { setTimeout(r, delays[ri]); });
+        _modelsFetchFailed = false;
+        var m2 = await _fetchModels();
+        if (m2.length) {
+          S.models = m2;
+          refreshAllSelects();
+          populateDuoModelGroup();
+          // IMPORTANT: re-render agent cards if they were built with empty S.models before
+          // (happens on slow Windows startup where Ollama becomes ready only after the server)
+          if (wasEmpty) {
+            try {
+              var sResp = await fetch('/settings');
+              var sData = await sResp.json();
+              if (sData.agents && Object.keys(sData.agents).length) {
+                renderAgentCards(sData.agents);
+              }
+            } catch(e) {}
+          }
+          if (dot) dot.className = 'on';
+          return;
         }
-        if (dot) dot.className = 'on';
-        return;
       }
+      // All retries failed → show the error dot only when the server actually failed
+      var dot2 = document.getElementById('h-dot');
+      if (dot2) {
+        if (_modelsFetchFailed) { dot2.className = 'err'; dot2.title = 'Backend unreachable — console (F12) for details'; }
+        else dot2.className = 'on';
+      }
+    } finally {
+      _modelsRetryActive = false;
     }
-    // All retries failed → show the error
-    var dot2 = document.getElementById('h-dot');
-    if (dot2) { dot2.className = 'err'; dot2.title = 'Backend unreachable — console (F12) for details'; }
   }
 }
 
@@ -1033,12 +1038,16 @@ function refreshAllSelects() {
   }
 }
 
+let _modelsRetryActive = false;
+
 async function loadSettings() {
+  _loadSettingsDepth++;
   try {
-    // What the user changes until the answer is here is newer than the answer.
-    const newer = [Object.assign({}, _settingsPatchQueue)], from = _settingsPatches.length;
+    // What the user changes until the answer is here (including an in-flight POST) is newer than the answer.
+    const newer = [_settingsInFlight, _settingsPatchQueue].filter(Boolean).map(function(p) { return Object.assign({}, p); }), from = _settingsPatches.length;
     const s = await (await fetch('/settings')).json();
     S._lastSettings = s;
+    S._settingsLoaded = true;
     newer.concat(_settingsPatches.slice(from)).forEach(function(p) { _rememberSavedSettings(p, []); });
 
     S.iters          = s.max_iterations || 2;
@@ -1480,7 +1489,6 @@ async function loadSettings() {
       ['keepawake-toggle', s.keep_awake_during_run !== false],
       ['ui-low-vram-app-toggle', s.ui_low_vram_app_window === true],
       ['browser-internet-toggle', s.browser_internet_enabled === true],
-      ['chat-rewind-toggle', s.chat_rewind_enabled === true],
       ['duo-plan-approval-toggle', s.duo_plan_approval === true],
       ['subagent-lite-toggle', S.subagentLite],
       ['tool-sandbox-toggle', S.duoToolSandbox],
@@ -1488,7 +1496,6 @@ async function loadSettings() {
       ['judge-keepalive-toggle', s.judge_keepalive_enabled === true],
       ['pin-direct-toggle', s.pin_direct_after_response === true],
     ].forEach(function (pair) { _syncFlagCheck(pair[0], pair[1]); });
-    setChatRewind(s.chat_rewind_enabled === true);
     var _saLadder = document.getElementById('subagent-ladder-inp');
     if (_saLadder) _saLadder.value = (s.subagent_lite_model_ladder || []).join(', ');
     var _saCtx = document.getElementById('subagent-ctx-inp');
@@ -1640,11 +1647,20 @@ async function loadSettings() {
     console.error('loadSettings error:', e);
     const cardsEl = document.getElementById('agent-cards');
     if (cardsEl) cardsEl.innerHTML = '<div class="empty">&#9888; Server unreachable.<br><span style="font-size:9px">Is FastAPI started?</span></div>';
+  } finally {
+    _loadSettingsDepth = Math.max(0, _loadSettingsDepth - 1);
+    if (_loadSettingsDepth === 0) _settingsPatches.length = 0;
+    if (typeof _syncComposerModeLabel === 'function') _syncComposerModeLabel();
+    if (typeof _syncComposerWsLabel === 'function') _syncComposerWsLabel();
+    if (typeof _renderComposerWsList === 'function') _renderComposerWsList();
+    if (typeof _syncConfigCardBadges === 'function') _syncConfigCardBadges();
   }
 }
 
 let _settingsPatchQueue = {};
-const _settingsPatches = [];  // every change of this page, in order (loadSettings)
+let _loadSettingsDepth = 0;
+let _settingsInFlight = null;
+const _settingsPatches = [];  // every change of this page while loadSettings runs
 let _settingsPostTimer = null;
 let _settingsPostWaiters = [];
 let _settingsFlushPromise = null;
@@ -1678,6 +1694,7 @@ async function _doFlushQueuedSettings() {
       _settingsFlushPending = false;
       var _payload = _settingsPatchQueue;
       _settingsPatchQueue = {};
+      _settingsInFlight = _payload && Object.keys(_payload).length ? _payload : null;
       var _waiters = _settingsPostWaiters.splice(0);
       // What every waiting postSettings() resolves to: callers that show
       // "Saved" check ok and stripped instead of assuming success.
@@ -1738,12 +1755,14 @@ async function _doFlushQueuedSettings() {
         }
         _waiters.forEach(function(_resolve){ try { _resolve(_result); } catch(e) {} });
       }
+      _settingsInFlight = null;
       if (_settingsFlushPending || (!_settingsPostTimer && Object.keys(_settingsPatchQueue).length)) {
         continue;
       }
       break;
     }
   } finally {
+    _settingsInFlight = null;
     _settingsFlushPromise = null;
   }
 }
@@ -1765,7 +1784,7 @@ function postSettings(patch) {
     return k.indexOf('tts_') === 0;
   });
   _settingsPatchQueue = Object.assign(_settingsPatchQueue || {}, patch);
-  _settingsPatches.push(patch);
+  if (_loadSettingsDepth > 0) _settingsPatches.push(patch);
   if (_voicePatch) {
     setTimeout(function() { refreshVoiceFlags(); }, 400);
   }
@@ -1816,9 +1835,12 @@ async function commitWorkspaceInput() {
       var stored = (s.workspace || '').toString();
       alert('Workspace "' + _sent + '" was rejected (path does not exist).\nActive remains: ' + (stored || '(empty = env/default)'));
       S.workspace = stored;
+      if (S._lastSettings) S._lastSettings.workspace = stored;
       var el = document.getElementById('workspace-input');
       if (el) el.value = stored;
-      return;
+      if (typeof _syncComposerWsLabel === 'function') _syncComposerWsLabel();
+      if (typeof _renderComposerWsList === 'function') _renderComposerWsList();
+      return false;
     }
     try {
       var _postData = await resp.json();
@@ -1834,11 +1856,18 @@ async function commitWorkspaceInput() {
     }
     var normalized = (cur.workspace || '').toString();
     S.workspace = normalized;
+    if (S._lastSettings) S._lastSettings.workspace = normalized;
+    if (normalized && typeof _rememberKnownWorkspace === 'function') _rememberKnownWorkspace(normalized);
     var elOk = document.getElementById('workspace-input');
     if (elOk && elOk.value !== normalized) elOk.value = normalized;
+    S._gitRemote = null;
+    if (typeof _refreshGitWsRemote === 'function') _refreshGitWsRemote();
+    if (typeof _syncComposerWsLabel === 'function') _syncComposerWsLabel();
+    if (typeof _renderComposerWsList === 'function') _renderComposerWsList();
     if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
     else if (typeof refreshSkillsChip === 'function') refreshSkillsChip();
-  } catch(e) { /* Netzwerkfehler: still */ }
+    return true;
+  } catch(e) { return false; /* Netzwerkfehler: still */ }
 }
 
 function updateDuoPairVramHint(budgetGb) {
@@ -2226,6 +2255,7 @@ function setModeUI(mode) {
   updateComplexityVisibility();
   renderAgentMap();
   if (typeof _renderReasoningEffortUI === 'function') _renderReasoningEffortUI(S.reasoningEffort);
+  if (typeof _syncComposerModeLabel === 'function') _syncComposerModeLabel();
 }
 
 function setIters(val) {
@@ -2299,7 +2329,7 @@ function setDuoSubMode(mode, opts) {
       : String(_ctxVal);
     desc.textContent = isCritic
       ? 'Coder writes → Critic reviews JSON → Coder fixes. Tool calls optional.'
-      : 'Coder runs autonom: one model, solo in VRAM (ctx=' + _ctxK + '), no critic. Explore → Implement → Test → Fix.';
+      : 'Coder runs autonomously: one model, solo in VRAM (ctx=' + _ctxK + '), no critic. Explore → Implement → Test → Fix.';
   }
   // Adjust settings
   S.duoAgenticMode = !isCritic;
@@ -2339,6 +2369,7 @@ function setDuoSubMode(mode, opts) {
   updateComplexityVisibility();
   updateChatToolsSectionVisibility();
   updateReasoningCardVisibility();
+  if (typeof _syncComposerModeLabel === 'function') _syncComposerModeLabel();
 }
 
 function updateAgenticHint() {
@@ -2355,5 +2386,445 @@ function updateAgenticHint() {
   } else {
     hint.style.display = 'none';
   }
+}
+
+// ── Composer Mode / Workspace popovers + Config card status pills ────────────
+function closeComposerMenus() {
+  if (typeof document === 'undefined') return;
+  var mm = document.getElementById('composer-mode-menu');
+  var mb = document.getElementById('composer-mode-btn');
+  if (mm) mm.hidden = true;
+  if (mb) mb.setAttribute('aria-expanded', 'false');
+  var wm = document.getElementById('composer-ws-pop');
+  var wb = document.getElementById('composer-ws-btn');
+  if (wm) wm.hidden = true;
+  if (wb) wb.setAttribute('aria-expanded', 'false');
+}
+
+function _clampMenuToViewport(menu) {
+  if (!menu || typeof window === 'undefined' || typeof menu.getBoundingClientRect !== 'function') return;
+  menu.style.transform = '';
+  var r = menu.getBoundingClientRect();
+  var pad = 8;
+  var vw = window.innerWidth || 0;
+  if (!vw || !r.width) return;
+  if (r.left < pad) {
+    menu.style.transform = 'translateX(' + Math.round(pad - r.left) + 'px)';
+  } else if (r.right > vw - pad) {
+    menu.style.transform = 'translateX(' + Math.round(vw - pad - r.right) + 'px)';
+  }
+}
+
+function toggleComposerModeMenu(ev) {
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+  if (typeof closeReasoningEffortMenu === 'function') closeReasoningEffortMenu();
+  if (typeof closeSidebarMainEffortMenu === 'function') closeSidebarMainEffortMenu();
+  if (typeof closePlannerReasoningEffortMenu === 'function') closePlannerReasoningEffortMenu();
+  var menu = document.getElementById('composer-mode-menu');
+  var btn = document.getElementById('composer-mode-btn');
+  var wsPop = document.getElementById('composer-ws-pop');
+  var wsBtn = document.getElementById('composer-ws-btn');
+  if (wsPop) wsPop.hidden = true;
+  if (wsBtn) wsBtn.setAttribute('aria-expanded', 'false');
+  if (!menu || !btn) return;
+  var willOpen = Boolean(menu.hidden);
+  menu.hidden = !willOpen;
+  btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  if (willOpen) {
+    _syncComposerModeLabel();
+    _clampMenuToViewport(menu);
+  }
+}
+
+function toggleComposerWsMenu(ev) {
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+  if (typeof closeReasoningEffortMenu === 'function') closeReasoningEffortMenu();
+  if (typeof closeSidebarMainEffortMenu === 'function') closeSidebarMainEffortMenu();
+  if (typeof closePlannerReasoningEffortMenu === 'function') closePlannerReasoningEffortMenu();
+  var pop = document.getElementById('composer-ws-pop');
+  var btn = document.getElementById('composer-ws-btn');
+  var modeMenu = document.getElementById('composer-mode-menu');
+  var modeBtn = document.getElementById('composer-mode-btn');
+  if (modeMenu) modeMenu.hidden = true;
+  if (modeBtn) modeBtn.setAttribute('aria-expanded', 'false');
+  if (!pop || !btn) return;
+  var willOpen = Boolean(pop.hidden);
+  pop.hidden = !willOpen;
+  btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  if (willOpen) {
+    if (typeof showRunWorkspace === 'function') showRunWorkspace();
+    _renderComposerWsList();
+    _clampMenuToViewport(pop);
+  }
+}
+
+var _KNOWN_WS_KEY = 'hm_known_workspaces';
+var _HIDDEN_WS_KEY = 'hm_hidden_workspaces';
+var _KNOWN_WS_MAX = 10;
+
+function _normWsKey(p) {
+  return String(p || '').trim().replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function _getKnownWorkspaces() {
+  try {
+    var raw = _hmStorageGet(_KNOWN_WS_KEY, '');
+    var arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter(function(x) { return typeof x === 'string' && x.trim(); }) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function _getHiddenWorkspaces() {
+  try {
+    var raw = _hmStorageGet(_HIDDEN_WS_KEY, '');
+    var arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter(function(x) { return typeof x === 'string' && x.trim(); }) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function _saveHiddenWorkspaces(list) {
+  _hmStorageSet(_HIDDEN_WS_KEY, JSON.stringify(list.slice(0, 50)));
+}
+
+function _hideWorkspace(path) {
+  var key = _normWsKey(path);
+  if (!key) return;
+  var cur = _getHiddenWorkspaces();
+  if (!cur.some(function(x) { return _normWsKey(x) === key; })) {
+    cur.unshift(String(path).trim());
+    _saveHiddenWorkspaces(cur);
+  }
+}
+
+function _unhideWorkspace(path) {
+  var key = _normWsKey(path);
+  if (!key) return;
+  var next = _getHiddenWorkspaces().filter(function(x) { return _normWsKey(x) !== key; });
+  _saveHiddenWorkspaces(next);
+}
+
+function _saveKnownWorkspaces(list) {
+  _hmStorageSet(_KNOWN_WS_KEY, JSON.stringify(list.slice(0, _KNOWN_WS_MAX)));
+}
+
+function _rememberKnownWorkspace(path) {
+  var p = String(path || '').trim();
+  if (!p) return;
+  _unhideWorkspace(p);
+  var key = _normWsKey(p);
+  var out = [p];
+  _getKnownWorkspaces().forEach(function(item) {
+    if (_normWsKey(item) !== key) out.push(item);
+  });
+  _saveKnownWorkspaces(out);
+}
+
+function _registerKnownWorkspaces(paths) {
+  if (!Array.isArray(paths) || !paths.length) return;
+  var hidden = {};
+  _getHiddenWorkspaces().forEach(function(h) { hidden[_normWsKey(h)] = 1; });
+  var seen = {};
+  var out = [];
+  _getKnownWorkspaces().concat(paths).forEach(function(item) {
+    var p = String(item || '').trim();
+    var k = _normWsKey(p);
+    if (!p || seen[k] || hidden[k]) return;
+    seen[k] = 1;
+    out.push(p);
+  });
+  if (out.length) _saveKnownWorkspaces(out);
+  _renderComposerWsList();
+}
+
+async function _removeKnownWorkspace(path) {
+  var key = _normWsKey(path);
+  var next = _getKnownWorkspaces().filter(function(item) { return _normWsKey(item) !== key; });
+  _saveKnownWorkspaces(next);
+  _hideWorkspace(path);
+  if (key && _normWsKey(S.workspace) === key) {
+    S.workspace = '';
+    var inp = document.getElementById('workspace-input');
+    if (inp) inp.value = '';
+    await commitWorkspaceInput();
+  }
+  if (key && _normWsKey(S.currentChatWorkspace) === key && !(S.currentChatMessages && S.currentChatMessages.length)) {
+    S.currentChatWorkspace = '';
+  }
+  _syncComposerWsLabel();
+  _renderComposerWsList();
+}
+
+function _directUsesFileTier() {
+  var tier = String(S.directToolsTier || 'readonly');
+  return tier === 'research' || tier === 'mcp' || tier === 'python' || tier === 'full';
+}
+
+function _effectiveRunWorkspace() {
+  var inFileDirect = (S.mode === 'simple' && !!S.directToolsEnabled && _directUsesFileTier());
+  var inChatTemp = inFileDirect && S.directWorkspaceMode === 'temp';
+  var inChatUnlocked = inFileDirect && S.directWorkspaceMode === 'unlocked';
+  var pinned = !!S.wsForceUi && !!String(S.workspace || '').trim() && S.mode !== 'simple';
+  var raw = String((pinned ? S.workspace : (S.currentChatWorkspace || S.workspace)) || '').trim();
+  return {raw: raw, inChatTemp: inChatTemp, inChatUnlocked: inChatUnlocked, tempActive: inChatTemp || (!raw && !inChatUnlocked)};
+}
+
+async function _persistOpenChatWorkspace(wsPath) {
+  if (!S.currentChatId || (S.wsForceUi && wsPath && S.mode !== 'simple')) return;
+  S.currentChatWorkspace = wsPath;
+  try {
+    await fetch('/chats/' + encodeURIComponent(S.currentChatId), {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({workspace: wsPath})
+    });
+  } catch (e) {}
+}
+
+function _renderComposerWsList() {
+  var box = document.getElementById('composer-ws-list');
+  if (!box) return;
+  var hidden = {};
+  _getHiddenWorkspaces().forEach(function(h) { hidden[_normWsKey(h)] = 1; });
+  var seen = {};
+  var list = [];
+  [S.currentChatWorkspace, S.workspace].concat(_getKnownWorkspaces()).forEach(function(item) {
+    var p = String(item || '').trim();
+    var k = _normWsKey(p);
+    if (!p || seen[k] || hidden[k]) return;
+    seen[k] = 1;
+    list.push(p);
+  });
+  var eff = _effectiveRunWorkspace();
+  var activeKey = _normWsKey(eff.raw);
+  var inChatTemp = eff.inChatTemp;
+  var inChatUnlocked = eff.inChatUnlocked;
+  var tempActive = eff.tempActive;
+
+  box.textContent = '';
+  list.forEach(function(wsPath) {
+    var parts = wsPath.replace(/[\\/]+$/, '').split(/[\\/]/);
+    var base = parts[parts.length - 1] || wsPath;
+    var row = document.createElement('div');
+    var isSel = !inChatTemp && !inChatUnlocked && _normWsKey(wsPath) === activeKey;
+    row.className = 'composer-ws-item' + (isSel ? ' active' : '');
+    row.title = wsPath;
+    row.onclick = function() { selectKnownWorkspace(wsPath); };
+
+    var main = document.createElement('span');
+    main.className = 'composer-ws-item-main';
+    var name = document.createElement('span');
+    name.className = 'composer-ws-item-name';
+    name.textContent = '\uD83D\uDCC1 ' + base;
+    var sub = document.createElement('span');
+    sub.className = 'composer-ws-item-path';
+    sub.textContent = wsPath;
+    main.appendChild(name);
+    main.appendChild(sub);
+    row.appendChild(main);
+
+    if (isSel) {
+      var chk = document.createElement('span');
+      chk.className = 'composer-ws-item-chk';
+      chk.textContent = '\u2713';
+      row.appendChild(chk);
+    }
+    var rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'composer-ws-item-rm';
+    rm.title = 'Remove workspace from list';
+    rm.textContent = '\u00D7';
+    rm.onclick = function(ev) { ev.stopPropagation(); _removeKnownWorkspace(wsPath); };
+    row.appendChild(rm);
+    box.appendChild(row);
+  });
+
+  var tempRow = document.createElement('button');
+  tempRow.type = 'button';
+  tempRow.className = 'composer-ws-item' + (tempActive ? ' active' : '');
+  tempRow.onclick = function() { selectTempWorkspace(); };
+  var tMain = document.createElement('span');
+  tMain.className = 'composer-ws-item-main';
+  var tName = document.createElement('span');
+  tName.className = 'composer-ws-item-name';
+  tName.textContent = '\uD83E\uDDEA Isolated Temp';
+  tMain.appendChild(tName);
+  tempRow.appendChild(tMain);
+  if (tempActive) {
+    var tChk = document.createElement('span');
+    tChk.className = 'composer-ws-item-chk';
+    tChk.textContent = '\u2713';
+    tempRow.appendChild(tChk);
+  }
+  box.appendChild(tempRow);
+}
+
+async function applyComposerWorkspaceInput() {
+  var inp = document.getElementById('workspace-input');
+  var val = inp ? String(inp.value || '').trim() : '';
+  S.workspace = val;
+  if (await commitWorkspaceInput()) {
+    await _persistOpenChatWorkspace(S.workspace);
+    if (S.workspace && (S.mode === 'simple' || S.mode === 'auto') && S.directToolsEnabled && _directUsesFileTier() && S.directWorkspaceMode !== 'workspace') {
+      setDirectWorkspaceMode('workspace');
+    }
+  }
+}
+
+async function selectKnownWorkspace(path) {
+  var p = String(path || '').trim();
+  if (!p) return;
+  var inp = document.getElementById('workspace-input');
+  if (inp) inp.value = p;
+  S.workspace = p;
+  if (await commitWorkspaceInput()) {
+    await _persistOpenChatWorkspace(S.workspace);
+    if ((S.mode === 'simple' || S.mode === 'auto') && S.directToolsEnabled && _directUsesFileTier() && S.directWorkspaceMode !== 'workspace') {
+      setDirectWorkspaceMode('workspace');
+    }
+  }
+  _syncComposerWsLabel();
+  _renderComposerWsList();
+  closeComposerMenus();
+}
+
+async function selectTempWorkspace() {
+  if (S.mode === 'simple' && S.directToolsEnabled && _directUsesFileTier()) {
+    setDirectWorkspaceMode('temp');
+  } else {
+    if (S.mode === 'auto' && S.directToolsEnabled && _directUsesFileTier()) {
+      setDirectWorkspaceMode('temp');
+    }
+    var inp = document.getElementById('workspace-input');
+    if (inp) inp.value = '';
+    S.workspace = '';
+    if (await commitWorkspaceInput()) {
+      await _persistOpenChatWorkspace('');
+    }
+  }
+  _syncComposerWsLabel();
+  _renderComposerWsList();
+  closeComposerMenus();
+}
+
+function selectComposerMode(choice) {
+  if (choice === 'code_agentic') {
+    if (S.mode !== 'code_duo') setMode('code_duo');
+    setDuoSubMode('agentic', {persist: true});
+  } else if (choice === 'code_critic') {
+    if (S.mode !== 'code_duo') setMode('code_duo');
+    setDuoSubMode('critic', {persist: true});
+  } else {
+    setMode(choice);
+  }
+  _syncComposerModeLabel();
+  closeComposerMenus();
+}
+
+function _syncComposerModeLabel() {
+  var btn = document.getElementById('composer-mode-btn');
+  var lbl = document.getElementById('composer-mode-label');
+  var mode = S.mode || 'auto';
+  var key = mode;
+  var text = 'Auto';
+  if (mode === 'simple') text = 'Chat';
+  else if (mode === 'pipeline') text = 'Pipeline';
+  else if (mode === 'code_duo') {
+    key = S.duoAgenticMode ? 'code_agentic' : 'code_critic';
+    text = S.duoAgenticMode ? 'Agentic Coding' : 'Code · Critic';
+  }
+  if (lbl) lbl.textContent = text;
+  if (btn) {
+    btn.classList.toggle('is-code', mode === 'code_duo');
+    btn.classList.toggle('is-pipe', mode === 'pipeline');
+  }
+  document.querySelectorAll('#composer-mode-menu .composer-dd-opt').forEach(function(opt) {
+    var active = opt.getAttribute('data-cmode') === key;
+    opt.classList.toggle('active', active);
+    opt.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+}
+
+function _syncComposerWsLabel() {
+  var ico = document.getElementById('composer-ws-ico');
+  var lbl = document.getElementById('composer-ws-label');
+  var pin = document.getElementById('composer-ws-pin');
+  var eff = _effectiveRunWorkspace();
+  var raw = eff.raw;
+  var glyph = '\uD83D\uDCC1';
+  var base = 'Temp';
+  if (S.mode === 'simple' && S.directToolsEnabled && _directUsesFileTier()) {
+    if (eff.inChatTemp) {
+      glyph = '\uD83E\uDDEA';
+      base = 'Temp';
+    } else if (eff.inChatUnlocked) {
+      glyph = '\uD83D\uDD13';
+      base = 'No Lock';
+    } else if (raw) {
+      var p1 = raw.replace(/[\\/]+$/, '').split(/[\\/]/);
+      base = p1[p1.length - 1] || raw;
+    } else {
+      base = 'No folder';
+    }
+  } else if (raw) {
+    var parts = raw.replace(/[\\/]+$/, '').split(/[\\/]/);
+    base = parts[parts.length - 1] || raw;
+  } else {
+    glyph = '\uD83E\uDDEA';
+  }
+  if (base.length > 24) base = base.slice(0, 22) + '\u2026';
+  if (ico) ico.textContent = glyph;
+  if (lbl) lbl.textContent = base;
+  var btn = document.getElementById('composer-ws-btn');
+  if (btn) btn.title = (S.mode === 'simple' && S.directToolsEnabled && S.directWorkspaceMode === 'unlocked')
+    ? 'No Lock — full PC access'
+    : (raw || 'Isolated temp workspace');
+  if (pin) {
+    var isPinned = !!(S.wsForceUi && S.workspace);
+    pin.hidden = !isPinned;
+  }
+}
+
+function _setCfgBadge(id, text, cls) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'cfg-acc-badge' + (cls ? (' ' + cls) : '');
+}
+
+function _syncConfigCardBadges() {
+  var ck = function(id) { var el = document.getElementById(id); return !!(el && el.checked); };
+  var vl = function(id) { var el = document.getElementById(id); return el ? String(el.value || '') : ''; };
+  var tb = vl('ui-thinking-blocks-sel') || 'auto';
+  _setCfgBadge('cfg-badge-chatview', tb === 'open' ? 'Open' : (tb === 'closed' ? 'Closed' : 'Auto'), '');
+  _setCfgBadge('cfg-badge-lsp', ck('lsp-enabled-toggle') ? 'On' : 'Off', ck('lsp-enabled-toggle') ? 'on' : '');
+  var gu = vl('git-username').trim();
+  _setCfgBadge('cfg-badge-git', gu ? 'Configured' : 'Off', gu ? 'on' : '');
+  _setCfgBadge('cfg-badge-compress', ck('duo-partial-compression-toggle') ? 'Partial' : (ck('duo-compress-local-only-toggle') ? 'Local' : 'Standard'), ck('duo-partial-compression-toggle') ? 'on' : '');
+  _setCfgBadge('cfg-badge-mcp', ck('mcp-client-toggle') ? 'On' : 'Off', ck('mcp-client-toggle') ? 'on' : '');
+  _setCfgBadge('cfg-badge-lpm', ck('lpm-toggle') ? 'On' : 'Off', ck('lpm-toggle') ? 'on' : '');
+  _setCfgBadge('cfg-badge-preload', ck('startup-preload-toggle') ? 'On' : 'Off', ck('startup-preload-toggle') ? 'on' : '');
+  _setCfgBadge('cfg-badge-keepalive', ck('pin-direct-toggle') ? 'Pin Direct' : (ck('duo-coder-after-run-toggle') ? 'Unload' : 'Default'), ck('pin-direct-toggle') ? 'on' : '');
+  var voiceOn = ck('stt-enabled-toggle') || ck('tts-enabled-toggle') || ck('duplex-enabled-toggle');
+  _setCfgBadge('cfg-badge-voice', ck('duplex-enabled-toggle') ? 'Duplex' : (voiceOn ? 'On' : 'Off'), voiceOn ? 'on' : '');
+  _setCfgBadge('cfg-badge-smartpreload', ck('smart-preload-toggle') ? 'On' : 'Off', ck('smart-preload-toggle') ? 'on' : '');
+  var mdl = vl('cfg-model-sel');
+  _setCfgBadge('cfg-badge-modelcfg', mdl ? mdl.split(':')[0].slice(0, 14) : 'Default', '');
+  _setCfgBadge('cfg-badge-uivram', ck('ui-low-vram-app-toggle') ? 'CPU UI' : 'Browser', ck('ui-low-vram-app-toggle') ? 'on' : '');
+  _setCfgBadge('cfg-badge-energy', ck('keepawake-toggle') ? 'Awake' : 'Default', ck('keepawake-toggle') ? 'on' : '');
+  _setCfgBadge('cfg-badge-tg', ck('tg-enabled-toggle') ? 'Enabled' : 'Off', ck('tg-enabled-toggle') ? 'on' : '');
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('DOMContentLoaded', function() {
+    var pcfg = document.getElementById('p-configs');
+    if (pcfg) pcfg.addEventListener('change', _syncConfigCardBadges);
+    _syncComposerModeLabel();
+    _syncComposerWsLabel();
+    _syncConfigCardBadges();
+  });
 }
 

@@ -45,7 +45,11 @@ def _python_header(lines: list[str], node: ast.FunctionDef | ast.AsyncFunctionDe
     """The whole head of a function or class on one line, however many lines it has in the file."""
     line = lines[node.lineno - 1].strip()
     if line.endswith(":") and len(line) <= max_chars:
-        return line  # as it is written there, for edit_file
+        try:
+            ast.parse(line + "\n pass")
+            return line  # as it is written there, for edit_file
+        except SyntaxError:
+            pass
     bare = copy.copy(node)
     bare.body, bare.decorator_list = [ast.Pass()], []
     head = ast.unparse(bare).split("\n", 1)[0]

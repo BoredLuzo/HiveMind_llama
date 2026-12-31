@@ -247,7 +247,8 @@ def _load_settings_from_disk(*, strict: bool = False) -> dict:
                         "warn_on_cpu_offload", "max_model_size_gb",
                         "prefer_smaller_models",
                         "duo_websearch_timeout_fast_seconds",
-                        "duo_websearch_timeout_critical_seconds"):
+                        "duo_websearch_timeout_critical_seconds",
+                        "chat_rewind_enabled"):
                     data.pop(_stale_key, None)
                 # MIGRATION: duo_test_feedback → new split toggles (chunk/final)
                 _legacy_tf = data.get("duo_test_feedback") if "duo_test_feedback" in data else None

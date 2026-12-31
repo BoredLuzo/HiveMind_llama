@@ -24,6 +24,7 @@ RE_UNIX_PATH = re.compile(r'(?:/(?:home|usr|var|opt|tmp|mnt|srv|media|root|data|
 _APP_ROOT = Path(__file__).resolve().parent.parent
 _LAST_WS_FILE = _APP_ROOT / "context" / "last_workspace.json"
 _PLACEHOLDER_WS_DIR = _APP_ROOT / "default_workspace"
+_STARTUP_ENV_WORKSPACE = str(os.environ.get("HIVEMIND_WORKSPACE") or "").strip()
 
 
 def get_placeholder_workspace(*, create: bool = True) -> Path:
@@ -224,7 +225,7 @@ def resolve_workspace(
     # workspace_force_ui check - and a stale value (a folder that only exists on
     # another machine) left the run with no workspace at all. A value identical to
     # the UI setting carries no new information: fall through to the normal chain
-    # (task path > chat workspace > UI setting > last used). Only a value that
+    # (chat workspace > UI setting > last used > env > cwd_fallback). Only a value that
     # DIFFERS from the setting is an explicit request (API callers, "run this in
     # <dir>"), and only that keeps the strict behaviour below.
     _ui_raw = str((settings or {}).get("workspace") or "").strip()
@@ -257,10 +258,6 @@ def resolve_workspace(
             return str(Path(ui_ws).expanduser().resolve()), "force_ui"
         raise WorkspaceForceInvalid(ui_ws)
 
-    tp = extract_task_path(user_input)
-    if tp:
-        return tp, "task_path"
-
     cw = str(((chat_ctx or {}).get("workspace")) or "").strip()
     if cw and _valid_dir(cw):
         return str(Path(cw).expanduser().resolve()), "chat_ctx"
@@ -269,11 +266,7 @@ def resolve_workspace(
         return str(Path(ui_ws).expanduser().resolve()), "ui_setting"
 
     if not _is_direct:
-        lw = load_last_workspace()
-        if lw:
-            return str(Path(lw).expanduser().resolve()), "last_used"
-
-        env_ws = str(os.environ.get("HIVEMIND_WORKSPACE") or "").strip()
+        env_ws = str(_STARTUP_ENV_WORKSPACE or "").strip()
         if env_ws and _valid_dir(env_ws):
             return str(Path(env_ws).expanduser().resolve()), "env"
 

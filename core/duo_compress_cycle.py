@@ -697,7 +697,11 @@ async def _duo_compress_cycle(ctx, ps):
                 _sync_state()
                 return
             _comp_kwargs["keep_recent_msgs"] = 0
-            _res = await _summarize(messages=_dtool_msgs) or _res
+            _res = await _summarize(messages=_dtool_msgs)
+            if _res is None:
+                _sync_state()
+                ps.stop = True
+                return
         _dtool_msgs, _condensed_files, _compress_usage = _res
         # MINI-SHRINK-RETRY (2026-09-07): if the full compression
         # barely shrank (<15% of the before value), an early
@@ -891,7 +895,29 @@ async def _duo_compress_cycle(ctx, ps):
                 aggressive_retry=True,
             )
             try:
-                _msgs_full, _condensed_full, _usage_full = await _compress_tool_context(**_kw_full)
+                _full_res = await _await_with_abort(
+                    _compress_tool_context(**_kw_full), lambda: is_ctx_aborted(ctx))
+                if not isinstance(_full_res, tuple):
+                    _sync_state()
+                    ps.stop = True
+                    return
+                _msgs_full, _condensed_full, _usage_full = _full_res
+                if (_usage_full or {}).get("noop") and _compress_reason != "force":
+                    _dtool_msgs = _msgs_before_compress
+                    _est_tokens = _est_tokens_before_compress
+                    _ctx_compressions = _prev_ctx_compressions
+                    _total_tool_rounds = _prev_total_tool_rounds
+                    ctx.exec_ctrl.sync_tool_rounds(_prev_total_tool_rounds)
+                    yield await ctx.emit({
+                        "type": "ctx_meter",
+                        "est_tokens": int(_coder_real_prompt_tokens[0] or _est_tokens),
+                        "real_tokens": int(_coder_real_prompt_tokens[0]),
+                        "ctx_limit": int(_dtool_ctx),
+                        "compressing": False,
+                    })
+                    _nothing_older = True
+                    _sync_state()
+                    return
                 _u_ev_full = _compress_usage_event(_usage_full)
                 if _u_ev_full:
                     yield await ctx.emit(_u_ev_full)

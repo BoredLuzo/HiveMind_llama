@@ -625,7 +625,7 @@ class ToolLoop:
                     _msg["tool_calls"] = _tool_calls
 
             _fr = str(getattr(self, "_last_finish_reason", "") or "").strip().lower()
-            if _fr == "length" and _tool_calls:
+            if _fr in ("length", "drift") and _tool_calls:
                 state.tool_errors += 1
                 if _feedback_injected_count < _MAX_FEEDBACK_ROUNDS:
                     _tool_messages.append({

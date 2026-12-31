@@ -89,7 +89,7 @@ from core.version import HIVEMIND_VERSION
 # version from THIS file (Select-String, first match) before applying a zip.
 # The literal below is text only — core/version.py stays the executable
 # source. Keep it in sync; test_split_audit_fixes (h2) pins the match.
-# HIVEMIND_VERSION = "1.8.9"
+# HIVEMIND_VERSION = "1.9.0"
 
 # ─── Early logger definition ───
 logger = logging.getLogger("hivemind.server")
@@ -1218,6 +1218,10 @@ async def stream(req: Request):
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="JSON body must be an object")
     q = body.get("q", "")
+    try:
+        _prompt_ts = int(body.get("prompt_ts") or 0)
+    except (TypeError, ValueError):
+        _prompt_ts = 0
     images = body.get("images", [])
     # JOURNAL-CHAT-ID (audit 2026-11-03): the UI needs to know which chat a
     # detached run belongs to - attaching the newest journal regardless of
@@ -1517,6 +1521,7 @@ async def stream(req: Request):
                    skip_agents=skip_agents,
                    judge_bias=judge_bias,
                    chat_id=chat_id,
+                   prompt_ts=_prompt_ts,
                    request_workspace=request_workspace,
                    model_overrides=_model_overrides,
                    audio=audio,

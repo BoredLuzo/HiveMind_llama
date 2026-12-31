@@ -563,6 +563,8 @@ SUITES = [
     ("git_diff_panel", "tests/test_git_diff_panel.py", 60),
     ("compression_handover", "tests/test_compression_handover.py", 60),
     ("engine_file", "tests/test_engine_file.py", 45),
+    ("chat_rewind", "tests/test_chat_rewind.py", 60),
+    ("read_again", "tests/test_read_again.py", 45),
 
 ]
 

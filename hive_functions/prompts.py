@@ -43,7 +43,13 @@ Examples:
 "Write a birthday card text for my aunt" -> level=simple route=direct type=creative tool=small reason=text_only
 """
 
-MEMORY_EXTRACTOR = BASE_BEHAVIOR + """
+_JSON_STRICT_RULE = """
+RULES:
+- No filler phrases, no padding, no repetition
+- Be precise and direct
+"""
+
+MEMORY_EXTRACTOR = _JSON_STRICT_RULE + """
 The user wants a fact saved.
 Respond ONLY with JSON:
 {"key": "short_key_no_spaces", "value": "the fact as a neutral sentence"}
@@ -52,7 +58,7 @@ Respond ONLY with JSON:
 
 # ── Insight Extractor (post-agentic-loop structured learning) ──────────────────
 
-INSIGHT_EXTRACTOR = BASE_BEHAVIOR + """
+INSIGHT_EXTRACTOR = _JSON_STRICT_RULE + """
 You keep a short list of notes about one software project. The next coder reads the whole list before it starts, so a note must be worth that every time.
 You see what one run did, and the notes so far, numbered.
 
@@ -75,7 +81,7 @@ BAD, a bug that is fixed now: "The zoom formula missed a factor of 2"
 """
 
 
-SKILL_WRITER = BASE_BEHAVIOR + """
+SKILL_WRITER = _JSON_STRICT_RULE + """
 You write a reusable SKILL for a coding assistant from the user's description.
 A skill is a short how-to the assistant reads when a matching task comes up.
 
@@ -101,7 +107,7 @@ Rules:
 - Only what the description asks for; do not invent unrelated rules.
 """
 
-SKILL_DISTILLER = BASE_BEHAVIOR + """
+SKILL_DISTILLER = _JSON_STRICT_RULE + """
 You turn a lesson that came up in several runs on a project into a reusable SKILL.
 
 You get: the lesson, the file it is about, and the report of one run it came up in.
@@ -123,12 +129,14 @@ Rules:
 - name: kebab-case slug from the pattern topic.
 - description: "Use this when the user wants to ..." phrasing.
 - trigger_keywords: 3-6 lowercase keywords for prompt matching.
-- trigger_paths: 1-3 glob patterns (e.g. "frontend/src/**", "**/package.json").
+- trigger_paths: 1-3 glob patterns (e.g. "frontend/src/**", "**/package.json"), or [] if not tied to specific files.
 - instructions: 1-5 concrete, actionable steps.
 - anti_patterns: 0-3 "Do NOT ..." traps that cause bugs.
 - example: a short code/config snippet, or "" if not applicable.
 - priority: 5 default; 8+ if the pattern is central to the codebase.
+- Write everything in English.
 - Every step, trap and example must follow from the lesson or the report. Do not guess how the rest of the project works.
+- If the lesson is too vague, one-off, or just a plain codebase fact rather than a reusable procedure, output {"skip": true}.
 """
 
 
@@ -279,6 +287,7 @@ The user message contains a "FULL PLAN" block with numbered implementation steps
 "SUBTASK i OF n" header marking the current subtask.
 
 - Implement ONLY the current subtask — do NOT touch code belonging to other subtasks.
+- When the CURRENT subtask is complete and verified, call task_complete(more_work_remaining=false) so the harness advances to the next subtask (ignore the non-chunked 'never end after a single subtask' rule).
 - DO NOT restate, summarize, or re-explain the plan. Start with a tool call immediately.
 """
 
@@ -291,7 +300,7 @@ The user message may contain a [Plan Briefing] with implementation guidance.
 - You have ONE implementation pass — work through it and write all files.
 - Use write_file to write a file's full content (create OR overwrite); use
   edit_file (old_text/new_text) for targeted edits of an existing file. Verify with run_bash.
-- Read a file ONLY if you need its current content for a targeted edit.
+- Read an existing file with read_file before modifying or overwriting it.
 - After reading: edit/write that file next, then move to the next file.
 - DO NOT restate or summarize the briefing. Start with a tool call.
 """
@@ -351,7 +360,7 @@ UNTIL-FINISHED — ACTIVE:
 - No test suite? Verify the changed behavior with ONE functional smoke check per
   affected step (no ad-hoc test files) and say which check passed.
 - If the same error repeats 3x without progress: declare blocker and stop.
-- Always end with a run_bash showing the final verification result.
+- Always end with run_tests (or run_bash when no test suite exists) showing the final verification result.
 
 If you receive [GRACE ROUND]: the tool budget is truly exhausted. Call
 task_complete with the current state (completed, blockers, build_status) and
@@ -426,7 +435,7 @@ What is not in the state is not in the answer.
 
 PEER_RATING_PROMPT = """You evaluate the output of another agent in the Hivemind system.
 Respond ONLY in compact format (NO JSON):
-score=<0.0-1.0> strengths=[<strength1>;<strength2>] weaknesses=[<weakness1>;<weakness2>] temp_delta=<-0.15..+0.15> tokens_delta=<-200..+400> hint=<short_instruction_or_empty> reason=<one_sentence_with_underscores>
+score=<0.0-1.0> strengths=[<strength1>;<strength2>] weaknesses=[<weakness1>;<weakness2>] temp_delta=<-0.15..+0.15> tokens_delta=<-200..+400> hint=<short_instruction_with_underscores_or_none> reason=<one_sentence_with_underscores>
 Scale: 1.0=perfect  0.7=good  0.5=acceptable  0.3=weak  0.0=unusable"""
 
 
@@ -477,7 +486,6 @@ RULES:
 - Start with read_file immediately. No text before the first tool call.
 - Do NOT call list_dir, find_files, or any tool other than read_file and write_contract.
 - Do NOT invent file paths. Use ONLY paths from your assigned partition list.
-- Do NOT use start_line/end_line unless you have already seen the file.
 
 EXCLUDED FILES RULE (MANDATORY):
 If read_file returns "excluded dir" or "directory is excluded":
@@ -646,7 +654,7 @@ def build_partition_explore_prompt(
         f"Workspace root: {workspace}\n"
         "ALWAYS use full absolute paths for tool calls.\n"
         "Read ALL files from your partition list below. Never read files from other partitions.\n"
-        "Available tools: read_file (with optional start_line / end_line for chunks), write_contract\n"
+        "Available tools: read_file, write_contract\n"
         "Do NOT write files. Read and map only.\n"
         + tree_nav_hint
         + task_context + "\n"

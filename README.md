@@ -25,8 +25,9 @@ project, edits files, runs your tests and fixes what fails.
 - **A coding agent that checks its work.** After it changes code, it has to run
   your tests (or a syntax check) before it may finish. If it cannot verify the
   result, it says so.
-- **Safer edits.** Compiler and linter feedback after each edit, undo, and an
-  optional approval step before anything is written or executed.
+- **Safer edits.** Compiler and linter feedback after each edit, per-message chat
+  rewind with optional file restore, an optional pause after the plan, and an
+  approval step before anything is written or executed.
 - **Long tasks.** The agent compresses its own context when it fills up, and a
   split task resumes after a restart.
 - **Skills and project notes.** Teach the coder how your project works with short
@@ -84,8 +85,8 @@ model with its size.
 | Mode | Use it for |
 |---|---|
 | **Chat** *(default)* | Quick questions, with as many or as few tools as you allow. |
-| **Agentic** | Coding tasks. One model plans, edits, tests and fixes. |
-| **Critic-Duo** | Like Agentic, with a second model that reviews the changes. |
+| **Agentic Coding** | Coding tasks. One model plans, edits, tests and fixes. |
+| **Code · Critic Duo** | Like Agentic Coding, with a second model that reviews the changes. |
 | **Pipeline** | Longer texts and analysis in four steps: analyst, refiner, critic, synthesizer. |
 | **Auto** | Sends questions to chat and coding tasks to the agent. |
 
@@ -129,7 +130,7 @@ Method, confidence intervals and commands: [bench/README.md](bench/README.md).
 | Extra | What it does | Docs |
 |---|---|---|
 | Web search | Searches through your own SearXNG container | [guide](docs/guide.md#searxng-web-search) |
-| Voice | Local speech to text and text to speech. Voice by [Underdog Woof](https://underdog.ai) is optional ([non-commercial license](https://huggingface.co/ConwayResearch/Underdog-Woof/blob/main/LICENSE)) | [setup](docs/voice_setup.md), [licences](docs/voice_licenses.md) |
+| Voice | Local speech to text, text to speech (incl. optional [Underdog Woof](https://underdog.ai), [non-commercial license](https://huggingface.co/ConwayResearch/Underdog-Woof/blob/main/LICENSE)), and two-way Duplex voice via `/v1/realtime` | [setup](docs/voice_setup.md), [licences](docs/voice_licenses.md) |
 | Telegram | Start runs, get results and approve actions from your phone | [setup](docs/gateway_setup.md) |
 | MCP | Use HiveMind's tools in your IDE, or external MCP servers in HiveMind | [server](docs/mcp.md), [client](docs/mcp_client.md) |
 | Language servers | Compiler errors after each edit, go to definition, rename | [LSP](docs/lsp.md) |

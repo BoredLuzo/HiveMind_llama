@@ -845,8 +845,9 @@ async def post_settings(req: Request):
     if isinstance(data, dict):
         _ui_rev = data.pop("ui_rev", None)
         _settings_force = bool(data.pop("settings_force", False))
+        _md_must_exist = bool(data.pop("models_dir_must_exist", False))
     else:
-        _ui_rev, _settings_force = None, False
+        _ui_rev, _settings_force, _md_must_exist = None, False, False
     if not _settings_force:
         try:
             # int(None) raised TypeError -> -1; explicit guard, same result.
@@ -867,6 +868,17 @@ async def post_settings(req: Request):
     for _k, _v in data.items():
         if _bad := wrong_type(_k, _v):
             return JSONResponse({"error": _bad}, status_code=400)
+    _models_dir_changed = "models_dir" in data
+    if _models_dir_changed:
+        _md_raw = str(data.get("models_dir") or "").strip()
+        if _md_raw:
+            _md_exp = Path(_md_raw).expanduser()
+            if _md_must_exist and not _md_exp.is_dir():
+                return JSONResponse({
+                    "error": f"Models folder does not exist: {_md_raw}",
+                }, status_code=400)
+            _md_raw = str(_md_exp)
+        data["models_dir"] = _md_raw
     # the whole workspace chain was crippled (follow-up ran on repo root).
     if "workspace" in data:
         _ws_raw = str(data.get("workspace") or "").strip()
@@ -987,6 +999,16 @@ async def post_settings(req: Request):
             if "planner_reasoning_effort" in data:
                 data["planner_reasoning_effort"] = _norm_post_re(data.get("planner_reasoning_effort"))
     settings.update(data)
+    if _models_dir_changed:
+        try:
+            from backend.llama_config import sync_runtime_models_dir as _sync_mdir
+            from backend import gguf_meta as _gm
+            from model_configs import models_registry as _mr
+            await asyncio.to_thread(_sync_mdir, settings)
+            _gm.clear_cache()
+            _mr.refresh()
+        except (ImportError, OSError, ValueError, TypeError) as _e:
+            logger.debug("[settings] models_dir sync skipped: %s", _e)
     # TEST-CHUNK-INVARIANT (2026-12-09): a POST that turns chunking (or the
     # planner) off must clear the dependent chunk flags, not only hide the UI
     # row - the saved true kept forcing the chunk auto-test.

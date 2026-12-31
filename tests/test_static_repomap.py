@@ -29,7 +29,7 @@ from hive_functions.static_repomap import (
     _extract_symbols_from_report,
 )
 from hive_functions.hivemind_feature.ast_tools import get_signatures_report
-from hive_functions.tree_scout import scan_import_graph
+from hive_functions.tree_scout import path_import_index, resolve_path_import, scan_import_graph
 
 h = Harness()
 check = h.check
@@ -228,5 +228,45 @@ with tempfile.TemporaryDirectory() as td:
     infos = [_analyze_file(str(root / name), name) for name in files]
     got = edges(_build_file_graph([PartitionMap(label="all", files=[i for i in infos if i])]))
     check("the code map sees the same", got == want, str(got))
+
+    bare_idx = path_import_index(["src/a.js", "src/a.rs"])
+    for bare in ("self", "super", "crate", "crate::self"):
+        try:
+            res = resolve_path_import(bare, "src/a.js", bare_idx)
+        except IndexError as exc:
+            check(f"resolve_path_import({bare!r}) does not raise", False, f"{type(exc).__name__}: {exc}")
+        else:
+            check(f"resolve_path_import({bare!r}) returns None", res is None, repr(res))
+
+    bare_files = {"src/a.js": 'import "self";\n', "src/b.rs": "mod super;\nuse crate::self;\n"}
+    for name, text in bare_files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    try:
+        scan_import_graph(str(root), list(bare_files))
+    except IndexError as exc:
+        check("scan_import_graph handles bare self/super/crate imports", False, f"{type(exc).__name__}: {exc}")
+    else:
+        check("scan_import_graph handles bare self/super/crate imports", True)
+
+    check("resolve_path_import terminates on leading-slash source_file",
+          resolve_path_import("foo/bar", "/src/a.rs", {}) is None)
+
+    ml_annot = root / "ml_annot.py"
+    ml_annot.write_text(
+        'def foo(x:\n    int) -> str:\n    return str(x)\n'
+        'def bar(a=")", b:\n    int = 1) -> None:\n    pass\n'
+        'def baz(a: int,  # note):\n    b: str) -> None:\n    pass\n'
+        'def qux(sep: str = "(") -> str:\n    return sep\n',
+        encoding="utf-8",
+    )
+    ml_rep = get_signatures_report(ml_annot)
+    check("_python_header keeps complete multi-line annotated signature",
+          "def foo(x: int) -> str:" in ml_rep, ml_rep)
+    check("_python_header handles parens in default strings and comments",
+          'def bar(a=\')\', b: int=1) -> None:' in ml_rep
+          and "def baz(a: int, b: str) -> None:" in ml_rep
+          and 'def qux(sep: str = "(") -> str:' in ml_rep,
+          ml_rep)
 
 sys.exit(h.finish("static_repomap"))

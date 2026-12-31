@@ -78,7 +78,8 @@ _LIVE_ENV = _os.environ.get("HIVEMIND_TEST_LIVE_WEBSEARCH", "")
 _LIVE = _LIVE_ENV != "0"
 _LIVE_FORCE = _LIVE_ENV == "1"
 _HINT_MARKERS = ("not reachable", "no results", "rate limit", "429",
-                 "no usable", "timed out")
+                 "no usable", "timed out", "search failed",
+                 "search engines did not answer")
 
 
 def _looks_like_hint(text: str) -> bool:
@@ -134,8 +135,8 @@ if out:
         # A down SearXNG answers with a plain hint ("SearXNG not reachable ..."),
         # not with an error - that used to fail the suite on a machine without
         # the container. Only a real answer must carry the date header.
-        if "SearXNG not reachable" in plain or "not reachable" in plain:
-            print("  .. engine path skipped (SearXNG not reachable)")
+        if _looks_like_hint(plain):
+            print("  .. engine path skipped (SearXNG not reachable or upstream engines unresponsive)")
         else:
             check("the engine path still works and shows a real date",
                   re.search(r"fetched today: \d{4}-\d{2}-\d{2}", plain) is not None)
@@ -320,6 +321,45 @@ def _test_quality_filters():
         check("single engine timeout while others answered: No results, not FAILED",
               partial_out.startswith("[web_search: No results") and "FAILED" not in partial_out,
               partial_out[:200])
+
+        # Pinned engines all unresponsive with NO site: filter -> never call _wiki_direct()
+        wiki_calls = []
+        orig_wiki_direct = websearch._wiki_direct
+
+        async def _spy_wiki(q, n):
+            wiki_calls.append(q)
+            return "https://en.wikipedia.org/wiki/Widgets"
+
+        class _AllUnrespClient:
+            async def get(self, url, params=None, **kw):
+                return _FakeResp({"results": [], "unresponsive_engines": [["duckduckgo", "timeout"]]})
+
+        async def _all_unresp_client():
+            return _AllUnrespClient()
+
+        websearch.configure(host="http://localhost:8888", enabled=True, engines="duckduckgo", language="en")
+        websearch._get_client_async = _all_unresp_client
+        websearch._wiki_direct = _spy_wiki
+        websearch._SEARCH_CACHE.clear()
+        try:
+            unresp_out = asyncio.run(websearch.web_search("widgets", 3))
+        finally:
+            websearch._wiki_direct = orig_wiki_direct
+        check("all engines unresponsive without site: skips _wiki_direct and reports FAILED",
+              not wiki_calls and "FAILED" in unresp_out and "duckduckgo: timeout" in unresp_out,
+              f"wiki_calls={wiki_calls} out={unresp_out[:200]}")
+
+        # Query naming "wikipedia" also skips _wiki_direct when SearXNG returns zero results + unresponsive
+        wiki_calls.clear()
+        websearch._wiki_direct = _spy_wiki
+        websearch._SEARCH_CACHE.clear()
+        try:
+            wiki_unresp_out = asyncio.run(websearch.web_search("python wikipedia", 3))
+        finally:
+            websearch._wiki_direct = orig_wiki_direct
+        check("wikipedia query skips _wiki_direct when SearXNG engines are all unresponsive",
+              not wiki_calls and "FAILED" in wiki_unresp_out,
+              f"wiki_calls={wiki_calls} out={wiki_unresp_out[:200]}")
     finally:
         websearch._get_client_async = orig_client
         websearch.configure(host=orig_host, enabled=orig_en,
@@ -346,6 +386,47 @@ def _test_quality_filters():
     app_src = read_all_ui_js()
     check("web_search UI pill counts [N] results instead of line count",
           "_wsHits = (_trFull.match(/^\\[\\d+\\]\\s/gm)" in app_src)
+
+    # Offline gate: when SearXNG is unreachable, _safe_web_fetch, _safe_web_search,
+    # and Wikipedia shortcut must ALL block without hitting the external internet.
+    from unittest import mock
+    import core.state as _st
+    ext_hits = []
+
+    class _NoNetClient:
+        async def get(self, url, *a, **k):
+            ext_hits.append(url)
+            raise AssertionError(f"unexpected external GET: {url}")
+
+        def stream(self, method, url, *a, **k):
+            ext_hits.append(url)
+            raise AssertionError(f"unexpected external stream: {url}")
+
+    async def _no_net():
+        return _NoNetClient()
+
+    orig_avail = _st._WEBSEARCH_AVAILABLE
+    orig_mod = _st._websearch
+    try:
+        _st._WEBSEARCH_AVAILABLE = True
+        _st._websearch = websearch
+        websearch.configure(host="http://127.0.0.1:59997", enabled=True)
+        with mock.patch.object(websearch, "searxng_reachable", return_value=False), \
+             mock.patch.object(websearch, "_get_client_async", _no_net):
+            f_blk = asyncio.run(websearch._safe_web_fetch("https://example.org", phase="duo_tool"))
+            s_blk = asyncio.run(websearch._safe_web_search("wikipedia python", 3, phase="duo_tool"))
+            w_blk = asyncio.run(websearch.web_search("wikipedia python", 3))
+        check("offline gate blocks _safe_web_fetch, _safe_web_search, and wiki shortcut with 0 external calls",
+              "blocked" in f_blk.lower()
+              and "not reachable" in s_blk.lower()
+              and all(u.startswith("http://127.0.0.1:59997/") for u in ext_hits)
+              and "direct API search" not in w_blk,
+              repr((f_blk, s_blk, w_blk, ext_hits)))
+    finally:
+        _st._WEBSEARCH_AVAILABLE = orig_avail
+        _st._websearch = orig_mod
+        websearch.configure(host=orig_host, enabled=orig_en,
+                            engines=orig_eng, language=orig_lang)
 
 
 _test_quality_filters()

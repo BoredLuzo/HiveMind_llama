@@ -249,12 +249,129 @@ async def _stopped_twice(edited):
     return r
 
 
+async def _finalize_push(stop_reason):
+    """Call _duo_run_finalize with an already-committed part and inspect commit/push counts."""
+    import core.duo.preflight as PRE
+    import core.duo_finalize as DF
+    from hive_functions.loop_machine import AgentState
+    commits, pushes = [], []
+    ctx = _build([])
+    ctx.chat_id = ""
+    ctx.committed = True
+    ctx.workspace_commit_allowed = True
+    ctx.unverified = "red tests" if stop_reason == "verification_required_after_write" else ""
+    ctx.duo_config = dataclasses.replace(ctx.duo_config, git_autocommit=True)
+    ctx.exec_ctrl = NS(state=AgentState.CODING, stop_reason=None)
+    ctx.aborted = lambda: False
+    ctx.vision_cfg = {}
+    ctx.t_total = 0.0
+    ctx.done_event = lambda *_a, **_kw: {"type": "done"}
+    ctx.collect_done_metrics = lambda: {}
+    ctx.unregister_abort = lambda *_a: None
+    ctx.unregister_step_skip = lambda *_a: None
+    ctx.clear_resume_block = lambda *_a: None
+    ctx.phase_timer = NS(end=lambda *_a, **_kw: None, ui_summary=lambda: "")
+    ps = DF._DuoRunFinalizeState(
+        _cs=NS(written_files=["a.py"]),
+        _written_files=["a.py"],
+        _ws_str=ctx.workspace,
+        _graceful_stopped=(stop_reason == "graceful_stop"),
+        _loop_detected=(stop_reason == "loop_detected"),
+        _tool_round_error=(stop_reason == "tool_round_error"),
+    )
+
+    async def _commit(*_a, **_kw):
+        commits.append(1)
+        return "✅ Committed: [abc]"
+
+    async def _push(ws):
+        pushes.append(ws)
+        return ""
+
+    with mock.patch.object(PRE, "_auto_commit_chunk", _commit), \
+            mock.patch.object(PRE, "_auto_push_after_commit", _push), \
+            mock.patch("utils.bg_tasks.spawn", lambda coro: (coro.close() if hasattr(coro, "close") else None)), \
+            mock.patch("vram.loader._refresh_judge_keepalive", lambda: None):
+        async for _ in DF._duo_run_finalize(ctx, ps):
+            pass
+    return NS(end=ctx.duo_stop_reason, commits=len(commits), pushes=len(pushes))
+
+
+async def _new_file_on_finalize(kind):
+    """Part 1 checkpoint exists (a.py unchanged), part 2 writes new file b.py, then timeout or loop."""
+    import core.duo_finalize as DF
+    from context import chat, resume
+    from hive_functions import chunking
+    from hive_functions.loop_machine import AgentState
+    with tempfile.TemporaryDirectory(prefix="hm_newfile_", ignore_cleanup_errors=True) as td:
+        tmp = Path(td)
+        a_file = tmp / "a.py"
+        b_file = tmp / "b.py"
+        a_file.write_text("print('a')\n", encoding="utf-8")
+        chat.init_chat_context(tmp / "sessions")
+        resume.init_resume_deps(
+            build_resume_block_fn=chunking.build_resume_block,
+            load_resume_data_fn=chunking.load_resume_data,
+            clear_abort_event_fn=mock.AsyncMock(),
+            is_aborted_fn=lambda *_a: False,
+        )
+        resume._write_resume_block(
+            chat_id="newfile",
+            workspace=str(tmp),
+            chunks_total=2,
+            chunks_done=["file: a.py"],
+            chunks_remaining=[{"title": "file: b.py"}],
+            written_files=[str(a_file)],
+            last_summary="file: a.py",
+            plan_msgs=[],
+            explore_ctx="a.py explored",
+            halt_reason="chunk_checkpoint",
+        )
+        b_file.write_text("print('b')\n", encoding="utf-8")
+        ctx = _build([])
+        ctx.chat_id = "newfile"
+        ctx.workspace = str(tmp)
+        ctx.duo_config = dataclasses.replace(ctx.duo_config, git_autocommit=False)
+        ctx.exec_ctrl = NS(state=AgentState.CODING, stop_reason=None)
+        ctx.aborted = lambda: False
+        ctx.vision_cfg = {}
+        ctx.t_total = 0.0
+        ctx.done_event = lambda *_a, **_kw: {"type": "done"}
+        ctx.collect_done_metrics = lambda: {}
+        ctx.unregister_abort = lambda *_a: None
+        ctx.unregister_step_skip = lambda *_a: None
+        ctx.clear_resume_block = lambda *_a: None
+        ctx.phase_timer = NS(end=lambda *_a, **_kw: None, ui_summary=lambda: "")
+        ps = DF._DuoRunFinalizeState(
+            _cs=NS(written_files=[str(a_file), str(b_file)]),
+            _written_files=[str(a_file), str(b_file)],
+            _ws_str=str(tmp),
+            _explore_ctx="a.py explored",
+            _done_tasks=["file: a.py"],
+            _di=1,
+            _n_items=2,
+            _loop_items=[{"title": "file: a.py"}, {"title": "file: b.py"}],
+            _duo_timed_out=(kind == "timeout"),
+            _loop_detected=(kind == "loop"),
+        )
+        with mock.patch("utils.bg_tasks.spawn", lambda coro: (coro.close() if hasattr(coro, "close") else None)), \
+                mock.patch("vram.loader._refresh_judge_keepalive", lambda: None):
+            async for _ in DF._duo_run_finalize(ctx, ps):
+                pass
+        saved = resume._load_resume_block("newfile")
+        files = [Path(f).name for f in saved["resume"]["written_files"]] if saved else []
+        return NS(end=ctx.duo_stop_reason, files=files, changed=saved["resume"].get("changed_files") if saved else None)
+
+
 with scripted_engine():
     _stops = {(when, mode): asyncio.run(_stopped_in_a_part(when, mode == "agentic"))
               for when, mode in (("writing", "agentic"), ("tool", "agentic"), ("tests", "agentic"), ("second", "agentic"),
                                  ("writing", "critic"), ("tool", "critic"), ("review", "critic"), ("tests", "critic"), ("second", "critic"))}
     _repair = asyncio.run(_first_part_repaired())
     _push_runs = [asyncio.run(_pushed(stop)) for stop in (False, True)]
+    _fin_pushes = {reason: asyncio.run(_finalize_push(reason)) for reason in (
+        "completed", "graceful_stop", "verification_required_after_write", "loop_detected", "tool_round_error")}
+    _new_files = {kind: asyncio.run(_new_file_on_finalize(kind)) for kind in ("timeout", "loop")}
     _stopped = asyncio.run(_stop_during_helper())
     _twice = {edited: asyncio.run(_stopped_twice(edited)) for edited in (False, True)}
 
@@ -263,6 +380,13 @@ for (_when, _mode), _r in _stops.items():
           _r.right, str({k: v for k, v in vars(_r).items() if k != "blocks"})[:400])
 check("a run that committed on the way pushes once at its end, a stopped one does not",
       [(r.pushes, r.committed) for r in _push_runs] == [(1, True), (0, True)], str(_push_runs))
+for _reason, _r in _fin_pushes.items():
+    _want_push = 1 if _reason == "completed" else 0
+    check(f"finalize auto-push on {_reason}: commit stays, push={_want_push}",
+          _r.end == _reason and _r.commits == 1 and _r.pushes == _want_push, repr(_r))
+for _kind, _r in _new_files.items():
+    check(f"finalize keeps new file b.py in resume block on {_kind}",
+          _r.files == ["a.py", "b.py"], repr(_r))
 check("the repair of the first part sees the file as it is now, not as it was before the run",
       "Tests FAILED" in _repair and "SIZE = 2" in _repair and "SIZE = 1" not in _repair, _repair[-900:])
 check("Stop ends the helper too", _stopped.out and _stopped.ended == ["helper"] and _stopped.seconds < 3, repr(_stopped))
@@ -277,5 +401,39 @@ for _edited, _r in _twice.items():
 check("the user and the coder hear which file changed in the meantime",
       any("Changed since then: a.py" in t for t in _twice[True].told) and "changed on disk since this run stopped: a.py" in _twice[True].asked[2]
       and not any("hanged since then: a.py" in t for t in _twice[False].told), str([t for t in _twice[True].told if t]))
+
+async def _plan_approval_timeout_denies():
+    import core.duo_plan_approval as dpa
+
+    @dataclasses.dataclass
+    class _FakePS:
+        duo_timed_out: bool = False
+        planner_fallback_reason: str = ""
+        plan_thinking: str = ""
+        plan_result: object = None
+        plan_content_txt: str = ""
+        denied: bool = False
+
+    ctx = NS(settings={"duo_plan_approval": True}, duo_config=NS(chunking=False),
+             run_id="r-to", aborted=lambda: False, clear_step_skip=lambda: None)
+    ps = _FakePS()
+
+    async def _timed_out_planner(_ctx, _ps, **_kw):
+        _ps.duo_timed_out = True
+        if False:
+            yield {}
+
+    async for _ in dpa.plan_until_approved(ctx, ps, _timed_out_planner):
+        pass
+    return ps.duo_timed_out, ps.denied
+
+
+_to_flag, _to_denied = asyncio.run(_plan_approval_timeout_denies())
+_duo_src = (ROOT / "core" / "duo_runner.py").read_text(encoding="utf-8")
+check("plan approval stops with timeout (not denied) and does not save resume when planner times out",
+      _to_flag is True and _to_denied is False
+      and 'if _duo_timed_out and ctx.settings.get("duo_plan_approval")' in _duo_src
+      and 'ctx, "timeout"' in _duo_src
+      and "resume=False" in _duo_src.split('if _duo_timed_out and ctx.settings.get("duo_plan_approval")')[1][:320])
 
 sys.exit(h.finish("duo_stop"))

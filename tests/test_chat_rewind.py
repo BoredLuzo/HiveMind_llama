@@ -44,9 +44,6 @@ h = Harness(style="plain")
 check = h.check
 api = TestClient(srv.app, base_url="http://127.0.0.1")
 ws = Path(tempfile.mkdtemp(prefix="hm_rewind_ws_"))
-SWITCH = {"on": True}
-_real_settings = chat_run.load_settings
-chat_run.load_settings = lambda *a, **k: {**_real_settings(*a, **k), "chat_rewind_enabled": SWITCH["on"]}
 
 
 class EngineGone(Exception):
@@ -353,16 +350,52 @@ runs.write_text(re.sub(r'"before": "\w+"', '"before": null', runs.read_text("utf
 back(cid, 1000)
 check("6c. an entry without a copy never deletes a file", files().get("mine.txt") == "cd", repr(files()))
 
-SWITCH["on"] = False
-cid = ask("", 1000, "off")
+cid = ask("", 1000, "always on")
 run(cid, ("mine.txt", "x\n"))
-check("7a. switched off nothing is copied", not (sessions / f"{cid}.blobs" / "rewind").exists())
-check("7b. and it is off by default", st.DEFAULT_SETTINGS.get("chat_rewind_enabled") is False)
-SWITCH["on"] = True
+check("7a. copies are saved automatically without a setting", (sessions / f"{cid}.blobs" / "rewind").exists())
+check("7b. chat_rewind_enabled is removed from defaults", "chat_rewind_enabled" not in st.DEFAULT_SETTINGS)
 cid = three_turns()
 there = (sessions / f"{cid}.blobs" / "rewind").exists()
 api.delete(f"/chats/{cid}")
 check("7c. the copies go away with the chat", there and not (sessions / f"{cid}.blobs").exists())
+
+cid = ask("", 1000, "bad ts")
+_bad_data = C._load_chat_full(cid)
+_bad_data["messages"][-1]["ts"] = "2026-12-28T10:00:00"
+C._save_chat(cid, _bad_data)
+check("7d. prompt_time handles non-integer ts without crashing", isinstance(chat_rewind.prompt_time(cid), int))
+
+cid = three_turns()
+_r_only = api.post(f"/chats/{cid}/rewind", json={"at": 2000, "nth": 1, "files": False, "base_rev": C._load_chat_full(cid)["rev"]})
+check("7e. Chat-only rewind keeps file copies for an earlier rewind",
+      _r_only.status_code == 200 and names(f["path"] for f in api.get(f"/chats/{cid}/rewind", params={"at": 1000}).json()["files"]) == ["hello.py", "new.py", "old.py"], _r_only.text)
+
+
+async def _keep_run_runtime_error_cleans_up(chat_id):
+    keep_locked = chat_run._run_stream_locked
+    keep_keep = chat_rewind.keep_run
+
+    async def _stream(*_a, **_kw):
+        RC.set_active_top_run_id("r-keep-err")
+        yield 'data: {"type": "run_id", "run_id": "r-keep-err"}\n\n'
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("sessions dir gone")
+
+    chat_run._run_stream_locked = _stream
+    chat_rewind.keep_run = _boom
+    try:
+        async for _ in chat_run.run_stream("x", [], "simple", 1, None, chat_id=chat_id):
+            pass
+    finally:
+        chat_run._run_stream_locked = keep_locked
+        chat_rewind.keep_run = keep_keep
+
+
+_cid_err = ask("", 1000, "keep err")
+asyncio.run(_keep_run_runtime_error_cleans_up(_cid_err))
+check("7f. active top run ID is cleared even when keep_run raises RuntimeError",
+      RC.get_active_top_run_id() == "" and not RC.get_active_chat_run(_cid_err))
 
 
 class Handler(smoke._make_handler(smoke._build_api_payloads(), [], [], threading.Lock())):
@@ -417,15 +450,16 @@ def browser_part():
         page.evaluate("id => loadChat(id)", cid)
         button = page.locator("#chat .msg-user .msg-rewind-btn").nth(1)
         button.wait_for(state="attached")
-        check("8a. no button while it is switched off", not button.is_visible())
-        page.evaluate("setChatRewind(true)")
+        check("8a. no sidebar toggle exists", page.locator("#chat-rewind-toggle").count() == 0)
         page.locator("#chat .msg-user").nth(1).hover()
+        button.wait_for(state="visible")
         button.click()
         card = page.locator(".rewind-card")
         card.wait_for()
         text = card.inner_text()
-        check("8b. the card names the files and what stays",
-              "hello.py" in text and "new.py" in text and "stays: changed since the run" in text
+        check("8b. the card warns and names the files and what stays",
+              "Go back in this chat?" in text and "removed from the chat for good" in text
+              and "hello.py" in text and "new.py" in text and "stays: changed since the run" in text
               and "Chat and 2 files" in text, text)
         if os.environ.get("REWIND_SHOT"):
             page.screenshot(path=os.environ["REWIND_SHOT"] + "/rewind.png")
@@ -452,6 +486,73 @@ def browser_part():
     http.shutdown()
 
 
+def long_chat_over_40_runs():
+    """Audit #2: 45 runs in one chat must still rewind accurately to message 1."""
+    (ws / "long.txt").write_bytes(b"v0")
+    (ws / "once.txt").write_bytes(b"orig")
+    cid = ask("", 1000, "msg 0")
+    run(cid, ("long.txt", "v1"), ("once.txt", "touched in run 1"))
+    for i in range(2, 46):
+        ask(cid, 1000 + i * 1000, f"msg {i - 1}")
+        run(cid, ("long.txt", f"v{i}"))
+    r = back(cid, 1000)
+    check("5e. 45-run chat rewinds back to v0 and reverts run-1-only file",
+          r.status_code == 200
+          and (ws / "long.txt").read_bytes() == b"v0"
+          and (ws / "once.txt").read_bytes() == b"orig",
+          repr((r.status_code, (ws / "long.txt").read_bytes(), (ws / "once.txt").read_bytes())))
+
+
+def delete_chat_surfaces_oserror():
+    """DELETE /chats/{id} returns 500 and keeps cache entry when main json unlink fails."""
+    from unittest import mock
+    import routers.chats as rc
+
+    cid = ask("", 1000, "locked chat")
+    chat_entry = rc._chats_cache.get(cid)
+    real_unlink = Path.unlink
+
+    def _fail_main(self, *args, **kwargs):
+        if self.name.endswith(f"_{cid}.json"):
+            raise PermissionError("file is locked")
+        return real_unlink(self, *args, **kwargs)
+
+    with mock.patch.object(Path, "unlink", _fail_main):
+        resp = api.delete(f"/chats/{cid}")
+    check("9a. delete_chat returns 500 and restores cache on OSError",
+          resp.status_code == 500
+          and resp.json().get("ok") is False
+          and "locked" in resp.json().get("error", "")
+          and cid in rc._chats_cache
+          and rc._chats_cache[cid] is chat_entry,
+          f"status={resp.status_code} body={resp.text}")
+
+
+def put_chat_missing_workspace():
+    """PUT /chats/{id} with messages still saves when workspace was deleted; workspace-only PUT returns 400."""
+    cid = ask("", 1000, "initial message")
+    missing = ws / "deleted_mid_chat_dir"
+    chat_data = api.get(f"/chats/{cid}").json()
+    new_msgs = [*chat_data["messages"], {"role": "user", "content": "saved after deletion", "ts": 2000}]
+    r_msgs = api.put(f"/chats/{cid}", json={
+        "messages": new_msgs,
+        "workspace": str(missing),
+        "base_rev": chat_data["rev"],
+    })
+    check("9b. PUT with messages and missing workspace succeeds and saves messages",
+          r_msgs.status_code == 200
+          and api.get(f"/chats/{cid}").json()["messages"][-1]["content"] == "saved after deletion",
+          f"status={r_msgs.status_code} body={r_msgs.text}")
+    r_ws_only = api.put(f"/chats/{cid}", json={"workspace": str(missing)})
+    check("9c. PUT with missing workspace only still returns 400",
+          r_ws_only.status_code == 400
+          and "does not exist" in r_ws_only.text.lower(),
+          f"status={r_ws_only.status_code} body={r_ws_only.text}")
+
+
 chat_rewind._MAX_FILE = 5 * 1024 * 1024
+long_chat_over_40_runs()
+delete_chat_surfaces_oserror()
+put_chat_missing_workspace()
 browser_part()
 sys.exit(h.finish("chat_rewind"))

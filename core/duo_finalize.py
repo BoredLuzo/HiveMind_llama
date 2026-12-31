@@ -154,11 +154,11 @@ async def _duo_run_finalize(ctx, ps):
                                          "tool_round_error", "verification_required_after_write")
             and ps._ws_str):
         _ac_final = await _auto_commit_chunk(ctx.user_input, "", ps._ws_str, True,
-                                             files=list(ps._cs.written_files[-50:]),
+                                             files=list(dict.fromkeys(ps._cs.written_files)),
                                              commit_allowed=getattr(ctx, "workspace_commit_allowed", True))
         if _ac_final:
             yield await ctx.emit({"type": "status", "content": _ac_final})
-        if ctx.committed or (_ac_final or "").startswith("✅"):
+        if ctx.duo_stop_reason == "completed" and (ctx.committed or (_ac_final or "").startswith("✅")):
             _push_out = await _auto_push_after_commit(ps._ws_str)
             if _push_out:
                 yield await ctx.emit({"type": "status", "content": _push_out})
@@ -173,7 +173,10 @@ async def _duo_run_finalize(ctx, ps):
             _loop_items_safe = ps._loop_items or [{"title": ctx.user_input}]
             if _di_safe < _n_items_safe:
                 _saved = _load_resume_block(ctx.chat_id)
-                if not _saved or _saved["resume"].get("changed_files"):  # or written before the last changes
+                if (not _saved
+                        or _saved["resume"].get("changed_files")
+                        or not set(map(str, ps._written_files)).issubset(
+                            map(str, _saved["resume"].get("written_files") or ()))):  # or written before the last changes
                     _rem_d2 = open_parts(_loop_items_safe, _di_safe, ctx.user_input)
                     if _rem_d2:
                         _write_resume_block(

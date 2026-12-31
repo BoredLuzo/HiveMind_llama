@@ -1552,7 +1552,7 @@ try:
 finally:
     _pl_mod.httpx = _orig_pl_httpx
 
-_input_box_slice = _html_src[_html_src.index('id="input-box"'):_html_src.index('id="pause-btn"')]
+_input_box_slice = _html_src[_html_src.index('id="input-box"'):_html_src.index('id="code-panel"')]
 check(
     "Sidebar Planner effort settings, resolver, planner/inloop/NT-retry payloads, single composer pill & CSS hold",
     _sep_meta_ok

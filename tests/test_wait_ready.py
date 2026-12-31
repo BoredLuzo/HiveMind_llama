@@ -122,7 +122,10 @@ ok, _ = asyncio.run(_run("flaky", 8))
 check("1d alternating health -> fallback stays not ready", ok is False)
 
 for body, ready in (({"loaded": True}, True), ({"status": "healthy"}, True), ({"loaded": False}, False),
-                    ({"status": "loading"}, False), ({"status": "ok", "loaded": False}, False)):
+                    ({"status": "loading"}, False), ({"status": "ok", "loaded": False}, False),
+                    ("OK", True), (True, True), ([], True), (False, False),
+                    ("", False), (None, False), (0, False),
+                    ("loading", False), ("error: OOM", False), (["error"], False)):
     _Handler.body = body
     ok, _ = asyncio.run(_run("other_engine", 10 if ready else 2))
     check(f"1f another engine answers {body}: ready {ready}", ok is ready)

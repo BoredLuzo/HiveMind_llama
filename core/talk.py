@@ -27,9 +27,10 @@ from infra import run_control
 
 logger = logging.getLogger("hivemind.talk")
 
-# The engine reads prompt and chat before it can answer: a long work chat as a
-# whole, or a long tool result, would be many seconds of silence.
-_CHAT_TOKENS = 1500
+# The engine reads prompt and chat before it can answer: scale the history
+# window with the model context and keep the opening turn anchored.
+_CHAT_TOKENS_MIN = 1500
+_CHAT_TOKENS_MAX = 6000
 _RESULT_TOKENS = 2000
 _STEP_S = 60.0  # the engine has this long for each step until the talk is open
 _NOT_SPOKEN = {"ask_user", "task_complete"}  # the model just asks; a talk has no end to report
@@ -102,27 +103,43 @@ def add_running_engine(name: str, port: int) -> str:
     return name
 
 
+_talk_closing = 0
+
+
 async def talk(page: WebSocket, chat_id: str) -> None:
     """Hold one conversation until the page, the engine or a stop ends it."""
+    global _talk_closing
     lock = run_control.get_top_run_lock()
     if lock.locked():
-        await _say_why(page, TalkError("A run is still working. Start the conversation when it is done."))
-        return
+        if not _talk_closing:
+            await _say_why(page, TalkError("A run is still working. Start the conversation when it is done."))
+            return
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=2.5)
+        except asyncio.TimeoutError:
+            await _say_why(page, TalkError("A run is still working. Start the conversation when it is done."))
+            return
+    else:
+        await lock.acquire()
     # a run like any other: others wait for it, automations too, and Stop ends it
-    async with lock:
+    closing_marked = False
+    try:
         run_id = f"{int(time.time())}-{uuid.uuid4().hex[:8]}"
         stop = run_control._register_abort(run_id)
         run_control.set_active_top_run_id(run_id)
-        if chat_id:
-            await run_control.claim_chat_run(chat_id, run_id)
         held = _Talk(page, chat_id, run_id)
-        ends = [asyncio.create_task(c) for c in (held.hold(), held.listen(), stop.wait())]
+        ends: list[asyncio.Task] = []
         try:
+            if chat_id:
+                await run_control.claim_chat_run(chat_id, run_id)
+            ends = [asyncio.create_task(c) for c in (held.hold(), held.listen(), stop.wait())]
             await asyncio.wait(ends, return_when=asyncio.FIRST_COMPLETED)
             if ends[0].done() and (problem := ends[0].exception()):
                 logger.warning("[TALK] ended: %s: %s", type(problem).__name__, problem)
                 await _say_why(page, problem)
         finally:
+            _talk_closing += 1
+            closing_marked = True
             stop.set()  # also for a tool that is still working
             for task in (*ends, *held.tasks):
                 task.cancel()
@@ -131,6 +148,10 @@ async def talk(page: WebSocket, chat_id: str) -> None:
             await asyncio.gather(*ends, *held.tasks, return_exceptions=True)
             with contextlib.suppress(RuntimeError, WebSocketDisconnect):  # the page left first
                 await page.close()
+    finally:
+        lock.release()
+        if closing_marked:
+            _talk_closing = max(0, _talk_closing - 1)
 
 
 async def _say_why(page: WebSocket, problem: BaseException) -> None:
@@ -168,8 +189,15 @@ class _Talk:
             raise TalkError("Duplex is off. Turn it on and choose an engine: Configs, Voice, Duplex.")
         if problem := await first_model_problem([model]):
             raise problem
+        _ws_live = bool(state._WEBSEARCH_AVAILABLE)
+        if _ws_live and state.settings.get("duo_websearch_enabled", False):
+            try:
+                from tools import websearch as _ws_mod
+                _ws_live = await _ws_mod.searxng_reachable()
+            except (ImportError, AttributeError):
+                _ws_live = False
         self.ctx = SimpleNamespace(
-            settings=state.settings, websearch_available=state._WEBSEARCH_AVAILABLE,
+            settings=state.settings, websearch_available=_ws_live,
             workspace=self._workspace(state.settings),
             get_num_ctx=lambda m, role: state._get_num_ctx_with_source(m, role)[0])
         await unpin_previous_direct_model(model)
@@ -273,15 +301,20 @@ class _Talk:
         if "web_search" in self.tools:
             prompt += _DIRECT_WS_NOTE
         if tools:
-            prompt += _direct_tools_note(self.tools, workspace=self.dir, workspace_unlocked=self.lock is None)
+            prompt += _direct_tools_note(self.tools, workspace=self.dir, workspace_unlocked=self.lock is None, spoken=True)
         if memory := state.pipeline.memory.as_context_string():
             prompt += "\n\n" + memory
         prompt += f"\n\nToday is {datetime.now().strftime('%A, %Y-%m-%d')}.\n\n=== SPOKEN CONVERSATION ===\n{spoken}"
-        turns = pick_turns(history_seed_provenance(self.chat_id, limit=100)[0] if self.chat_id else [],
-                           _CHAT_TOKENS, anchor=False).recent
-        if turns:
-            prompt += "\n\n=== THE CHAT SO FAR ===\n" + "\n".join(
-                f"{'User' if t['role'] == 'user' else 'You'}: {t['content']}" for t in turns)
+        ctx_size = int(self.ctx.get_num_ctx(model, "direct") or 8192)
+        chat_budget = min(_CHAT_TOKENS_MAX, max(min(_CHAT_TOKENS_MIN, ctx_size // 2), ctx_size // 4))
+        seed = history_seed_provenance(self.chat_id, limit=1000)[0] if self.chat_id else []
+        pick = pick_turns(seed, chat_budget, anchor=True, anchor_max_tokens=chat_budget // 2)
+        lines = [f"{'User' if t['role'] == 'user' else 'You'}: {t['content']}" for t in pick.anchor]
+        if pick.dropped:
+            lines.append(f"[{len(pick.dropped)} earlier messages of this chat omitted here]")
+        lines += [f"{'User' if t['role'] == 'user' else 'You'}: {t['content']}" for t in pick.recent]
+        if lines:
+            prompt += "\n\n=== THE CHAT SO FAR ===\n" + "\n".join(lines)
         return prompt, [{"type": "function", **t["function"]} for t in tools]
 
     def _before_tools(self) -> None:
@@ -353,6 +386,9 @@ class _Talk:
 
     async def _send_results(self, calls: list[asyncio.Task]) -> None:
         """All results of one answer together, then the engine goes on once."""
-        for item in await asyncio.gather(*calls):
-            await self.engine.send(json.dumps({"type": "conversation.item.create", "item": item}))
-        await self.engine.send(json.dumps({"type": "response.create"}))
+        try:
+            for item in await asyncio.gather(*calls):
+                await self.engine.send(json.dumps({"type": "conversation.item.create", "item": item}))
+            await self.engine.send(json.dumps({"type": "response.create"}))
+        except ConnectionClosed:
+            logger.debug("[TALK] engine closed before tool results were sent")

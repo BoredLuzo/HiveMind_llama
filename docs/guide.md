@@ -475,7 +475,7 @@ listing them as separate models.
 - **Stop** ends a run. If the task is split into subtasks, the current one is
   finished first, and a second click stops at once. A paused or stopped run can be
   resumed.
-- **Go back in a chat** (off by default, *Tools & Optionals*): a button on each of your
+- **Go back in a chat:** a button on each of your
   messages takes the chat back to before it. On request the files that the later runs
   changed with their tools go back too, also without git. A file that somebody else
   changed since stays and is named. What shell commands changed stays as it is.
@@ -619,9 +619,8 @@ that are still empty:
 | `duo_chunking` | false | task decomposition into subtasks (opt-in) |
 | `duo_agentic_mode` | true | agentic (single-model) instead of duo |
 | `duo_git_autocommit` | false | auto-commit after each chunk |
-| `duo_git_checkpoints` | false | snapshot under `refs/hivemind/checkpoints/*`, not in `git log`, never pushed. Undo brings back the files; commits made in the run stay in history |
+| `duo_git_checkpoints` | false | snapshot under `refs/hivemind/checkpoints/*`, not in `git log`, never pushed. The Git panel brings back the files; commits made in the run stay in history |
 | `duo_websearch_enabled` | false | web search as real tool calls in coding |
-| `chat_rewind_enabled` | false | a button on each of your messages takes the chat, and on request the files, back to before it. Copies of the changed files stay next to the chat and go away with it |
 | `browser_internet_enabled` | false | the browser tool may open pages on the internet |
 | `searxng_host` | http://localhost:8888 | SearXNG instance URL |
 | `duo_runtime_profile` | balanced | fast / balanced / critical |

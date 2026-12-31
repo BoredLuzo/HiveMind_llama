@@ -123,10 +123,13 @@ def make_tool_context_compactor(num_ctx: int = 8192, keep_recent_tools: int = 6)
                     tname = str(msg.get("name") or "tool")
                     if tname == "read_file":
                         _release_compacted_read_paths(content)
-                    stub = (
-                        f"[Compacted tool output ({tname}, {len(content)} chars): "
-                        f"{first_ln} — call {tname} again if exact details are needed]"
-                    )
+                    _ro_tools = {
+                        "read_file", "search_code", "find_files", "list_dir",
+                        "get_signatures", "find_references", "git_status",
+                        "git_diff", "web_search", "web_fetch",
+                    }
+                    _tail = f" — call {tname} again if exact details are needed" if tname in _ro_tools else " — output compacted"
+                    stub = f"[Compacted tool output ({tname}, {len(content)} chars): {first_ln}{_tail}]"
                     out.append({**msg, "content": stub})
                     changed = True
                     continue

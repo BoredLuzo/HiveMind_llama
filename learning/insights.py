@@ -567,6 +567,9 @@ async def _run_skill_distillation(
             _skill = _parse_skill_json(_raw)
             if _skill is None:
                 continue
+            if _skill.get("skip"):
+                _mark_insight_distilled(_cand, "__skipped__")
+                continue
             if not str(_skill.get("name", "")).strip():
                 _skill["name"] = _slug
             if skill_file_exists(workspace, str(_skill["name"])):

@@ -336,9 +336,13 @@ def _build_index() -> dict[str, Path]:
     _name_cands: dict[str, list[Path]] = {}
     _known_tags = _known_filename_tags()
     try:
-        from backend.gguf_meta import probe_auxiliary_ngram_shard as _probe_aux_ngram
+        from backend.gguf_meta import (
+            probe_adapter_gguf as _probe_adapter,
+            probe_auxiliary_ngram_shard as _probe_aux_ngram,
+        )
     except (ImportError, OSError):
         _probe_aux_ngram = None
+        _probe_adapter = None
 
     for gguf in gguf_files:
         fname_lower = gguf.name.lower()
@@ -359,6 +363,13 @@ def _build_index() -> dict[str, Path]:
             try:
                 if _probe_aux_ngram(gguf):
                     _logger.debug(f"Skipping auxiliary ngram/PLE shard: {gguf.name}")
+                    continue
+            except (OSError, ValueError, TypeError):
+                pass
+        if _probe_adapter is not None:
+            try:
+                if _probe_adapter(gguf):
+                    _logger.debug(f"Skipping LoRA/control-vector adapter GGUF: {gguf.name}")
                     continue
             except (OSError, ValueError, TypeError):
                 pass

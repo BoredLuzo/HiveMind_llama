@@ -143,5 +143,17 @@ check("an explicit request still wins over the setting",
 check("an explicit invalid request is still refused",
       resolve_workspace({"workspace": str(ROOT)}, None, "",
                         request_workspace=_bad)[1] == "request_invalid")
+_no_hijack_ws, _no_hijack_src = resolve_workspace(
+    {"workspace": str(ROOT), "workspace_force_ui": False},
+    None,
+    f"compare this with {ROOT.parent}",
+)
+check("a folder path mentioned in the prompt never hijacks the workspace",
+      _no_hijack_ws == str(ROOT.resolve()) and _no_hijack_src == "ui_setting",
+      repr((_no_hijack_ws, _no_hijack_src)))
+_wsr.save_last_workspace(str(ROOT.parent))
+_empty_ws, _empty_src = resolve_workspace({"mode": "code_duo", "workspace": ""}, None, "")
+check("empty UI workspace never falls back to last_used (resolves to cwd_fallback)",
+      _empty_src == "cwd_fallback", repr((_empty_ws, _empty_src)))
 
 sys.exit(h.finish("workspace_and_cpu_guards"))

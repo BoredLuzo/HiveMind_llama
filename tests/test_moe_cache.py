@@ -29,7 +29,7 @@ check = h.check
 check("1 moe_cache_mib defaults to off", DEFAULT_SETTINGS.get("moe_cache_mib") == 0)
 check("7 the model tab has the input", 'id="moe-cache-mib"' in HTML)
 check("8 the UI explains the trade-off", "moe-cache-mib" in HTML
-      and "#30697" in HTML)
+      and "retries once without the flag" in HTML)
 
 # ── B3: the pins above as behavior probes (_phase_moe, fake manager) ──────
 class _MoeMgr:

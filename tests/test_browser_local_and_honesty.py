@@ -221,8 +221,9 @@ def _real_browser() -> None:
     try:
         with mock.patch.object(_B, "_internal_loopback_ports", lambda: frozenset({closed})):
             check("a redirect on the allowed server works", "fine" in go(action="navigate", url=base + "/moved"))
-            said = go(action="navigate", url=base + "/away") + go(action="snapshot")
+            said = go(action="navigate", url=base + "/away")
             check("a redirect to a closed port is not followed, and the reason is told", not reached and "reserved by HiveMind" in said, said[:300])
+            check("localhost. is included in _unreachable_hosts", "MAP localhost.:" in _B._unreachable_hosts())
             go(action="navigate", url=base + "/bounce")
             check("nor one that would come back", not reached, repr(reached))
             for path in ("/frame", "/worker"):

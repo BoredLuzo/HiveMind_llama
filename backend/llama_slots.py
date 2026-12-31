@@ -277,11 +277,24 @@ class ModelSlot:
                         try:
                             body = r.json()
                             # other engines: {"status": "healthy"}, {"loaded": true}
-                            if (body.get("status", "ok") in ("ok", "healthy", "ready", "running")
-                                    and body.get("loaded") is not False):
+                            if (isinstance(body, dict)
+                                    and body.get("status", "ok") in ("ok", "healthy", "ready", "running")
+                                    and body.get("loaded") is not False
+                                    and body.get("ready") is not False
+                                    and body.get("ok") is not False
+                                    and not body.get("error")):
                                 _server_hint = str(body.get("server", "")).lower()
                                 if "mcp" in _server_hint:
                                     return False
+                                try:
+                                    _rm = await c.get(f"{self.url}/v1/models")
+                                    if _rm.status_code == 200:
+                                        return True
+                                except (httpx.HTTPError, RuntimeError, OSError):
+                                    pass
+                            elif (body is True
+                                  or (isinstance(body, str) and body.strip().lower() in ("ok", "healthy", "ready", "running"))
+                                  or (isinstance(body, list) and not body)):
                                 try:
                                     _rm = await c.get(f"{self.url}/v1/models")
                                     if _rm.status_code == 200:

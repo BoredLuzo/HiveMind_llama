@@ -15,7 +15,6 @@ prefetch_agent_avgs
 
 # Machine-local install / launcher parameters
 server_port
-models_dir
 
 # Internal runtime policy / static templates / scheduler kill switch
 safe_profile_policy

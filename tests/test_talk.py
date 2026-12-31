@@ -140,6 +140,14 @@ def what_the_engine_gets(engine: TalkEngine) -> None:
         check("a run counts as live", run_control.live_run_ids() == [ready["run_id"]])
     check("leaving the page ends it", engine.gone.wait(5) and idle())
     check("and the next run may start", not run_control._top_run_lock.locked())
+    # Re-tapping right after closing waits cleanly for the previous teardown instead of flashing "still working".
+    with client.websocket_connect("/talk?chat_id=", headers=HOME) as first_p:
+        until(first_p, "talk.ready")
+        first_p.close()
+        with open_talk() as reopen_p:
+            reopen_msg = until(reopen_p, "talk.ready")[0]
+            check("restarting immediately after close succeeds without still-working error",
+                  reopen_msg.get("type") == "talk.ready")
 
 
 def tools(engine: TalkEngine) -> None:
@@ -295,6 +303,53 @@ def a_llama_cpp_model() -> None:
     check("without one the loaded model is taken as it is", not loads_it({"realtime": True}, None) and asked["vision"] is False)
 
 
+def history_window(engine: TalkEngine) -> None:
+    """Medium chats keep everything; long chats keep their opening anchor, omission marker, and tail."""
+    # 1a. Medium chat (~2500-3000 tokens, > old 1500 limit) keeps everything with no omission marker.
+    med_turns: list[tuple[str, str]] = [("user", "MEDIUM_ANCHOR: keep all turns.")]
+    for i in range(14):
+        med_turns.append(("assistant" if i % 2 == 0 else "user", f"m{i} " + ("word " * 130)))
+    med_turns.extend([("user", "MEDIUM_TAIL_MSG"), ("assistant", "MEDIUM_TAIL_ACK")])
+    chat("c2c2", *med_turns)
+    with open_talk("c2c2") as page:
+        until(page, "talk.ready")
+        inst_med = [s["instructions"] for s in engine.sessions if "instructions" in s][-1]
+        check("medium chat (>1500 tok) keeps opening and tail without omission",
+              "MEDIUM_ANCHOR: keep all turns." in inst_med
+              and "MEDIUM_TAIL_MSG" in inst_med
+              and "omitted here" not in inst_med)
+
+    # 1b. Long chat (>6000 tokens) keeps opening anchor, omission marker, and recent tail.
+    long_turns: list[tuple[str, str]] = [("user", "ANCHOR_TASK: fetch 15 comics")]
+    for i in range(50):
+        long_turns.append(("assistant" if i % 2 == 0 else "user", f"t{i} " + ("filler " * 160)))
+    long_turns.extend([("user", "RECENT_TAIL_MSG"), ("assistant", "RECENT_TAIL_ACK")])
+    chat("c3c3", *long_turns)
+    with open_talk("c3c3") as page:
+        until(page, "talk.ready")
+        inst_long = [s["instructions"] for s in engine.sessions if "instructions" in s][-1]
+        check("long chat (>6000 tok) keeps opening anchor, omission marker, and tail",
+              "ANCHOR_TASK: fetch 15 comics" in inst_long
+              and "omitted here" in inst_long
+              and "RECENT_TAIL_MSG" in inst_long)
+    # 1c. Huge opening prompt on small 4k context still leaves room for recent turns.
+    huge_turns: list[tuple[str, str]] = [
+        ("user", "HUGE_ANCHOR " + ("opening " * 2500)),
+        ("assistant", "HUGE_FIRST_REPLY " + ("reply " * 400)),
+        ("user", "RECENT_SMALL_CTX_Q"),
+        ("assistant", "RECENT_SMALL_CTX_A"),
+    ]
+    chat("c4c4", *huge_turns)
+    with mock.patch.object(state, "_get_num_ctx_with_source", return_value=(4096, "test")), open_talk("c4c4") as page:
+        until(page, "talk.ready")
+        inst_huge = [s["instructions"] for s in engine.sessions if "instructions" in s][-1]
+        check("huge opening prompt on 4k ctx keeps anchor and recent turns",
+              "HUGE_ANCHOR" in inst_huge
+              and "RECENT_SMALL_CTX_Q" in inst_huge
+              and "RECENT_SMALL_CTX_A" in inst_huge)
+    engine.gone.wait(5)
+
+
 def main() -> int:
     server.app.router.on_startup.clear()  # no model, tray or gateway in a test
     server.app.router.on_shutdown.clear()
@@ -305,6 +360,7 @@ def main() -> int:
         who_may_open_it()
         what_the_engine_gets(engine)
         tools(engine)
+        history_window(engine)
         how_it_ends(engine)
         without_a_pause_finder()
         set_up()

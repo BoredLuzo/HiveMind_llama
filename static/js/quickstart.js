@@ -7,14 +7,30 @@ var _qsInitial = {};
 var _qsDetectedVramGb = null;
 
 var _QS_MODE_DESCS = {
-  auto: 'You can switch modes anytime under Mode in the Agents tab. Auto routes simple prompts to Chat and coding tasks to Code.',
-  simple: 'You can switch modes anytime under Mode in the Agents tab. Chat uses one fast model with optional tools and workspace access.',
-  code_duo: 'You can switch modes anytime under Mode in the Agents tab. Code runs the autonomous Coder agent (with optional Planner and Critic) in your project folder.',
-  pipeline: 'You can switch modes anytime under Mode in the Agents tab. Pipeline runs Analyst -> Refiner -> Critic -> Synthesizer.'
+  auto: 'You can switch modes anytime below the chat input (or under Mode in the Agents tab). Auto routes simple prompts to Chat and coding tasks to Agentic Coding.',
+  simple: 'You can switch modes anytime below the chat input (or under Mode in the Agents tab). Chat uses one fast model with optional tools and workspace access.',
+  code_duo: 'You can switch modes anytime below the chat input (or under Mode in the Agents tab). Agentic Coding runs the autonomous Coder agent (with optional Planner and Critic) in your project folder.',
+  pipeline: 'You can switch modes anytime below the chat input (or under Mode in the Agents tab). Pipeline runs Analyst -> Refiner -> Critic -> Synthesizer.'
 };
+
+var _qsModeCardClicked = false;
 
 function _qsEl(id) {
   return document.getElementById(id);
+}
+
+function _qsModelOptionLabel(name) {
+  var p = (S.modelProfiles && S.modelProfiles[name]) || null;
+  if (!p) return name;
+  var bits = [];
+  var vgb = parseFloat(p.vram_gb || 0);
+  if (isFinite(vgb) && vgb > 0) bits.push(vgb.toFixed(1) + 'G');
+  var caps = [];
+  if (p.tool_call) caps.push('tools');
+  if (p.vision) caps.push('vis');
+  if (p.thinking) caps.push('think');
+  if (caps.length) bits.push(caps.join('/'));
+  return bits.length ? (name + ' [' + bits.join(' · ') + ']') : name;
 }
 
 function _qsPopulateModelSelect(sel, models, currentVal, allowAuto) {
@@ -35,7 +51,7 @@ function _qsPopulateModelSelect(sel, models, currentVal, allowAuto) {
     seen[name] = 1;
     var opt = document.createElement('option');
     opt.value = name;
-    opt.textContent = name;
+    opt.textContent = _qsModelOptionLabel(name);
     sel.appendChild(opt);
   }
   if (currentVal && !seen[currentVal]) {
@@ -45,6 +61,102 @@ function _qsPopulateModelSelect(sel, models, currentVal, allowAuto) {
     sel.appendChild(curOpt);
   }
   sel.value = currentVal || '';
+}
+
+function _qsBestModelsForVram(budgetGb) {
+  var list = Array.isArray(S.models) ? S.models.slice() : [];
+  if (!list.length) return { direct: '', coder: '' };
+  var budget = (isFinite(budgetGb) && budgetGb > 0) ? budgetGb : 8.0;
+  var profs = S.modelProfiles || {};
+
+  function info(m) {
+    var p = profs[m] || {};
+    var v = parseFloat(p.vram_gb || 0);
+    if (!isFinite(v) || v <= 0) v = 4.5;
+    var low = String(m || '').toLowerCase();
+    var voiceOnly = /(?:^|[-_:])(voice|duplex|realtime)(?:$|[-_:])/.test(low) && low.indexOf(':custom') >= 0;
+    return {
+      name: m,
+      vram: v,
+      fits: v <= budget + 0.35,
+      tools: p.tool_call !== false,
+      vision: !!p.vision,
+      think: !!p.thinking,
+      mtp: !!p.mtp,
+      voiceOnly: voiceOnly,
+      isSubTiny: v < 2.2
+    };
+  }
+
+  var items = list.map(info);
+  var nonVoice = items.filter(function(x) { return !x.voiceOnly; });
+  if (nonVoice.length) items = nonVoice;
+
+  function scoreDirect(x) {
+    var s = 0;
+    if (x.fits) s += 1000;
+    else s -= (x.vram - budget) * 120;
+    if (x.tools) s += 200;
+    if (x.vision) s += 140;
+    if (x.mtp) s += 40;
+    if (!x.isSubTiny) s += 80;
+    // Prefer responsive mid-sized chat models before ultra-heavy ones on shared GPUs
+    s += Math.min(x.vram, Math.max(3.0, budget * 0.75)) * 12;
+    return s;
+  }
+
+  function scoreCoder(x) {
+    var s = 0;
+    if (x.fits) s += 1000;
+    else s -= (x.vram - budget) * 120;
+    if (x.tools) s += 300;
+    if (x.think) s += 150;
+    if (x.mtp) s += 35;
+    if (!x.isSubTiny) s += 100;
+    // Prefer the strongest fitting model for coding
+    s += Math.min(x.vram, budget) * 20;
+    return s;
+  }
+
+  var byDirect = items.slice().sort(function(a, b) { return scoreDirect(b) - scoreDirect(a); });
+  var byCoder = items.slice().sort(function(a, b) { return scoreCoder(b) - scoreCoder(a); });
+  return {
+    direct: byDirect[0] ? byDirect[0].name : list[0],
+    coder: byCoder[0] ? byCoder[0].name : list[0]
+  };
+}
+
+function qsAutoPickModels(onlyIfEmpty, forceAutoSlots) {
+  var dSel = _qsEl('qs-direct-model');
+  var cSel = _qsEl('qs-coder-model');
+  var status = _qsEl('qs-status');
+  if (!Array.isArray(S.models) || !S.models.length) {
+    if (!onlyIfEmpty && status) {
+      status.style.color = '#e89b3c';
+      status.textContent = 'No models detected yet. Set your Models Folder above and click Scan GGUFs.';
+    }
+    return;
+  }
+  var vramInp = _qsEl('qs-vram-gb');
+  var budget = parseFloat((vramInp && vramInp.value) || '');
+  if (!isFinite(budget) || budget <= 0) budget = _qsRecommendedVramGb() || 8.0;
+  var pick = _qsBestModelsForVram(budget);
+  var installed = function(val) { return !!val && S.models.indexOf(val) >= 0; };
+  var changed = false;
+  if (dSel && pick.direct && (!onlyIfEmpty || !installed(dSel.value) || (forceAutoSlots && _qsInitial.auto_picked_direct))) {
+    dSel.value = pick.direct;
+    changed = true;
+  }
+  if (cSel && pick.coder && (!onlyIfEmpty || !installed(cSel.value) || (forceAutoSlots && _qsInitial.auto_picked_coder))) {
+    cSel.value = pick.coder;
+    changed = true;
+  }
+  if (changed) _qsCheckModels();
+  if (!onlyIfEmpty && status) {
+    status.style.color = '#6ee7a8';
+    status.textContent = 'Picked Chat: ' + (dSel ? dSel.value : pick.direct)
+      + ' | Code: ' + (cSel ? cSel.value : pick.coder);
+  }
 }
 
 function _qsUpdateModeDesc() {
@@ -61,12 +173,30 @@ function _qsRecommendedVramGb() {
   return null;
 }
 
+function _qsApplyFirstRunDetectedVram() {
+  if (!_qsFirstRun || !(_qsDetectedVramGb > 0)) return;
+  var initV = parseFloat(_qsInitial.vram_budget_gb || 0);
+  var untouchedDefault = !isFinite(initV) || Math.abs(initV - 7.5) < 0.05 || Math.abs(initV - 8.0) < 0.05;
+  if (!untouchedDefault) return;
+  var rec = _qsRecommendedVramGb();
+  var vEl = _qsEl('qs-vram-gb');
+  if (rec !== null && vEl) {
+    vEl.value = rec.toFixed(1);
+    _qsSyncVramUi();
+    qsAutoPickModels(true, true);
+  }
+}
+
 function _qsEnsureDetectedVram() {
   if (typeof _vramLastData !== 'undefined' && _vramLastData && _vramLastData.detected_vram_gb > 0) {
     _qsDetectedVramGb = parseFloat(_vramLastData.detected_vram_gb);
+    _qsApplyFirstRunDetectedVram();
     return;
   }
-  if (_qsDetectedVramGb !== null) return;
+  if (_qsDetectedVramGb !== null) {
+    _qsApplyFirstRunDetectedVram();
+    return;
+  }
   fetch('/vram/status').then(function(r) {
     return r.ok ? r.json() : null;
   }).then(function(d) {
@@ -74,8 +204,19 @@ function _qsEnsureDetectedVram() {
       _qsDetectedVramGb = parseFloat(d.detected_vram_gb);
       _qsRenderEnvSummary();
       _qsSyncVramUi();
+      _qsApplyFirstRunDetectedVram();
     }
   }).catch(function() {});
+}
+
+function _qsUpdateModelsDirSummary() {
+  var sum = _qsEl('qs-models-dir-summary');
+  var inp = _qsEl('qs-models-dir');
+  if (!sum) return;
+  var cur = inp ? String(inp.value || '').trim() : '';
+  sum.textContent = cur
+    ? ('Models Folder: ' + cur + ' (change or scan GGUFs)')
+    : 'Models Folder: models/ (default) - change or scan GGUFs';
 }
 
 function _qsRenderEnvSummary() {
@@ -118,6 +259,12 @@ function qsSetStep(stepNum) {
   var nextBtn = _qsEl('qs-next-btn');
   if (backBtn) backBtn.style.visibility = (n > 1) ? 'visible' : 'hidden';
   if (nextBtn) nextBtn.textContent = (n >= _QS_MAX_STEP) ? 'Save & Start' : 'Next \u2192';
+  var body = document.querySelector('#quickstart-modal .qs-body');
+  if (body) body.scrollTop = 0;
+  var statusEl = _qsEl('qs-status');
+  if (statusEl && statusEl.style.color !== 'rgb(224, 85, 85)' && statusEl.style.color !== '#e05555') {
+    statusEl.textContent = '';
+  }
 }
 
 function qsStepBack() {
@@ -143,28 +290,186 @@ function _qsCheckModels() {
 
 async function qsRescanModels() {
   var status = _qsEl('qs-status');
+  var scanBtn = _qsEl('qs-scan-gguf-btn');
+  var mdInp = _qsEl('qs-models-dir');
+  var mdVal = mdInp ? String(mdInp.value || '').trim() : '';
+  if (scanBtn) scanBtn.disabled = true;
+  if (status) {
+    status.style.color = 'var(--tx2, #7a8fa8)';
+    status.textContent = 'Scanning GGUFs...';
+  }
   try {
+    if (mdInp && mdVal !== (_qsInitial.models_dir || '')) {
+      var mdPatch = { models_dir: mdVal, models_dir_must_exist: !!mdVal };
+      if (S.settingsRev !== undefined && S.settingsRev !== null) mdPatch.ui_rev = S.settingsRev;
+      var mdResp = await fetch('/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(mdPatch)
+      });
+      var mdData = await mdResp.json().catch(function() { return {}; });
+      if (!mdResp.ok) {
+        if (status) {
+          status.style.color = '#e89b3c';
+          status.textContent = mdData.error || 'Models folder does not exist on disk.';
+        }
+        return;
+      }
+      _qsInitial.models_dir = mdVal;
+      if (S._lastSettings) S._lastSettings.models_dir = mdVal;
+      if (mdData && mdData.settings_rev != null) {
+        var nr = parseInt(mdData.settings_rev, 10);
+        if (!isNaN(nr) && nr >= 0) S.settingsRev = nr;
+      }
+    }
     var r = await (await fetch('/models/rescan', {method: 'POST'})).json();
     S.models = r.models || [];
-  } catch (e) { S.models = S.models || []; }
+    if (typeof loadModels === 'function') {
+      try { await loadModels(); } catch (_lmErr) {}
+    }
+  } catch (e) {
+    S.models = S.models || [];
+  } finally {
+    if (scanBtn) scanBtn.disabled = false;
+  }
   var found = S.models.length;
-  if (status) status.textContent = found ? found + ' model(s) found.' : 'Still no models found.';
-  if (!found) return;
-  _qsEl('qs-no-models-hint').style.display = 'none';
-  _qsPopulateModelSelect(_qsEl('qs-direct-model'), S.models, _qsInitial.direct_model, true);
-  _qsPopulateModelSelect(_qsEl('qs-coder-model'), S.models, _qsInitial.coder_model, true);
+  if (status) {
+    status.style.color = found ? '#6ee7a8' : '#e89b3c';
+    status.textContent = found ? found + ' model(s) found.' : 'Still no models found.';
+  }
+  var noHint = _qsEl('qs-no-models-hint');
+  if (noHint) noHint.style.display = found ? 'none' : 'block';
+  if (!found) {
+    _qsRenderEnvSummary();
+    return;
+  }
+  var prevDirect = (_qsEl('qs-direct-model') && _qsEl('qs-direct-model').value) || _qsInitial.direct_model;
+  var prevCoder = (_qsEl('qs-coder-model') && _qsEl('qs-coder-model').value) || _qsInitial.coder_model;
+  _qsPopulateModelSelect(_qsEl('qs-direct-model'), S.models, prevDirect, true);
+  _qsPopulateModelSelect(_qsEl('qs-coder-model'), S.models, prevCoder, true);
+  qsAutoPickModels(true);
   var _qsSkSel = _qsEl('qs-skills-model');
   if (_qsSkSel && typeof _skillModelOptions === 'function') {
     _skillModelOptions(_qsSkSel, _qsSkSel.options.length ? _qsSkSel.value : String((S._lastSettings || {}).skills_model || ''));
   }
+  _qsRefreshDuplexEngines((_qsEl('qs-duplex-model') && _qsEl('qs-duplex-model').value) || _qsInitial.duplex_model);
+  _qsUpdateModelsDirSummary();
   _qsRenderEnvSummary();
   _qsCheckModels();
 }
 
-function qsPickMode(mode) {
+function _qsRenderWsChips() {
+  var row = _qsEl('qs-ws-chips');
+  var inp = _qsEl('qs-workspace');
+  if (!row || !inp) return;
+  row.innerHTML = '';
+  var known = (typeof _getKnownWorkspaces === 'function') ? (_getKnownWorkspaces() || []) : [];
+  var curVal = String(inp.value || '').trim();
+  if (!known.length && !curVal) {
+    row.style.display = 'none';
+    return;
+  }
+  row.style.display = 'flex';
+  var tempBtn = document.createElement('button');
+  tempBtn.type = 'button';
+  tempBtn.className = 'qs-chip' + (!curVal ? ' selected' : '');
+  tempBtn.textContent = 'Isolated Temp (blank)';
+  tempBtn.onclick = function() {
+    inp.value = '';
+    _qsRenderWsChips();
+  };
+  row.appendChild(tempBtn);
+  known.slice(0, 6).forEach(function(p) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    var parts = String(p).replace(/[\\/]+$/, '').split(/[\\/]/);
+    var base = parts[parts.length - 1] || p;
+    b.className = 'qs-chip' + (curVal === p ? ' selected' : '');
+    b.textContent = base;
+    b.title = p;
+    b.onclick = function() {
+      inp.value = p;
+      _qsRenderWsChips();
+    };
+    row.appendChild(b);
+  });
+}
+
+function qsEnableChatProjectAccess() {
+  var wsEl = _qsEl('qs-workspace');
+  var wsVal = wsEl ? String(wsEl.value || '').trim() : '';
+  var status = _qsEl('qs-status');
+  if (!wsVal) {
+    if (status) {
+      status.style.color = '#e89b3c';
+      status.textContent = 'Enter a Project Folder path above first.';
+    }
+    if (wsEl) wsEl.focus();
+    return;
+  }
+  var dws = _qsEl('qs-direct-ws-mode');
+  var dt = _qsEl('qs-direct-tools-tier');
+  if (dws) dws.value = 'workspace';
+  if (dt && (dt.value === 'off' || dt.value === 'readonly')) dt.value = 'research';
+  if (status) {
+    status.style.color = '#6ee7a8';
+    status.textContent = 'Chat can now read and search your Project Folder (Research tools enabled).';
+  }
+}
+
+function _qsSyncDuplexWrap() {
+  var chk = _qsEl('qs-duplex-enabled');
+  var wrap = _qsEl('qs-duplex-wrap');
+  var on = !!(chk && chk.checked);
+  if (wrap) wrap.style.display = on ? 'block' : 'none';
+  if (on) {
+    var sel = _qsEl('qs-duplex-model');
+    _qsRefreshDuplexEngines((sel && sel.value) || _qsInitial.duplex_model);
+  }
+}
+
+async function _qsRefreshDuplexEngines(preferredModel) {
+  var chk = _qsEl('qs-duplex-enabled');
+  if (!chk || !chk.checked) return;
+  var sel = _qsEl('qs-duplex-model');
+  var hint = _qsEl('qs-duplex-hint');
+  if (!sel) return;
+  try {
+    var st = await (await fetch('/talk/status', {cache: 'no-store'})).json();
+    var engines = (st && Array.isArray(st.engines)) ? st.engines : [];
+    sel.innerHTML = '';
+    if (!engines.length) {
+      var noneOpt = document.createElement('option');
+      noneOpt.value = preferredModel || '';
+      noneOpt.textContent = preferredModel ? (preferredModel + ' (not found)') : '(no realtime engine configured yet)';
+      sel.appendChild(noneOpt);
+      if (hint) {
+        hint.textContent = 'Live voice (Duplex): add a local realtime engine anytime in Configs -> Voice (see docs/voice_setup.md).';
+      }
+      return;
+    }
+    engines.forEach(function(e) {
+      var o = document.createElement('option');
+      o.value = e.name;
+      o.textContent = e.name;
+      sel.appendChild(o);
+    });
+    if (preferredModel && engines.some(function(e) { return e.name === preferredModel; })) {
+      sel.value = preferredModel;
+    } else {
+      sel.value = engines[0].name;
+    }
+    if (hint) {
+      hint.textContent = 'Realtime voice engine detected (' + engines.length + ' available). Works in Chat mode via the microphone button.';
+    }
+  } catch (_de) {}
+}
+
+function qsPickMode(mode, fromUserClick) {
   var m = (mode === 'chat') ? 'simple' : (mode || 'auto');
   // Pipeline has no card here: it stays selected until another card is picked.
   if (['auto', 'simple', 'code_duo', 'pipeline'].indexOf(m) < 0) m = 'auto';
+  if (fromUserClick !== false) _qsModeCardClicked = true;
   var inp = _qsEl('qs-mode');
   if (inp) inp.value = m;
   ['auto', 'simple', 'code_duo'].forEach(function(k) {
@@ -267,9 +572,10 @@ function openQuickStartModal(isFirstRun) {
   var modal = _qsEl('quickstart-modal');
   if (!modal) return;
   _qsFirstRun = !!isFirstRun;
+  _qsModeCardClicked = false;
   var s = S._lastSettings || {};
-  var curVram = parseFloat(s.vram_budget_gb || 8.0);
-  if (!isFinite(curVram) || curVram <= 0) curVram = 8.0;
+  var curVram = parseFloat(s.vram_budget_gb || 7.5);
+  if (!isFinite(curVram) || curVram <= 0) curVram = 7.5;
   var curDirect = (s.agents && s.agents.direct && s.agents.direct.model)
     || (S.currentAssignments && S.currentAssignments.direct && S.currentAssignments.direct.model) || '';
   var curCoder = s.duo_coder_model
@@ -305,34 +611,71 @@ function openQuickStartModal(isFirstRun) {
     git_tools_off: gitToolsOff,
     direct_tools_tier: curDirectToolsTier,
     vram_budget_gb: curVram,
+    models_dir: String(s.models_dir || '').trim(),
     direct_model: curDirect,
     coder_model: curCoder,
     workspace: curWs,
+    workspace_force_ui: s.workspace_force_ui === true,
+    duo_plan_approval: s.duo_plan_approval === true,
+    duo_chunking: s.duo_chunking === true,
+    browser_internet_enabled: s.browser_internet_enabled === true,
+    duplex_enabled: s.duplex_enabled === true,
+    duplex_model: String(s.duplex_model || '').trim(),
     git_username: String(s.git_username || '').trim(),
     git_email: String(s.git_email || '').trim(),
     git_model_push_policy: curGitPushPol
   };
 
+  var mdirEl = _qsEl('qs-models-dir');
+  if (mdirEl) {
+    mdirEl.value = _qsInitial.models_dir;
+    mdirEl.oninput = _qsUpdateModelsDirSummary;
+  }
+  _qsUpdateModelsDirSummary();
+
   var vramEl = _qsEl('qs-vram-gb');
   if (vramEl) vramEl.value = curVram.toFixed(1);
   _qsPopulateModelSelect(_qsEl('qs-direct-model'), S.models, curDirect, true);
   _qsPopulateModelSelect(_qsEl('qs-coder-model'), S.models, curCoder, true);
+  var hasModels = Array.isArray(S.models) && S.models.length > 0;
+  var _isInst = function(v) { return !!v && hasModels && S.models.indexOf(v) >= 0; };
+  _qsInitial.auto_picked_direct = !_isInst(curDirect);
+  _qsInitial.auto_picked_coder = !_isInst(curCoder);
+  var dSelEl = _qsEl('qs-direct-model');
+  var cSelEl = _qsEl('qs-coder-model');
+  if (dSelEl) dSelEl.onchange = function() { _qsInitial.auto_picked_direct = false; _qsCheckModels(); };
+  if (cSelEl) cSelEl.onchange = function() { _qsInitial.auto_picked_coder = false; _qsCheckModels(); };
+  var mdirDet = _qsEl('qs-models-dir-details');
+  if (mdirDet) mdirDet.open = !hasModels;
+  if (hasModels) {
+    qsAutoPickModels(true);
+  }
 
   var noModelsHint = _qsEl('qs-no-models-hint');
   if (noModelsHint) {
-    var hasModels = Array.isArray(S.models) && S.models.length > 0;
     noModelsHint.style.display = hasModels ? 'none' : 'block';
   }
 
   _qsCheckModels();
   var apprEl = _qsEl('qs-approval');
   if (apprEl) apprEl.checked = (s.duo_action_approval_enabled === true);
+  var wsForceEl = _qsEl('qs-ws-force');
+  if (wsForceEl) wsForceEl.checked = (s.workspace_force_ui === true);
+  var planApprEl = _qsEl('qs-plan-approval');
+  if (planApprEl) planApprEl.checked = (s.duo_plan_approval === true);
+  var chunkEl = _qsEl('qs-chunking');
+  if (chunkEl) chunkEl.checked = (s.duo_chunking === true);
+  var brNetEl = _qsEl('qs-browser-internet');
+  if (brNetEl) brNetEl.checked = (s.browser_internet_enabled === true);
 
   qsPickBrowserMode(curLowVram ? 'low_vram' : 'normal');
   var sttEl = _qsEl('qs-stt-enabled');
   if (sttEl) sttEl.checked = curStt;
   var ttsEl = _qsEl('qs-tts-enabled');
   if (ttsEl) ttsEl.checked = curTts;
+  var dupEl = _qsEl('qs-duplex-enabled');
+  if (dupEl) dupEl.checked = (s.duplex_enabled === true);
+  _qsSyncDuplexWrap();
   var awakeEl = _qsEl('qs-keep-awake');
   if (awakeEl) awakeEl.checked = curKeepAwake;
   [['qs-learn-notes', 'soul_skill_distillation'], ['qs-skill-writing', 'soul_skill_writing'],
@@ -373,12 +716,16 @@ function openQuickStartModal(isFirstRun) {
   var thinkBlocksEl = _qsEl('qs-thinking-blocks');
   if (thinkBlocksEl) thinkBlocksEl.value = curThinkBlocks;
 
-  qsPickMode(curMode);
+  qsPickMode(curMode, false);
   var gitDet = _qsEl('qs-git-details');
   if (gitDet) gitDet.open = false;
 
   var wsEl = _qsEl('qs-workspace');
-  if (wsEl) wsEl.value = curWs;
+  if (wsEl) {
+    wsEl.value = curWs;
+    wsEl.oninput = _qsRenderWsChips;
+  }
+  _qsRenderWsChips();
 
   var dwsEl = _qsEl('qs-direct-ws-mode');
   if (dwsEl) dwsEl.value = curDirectWs;
@@ -458,6 +805,8 @@ async function saveQuickStartSettings() {
   try {
     var modeVal = (_qsEl('qs-mode') && _qsEl('qs-mode').value) || 'auto';
     if (modeVal === 'chat') modeVal = 'simple';
+    var mdirInp = _qsEl('qs-models-dir');
+    var mdirVal = mdirInp ? String(mdirInp.value || '').trim() : (_qsInitial.models_dir || '');
     var wsVal = ((_qsEl('qs-workspace') && _qsEl('qs-workspace').value) || '').trim();
     var directWsVal = (_qsEl('qs-direct-ws-mode') && _qsEl('qs-direct-ws-mode').value) || 'temp';
     var coderTierVal = (_qsEl('qs-coder-tier') && _qsEl('qs-coder-tier').value) || 'core';
@@ -466,6 +815,9 @@ async function saveQuickStartSettings() {
     var lowVramApp = !!(_qsEl('qs-browser-lowvram') && _qsEl('qs-browser-lowvram').checked);
     var sttOn = !!(_qsEl('qs-stt-enabled') && _qsEl('qs-stt-enabled').checked);
     var ttsOn = !!(_qsEl('qs-tts-enabled') && _qsEl('qs-tts-enabled').checked);
+    var duplexOn = !!(_qsEl('qs-duplex-enabled') && _qsEl('qs-duplex-enabled').checked);
+    var duplexModelVal = ((_qsEl('qs-duplex-model') && _qsEl('qs-duplex-model').value) || '').trim();
+    var browserNetOn = !!(_qsEl('qs-browser-internet') && _qsEl('qs-browser-internet').checked);
     var keepAwake = !!(_qsEl('qs-keep-awake') && _qsEl('qs-keep-awake').checked);
     var chatAutosave = !!(_qsEl('qs-chat-autosave') && _qsEl('qs-chat-autosave').checked);
     var thinkBlocks = (_qsEl('qs-thinking-blocks') && _qsEl('qs-thinking-blocks').value) || 'auto';
@@ -488,6 +840,8 @@ async function saveQuickStartSettings() {
       ui_low_vram_app_window: lowVramApp,
       stt_enabled: sttOn,
       tts_enabled: ttsOn,
+      duplex_enabled: duplexOn,
+      browser_internet_enabled: browserNetOn,
       keep_awake_during_run: keepAwake,
       chat_autosave_enabled: chatAutosave,
       ui_thinking_blocks: thinkBlocks,
@@ -531,9 +885,34 @@ async function saveQuickStartSettings() {
       patch.ui_rev = S.settingsRev;
     }
 
+    var mdirChanged = mdirInp && (mdirVal !== (_qsInitial.models_dir || ''));
+    if (mdirChanged) {
+      patch.models_dir = mdirVal;
+      if (mdirVal) patch.models_dir_must_exist = true;
+    }
     var wsChanged = (wsVal !== (_qsInitial.workspace || ''));
     if (wsChanged) {
       patch.workspace = wsVal;
+    }
+    var wsForceEl = _qsEl('qs-ws-force');
+    if (wsForceEl && wsForceEl.checked !== !!_qsInitial.workspace_force_ui) {
+      patch.workspace_force_ui = !!wsForceEl.checked;
+    }
+    var planApprEl = _qsEl('qs-plan-approval');
+    if (planApprEl && planApprEl.checked !== !!_qsInitial.duo_plan_approval) {
+      patch.duo_plan_approval = !!planApprEl.checked;
+      if (planApprEl.checked) patch.duo_planner_enabled = true;
+    }
+    var chunkEl = _qsEl('qs-chunking');
+    if (chunkEl && chunkEl.checked !== !!_qsInitial.duo_chunking) {
+      patch.duo_chunking = !!chunkEl.checked;
+      if (chunkEl.checked) patch.duo_planner_enabled = true;
+    }
+    if (modeVal === 'code_duo' && _qsModeCardClicked) {
+      patch.duo_agentic_mode = true;
+    }
+    if (duplexModelVal && (duplexOn || duplexModelVal !== (_qsInitial.duplex_model || ''))) {
+      patch.duplex_model = duplexModelVal;
     }
 
     var agentsPatch = {};
@@ -561,6 +940,15 @@ async function saveQuickStartSettings() {
       body: JSON.stringify(patch)
     });
     if (!resp.ok) {
+      var errBody = await resp.json().catch(function() { return {}; });
+      if (resp.status === 400 && mdirChanged && mdirVal && String(errBody.error || '').toLowerCase().indexOf('models folder') >= 0) {
+        qsSetStep(1);
+        if (statusEl) {
+          statusEl.style.color = '#e89b3c';
+          statusEl.textContent = errBody.error || 'Models folder does not exist on disk.';
+        }
+        return;
+      }
       if (resp.status === 400 && wsChanged && wsVal) {
         qsSetStep(2);
         if (statusEl) {
@@ -569,7 +957,7 @@ async function saveQuickStartSettings() {
         }
         return;
       }
-      throw new Error('HTTP ' + resp.status);
+      throw new Error(errBody.error || ('HTTP ' + resp.status));
     }
     try {
       var _qsPostData = await resp.json();
@@ -614,9 +1002,17 @@ async function saveQuickStartSettings() {
 
     _qsFirstRun = false;
     if (S._lastSettings) S._lastSettings.ui_quickstart_done = true;
+    if (wsVal && typeof _rememberKnownWorkspace === 'function') _rememberKnownWorkspace(wsVal);
+    if (mdirChanged) {
+      try {
+        await fetch('/models/rescan', {method: 'POST'});
+        if (typeof loadModels === 'function') await loadModels();
+      } catch (_rsErr) {}
+    }
     if (typeof loadSettings === 'function') {
       await loadSettings();
     }
+    if (typeof duplexRefresh === 'function') duplexRefresh();
     if (typeof refreshAllSkillsUIs === 'function') refreshAllSkillsUIs();
     if (typeof refreshVoiceFlags === 'function') refreshVoiceFlags();
     if (typeof _voiceCardRefresh === 'function') _voiceCardRefresh();

@@ -188,6 +188,12 @@ if os.name == "nt" and __import__("tools.handlers.exec_tools", fromlist=["x"])._
         check(f"{command}: no file with a name nobody meant", red and sorted(p.name for p in TMP.rglob("*")) == before, out)
     red, out = bash("mkdir ch{1..3}")
     check("two dots in braces are a range", (TMP / "ch2").is_dir(), out)
+    for command in ("mkdir -p ~/hm_escape_{a,b}", "touch $HOME/hm_escape.txt", "mkdir -p C:/hm_escape/{a,b}", "touch .env # note",
+                    "touch {.env,a}", "touch .en{v,v2}", "touch .{.,.}/outside.txt", 'touch "/c/Users/{pwn,a}"'):
+        red, out = bash(command)
+        check(f"{command} is blocked by workspace/secret guards", red and not (TMP / ".env").exists(), out)
+    red, out = bash('touch "notes #1.txt"')
+    check('touch "notes #1.txt" preserves quoted #', not red and (TMP / "notes #1.txt").exists() and not (TMP / "notes").exists(), out)
 
 # -- files that are locked, and source code that only sounds like it
 from utils.file import is_secret_path  # noqa: E402

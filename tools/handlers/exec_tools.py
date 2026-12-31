@@ -719,15 +719,82 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             # escape character. Each of them used to reach the shims as a token
             # and became a file name.
             _SHELL_OPS = ("&", "|", ";", ">", "<", "`", "$(", "\n", "\r", "^")
-            _HAS_SHELL_CHAIN = any(op in cmd for op in _SHELL_OPS)
 
-            # Braces, variables, patterns and comments are for the shell to read, if there is one.
-            # With ".." as a folder nobody looks where they lead: the code below cannot read them.
-            _for_bash = re.search(r"[{$*?#~]", cmd) and _run_bash_shell_mode() == "bash" and _windows_bash_path()
-            _unread = re.match(r"\s*(mkdir|touch)\s.*(?<![\w.])\.\.(?![\w.])", cmd)
-            if _for_bash and _unread and not _HAS_SHELL_CHAIN:
-                return f"[{_unread[1]} error]: write each path out: '..' does not go with braces, patterns, variables or comments"
-            _mkdir_match = not _for_bash and _re_win.match(r'mkdir\s+(.*)', cmd.strip(), _re_win.DOTALL)
+            # Braces, variables and patterns are for the shell to read, if there is one.
+            # Unquoted trailing comments are stripped so mkdir/touch still go through the shims.
+            def _strip_unquoted_comment(s: str) -> str:
+                in_sq = in_dq = esc = False
+                for idx, ch in enumerate(s):
+                    if esc:
+                        esc = False
+                    elif ch == "\\" and not in_sq:
+                        esc = True
+                    elif ch == "'" and not in_dq:
+                        in_sq = not in_sq
+                    elif ch == '"' and not in_sq:
+                        in_dq = not in_dq
+                    elif ch == "#" and not in_sq and not in_dq and (idx == 0 or s[idx - 1].isspace()):
+                        return s[:idx].rstrip()
+                return s.rstrip()
+
+            def _strip_single_quoted(s: str) -> str:
+                out: list[str] = []
+                in_sq = in_dq = esc = False
+                for ch in s:
+                    if esc:
+                        esc = False
+                        if not in_sq:
+                            out.append(ch)
+                    elif ch == "\\" and not in_sq:
+                        esc = True
+                        out.append(ch)
+                    elif ch == "'" and not in_dq:
+                        in_sq = not in_sq
+                    elif ch == '"' and not in_sq:
+                        in_dq = not in_dq
+                        out.append(ch)
+                    elif not in_sq:
+                        out.append(ch)
+                return "".join(out)
+
+            def _expand_brace_tok(tok: str, cap: int = 64) -> list[str] | None:
+                m = re.search(r"\{([^{}]*)\}", tok)
+                if not m:
+                    return None if ("{" in tok or "}" in tok) else [tok]
+                out: list[str] = []
+                for alt in m.group(1).split(","):
+                    sub = _expand_brace_tok(tok[:m.start()] + alt + tok[m.end():], cap)
+                    if sub is None or len(out) + len(sub) > cap:
+                        return None
+                    out.extend(sub)
+                return out
+
+            _cmd_nocomment = _strip_unquoted_comment(cmd)
+            _HAS_SHELL_CHAIN = any(op in _cmd_nocomment for op in _SHELL_OPS)
+            _for_bash = re.search(r"[{$*?~]", _strip_single_quoted(_cmd_nocomment)) and _run_bash_shell_mode() == "bash" and _windows_bash_path()
+            _mt_cmd = re.match(r"\s*(mkdir|touch)\s+(.*)", _cmd_nocomment)
+            if _mt_cmd and not _HAS_SHELL_CHAIN and (_for_bash or _cmd_nocomment != cmd.rstrip()):
+                _mt_args = _mt_cmd[2]
+                _mt_err = f"[{_mt_cmd[1]} error]: write each relative workspace path out without '..', '~', '$' or absolute paths"
+                if re.search(r"[~$]", _strip_single_quoted(_mt_args)):
+                    return _mt_err
+                _mt_toks = [t for t in _split_shim_args(_mt_args) if not t.startswith("-")]
+                for _tok in _mt_toks:
+                    _expanded = _expand_brace_tok(_tok)
+                    if _expanded is None:
+                        return _mt_err
+                    for _cand in _expanded:
+                        _cand_norm = _cand.replace("\\", "/")
+                        if _cand_norm.startswith("/") or ".." in _cand_norm.split("/"):
+                            return _mt_err
+                        _chk_p = _WPath(_cand)
+                        if not _chk_p.is_absolute():
+                            _chk_p = workspace / _chk_p
+                        if _inline_check_workspace(_chk_p, _workspace_lock, "run_bash") is not None:
+                            return _mt_err
+                        if is_secret_path(_chk_p, _workspace_lock) or _is_protected_path(_chk_p):
+                            return f"[{_mt_cmd[1]} error]: path '{_cand}' is protected"
+            _mkdir_match = not _for_bash and _re_win.match(r'mkdir\s+(.*)', _cmd_nocomment.strip(), _re_win.DOTALL)
             if _mkdir_match and not _HAS_SHELL_CHAIN:
                 _raw_paths = _mkdir_match.group(1).strip()
                 _, _mkdir_ops = _parse_shim_tokens(
@@ -738,7 +805,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                 _dirs = [_WPath(_d) for _d in _mkdir_ops]
                 return await asyncio.to_thread(_do_mkdir, _dirs)
 
-            _touch_match = not _for_bash and _re_win.match(r'touch\s+(.*)', cmd.strip(), _re_win.DOTALL)
+            _touch_match = not _for_bash and _re_win.match(r'touch\s+(.*)', _cmd_nocomment.strip(), _re_win.DOTALL)
             if _touch_match and _HAS_SHELL_CHAIN:
                 return ("[TOOL_ERROR: SHELL_CHAIN_UNSUPPORTED]\n"
                         "run_bash does not chain commands on Windows (found: "
@@ -1042,12 +1109,26 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                 )
 
         _cmd_l = cmd.lower()
-        _is_build = any(k in _cmd_l for k in (
-            "mvn ", "gradle", "npm install", "npm ci", "npm run build",
-            "cargo build", "cargo test", "dotnet build", "dotnet restore",
-            "pip install", "go build", "go test", "docker build",
-            "docker compose", "docker-compose",
-            "pytest", "py.test", "python -m pytest", "python3 -m pytest", "unittest"))
+        _is_local_curl = ("curl " in _cmd_l and any(lh in _cmd_l for lh in ("localhost", "127.0.0.1", "[::1]")))
+        _is_long_cmd = (
+            any(k in _cmd_l for k in (
+                "mvn ", "gradle", "cmake ", "ninja ",
+                "npm install", "npm ci", "npm run build",
+                "pnpm install", "yarn install", "bun install", "poetry install",
+                "cargo build", "cargo test", "dotnet build", "dotnet restore",
+                "pip install", "go build", "go test", "docker build",
+                "docker compose", "docker-compose",
+                "pytest", "py.test", "python -m pytest", "python3 -m pytest", "unittest",
+                "wget ", "invoke-webrequest", "iwr ", "start-bitstransfer",
+                "rsync ", "git clone", "git fetch", "git pull", "git lfs",
+                "hf download", "huggingface-cli", "docker pull",
+                "uv sync", "uv pip", "uv python", "uv tool",
+                "setup_models", "install.bat", "install_linux",
+            ))
+            or ("curl " in _cmd_l and not _is_local_curl)
+            or bool(re.search(r"(?:^|[;&|]\s*)(?:g?make|nmake|mingw32-make)(?:\s|$)", _cmd_l))
+            or bool(re.search(r"\b(?:fetch|download)[_-][a-z0-9_.-]+\.(?:py|sh|bat|ps1|mjs|js)\b", _cmd_l))
+        )
         _build_timeout = 600
         try:
             from core.state import settings as _hs_settings
@@ -1055,7 +1136,15 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
         except (ImportError, AttributeError, TypeError, ValueError):
             _build_timeout = 600
         _build_timeout = max(90, min(3600, _build_timeout))
-        _bash_timeout = _build_timeout if _is_build else 90
+        _bash_timeout = _build_timeout if _is_long_cmd else 90
+        _raw_to = args.get("timeout")
+        if _raw_to is not None and not isinstance(_raw_to, bool):
+            try:
+                _explicit_to = int(float(_raw_to))
+                if _explicit_to > 0:
+                    _bash_timeout = max(10, min(3600, _explicit_to))
+            except (TypeError, ValueError):
+                pass
 
         async def _keep_alive():
             try:
@@ -1068,7 +1157,7 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             except Exception:
                 pass
 
-        _ka_task = asyncio.create_task(_keep_alive()) if _is_build else None
+        _ka_task = asyncio.create_task(_keep_alive()) if _bash_timeout > 90 else None
         try:
             _win_bash_exe = ""
             if sys.platform == "win32" and _run_bash_shell_mode() == "bash":
@@ -1115,6 +1204,21 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                     tool="run_bash",
                     details={"cmd": str(cmd)[:400]},
                 )
+            _exec_cwd = workspace
+            if not _exec_cwd.is_dir():
+                if _workspace_lock is not None:
+                    return _tool_error_response(
+                        "RUN_BASH_CWD_MISSING",
+                        f"Workspace directory no longer exists: {workspace}. "
+                        "Recreate it or switch workspace before running shell commands.",
+                        tool="run_bash",
+                        details={"cmd": str(cmd)[:400]},
+                    )
+                import tempfile as _tf
+                _cand = _exec_cwd.parent
+                while not _cand.is_dir() and _cand.parent != _cand:
+                    _cand = _cand.parent
+                _exec_cwd = _cand if _cand.is_dir() else Path(_tf.gettempdir())
             from tools.background import background_part
             _bg_cmd = None if _bench_cmd else background_part(cmd)
             if _bg_cmd:
@@ -1122,14 +1226,14 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
                 # mode without Git Bash falls back to cmd.exe, which knows &&)
                 if sys.platform == "win32" and _run_bash_shell_mode() == "powershell":
                     _bg_cmd = background_part(_cmd_translated) or _cmd_translated  # without the trailing &
-                _bg_res = await _start_in_background(_bg_cmd, workspace)
+                _bg_res = await _start_in_background(_bg_cmd, _exec_cwd)
                 if isinstance(_bg_res, str):
                     return _bg_res
                 # It ended right away: an ordinary command with an ordinary result.
                 (stdout_raw, returncode), stderr_raw, timed_out = _bg_res, "", False
             else:
                 stdout_raw, stderr_raw, returncode, timed_out = await _stream_proc(
-                    _stream_cmd, _bash_timeout, str(workspace),
+                    _stream_cmd, _bash_timeout, str(_exec_cwd),
                     _tool_env_with_python(workspace),
                 )
         finally:
@@ -1145,7 +1249,8 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
             _hint = (
                 "\n\nIf this is a long-running process (dev server, watcher, or interactive GUI/game main loop), "
                 "do NOT re-run it directly in run_bash — use start_background for servers, or verify "
-                "GUI/game modules with a non-blocking smoke test / headless script instead."
+                "GUI/game modules with a non-blocking smoke test / headless script instead. "
+                "For slow finite scripts (downloads, builds, data processing), pass timeout (up to 3600s)."
             )
             return _tool_error_response(
                 "RUN_BASH_TIMEOUT",
@@ -1169,6 +1274,8 @@ async def _inline_tool_run_bash(args: dict, workspace: Path, _workspace_lock: st
         if with_test_status(cmd) == cmd and _is_search_no_match(cmd, returncode, stdout, stderr):
             return "[run_bash: exit 1 — no matches found]"
         result = ""
+        if _exec_cwd != workspace:
+            result += f"[note: workspace '{workspace}' did not exist; ran in '{_exec_cwd}']\n"
         if stderr:
             result += f"[stderr]\n{stderr}\n---\n"
         result += stdout

@@ -18,6 +18,7 @@ from infra.run_control import (
     request_pause_after_chunk, signal_resume, signal_abort_during_pause, pause_abort_signal_pending,
     is_pause_pending,
     is_pause_waiting, queue_steer, steer_queue_view,
+    wake_loading_slots_for_run,
 )
 from infra.ask_user_governor import (
     cancel_timeout as _gov_cancel_timeout,
@@ -174,6 +175,7 @@ async def abort_run(run_id: str):
     ev = _abort_event(run_id)
     if ev:
         ev.set()
+        wake_loading_slots_for_run(run_id)
         return {"ok": True, "run_id": run_id, "action": "abort"}
     return JSONResponse({"ok": False, "reason": "run_id not found"}, status_code=404)
 

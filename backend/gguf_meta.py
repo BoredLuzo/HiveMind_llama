@@ -64,6 +64,7 @@ _WANT_SUFFIXES = frozenset({
 _META_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
 # Ngram/PLE header probes: (resolved path, mtime_ns, size) -> parsed facts | None
 _AUX_NGRAM_CACHE: dict[tuple[str, int, int], dict[str, int] | None] = {}
+_ADAPTER_CACHE: dict[tuple[str, int, int], bool] = {}
 _MAIN_SPLIT_CACHE: dict[tuple[str, int, int], dict[str, Any] | None] = {}
 # Parent-dir listing cache for detect_sibling_files: parent_str -> (dir_mtime_ns, entries)
 _SIBLING_DIR_CACHE: dict[str, tuple[int, list[tuple[Path, bool, str, str | None]]]] = {}
@@ -97,6 +98,7 @@ def clear_cache() -> None:
     """Clear the cached GGUF metadata and reasoning-info maps (primarily for tests/rescan)."""
     _META_CACHE.clear()
     _AUX_NGRAM_CACHE.clear()
+    _ADAPTER_CACHE.clear()
     _MAIN_SPLIT_CACHE.clear()
     _SIBLING_DIR_CACHE.clear()
     _NGRAM_SCAN_CACHE.clear()
@@ -510,6 +512,47 @@ def _probe_main_ple_split(path: Path) -> dict[str, Any] | None:
         info = None
     _MAIN_SPLIT_CACHE[ckey] = info
     return info
+
+
+def probe_adapter_gguf(path: str | Path) -> bool:
+    """Return True when `path` is a LoRA / control-vector adapter (`general.type == 'adapter'`)."""
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return False
+        resolved = p.resolve()
+        st = p.stat()
+    except (OSError, TypeError, ValueError):
+        return False
+    ckey = (str(resolved), st.st_mtime_ns, st.st_size)
+    cached = _ADAPTER_CACHE.get(ckey)
+    if cached is not None:
+        return cached
+    is_adapter = False
+    try:
+        with p.open("rb") as f:
+            if _read_exact(f, 4) != _GGUF_MAGIC:
+                raise ValueError("not GGUF")
+            (version,) = struct.unpack("<I", _read_exact(f, 4))
+            if version not in (2, 3):
+                raise ValueError("unsupported GGUF version")
+            tensor_count, kv_count = struct.unpack("<QQ", _read_exact(f, 16))
+            if kv_count > _MAX_KV_COUNT or tensor_count > _MAX_TENSOR_COUNT:
+                raise ValueError("GGUF header exceeds guard")
+            for _ in range(min(kv_count, 32)):
+                key = _read_str(f)
+                (vtype,) = struct.unpack("<I", _read_exact(f, 4))
+                if key == "general.type":
+                    val = _read_value(f, vtype, key)
+                    is_adapter = isinstance(val, str) and val.strip().lower() == "adapter"
+                    break
+                if key.lower().startswith("tokenizer."):
+                    break
+                _skip_value(f, vtype)
+    except (OSError, EOFError, struct.error, ValueError, OverflowError, UnicodeDecodeError):
+        is_adapter = False
+    _ADAPTER_CACHE[ckey] = is_adapter
+    return is_adapter
 
 
 def probe_auxiliary_ngram_shard(path: str | Path) -> dict[str, int] | None:

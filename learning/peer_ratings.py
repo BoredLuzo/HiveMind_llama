@@ -49,7 +49,7 @@ def _parse_rating_tune(text: str) -> dict:
     hm = re.search(r"hint=([^\s]+)", text)
     if hm:
         _hv = hm.group(1).lower()
-        if _hv not in ("leer", "none", "-", ""):
+        if _hv not in ("leer", "none", "empty", "n/a", "na", "-", ""):
             d["suggested_prompt_hint"] = hm.group(1).strip().replace("_", " ")
     rm = re.search(r"reason=(.+)$", text.strip())
     if rm and rm.group(1).strip():

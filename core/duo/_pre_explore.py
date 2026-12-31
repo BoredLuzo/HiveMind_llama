@@ -283,6 +283,18 @@ async def _phase_pre_explore_bootstrap(ctx, state: dict):
     _resume_data: dict | None = None
     if ctx.chat_id:
         _resume_data, _resume_sse = await _try_resume(ctx.chat_id, ctx.emit)
+        if _resume_data and (ctx.settings or {}).get("workspace_force_ui"):
+            _pin_ws = str(getattr(ctx, "workspace", "") or "").strip()
+            _res_ws = str(_resume_data.get("workspace") or "").strip()
+            if _pin_ws and _res_ws:
+                try:
+                    _same_ws = Path(_pin_ws).expanduser().resolve() == Path(_res_ws).expanduser().resolve()
+                except OSError:
+                    _same_ws = _pin_ws.casefold() == _res_ws.casefold()
+                if not _same_ws:
+                    logger.info("[WS-RESOLVE] pinned workspace differs from resume workspace — starting fresh")
+                    _resume_data = None
+                    _resume_sse = []
         for _r_sse in _resume_sse:
             yield _r_sse
     if _resume_data:

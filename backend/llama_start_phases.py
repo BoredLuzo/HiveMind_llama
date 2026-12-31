@@ -2717,11 +2717,9 @@ async def _phase_preflight_and_spawn(self, slot, cmd, model: str,
                 ):
                     await _kill_slot_async(slot)
         if _wait_aborted:
-            if (
-                _spawned_proc is not None
-                and _spawned_proc.poll() is None
-                and slot.process is not _spawned_proc
-            ):
+            if slot.process is _spawned_proc:
+                await _kill_slot_async(slot)
+            elif _spawned_proc is not None and _spawned_proc.poll() is None:
                 try:
                     _spawned_proc.terminate()
                 except OSError:

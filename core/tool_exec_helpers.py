@@ -191,13 +191,14 @@ def _track_focus_path(dargs, dname, tool_ctx_lru, recent_focus_paths, max_focus_
     return _focus_path
 
 
-def _note_successful_write(dname, dresult, result, round_state, total_tool_errors, path: str = "") -> None:
+def _note_successful_write(dname, dresult, result, round_state, total_tool_errors, path: str | list[str] = "") -> None:
     """Decrement parse errors on a successful write/patch (U5)."""
     from core.duo.preflight import needs_test_verification
     if dname in ("patch_file", "edit_file", "write_file", "write_file_append",
                  "apply_patch", "replace_lines", "edit_ast") and not _tool_call_failed(dresult, dname):
         # a text file or a picture counts as a write, but what was tested before stays tested
-        if path and not needs_test_verification([path]) and result.verify_last_ok_serial == result.verify_mutation_serial:
+        plist = [path] if isinstance(path, str) and path else list(path or [])
+        if plist and not needs_test_verification(plist) and result.verify_last_ok_serial == result.verify_mutation_serial:
             result.verify_last_ok_serial += 1
         result.verify_mutation_serial += 1
         round_state.parse_errors = max(0, round_state.parse_errors - 1)
@@ -546,8 +547,8 @@ _ERROR_HINTS: tuple[_ErrorHint, ...] = (
         "The shell itself failed to start, not the command. Check the command syntax or simplify it "
         "to a single command. Do NOT retry the identical call."),
     _ErrorHint(("FILE_READ_FAILED",),
-        "Verify that '{path}' exists or locate it with find_files. If the file is missing, create it "
-        "with write_file."),
+        "Verify that '{path}' exists or locate it with find_files. If the file is missing "
+        "and you are implementing changes (not read-only), create it with write_file."),
     _ErrorHint(("EDIT_AST_UNAVAILABLE",),
         "The AST editor is not available. Read the file, then use edit_file(path, old_text, new_text)."),
     _ErrorHint(("GIT_COMMIT_FAILED",),
@@ -875,12 +876,21 @@ def _read_required_and_python_hints(_dname, _dargs, _dresult, tool_error_retries
         if "READ_REQUIRED" in _dresult:
             tool_error_retries["READ_REQUIRED_CONSECUTIVE"] = tool_error_retries.get("READ_REQUIRED_CONSECUTIVE", 0) + 1
             if tool_error_retries["READ_REQUIRED_CONSECUTIVE"] >= 3:
-                _rr_path = _dargs.get("path", "")
-                _dresult = (
-                    f"[SYSTEM] Loop detected: 3+ READ_REQUIRED errors. "
-                    f"You must call read_file('{_rr_path}') before editing it. "
-                    f"Read the file content first, then call edit_file. Do not skip the read step."
+                if _dname == "apply_patch":
+                    from core.tool_executor import _extract_apply_patch_paths
+                    _ap_paths = _extract_apply_patch_paths(_dargs)
+                    _rr_path = _ap_paths[0] if _ap_paths else ""
+                else:
+                    _rr_path = _dargs.get("path", "")
+                _rr_note = (
+                    f"\n\n[SYSTEM] Loop detected: 3+ READ_REQUIRED errors. "
+                    f"Call read_file('{_rr_path}') before editing it "
+                    "(use start_line/end_line above if shown). Do not skip the read step."
+                    if _rr_path else
+                    "\n\n[SYSTEM] Loop detected: 3+ READ_REQUIRED errors. "
+                    "Read each target file with read_file before editing it."
                 )
+                _dresult = f"{_dresult}{_rr_note}"
         elif "[HINT:" in _dresult or "[SKIP:" in _dresult or "no read_file needed" in _dresult:
             pass
         else:

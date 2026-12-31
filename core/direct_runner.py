@@ -247,28 +247,34 @@ def _unlocked_pc_anchors(working_dir: str, *, access_verb: str) -> str:
 def _direct_tools_note(names: list[str],
                        concise_write_thinking: bool = False,
                        workspace: str = "",
-                       workspace_unlocked: bool = False) -> str:
+                       workspace_unlocked: bool = False,
+                       spoken: bool = False) -> str:
     """System prompt part for the tools that are really sent (`names`)."""
+    _stop_tail = (
+        "WITHOUT calling another tool (except show_text for code, commands, links, or tables). "
+        if spoken else "WITHOUT calling another tool. "
+    )
     note = (
         "\n\nTOOLS ARE AVAILABLE: " + _direct_tool_summary(names) + ".\n"
         "Use tools ONLY when they actually help — for pure knowledge, conversation, "
         "math or general questions answer directly from your knowledge. "
         "When you have the answer or the change is complete, reply in plain text "
-        "WITHOUT calling another tool. "
-        "Never call a tool that is not listed above."
+        + _stop_tail
+        + "Never call a tool that is not listed above."
     )
     can_write = "write_file" in names
     if not can_write and "send_file" not in names:
         # Chat cannot write files: a beginner who asked Auto for a file got
         # a question back and a green "Run completed" (live 2026-12-11).
+        _code_where = "show the code with show_text" if spoken else "write the code in your reply"
         note += (
             "\nYou cannot create or change files here. If the user asks for a new or "
-            "changed file, write the code in your reply and say that the Code mode "
+            f"changed file, {_code_where} and say that the Code mode "
             "can create the file for them."
         )
     _ws_clean = str(workspace or "").strip()
     if _ws_clean and "read_file" in names:
-        if workspace_unlocked:
+        if workspace_unlocked and "read_file" in names:
             _verb = "read/write/exec" if can_write else "read/search"
             note += _unlocked_pc_anchors(_ws_clean, access_verb=_verb)
         elif can_write:
@@ -316,7 +322,7 @@ def _append_direct_capability_trail(
             summary += " (web search IS ENABLED — call web_search / web_fetch when needed)"
         else:
             summary += "; web search is currently off"
-        if workspace_unlocked:
+        if workspace_unlocked and "read_file" in names:
             summary += "; workspace lock is OFF (full PC access via absolute paths, '~', or '..')"
     elif ws_ok:
         summary = "web_search / web_fetch (web search IS ENABLED for this turn)"
@@ -439,6 +445,11 @@ async def _run_direct_tools(ctx, model: str, msgs: list, tool_mode: str,
         try:
             _port = await _mgr.ensure_loaded(model, num_ctx=_num_ctx,
                                              vision=vision)
+        except LOAD_ERRORS:
+            if is_ctx_aborted(ctx):
+                result.stop_reason = "aborted"
+                return
+            raise
         finally:
             from backend.manager_load import clear_reasoning_override as _clr_dt_ro
             _clr_dt_ro(_mgr, model)
@@ -1061,16 +1072,28 @@ async def _run_direct_inner(ctx):
         # when tool loops are off and duo_websearch_enabled is active.
         # When the direct tool loop is active, web is part of its tool set and
         # the legacy mini-round / inject are skipped (avoid double search).
+        _direct_ws_live = bool(ctx.websearch_available)
+        if _direct_ws_live and ctx.settings.get("duo_websearch_enabled", False):
+            try:
+                from tools import websearch as _ws_mod
+                if getattr(ctx, "safe_web_search", None) is _ws_mod._safe_web_search:
+                    _direct_ws_live = await _ws_mod.searxng_reachable()
+            except (ImportError, AttributeError):
+                _direct_ws_live = False
         _direct_ws_enabled = bool(
             ctx.settings.get("duo_websearch_enabled", False)
-            and ctx.websearch_available
+            and _direct_ws_live
         )
-        _direct_ws_tool = _direct_ws_enabled and _direct_tools_enabled and not _direct_tools_active and not _direct_tier_off
+        _direct_ws_tool = _direct_ws_enabled and _direct_tools_enabled and _direct_tc and not _direct_tools_active and not _direct_tier_off
         _direct_ws_inject = bool(
             _direct_ws_enabled
             and ctx.settings.get("pipeline_websearch_enabled", False)
         ) and not _direct_tools_active and not _direct_tier_off
         # One list decides schema and prompt: every sentence below checks it.
+        if not _direct_ws_live and ctx.websearch_available:
+            import copy as _copy
+            ctx = _copy.copy(ctx)
+            ctx.websearch_available = False
         _direct_names = (
             _tool_names(_direct_tool_list(ctx, _direct_model, _direct_tool_mode))
             if _direct_tools_active else []
@@ -1090,16 +1113,20 @@ async def _run_direct_inner(ctx):
                 workspace_unlocked=(_direct_ws_lock is None),
             )
             if "send_file" in _direct_names:
-                _write_hint = (
-                    "write it with write_file into the workspace and "
-                    if "write_file" in _direct_names
-                    else "from the workspace (do not call write_file — unavailable here) and "
-                )
-                sys_p += (
-                    f"\n\nFILE OUTPUT: when the user asks for a file or webpage, {_write_hint}"
-                    "queue it with send_file. Do not paste the complete file content into "
-                    "the chat. Only say it was sent after send_file returned [FILE_QUEUED]."
-                )
+                if "write_file" in _direct_names:
+                    sys_p += (
+                        "\n\nFILE OUTPUT: when the user asks for a file or webpage, write it with "
+                        "write_file into the workspace and queue it with send_file. Do not paste "
+                        "the complete file content into the chat. Only say it was sent after "
+                        "send_file returned [FILE_QUEUED]."
+                    )
+                else:
+                    sys_p += (
+                        "\n\nFILE OUTPUT: if a tool wrote the file into the workspace during this "
+                        "run, queue it with send_file (do not call write_file — unavailable here) "
+                        "and only say it was sent after send_file returned [FILE_QUEUED]; "
+                        "otherwise include the code in your reply."
+                    )
             _direct_first_turn = not bool(getattr(ctx, "pipeline_sess_msgs", None))
             if _direct_ws_mode == "workspace" and _direct_ws and _direct_first_turn:
                 try:
@@ -1113,7 +1140,7 @@ async def _run_direct_inner(ctx):
                         direct_input = _direct_rules + "\n\n" + direct_input
                 except (ImportError, OSError, ValueError, RuntimeError) as _dpr_err:
                     _direct_log.debug("[PROJECT-RULES] Direct load failed: %s", _dpr_err)
-            elif _direct_ws_mode == "workspace" and _direct_ws:
+            elif _direct_ws_mode == "workspace" and _direct_ws and "read_file" in _direct_names:
                 from hive_functions.project_rules import hivemind_md_hint
                 if _rules_hint := hivemind_md_hint(_direct_ws):
                     direct_input = _rules_hint + "\n\n" + direct_input
@@ -1156,8 +1183,9 @@ async def _run_direct_inner(ctx):
             f"Today is {_now_dt.strftime('%A, %Y-%m-%d')}. "
             f"Tomorrow is {_tomorrow_dt.strftime('%A, %Y-%m-%d')}.\n"
             "NEVER claim a date is in the future or the past without checking "
-            "this section. If asked about tomorrow, use this exact date. "
-            "get_datetime() returns the same info as a tool call.\n"
+            "this section. If asked about tomorrow, use this exact date."
+            + (" get_datetime() returns the same info as a tool call." if "get_datetime" in _direct_names else "")
+            + "\n"
             "\n=== LANGUAGE ===\n"
             "ALWAYS answer in the SAME LANGUAGE the user's message is written "
             "in (German question -> German answer). Match the user's language "
@@ -1316,7 +1344,7 @@ async def _run_direct_inner(ctx):
             _dt_stop_early == "max_tool_rounds"
             and _tool_content == "[Tool-Agent: Max rounds reached, no output.]"
         )
-        if _direct_tools_active and ((_tool_content and not _dt_only_placeholder) or _pause_aborted):
+        if _direct_tools_active and ((_tool_content and not _dt_only_placeholder) or _pause_aborted or _aborted()):
             # ToolLoop already streamed the answer live (or aborted in pause) — skip fallback stream.
             parts = [_tool_content] if _tool_content else []
         else:
@@ -1521,11 +1549,17 @@ async def _run_direct_inner(ctx):
                         # the model must see its own answer before the steer
                         _stream_msgs.append({"role": "assistant", "content": _round_text})
             except LOAD_ERRORS:
-                raise
+                if _aborted():
+                    _direct_had_err = False
+                else:
+                    raise
             except Exception as _direct_err:
-                _direct_had_err = True
-                _direct_log.warning("[RUN-STOP] direct answer failed: %s", _direct_err)
-                ctx.stop_detail = explain_error(_direct_err)
+                if _aborted():
+                    _direct_had_err = False
+                else:
+                    _direct_had_err = True
+                    _direct_log.warning("[RUN-STOP] direct answer failed: %s", _direct_err)
+                    ctx.stop_detail = explain_error(_direct_err)
             finally:
                 if _dir_ro_set:
                     try:

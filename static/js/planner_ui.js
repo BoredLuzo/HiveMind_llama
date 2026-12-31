@@ -81,16 +81,20 @@ function steerFollowUp(idx) {
   const rid = S.currentRunId;
   if (!rid || !S.streaming) { showStatus('\u26A0 Run already finished \u2014 message stays queued.'); return; }
   const imgsPayload = Array.isArray(item.images) ? item.images.map(function(i){ return i.b64; }).filter(Boolean) : [];
+  item.steered = true;  // set before fetch so an early SSE 'steer' event finds and removes it
+  renderFollowUpQueue();
   fetch('/api/run/' + encodeURIComponent(rid) + '/steer', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ text: item.text || '', images: imgsPayload })
   }).then(function(r){
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    item.steered = true;  // stays in the list until the model has it (event 'steer')
-    renderFollowUpQueue();
     const noteTxt = (item.text || '') + (imgsPayload.length ? (' [+' + imgsPayload.length + ' img]') : '');
     _steerChatNote(noteTxt.trim());
-  }).catch(function(e){ showStatus('\u26A0 Steer failed: ' + e.message + ' \u2014 stays queued.'); });
+  }).catch(function(e){
+    item.steered = false;
+    renderFollowUpQueue();
+    showStatus('\u26A0 Steer failed: ' + e.message + ' \u2014 stays queued.');
+  });
 }
 
 function _drainFollowUpQueue() {

@@ -105,7 +105,8 @@ _INLINE_CODING_TOOLS = [
             "Check output before retrying."
         ),
         "parameters": {"type": "object", "properties": {
-            "cmd": {"type": "string", "description": "Shell command (POSIX bash when Git Bash active, else PowerShell)"}
+            "cmd": {"type": "string", "description": "Shell command (POSIX bash when Git Bash active, else PowerShell)"},
+            "timeout": {"type": "integer", "description": "Timeout in seconds (not ms; default 90; 600 for builds/tests/downloads; max 3600)"}
         }, "required": ["cmd"]}
     }},
     {"type": "function", "function": {
@@ -233,8 +234,8 @@ _INLINE_CODING_TOOLS = [
         "parameters": {"type": "object", "properties": {
             "timeout": {"type": "integer", "description": "Timeout s (default 90, max 300)", "default": 90},
             "lang_override": {"type": "string",
-                              "enum": ["python", "javascript", "typescript", "astro", "docker", "java", "rust", "go", "csharp", "cpp"],
-                              "description": "Force language", "default": ""},
+                              "enum": ["python", "javascript", "typescript", "astro", "java", "rust", "go", "csharp", "cpp"],
+                              "description": "Force language"},
             "paths": {"type": "array", "items": {"type": "string"},
                       "description": "Optional workspace-relative test targets"}
         }, "required": []}

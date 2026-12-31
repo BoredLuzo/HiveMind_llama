@@ -315,6 +315,7 @@ function addUserMsg(text, imgs, ts) {
   _chatFollow = true;
   if (typeof _updateJumpBtmBtn === 'function') _updateJumpBtmBtn();
   scrollBtmIfNearBottom(120);
+  return Number(d.dataset.ts) || Date.now();
 }
 
 function showStatus(txt) {

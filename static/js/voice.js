@@ -303,6 +303,7 @@ var _micChunks = [];
 // engine (WSOLA), and played once - never autoplayed.
 var _ttsAudio = null;
 var _ttsTurn = 0;  // counts the stops: a voice that arrives after one is not played
+var _ttsPending = false;
 
 function _revokeAudioUrl(el) {
   if (el && el._blobUrl) {
@@ -313,6 +314,8 @@ function _revokeAudioUrl(el) {
 
 function _voiceStopAudio() {
   if (_ttsAudio) {
+    _ttsAudio.onended = null;
+    _ttsAudio.onerror = null;
     try { _ttsAudio.pause(); } catch (e) { /* already stopped */ }
     _revokeAudioUrl(_ttsAudio);
     _ttsAudio = null;
@@ -336,7 +339,9 @@ async function _ttsFetchBlob(text, opts) {
   if (!r.ok) {
     var j = null;
     try { j = await r.json(); } catch (e) { j = null; }
-    throw new Error(_ttsErrorText(j));
+    var err = new Error(_ttsErrorText(j));
+    err.code = (j && j.code) || '';
+    throw err;
   }
   return r.blob();
 }
@@ -376,18 +381,24 @@ async function voiceSpeakText(text, btn) {
   if (btn && btn.classList) btn.classList.add('playing');
   showStatus('Speaking...');
   var turn = _ttsTurn;
+  _ttsPending = true;
   try {
     var speakCap = Math.max(3600, (S && S.ttsMaxChars) || 600);
     var blob = await _ttsFetchBlob(text.slice(0, speakCap), {});
     if (turn !== _ttsTurn) return;  // stopped while the voice was still being made
-    _ttsAudio = _ttsAudioFromBlob(blob);
-    _ttsAudio.onended = function () { if (btn && btn.classList) btn.classList.remove('playing'); };
-    _ttsAudio.onerror = function () { if (btn && btn.classList) btn.classList.remove('playing'); };
-    await _ttsAudio.play();
+    _voiceStopAudio();
+    if (btn && btn.classList) btn.classList.add('playing');
+    var el = _ttsAudio = _ttsAudioFromBlob(blob);
+    el.onended = function () { if (_ttsAudio === el) { _ttsAudio = null; if (btn && btn.classList) btn.classList.remove('playing'); } };
+    el.onerror = function () { if (_ttsAudio === el) { _ttsAudio = null; if (btn && btn.classList) btn.classList.remove('playing'); } };
+    await el.play();
   } catch (e) {
     if (turn !== _ttsTurn) return;
+    _voiceStopAudio();
     if (btn && btn.classList) btn.classList.remove('playing');
     showStatus('TTS failed: ' + (e && e.message ? e.message : e));
+  } finally {
+    if (turn === _ttsTurn) _ttsPending = false;
   }
 }
 
@@ -401,16 +412,24 @@ async function voicePlaySample() {
     return;
   }
   if (out) out.textContent = 'Rendering sample...';
+  var turn = _ttsTurn;
+  _ttsPending = true;
   try {
     var blob = await _ttsFetchBlob(
       'Hi, I am the HiveMind voice. This is how I sound when I read your results out loud.',
       {voice: voice});
+    if (turn !== _ttsTurn) return;
     _voiceStopAudio();
-    _ttsAudio = _ttsAudioFromBlob(blob);
-    await _ttsAudio.play();
+    var el = _ttsAudio = _ttsAudioFromBlob(blob);
+    el.onended = el.onerror = function () { if (_ttsAudio === el) _ttsAudio = null; };
+    await el.play();
     if (out) out.textContent = 'Playing ' + voice + ' at speed ' + _clampTtsSpeed(S.ttsSpeed) + 'x';
   } catch (e) {
+    if (turn !== _ttsTurn) return;
+    _voiceStopAudio();
     if (out) out.textContent = 'Sample failed: ' + (e && e.message ? e.message : e);
+  } finally {
+    if (turn === _ttsTurn) _ttsPending = false;
   }
 }
 
@@ -454,6 +473,7 @@ async function refreshVoiceFlags() {
 
 function _readAloudWanted(kind) {
   if (!(S && S.ttsEnabled)) return false;
+  if (S.talk) return false;
   if (kind === 'direct') return !!S.ttsReadDirect;
   if (kind === 'plan' || kind === 'fazit') return !!S.ttsReadAgentic;
   if (kind === 'ask') return !!S.ttsReadAsk;
@@ -504,6 +524,9 @@ function _readAloud(kind, text) {
   }
   _chunks.forEach(function (c) { _readAloudQueue.push({kind: kind, text: c}); });
   if (!_readAloudBusy && !_raPending) {
+    _voiceStopAudio();
+    _ttsTurn++;
+    _ttsPending = false;
     var _first = _raTakeNext();
     if (_first) { _raPending = _raFetch(_first); _readAloudNext(); }
   }
@@ -704,30 +727,37 @@ function _ttsAudioFromBlob(blob) {
 function _readAloudNext() {
   var cur = _raPending;
   _raPending = null;
-  if (!cur) { _readAloudBusy = false; _voiceStopAudio(); return; }
+  if (!cur) {
+    var _next = _raTakeNext();
+    if (!_next) { _readAloudBusy = false; _voiceStopAudio(); return; }
+    cur = _raFetch(_next);
+  }
   _readAloudBusy = true;
   var turn = _ttsTurn;
   // PREFETCH: start the following chunk now, so playback continues without a
   // synthesis pause. It runs while this one is audible.
   var follow = _raTakeNext();
   if (follow) _raPending = _raFetch(follow);
+  var settled = false;
   cur.promise.then(function (blob) {
-    if (turn !== _ttsTurn) return;
+    if (settled || turn !== _ttsTurn) return;
     _voiceStopAudio();
     // the speaker of the answer shows that it is read out, and stops it
     var speakers = document.querySelectorAll('#chat .amsg-foot .msg-speak');
     if (speakers.length && (cur.kind === 'direct' || cur.kind === 'fazit')) speakers[speakers.length - 1].classList.add('playing');
-    _ttsAudio = _ttsAudioFromBlob(blob);
-    _ttsAudio.onended = function () { _readAloudNext(); };
-    _ttsAudio.onerror = function () { _readAloudNext(); };
-    return _ttsAudio.play();
+    var el = _ttsAudio = _ttsAudioFromBlob(blob);
+    el.onended = function () { if (settled || turn !== _ttsTurn || _ttsAudio !== el) return; settled = true; _readAloudNext(); };
+    el.onerror = function () { if (settled || turn !== _ttsTurn || _ttsAudio !== el) return; settled = true; _readAloudNext(); };
+    return el.play();
   }).catch(function (e) {
-    if (turn !== _ttsTurn) return;
+    if (settled || turn !== _ttsTurn) return;
+    settled = true;
     var msg = (e && e.message ? e.message : String(e));
+    var code = (e && e.code) || '';
     showStatus('Read aloud failed: ' + msg);
     // A broken engine fails for every sentence; retrying the rest of the queue
     // just burns a synthesis round trip each time, so drop the queue and say so.
-    if (/voice engine|no audio|translate table/i.test(msg)) {
+    if (/^(TTS_ENGINE_BROKEN|TTS_DISABLED|TTS_NO_UV|TTS_NO_NUMPY|TTS_NO_AUDIO_SLOT|TTS_NO_CUSTOM_URL|TTS_BAD_URL)$/.test(code) || /voice engine|no audio|translate table/i.test(msg)) {
       _readAloudStop();
       return;
     }
@@ -737,7 +767,8 @@ function _readAloudNext() {
 
 function _readAloudStop() {
   _ttsTurn++;
-  _readAloudQueue = [];
+  _ttsPending = false;
+  _readAloudQueue.length = 0;
   _raPending = null;
   _readAloudBusy = false;
   _voiceStopAudio();
@@ -1153,28 +1184,62 @@ async function voiceToggleMic() {
           }
           return;
         }
-        var r = await fetch('/stt', {
-          method: 'POST',
-          headers: {'Content-Type': 'audio/wav'},
-          body: wav
-        });
-        var j = await r.json();
-        if (j && j.text) {
-          _micInsertTranscript(j.text);
-          showStatus('Transcript added to the message');
-        } else {
-          showStatus(_voiceErrorText(j));
-        }
+        await _micTranscribeWav(wav);
       } catch (e) {
         showStatus('Transcription failed: ' + (e && e.message ? e.message : e));
       }
     };
+    _micLastFailedWav = null;
     _micRec.start();
     btn.classList.add('rec');
     showStatus('Recording - click the mic again to stop');
   } catch (e) {
     showStatus('Microphone unavailable: ' + (e && e.message ? e.message : e));
   }
+}
+
+var _micLastFailedWav = null;
+
+function _micShowRetryStatus(msg) {
+  showStatus(msg);
+  if (!_micLastFailedWav) return;
+  var el = document.getElementById('status-el');
+  if (!el) return;
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = '\u21BA Retry transcription';
+  btn.style.cssText = 'margin-left:10px;background:none;border:1px solid var(--b2);border-radius:4px;color:var(--acc);font:inherit;font-size:10px;padding:2px 8px;cursor:pointer';
+  btn.onclick = function () { _micRetryLastStt(); };
+  el.appendChild(btn);
+}
+
+async function _micTranscribeWav(wav) {
+  try {
+    var r = await fetch('/stt', {
+      method: 'POST',
+      headers: {'Content-Type': 'audio/wav'},
+      body: wav
+    });
+    var j = await r.json();
+    if (j && j.text) {
+      _micLastFailedWav = null;
+      _micInsertTranscript(j.text);
+      showStatus('Transcript added to the message');
+    } else {
+      _micLastFailedWav = wav;
+      _micShowRetryStatus(_voiceErrorText(j));
+    }
+  } catch (e) {
+    _micLastFailedWav = wav;
+    _micShowRetryStatus('Transcription failed: ' + (e && e.message ? e.message : e));
+  }
+}
+
+async function _micRetryLastStt() {
+  if (!_micLastFailedWav) return;
+  var wav = _micLastFailedWav;
+  showStatus('Retrying transcription...');
+  await _micTranscribeWav(wav);
 }
 
 // Escape cancels a running recording without transcribing, or stops the voice.
@@ -1192,7 +1257,7 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
         if (_micStream) _micStream.getTracks().forEach(function (tr) { tr.stop(); });
       } catch (e) { /* already stopped */ }
       showStatus('Recording cancelled');
-    } else if (_ttsAudio || _readAloudBusy) {
+    } else if (_ttsAudio || _readAloudBusy || _ttsPending) {
       _readAloudStop();
     }
   });

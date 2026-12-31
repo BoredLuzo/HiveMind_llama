@@ -5,7 +5,7 @@
 <!-- PRE-EXPLORE-FIX v2 :: 2026-04-27 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hivemind</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261221-23">
+  <link rel="stylesheet" href="/static/style.css?v=20261231-02">
 </head>
 <body>
 <header>
@@ -48,91 +48,6 @@
       <input type="file" id="file-in" accept="image/*" multiple style="display:none" onchange="handleImgs(this)">
       <div id="input-box">
         <textarea id="input" placeholder="Message..." rows="1"></textarea>
-        <div id="effort-wrap" class="effort-wrap">
-          <button type="button" id="effort-trigger" class="effort-trigger" data-effort="auto" aria-haspopup="listbox" aria-expanded="false" onclick="toggleReasoningEffortMenu(event)" title="Thinking effort for Direct / Coder (Auto inherits sidebar / card &amp; model default)">
-            <span class="effort-trig-ico" aria-hidden="true">&#129504;</span>
-            <span class="effort-trig-lbl" id="effort-trig-lbl">Auto</span>
-            <span class="effort-trig-caret" aria-hidden="true">&#9662;</span>
-          </button>
-          <div id="effort-menu" class="effort-menu" role="listbox" aria-label="Thinking effort" hidden>
-            <div class="effort-menu-hdr">
-              <div class="effort-menu-title-row">
-                <span class="effort-menu-title">Thinking effort</span>
-                <span class="effort-menu-info" title="Controls Direct / Coder effort (Planner effort is set in the sidebar). Auto uses agent card + model default.">&#9432;</span>
-              </div>
-              <div id="effort-menu-ctx" class="effort-menu-ctx">Inherits agent &amp; model default</div>
-              <div id="effort-menu-ovr" class="effort-menu-ovr" hidden>
-                <span id="effort-menu-ovr-txt"></span>
-                <button type="button" class="effort-ovr-reset" id="effort-ovr-reset-btn" onclick="setReasoningEffort('auto')" hidden>Reset</button>
-              </div>
-            </div>
-            <button type="button" class="effort-opt active" data-effort="auto" role="option" aria-selected="true" onclick="setReasoningEffort('auto')">
-              <span class="effort-opt-main">
-                <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Auto</span>
-                <span class="effort-opt-desc">Follows sidebar / card &amp; model default</span>
-              </span>
-              <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
-            </button>
-            <button type="button" class="effort-opt" data-effort="none" role="option" aria-selected="false" onclick="setReasoningEffort('none')">
-              <span class="effort-opt-main">
-                <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Off</span>
-                <span class="effort-opt-desc">Disable thinking</span>
-              </span>
-              <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
-            </button>
-            <button type="button" class="effort-opt" data-effort="on" role="option" aria-selected="false" onclick="setReasoningEffort('on')" hidden>
-              <span class="effort-opt-main">
-                <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>On</span>
-                <span class="effort-opt-desc">Enable thinking (model default)</span>
-              </span>
-              <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
-            </button>
-            <button type="button" class="effort-opt" data-effort="minimal" role="option" aria-selected="false" onclick="setReasoningEffort('minimal')" hidden>
-              <span class="effort-opt-main">
-                <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Minimal</span>
-                <span class="effort-opt-desc">Very brief thinking</span>
-              </span>
-              <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
-            </button>
-            <button type="button" class="effort-opt" data-effort="low" role="option" aria-selected="false" onclick="setReasoningEffort('low')">
-              <span class="effort-opt-main">
-                <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Low</span>
-                <span class="effort-opt-desc">Quick, focused reasoning</span>
-              </span>
-              <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
-            </button>
-            <button type="button" class="effort-opt" data-effort="medium" role="option" aria-selected="false" onclick="setReasoningEffort('medium')">
-              <span class="effort-opt-main">
-                <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Medium</span>
-                <span class="effort-opt-desc">Balanced reasoning</span>
-              </span>
-              <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
-            </button>
-            <button type="button" class="effort-opt" data-effort="high" role="option" aria-selected="false" onclick="setReasoningEffort('high')">
-              <span class="effort-opt-main">
-                <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>High</span>
-                <span class="effort-opt-desc">Deep reasoning</span>
-              </span>
-              <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
-            </button>
-            <button type="button" class="effort-opt" data-effort="max" role="option" aria-selected="false" onclick="setReasoningEffort('max')">
-              <span class="effort-opt-main">
-                <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Max</span>
-                <span class="effort-opt-desc">Maximum reasoning effort</span>
-              </span>
-              <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
-            </button>
-            <label class="effort-custom" title="Any level between the named ones. low is 0.2, medium 0.7, high 0.9, max 0.99.">
-              <span class="effort-opt-main">
-                <span class="effort-opt-name">Custom</span>
-                <span class="effort-opt-desc"></span>
-              </span>
-              <input type="text" inputmode="decimal" maxlength="5" placeholder="0.85" aria-label="Custom thinking effort from 0.01 to 0.99"
-                onkeydown="if(event.key==='Enter')this.blur();else if(event.key==='Escape'){_restoreEffortNumber(this);this.blur()}" onchange="var n=_readEffortNumber(this);if(n)setReasoningEffort(n)">
-            </label>
-            <div id="effort-menu-empty" class="effort-menu-empty" hidden></div>
-          </div>
-        </div>
       </div>
       <button id="pause-btn" onclick="handlePauseClick()" title="Pause"></button>
       <button id="stop-btn" onclick="handleStopClick()" title="Abort run">&#9632;</button>
@@ -141,6 +56,166 @@
       <button id="mic-btn" onclick="voiceToggleMic()" onpointerenter="_syncMicBtn()" oncontextmenu="return voiceToggleMicMode(event)" title="Dictate a message (click to record, click to stop; right-click to switch STT / Direct Audio)"
         style="display:none">&#127908;</button>
       <button id="send" onclick="sendMsg()">&#8593;</button>
+    </div>
+    <div id="composer-bar" class="composer-bar">
+      <div class="composer-left">
+        <div id="composer-mode-wrap" class="composer-dd-wrap">
+          <button type="button" id="composer-mode-btn" class="composer-dd-btn" aria-haspopup="listbox" aria-expanded="false" onclick="toggleComposerModeMenu(event)" title="Switch active mode">
+            <span id="composer-mode-label" class="composer-dd-lbl">Auto</span>
+            <span class="composer-dd-caret" aria-hidden="true">&#9662;</span>
+          </button>
+          <div id="composer-mode-menu" class="composer-dd-menu" role="listbox" aria-label="Mode" hidden>
+            <div class="composer-dd-hdr">Mode</div>
+            <button type="button" class="composer-dd-opt" data-cmode="auto" role="option" aria-selected="false" onclick="selectComposerMode('auto')">
+              <span class="composer-dd-opt-main"><span class="composer-dd-opt-name">Auto</span><span class="composer-dd-opt-desc">Routes between Chat and Code</span></span>
+              <span class="composer-dd-chk" aria-hidden="true">&#10003;</span>
+            </button>
+            <button type="button" class="composer-dd-opt" data-cmode="simple" role="option" aria-selected="false" onclick="selectComposerMode('simple')">
+              <span class="composer-dd-opt-main"><span class="composer-dd-opt-name">Chat</span><span class="composer-dd-opt-desc">Direct single-model chat</span></span>
+              <span class="composer-dd-chk" aria-hidden="true">&#10003;</span>
+            </button>
+            <button type="button" class="composer-dd-opt" data-cmode="code_agentic" role="option" aria-selected="false" onclick="selectComposerMode('code_agentic')">
+              <span class="composer-dd-opt-main"><span class="composer-dd-opt-name">Agentic Coding</span><span class="composer-dd-opt-desc">Coder with tools &amp; optional Planner</span></span>
+              <span class="composer-dd-chk" aria-hidden="true">&#10003;</span>
+            </button>
+            <button type="button" class="composer-dd-opt" data-cmode="code_critic" role="option" aria-selected="false" onclick="selectComposerMode('code_critic')">
+              <span class="composer-dd-opt-main"><span class="composer-dd-opt-name">Code &middot; Critic</span><span class="composer-dd-opt-desc">Coder + Critic review loop</span></span>
+              <span class="composer-dd-chk" aria-hidden="true">&#10003;</span>
+            </button>
+            <button type="button" class="composer-dd-opt" data-cmode="pipeline" role="option" aria-selected="false" onclick="selectComposerMode('pipeline')">
+              <span class="composer-dd-opt-main"><span class="composer-dd-opt-name">Pipeline</span><span class="composer-dd-opt-desc">Multi-agent analysis chain</span></span>
+              <span class="composer-dd-chk" aria-hidden="true">&#10003;</span>
+            </button>
+          </div>
+        </div>
+        <div id="composer-ws-wrap" class="composer-dd-wrap">
+          <button type="button" id="composer-ws-btn" class="composer-dd-btn" aria-haspopup="dialog" aria-expanded="false" onclick="toggleComposerWsMenu(event)" title="Select workspace folder">
+            <span id="composer-ws-ico" aria-hidden="true">&#128193;</span>
+            <span id="composer-ws-label" class="composer-dd-lbl">Temp</span>
+            <span id="composer-ws-pin" aria-label="Pinned" hidden>&#128205;</span>
+            <span class="composer-dd-caret" aria-hidden="true">&#9662;</span>
+          </button>
+          <div id="composer-ws-pop" class="composer-dd-menu composer-ws-pop" role="dialog" aria-label="Workspace" hidden onclick="event.stopPropagation()">
+            <div class="composer-ws-hdr"><b>Workspace</b><span>Esc to close</span></div>
+            <div id="composer-ws-list" class="composer-ws-list"></div>
+            <div id="workspace-settings-block" class="opt-sub">
+              <div class="composer-ws-add-row">
+                <input type="text" id="workspace-input" placeholder="Add or paste folder path..."
+                       onkeydown="if(event.key==='Enter'){event.preventDefault();applyComposerWorkspaceInput();}">
+                <button type="button" class="composer-ws-apply" onclick="applyComposerWorkspaceInput()">Apply</button>
+              </div>
+              <label class="composer-ws-pin-row">
+                <span>
+                  <span class="composer-ws-pin-title">&#128205; Pin for all runs</span>
+                  <span class="composer-ws-pin-sub">Force UI Workspace (uses this folder for all chats)</span>
+                </span>
+                <input type="checkbox" id="ws-force-toggle"
+                       onchange="S.wsForceUi=this.checked;showRunWorkspace();postSettings({workspace_force_ui:this.checked})">
+              </label>
+            </div>
+            <div id="direct-ws-wrap" style="display:none">
+              <div class="ctx-row" style="padding:0 0 4px">
+                <span class="ctx-label" title="Workspace scope for Direct Chat Tools">Chat access</span>
+              </div>
+              <div class="segmented-control tools-seg" style="align-self:stretch">
+                <input type="radio" name="direct_workspace_mode" id="dt-ws-temp" value="temp" onchange="setDirectWorkspaceMode(this.value)">
+                <label for="dt-ws-temp" title="Isolated default temp workspace (default_workspace)">Temp</label>
+                <input type="radio" name="direct_workspace_mode" id="dt-ws-workspace" value="workspace" onchange="setDirectWorkspaceMode(this.value)">
+                <label for="dt-ws-workspace" title="Use the workspace path set in the UI">UI Workspace</label>
+                <input type="radio" name="direct_workspace_mode" id="dt-ws-unlocked" value="unlocked" onchange="setDirectWorkspaceMode(this.value)">
+                <label for="dt-ws-unlocked" title="No workspace lock — absolute paths allowed (secrets &amp; HiveMind internals stay protected)">No Lock</label>
+              </div>
+              <div id="direct-ws-hint" class="ctx-hint" style="margin-top:4px;padding-bottom:0"></div>
+              <div id="direct-workspace-slot" style="display:none;margin-top:6px"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="effort-wrap" class="effort-wrap">
+      <button type="button" id="effort-trigger" class="effort-trigger" data-effort="auto" aria-haspopup="listbox" aria-expanded="false" onclick="toggleReasoningEffortMenu(event)" title="Thinking effort for Direct / Coder (Auto inherits sidebar / card &amp; model default)">
+        <span class="effort-trig-ico" aria-hidden="true">&#129504;</span>
+        <span class="effort-trig-lbl" id="effort-trig-lbl">Auto</span>
+        <span class="effort-trig-caret" aria-hidden="true">&#9662;</span>
+      </button>
+      <div id="effort-menu" class="effort-menu" role="listbox" aria-label="Thinking effort" hidden>
+        <div class="effort-menu-hdr">
+          <div class="effort-menu-title-row">
+            <span class="effort-menu-title">Thinking effort</span>
+            <span class="effort-menu-info" title="Controls Direct / Coder effort (Planner effort is set in the sidebar). Auto uses agent card + model default.">&#9432;</span>
+          </div>
+          <div id="effort-menu-ctx" class="effort-menu-ctx">Inherits agent &amp; model default</div>
+          <div id="effort-menu-ovr" class="effort-menu-ovr" hidden>
+            <span id="effort-menu-ovr-txt"></span>
+            <button type="button" class="effort-ovr-reset" id="effort-ovr-reset-btn" onclick="setReasoningEffort('auto')" hidden>Reset</button>
+          </div>
+        </div>
+        <button type="button" class="effort-opt active" data-effort="auto" role="option" aria-selected="true" onclick="setReasoningEffort('auto')">
+          <span class="effort-opt-main">
+            <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Auto</span>
+            <span class="effort-opt-desc">Follows sidebar / card &amp; model default</span>
+          </span>
+          <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
+        </button>
+        <button type="button" class="effort-opt" data-effort="none" role="option" aria-selected="false" onclick="setReasoningEffort('none')">
+          <span class="effort-opt-main">
+            <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Off</span>
+            <span class="effort-opt-desc">Disable thinking</span>
+          </span>
+          <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
+        </button>
+        <button type="button" class="effort-opt" data-effort="on" role="option" aria-selected="false" onclick="setReasoningEffort('on')" hidden>
+          <span class="effort-opt-main">
+            <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>On</span>
+            <span class="effort-opt-desc">Enable thinking (model default)</span>
+          </span>
+          <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
+        </button>
+        <button type="button" class="effort-opt" data-effort="minimal" role="option" aria-selected="false" onclick="setReasoningEffort('minimal')" hidden>
+          <span class="effort-opt-main">
+            <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Minimal</span>
+            <span class="effort-opt-desc">Very brief thinking</span>
+          </span>
+          <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
+        </button>
+        <button type="button" class="effort-opt" data-effort="low" role="option" aria-selected="false" onclick="setReasoningEffort('low')">
+          <span class="effort-opt-main">
+            <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Low</span>
+            <span class="effort-opt-desc">Quick, focused reasoning</span>
+          </span>
+          <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
+        </button>
+        <button type="button" class="effort-opt" data-effort="medium" role="option" aria-selected="false" onclick="setReasoningEffort('medium')">
+          <span class="effort-opt-main">
+            <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Medium</span>
+            <span class="effort-opt-desc">Balanced reasoning</span>
+          </span>
+          <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
+        </button>
+        <button type="button" class="effort-opt" data-effort="high" role="option" aria-selected="false" onclick="setReasoningEffort('high')">
+          <span class="effort-opt-main">
+            <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>High</span>
+            <span class="effort-opt-desc">Deep reasoning</span>
+          </span>
+          <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
+        </button>
+        <button type="button" class="effort-opt" data-effort="max" role="option" aria-selected="false" onclick="setReasoningEffort('max')">
+          <span class="effort-opt-main">
+            <span class="effort-opt-name"><span class="effort-dot" aria-hidden="true"></span>Max</span>
+            <span class="effort-opt-desc">Maximum reasoning effort</span>
+          </span>
+          <span class="effort-opt-chk" aria-hidden="true">&#10003;</span>
+        </button>
+        <label class="effort-custom" title="Any level between the named ones. low is 0.2, medium 0.7, high 0.9, max 0.99.">
+          <span class="effort-opt-main">
+            <span class="effort-opt-name">Custom</span>
+            <span class="effort-opt-desc"></span>
+          </span>
+          <input type="text" inputmode="decimal" maxlength="5" placeholder="0.85" aria-label="Custom thinking effort from 0.01 to 0.99"
+            onkeydown="if(event.key==='Enter')this.blur();else if(event.key==='Escape'){_restoreEffortNumber(this);this.blur()}" onchange="var n=_readEffortNumber(this);if(n)setReasoningEffort(n)">
+        </label>
+        <div id="effort-menu-empty" class="effort-menu-empty" hidden></div>
+      </div>
+    </div>
     </div>
   </div>
 </div>
@@ -160,7 +235,7 @@
   <button class="tab" data-p="presets">Presets</button>
   <button class="tab" data-p="configs">Configs</button>
     <button class="tab" data-p="memory">Memory</button>
-    <button class="tab" data-p="soul" style="color:var(--purple)">Soul</button>
+    <button class="tab" data-p="soul" style="color:var(--purple)">Soul &amp; Stats</button>
     <button class="tab" data-p="models" style="color:#3a9960">Models</button>
     <button class="tab" data-p="chats" style="color:var(--green)">Chats</button>
     <button class="tab" data-p="automations" style="color:var(--blue)">Automations</button>
@@ -173,7 +248,7 @@
       <div class="mbtn on" data-mode="auto" onclick="setMode('auto',this)" title="Auto: the decider picks direct or agentic; tool requests run in the Direct chat loop (when Chat Tools on)">Auto</div>
       <div class="mbtn" data-mode="simple" onclick="setMode('simple',this)" title="Chat (Direct) — fast single-model chat. Chat Tools (read/python/web) available when enabled">Chat</div>
       <div class="mbtn" data-mode="pipeline" onclick="setMode('pipeline',this)" title="Pipeline — Analyst → Refiner → Critic → Synthesizer (multi-agent)">Pipeline</div>
-      <div class="mbtn" data-mode="code_duo" onclick="setMode('code_duo',this)" style="color:#20b0a0;border-color:rgba(32,176,160,.35)" title="Code — coding mode with Agentic solo loop or Critic-Duo review (optional Planner)">&#9889; Code</div>
+      <div class="mbtn" data-mode="code_duo" onclick="setMode('code_duo',this)" style="color:#20b0a0;border-color:rgba(32,176,160,.35)" title="Code — coding mode with Agentic coding loop or Critic-Duo review (optional Planner)">&#9889; Code</div>
     </div>
     <div id="mode-desc" style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2);margin:-4px 0 9px;line-height:1.5"></div>
     <!-- ROUTING (2026-10-21): who decides when the mode is "auto".
@@ -517,22 +592,6 @@
                 onchange="S.directToolsRounds=parseInt(this.value);postSettings({direct_tools_max_rounds:S.directToolsRounds})">
               <span id="direct-tools-rounds-v" style="font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:#60a0e0;min-width:20px;text-align:right">12</span>
             </div>
-            <!-- Direct Workspace Mode (Temp | UI Workspace | No Lock) -->
-            <div id="direct-ws-wrap" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.06)">
-              <div class="ctx-row" style="padding:0 0 4px">
-                <span class="ctx-label" title="Workspace scope for Direct Chat Tools">&#x1F4C1; Direct Workspace</span>
-              </div>
-              <div class="segmented-control tools-seg" style="align-self:stretch">
-                <input type="radio" name="direct_workspace_mode" id="dt-ws-temp" value="temp" onchange="setDirectWorkspaceMode(this.value)">
-                <label for="dt-ws-temp" title="Isolated default temp workspace (default_workspace)">Temp</label>
-                <input type="radio" name="direct_workspace_mode" id="dt-ws-workspace" value="workspace" onchange="setDirectWorkspaceMode(this.value)">
-                <label for="dt-ws-workspace" title="Use the workspace path set in the UI">UI Workspace</label>
-                <input type="radio" name="direct_workspace_mode" id="dt-ws-unlocked" value="unlocked" onchange="setDirectWorkspaceMode(this.value)">
-                <label for="dt-ws-unlocked" title="No workspace lock — absolute paths allowed (secrets &amp; HiveMind internals stay protected)">No Lock</label>
-              </div>
-              <div id="direct-ws-hint" class="ctx-hint" style="margin-top:4px;padding-bottom:0"></div>
-              <div id="direct-workspace-slot" style="display:none;margin-top:6px"></div>
-            </div>
             <!-- Action Approval slot (moved here in Direct/Auto when tier > MCP: python/full) -->
             <div id="direct-approval-slot" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.06)"></div>
           </div>
@@ -650,18 +709,6 @@
             <label class="cfl-sw" style="margin:0">
               <input type="checkbox" id="browser-internet-toggle"
                 onchange="postSettings({browser_internet_enabled:this.checked})">
-              <span class="sl"></span>
-            </label>
-          </div>
-
-          <div class="ctx-row" style="padding:2px 0">
-            <div class="opt-row-left">
-              <span class="ctx-label">&#x21A9; Go back in a chat</span>
-              <span class="opt-hint">A button on each of your messages takes the chat, and on request the files, back to before it. Works for runs from now on; keeps a copy of each file the tools change</span>
-            </div>
-            <label class="cfl-sw" style="margin:0">
-              <input type="checkbox" id="chat-rewind-toggle"
-                onchange="setChatRewind(this.checked);postSettings({chat_rewind_enabled:this.checked})">
               <span class="sl"></span>
             </label>
           </div>
@@ -919,26 +966,6 @@
           </label>
         </div>
 
-        <div id="workspace-settings-block" class="opt-sub">
-          <div class="opt-row">
-            <div class="opt-row-left">
-              <span class="opt-name">Workspace</span>
-              <span class="opt-hint">Repo path for new chats (empty = batch/env; saved chats keep theirs)</span>
-            </div>
-            <input type="text" id="workspace-input" placeholder="C:/path/to/project"
-                   style="flex:1;min-width:180px;max-width:280px;font-size:11px;padding:3px 6px;background:#1a1f2a;color:#dde4ee;border:1px solid #2c3444;border-radius:4px"
-                   onchange="S.workspace=this.value.trim();commitWorkspaceInput()">
-          </div>
-          <div class="opt-row">
-            <div class="opt-row-left">
-              <span class="opt-name">&#128205; Force UI Workspace</span>
-              <span class="opt-hint">Pinned: the path above applies to ALL runs &mdash; paths in the prompt are ignored. Off = prompt may steer (task path &gt; chat &gt; this field).</span>
-            </div>
-            <input type="checkbox" id="ws-force-toggle"
-                   onchange="S.wsForceUi=this.checked;showRunWorkspace();postSettings({workspace_force_ui:this.checked})">
-          </div>
-        </div>
-
         <div id="duo-pass-files-wrap" style="display:none" class="opt-sub">
           <div class="opt-row">
             <div class="opt-row-left">
@@ -1111,54 +1138,6 @@
       </div>
       <div id="duo-ctx-body" style="display:none;padding:10px 11px 8px;background:rgba(0,0,0,.25);border-radius:5px;border:1px solid rgba(32,176,160,.15);margin-top:2px">
 
-        <!-- Tool-Runden / Loop + Compression -->
-        <div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.05)">
-          <div style="display:flex;align-items:center;gap:7px;margin-bottom:4px">
-            <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx);flex:1;font-weight:600">Max tool rounds / loop</span>
-            <input type="number" min="4" max="9999" step="1" id="duo-max-tool-rounds"
-              style="width:56px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx1);font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:600;padding:3px 5px;text-align:center;outline:none"
-              onchange="postSettings({duo_max_tool_rounds:parseInt(this.value)||64})">
-          </div>
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);line-height:1.55;margin-bottom:8px">
-            Normal agentic: tool iterations per coder pass.<br>
-            Capped by the <span style="color:var(--txh)">runtime cap</span> (below).
-          </div>
-          <div style="display:flex;align-items:center;gap:7px;margin-bottom:4px">
-            <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#4a8a9a;flex:1;font-weight:600">Runtime Cap (Hard Limit)</span>
-            <input type="number" min="1" max="9999" step="10" id="duo-max-tool-rounds-runtime-cap"
-              style="width:56px;background:var(--bg2);border:1px solid rgba(74,138,154,.4);border-radius:4px;color:#6aafca;font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:600;padding:3px 5px;text-align:center;outline:none"
-              onchange="postSettings({duo_max_tool_rounds_runtime_cap:parseInt(this.value)||300})">
-          </div>
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);line-height:1.55;margin-bottom:8px">
-            Hard limit for normal agentic. Default <span style="color:var(--txh)">100</span>.<br>
-            Until-finished uses an unlimited tool budget (no hardcap).
-          </div>
-          <div style="display:flex;align-items:center;gap:7px;margin-top:10px">
-            <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx);flex:1;font-weight:600">Planner Max Steps (0=Auto)</span>
-            <input type="number" min="0" max="100" step="1" id="duo-planner-max-steps"
-              style="width:56px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx1);font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:600;padding:3px 5px;text-align:center;outline:none"
-              onchange="postSettings({duo_planner_max_steps:parseInt(this.value)||0})">
-          </div>
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);line-height:1.55;margin-top:4px">
-            0 = auto: planner decides the number of steps itself.<br>
-            &gt;0 = hard cap on parsed plan steps.
-          </div>
-        </div>
-
-        <!-- Max Tool-Calls Explore -->
-        <div id="preexplore-adv-wrap" style="margin-bottom:10px">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
-            <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--tx);flex:1;font-weight:600">Max Tool-Calls (Explore)</span>
-            <input type="number" min="4" max="999" step="1" id="duo-preexplore-max-tools"
-              class="ctx-num"
-              onchange="S.duoPreExploreMaxTools=parseInt(this.value)||20;postSettings({duo_pre_explore_max_tools:S.duoPreExploreMaxTools})">
-          </div>
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx2);line-height:1.55">
-            Tool calls for pre-explore (read-only).<br>
-            Used once pre-explore is active. Default 12; raise to 20&ndash;30 for large projects.
-          </div>
-        </div>
-
         <div id="duo-ctx-scope-hint" style="margin-bottom:10px;padding:8px;background:rgba(239,108,0,0.1);border-left:3px solid var(--amber);color:var(--amber);font-size:12px;font-family:'IBM Plex Mono',monospace;display:none;"></div>
 
         <!-- Ctx Agentic (Coder) - eine Karte, drei Zeilen (2026-10-21) -->
@@ -1222,7 +1201,7 @@
           </div>
         </div>
 
-        <!-- Ctx Critic (separat, nur in Critic-Duo) -->
+        <!-- Ctx Critic (separate, Critic-Duo only) -->
         <div id="wrapper-ctx-critic" style="margin-bottom:10px; display:none;">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
             <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#e08840;flex:1;font-weight:600">Context Critic</span>
@@ -1237,7 +1216,76 @@
           </div>
         </div>
 
-        <!-- MoE CPU Expert Override -->
+        <!-- Read Timeout -->
+        <div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.05)">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
+            <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--tx);flex:1;font-weight:600">Read Timeout (s)</span>
+            <input type="number" min="60" max="600" step="30" id="duo-read-timeout" value="300"
+              class="ctx-num"
+              onchange="postSettings({duo_read_timeout:parseInt(this.value)||300})">
+          </div>
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx2);line-height:1.55">
+            LLM stream read timeout &mdash; time between two streamed tokens during coder tool calls.<br>
+            <span style="color:var(--txh)">Not</span> build duration: builds run via run_bash
+            (build timeout, default 600s).
+          </div>
+        </div>
+
+        <details class="voice-more" style="margin-top:8px">
+          <summary>Expert &amp; Tuning</summary>
+          <div style="padding-top:8px">
+
+
+        <!-- Tool-Runden / Loop + Compression -->
+        <div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.05)">
+          <div style="display:flex;align-items:center;gap:7px;margin-bottom:4px">
+            <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx);flex:1;font-weight:600">Max tool rounds / loop</span>
+            <input type="number" min="4" max="9999" step="1" id="duo-max-tool-rounds"
+              style="width:56px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx1);font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:600;padding:3px 5px;text-align:center;outline:none"
+              onchange="postSettings({duo_max_tool_rounds:parseInt(this.value)||64})">
+          </div>
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);line-height:1.55;margin-bottom:8px">
+            Normal agentic: tool iterations per coder pass.<br>
+            Capped by the <span style="color:var(--txh)">runtime cap</span> (below).
+          </div>
+          <div style="display:flex;align-items:center;gap:7px;margin-bottom:4px">
+            <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#4a8a9a;flex:1;font-weight:600">Runtime Cap (Hard Limit)</span>
+            <input type="number" min="1" max="9999" step="10" id="duo-max-tool-rounds-runtime-cap"
+              style="width:56px;background:var(--bg2);border:1px solid rgba(74,138,154,.4);border-radius:4px;color:#6aafca;font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:600;padding:3px 5px;text-align:center;outline:none"
+              onchange="postSettings({duo_max_tool_rounds_runtime_cap:parseInt(this.value)||300})">
+          </div>
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);line-height:1.55;margin-bottom:8px">
+            Hard limit for normal agentic. Default <span style="color:var(--txh)">100</span>.<br>
+            Until-finished uses an unlimited tool budget (no hardcap).
+          </div>
+          <div style="display:flex;align-items:center;gap:7px;margin-top:10px">
+            <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx);flex:1;font-weight:600">Planner Max Steps (0=Auto)</span>
+            <input type="number" min="0" max="100" step="1" id="duo-planner-max-steps"
+              style="width:56px;background:var(--bg2);border:1px solid var(--b2);border-radius:4px;color:var(--tx1);font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:600;padding:3px 5px;text-align:center;outline:none"
+              onchange="postSettings({duo_planner_max_steps:parseInt(this.value)||0})">
+          </div>
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);line-height:1.55;margin-top:4px">
+            0 = auto: planner decides the number of steps itself.<br>
+            &gt;0 = hard cap on parsed plan steps.
+          </div>
+        </div>
+
+        <!-- Max Tool-Calls Explore -->
+        <div id="preexplore-adv-wrap" style="margin-bottom:10px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
+            <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--tx);flex:1;font-weight:600">Max Tool-Calls (Explore)</span>
+            <input type="number" min="4" max="999" step="1" id="duo-preexplore-max-tools"
+              class="ctx-num"
+              onchange="S.duoPreExploreMaxTools=parseInt(this.value)||20;postSettings({duo_pre_explore_max_tools:S.duoPreExploreMaxTools})">
+          </div>
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx2);line-height:1.55">
+            Tool calls for pre-explore (read-only).<br>
+            Used once pre-explore is active. Default 12; raise to 20&ndash;30 for large projects.
+          </div>
+        </div>
+
+        
+<!-- MoE CPU Expert Override -->
         <div id="wrapper-moe-experts" style="margin-bottom:10px; display:none;">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
             <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#b090e0;flex:1;font-weight:600">MoE CPU Experts</span>
@@ -1261,7 +1309,7 @@
           <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx2);line-height:1.55;margin-top:3px">
             Opt-in <code>--moe-cache-mib</code>: keeps hot MoE experts in VRAM.
             Helps decode, not prompt processing. 0 = off; start near 10&nbsp;% of the
-            expert size. Vulkan builds can crash at load (#30697) &mdash; the loader
+            expert size. Vulkan builds can crash at load &mdash; the loader
             retries once without the flag.
           </div>
           <div class="tgl-row" style="margin-top:8px">
@@ -1307,22 +1355,8 @@
           </div>
         </div>
 
-        <!-- Read Timeout -->
-        <div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.05)">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
-            <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--tx);flex:1;font-weight:600">Read Timeout (s)</span>
-            <input type="number" min="60" max="600" step="30" id="duo-read-timeout" value="300"
-              class="ctx-num"
-              onchange="postSettings({duo_read_timeout:parseInt(this.value)||300})">
-          </div>
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx2);line-height:1.55">
-            LLM stream read timeout &mdash; time between two streamed tokens during coder tool calls.<br>
-            <span style="color:var(--txh)">Not</span> build duration: builds run via run_bash
-            (<span style="color:var(--amber)">duo_run_bash_build_timeout_s</span>, Default 600s).
-          </div>
-        </div>
-
-        <!-- TTL Planner / Coder -->
+        
+<!-- TTL Planner / Coder -->
         <div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.05)">
           <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#4a8a9a;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px;font-weight:600">TTL — Generation Timeout</div>
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
@@ -1392,6 +1426,8 @@
 
         </div>
 
+                </div>
+        </details>
       </div>
     </div>
   </div>
@@ -1730,6 +1766,7 @@
             <div style="width:7px;height:7px;border-radius:50%;flex-shrink:0;background:#3a7aba"></div>
             <div class="acard-name" style="color:#3a7aba">Skills</div>
             <div class="acard-role">Reusable how-tos for the coder: .hivemind/skills/ and other agents'</div>
+            <button type="button" class="cross-tab-link" onclick="openSkillsPage()" title="Open the full Skills view in Soul &amp; Stats">Open Skills Page &rarr;</button>
             <button onclick="loadSkillsUI()" style="margin-left:auto;font-size:10px;padding:2px 8px;background:transparent;border:0.5px solid #3a7aba;color:#3a7aba;border-radius:4px;cursor:pointer">&#8635;</button>
           </div>
           <div id="skills-list" style="display:flex;flex-direction:column;gap:4px;margin:6px 0">
@@ -1811,8 +1848,9 @@
     <!-- Compression & Context Fixes (2026-09-07) -->
     <!-- Language servers + auto-lint (2026-11-01): both shipped in 1.5.0 with
          settings.json only - no control, and the search had nothing to find. -->
-    <div class="cfg-card" id="chat-view-cfg-card">
-      <div class="cfg-card-title">Chat view</div>
+    <div class="cfg-group-hdr">WORKSPACE &amp; CODING</div>
+    <details class="cfg-card cfg-acc" id="chat-view-cfg-card">
+      <summary class="cfg-card-title">Chat view<span class="cfg-acc-badge" id="cfg-badge-chatview"></span></summary>
       <div class="tgl-row">
         <span class="tgl-text">Thinking blocks</span>
         <select id="ui-thinking-blocks-sel" onchange="S.thinkBlocks=this.value;postSettings({ui_thinking_blocks:this.value})"
@@ -1823,9 +1861,9 @@
         </select>
       </div>
       <div class="fld-hint">A click on a block's header opens or closes that block. When scrolling the chat brings an open block or a long tool output under the mouse, the wheel keeps scrolling the chat. To scroll inside one, move the mouse onto it.</div>
-    </div>
-    <div class="cfg-card" id="lsp-cfg-card">
-      <div class="cfg-card-title">Language Servers &amp; Auto-Lint</div>
+    </details>
+    <details class="cfg-card cfg-acc" id="lsp-cfg-card">
+      <summary class="cfg-card-title">Language Servers &amp; Auto-Lint<span class="cfg-acc-badge" id="cfg-badge-lsp"></span></summary>
       <div class="tgl-row">
         <span class="tgl-text">Language servers (LSP)</span>
         <label class="cfl-sw">
@@ -1842,17 +1880,20 @@
           <summary id="lsp-status-summary" style="cursor:pointer;color:#9aa7b8">Language servers on PATH</summary>
           <div id="lsp-status-list" style="margin-top:4px"></div>
         </details>
-        <div style="margin-top:6px;line-height:1.7">
-          Install the server for each language you actually write:<br>
-          <code>Python</code> &nbsp;npm i -g pyright<br>
-          <code>TS / JS / TSX</code> &nbsp;npm i -g typescript typescript-language-server<br>
-          <code>Rust</code> &nbsp;rustup component add rust-analyzer<br>
-          <code>Go</code> &nbsp;go install golang.org/x/tools/gopls@latest<br>
-          <code>C / C++</code> &nbsp;install LLVM/clangd (ships with the LLVM installer)<br>
-          <code>Bash</code> &nbsp;npm i -g bash-language-server<br>
-          <code>Lua</code> &nbsp;npm i -g lua-language-server<br>
-          <code>JSON / YAML / HTML / CSS</code> &nbsp;npm i -g vscode-langservers-extracted
-        </div>
+        <details class="voice-more">
+          <summary>Install commands</summary>
+          <div style="margin-top:4px;line-height:1.7">
+            Install the server for each language you actually write:<br>
+            <code>Python</code> &nbsp;npm i -g pyright<br>
+            <code>TS / JS / TSX</code> &nbsp;npm i -g typescript typescript-language-server<br>
+            <code>Rust</code> &nbsp;rustup component add rust-analyzer<br>
+            <code>Go</code> &nbsp;go install golang.org/x/tools/gopls@latest<br>
+            <code>C / C++</code> &nbsp;install LLVM/clangd (ships with the LLVM installer)<br>
+            <code>Bash</code> &nbsp;npm i -g bash-language-server<br>
+            <code>Lua</code> &nbsp;npm i -g lua-language-server<br>
+            <code>JSON / YAML / HTML / CSS</code> &nbsp;npm i -g vscode-langservers-extracted
+          </div>
+        </details>
         A custom command per language goes into <code>lsp_servers</code> (settings.json).
       </div>
       <div class="fld-hint" id="lsp-hint-off" style="display:none;color:var(--amber)">
@@ -1876,8 +1917,7 @@
         <code>javac</code>, <code>dotnet build</code>, <code>g++ -fsyntax-only</code>,
         <code>astro check</code>, <code>docker compose config</code>.
         Each language has exactly one lint engine - no selector needed.
-        Set <code>duo_pyright_path</code> in settings.json when the engine runs headless
-        and cannot see the npm global bin.</div>
+        When running headless without npm's global bin on PATH, set the pyright path in settings.json.</div>
       <div class="cfg-grid" style="margin-top:6px">
         <div class="fld">
           <div class="fld-label">Diagnostics wait (s)</div>
@@ -1893,10 +1933,10 @@
       <div class="fld-hint">Wait: how long a cold <code>lsp_diagnostics</code> blocks for the first
         publication before answering "still analyzing". Idle: seconds without a call before the
         server process is closed (it restarts lazily; 0 = never).</div>
-    </div>
+    </details>
     <!-- Git Integration: identity, automation, remote, model permissions, manual actions -->
-    <div class="cfg-card" id="git-cfg-card">
-      <div class="cfg-card-title">Git Integration</div>
+    <details class="cfg-card cfg-acc" id="git-cfg-card">
+      <summary class="cfg-card-title">Git Integration<span class="cfg-acc-badge" id="cfg-badge-git"></span></summary>
       <div class="git-sec-hdr first">Identity</div>
       <div class="cfg-grid">
         <div class="fld">
@@ -2002,9 +2042,9 @@
       </div>
       <div id="git-ops-status" class="fld-hint" style="font-size:9px;margin-bottom:4px"></div>
       <pre id="git-diff-view" style="display:none;max-height:260px;overflow:auto;white-space:pre-wrap;font-size:9px;line-height:1.35;background:rgba(0,0,0,.25);border:1px solid rgba(120,140,170,.25);border-radius:4px;padding:6px;margin:4px 0"></pre>
-    </div>
-    <div class="cfg-card">
-      <div class="cfg-card-title">Compression &amp; Context Fixes</div>
+    </details>
+    <details class="cfg-card cfg-acc">
+      <summary class="cfg-card-title">Compression &amp; Context Fixes<span class="cfg-acc-badge" id="cfg-badge-compress"></span></summary>
       <div style="margin:8px 0 4px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--tx2)">Compression model</div>
       <select id="duo-compress-model-sel"
         style="width:100%;background:var(--bg2);border:1px solid rgba(217,169,78,.4);border-radius:4px;color:#e0c080;font-family:'IBM Plex Mono',monospace;font-size:12px;padding:5px 6px;outline:none;margin-bottom:4px"
@@ -2050,7 +2090,7 @@
           <span class="sl"></span>
         </label>
       </div>
-      <div class="fld-hint"><b>Beta &mdash; on by default.</b> When the coder fails the same edit on one file 4x in a row (or repeats one failing command), a fresh-context repair agent takes over that one edit (same model, clean window, max 2 per run). Switch it off here or set <span style="font-family:'IBM Plex Mono',monospace">duo_wedge_handoff_enabled</span> to false; watch for the "Wedge handoff" log line to see whether it did anything.</div>
+      <div class="fld-hint"><b>Beta &mdash; on by default.</b> When the coder fails the same edit on one file 4x in a row (or repeats one failing command), a fresh-context repair agent takes over that one edit (same model, clean window, max 2 per run). Switch it off here if needed; watch for the "Wedge handoff" log line to see whether it triggered.</div>
       <div class="tgl-row">
         <span class="tgl-text">Partial compression</span>
         <label class="cfl-sw">
@@ -2068,12 +2108,12 @@
       </div>
       <div class="fld-hint">Compresses without calling an LLM: instead of a generated summary, old context is dropped and replaced by short recall markers. Result: compression takes <1s instead of minutes and never breaks the cache. Trade-off: the older part of the task is reduced to headlines — best when your compression model is slow or you prefer speed over long-term recall.</div>
       <div class="fld-hint" style="margin-top:6px">Flags apply on the next run (Write/No-Op guards also live). Balance check: compression runs at 70% context; with an 8k coder budget a 32k context has ~10k headroom per cycle — raise the context instead of the budget if you see frequent compressions.</div>
-    </div>
+    </details>
 
 
     <!-- MCP client (beta): external MCP servers as tools -->
-    <div class="cfg-card">
-      <div class="cfg-card-title">MCP client <span class="cfl-badge" style="color:var(--purple);border-color:rgba(168,85,247,.5)">BETA</span></div>
+    <details class="cfg-card cfg-acc">
+      <summary class="cfg-card-title">MCP client <span class="cfl-badge" style="color:var(--purple);border-color:rgba(168,85,247,.5)">BETA</span><span class="cfg-acc-badge" id="cfg-badge-mcp"></span></summary>
       <div class="tgl-row">
         <span class="tgl-text">Use external MCP servers</span>
         <label class="cfl-sw">
@@ -2092,11 +2132,12 @@
         <span id="mcp-status" class="fld-hint" style="margin:0"></span>
       </div>
       <div class="fld-hint" style="margin-top:6px">A server that dies mid-run comes back through <code>mcp_reload</code> (the model can call it) or the Reload button.</div>
-    </div>
+    </details>
 
     <!-- Learning Preset Mode -->
-    <div class="cfg-card">
-      <div class="cfg-card-title">Learning Preset Mode <span class="cfl-badge" style="color:var(--purple);border-color:rgba(136,88,192,.4)">BETA</span></div>
+    <div class="cfg-group-hdr">LEARNING &amp; MODELS</div>
+    <details class="cfg-card cfg-acc">
+      <summary class="cfg-card-title">Learning Preset Mode <span class="cfl-badge" style="color:var(--purple);border-color:rgba(136,88,192,.4)">BETA</span><span class="cfg-acc-badge" id="cfg-badge-lpm"></span></summary>
       <div class="tgl-row">
         <span class="tgl-text">Active</span>
         <label class="cfl-sw">
@@ -2108,11 +2149,11 @@
         <span style="color:var(--purple)">&#9670; Learned configs</span> are layered on top of base configs.<br>
         Pipeline runs are logged automatically.
       </div>
-    </div>
+    </details>
 
     <!-- Startup Preload -->
-    <div class="cfg-card">
-      <div class="cfg-card-title">Startup Preload <span class="cfl-badge" style="color:var(--amber);border-color:rgba(200,150,50,.4)">BOOT</span></div>
+    <details class="cfg-card cfg-acc">
+      <summary class="cfg-card-title">Startup Preload <span class="cfl-badge" style="color:var(--amber);border-color:rgba(200,150,50,.4)">BOOT</span><span class="cfg-acc-badge" id="cfg-badge-preload"></span></summary>
       <div class="tgl-row">
         <span class="tgl-text">Preload at startup</span>
         <label class="cfl-sw">
@@ -2120,12 +2161,12 @@
           <span class="sl"></span>
         </label>
       </div>
-      <div class="fld-hint">Warms the model the next run will use (planner/coder) at engine startup &mdash; avoids the cold start on the first run. Per-role preload switches were removed in 1.4.1: only this master switch is wired.</div>
-    </div>
+      <div class="fld-hint">Warms the model the next run will use (planner/coder) at engine startup &mdash; avoids the cold start on the first run. Only this master switch is needed &mdash; HiveMind preloads the active mode's model.</div>
+    </details>
 
     <!-- Keep-Alive / Pinning -->
-    <div class="cfg-card">
-      <div class="cfg-card-title">Keep-Alive / Pinning</div>
+    <details class="cfg-card cfg-acc">
+      <summary class="cfg-card-title">Keep-Alive / Pinning<span class="cfg-acc-badge" id="cfg-badge-keepalive"></span></summary>
       <div class="tgl-row">
         <span class="tgl-text">Pin direct <em>(after response)</em></span>
         <label class="cfl-sw">
@@ -2153,12 +2194,13 @@
         </label>
       </div>
       <div class="fld-hint">What happens to the coder's model slot when a run ends. <b>OFF</b>: the slot stays warm for the next prompt (the Coder TTL under Advanced decides when it is released) &mdash; follow-ups reuse the KV cache and start faster. <b>ON</b>: the slot is released at the end of the run (also on abort), so the next prompt reloads the model and re-prefills the whole context first (slower, but frees VRAM).</div>
-    </div>
+    </details>
 
     <!-- Voice (1.4): everything here is opt-in. Off by default means: no
          downloads, no processes, no microphone, no Telegram audio. -->
-    <div class="cfg-card" id="voice-card">
-      <div class="cfg-card-title">Voice <span class="cfl-badge" style="color:var(--amber);border-color:rgba(255,193,7,.35)">BETA</span></div>
+    <div class="cfg-group-hdr">VOICE &amp; MEMORY</div>
+    <details class="cfg-card cfg-acc" id="voice-card">
+      <summary class="cfg-card-title">Voice <span class="cfl-badge" style="color:var(--amber);border-color:rgba(255,193,7,.35)">BETA</span><span class="cfg-acc-badge" id="cfg-badge-voice"></span></summary>
       <div class="voice-part">Built in <span>optional helpers on the CPU: dictate a message, hear an answer</span></div>
       <div class="tgl-row">
         <span class="tgl-text">Speech to text</span>
@@ -2444,11 +2486,12 @@
           <div class="fld-hint">A llama.cpp model that can talk needs no file: <b>Model Profiles &rarr; talk: on</b>. More in <code>docs/voice_setup.md</code>.</div>
         </details>
       </div>
-    </div>
+    </details>
 
     <!-- Smart Preload -->
-    <div class="cfg-card">
-      <div class="cfg-card-title">Smart Preload <span class="cfl-badge" style="color:var(--green);border-color:rgba(58,153,96,.4)">VRAM</span></div>
+    <div class="cfg-group-hdr">VRAM &amp; SYSTEM</div>
+    <details class="cfg-card cfg-acc">
+      <summary class="cfg-card-title">Smart Preload <span class="cfl-badge" style="color:var(--green);border-color:rgba(58,153,96,.4)">VRAM</span><span class="cfg-acc-badge" id="cfg-badge-smartpreload"></span></summary>
       <div class="tgl-row">
         <div class="opt-row-left">
           <span class="tgl-text">Automatic preload</span>
@@ -2491,11 +2534,11 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div class="sl-val" id="vram-refresh-val">8s</div>
         </div>
       </div>
-    </div>
+    </details>
 
     <!-- Model selector for configs -->
-    <div class="cfg-card">
-      <div class="cfg-card-title">Model Config</div>
+    <details class="cfg-card cfg-acc">
+      <summary class="cfg-card-title">Model Config<span class="cfg-acc-badge" id="cfg-badge-modelcfg"></span></summary>
       <div class="fld-row" style="margin-bottom:11px">
         <select class="fld-input" id="cfg-model-sel" onchange="loadModelConfigs()"></select>
         <button class="btn" type="button" onclick="openModelProfilesModal(document.getElementById('cfg-model-sel').value)" title="Inspect and override per-model profiles">Model Profiles</button>
@@ -2556,9 +2599,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           Persistent per-model defaults, saved in the model's own file: <code>model_configs/user/</code> if it has one there, else <code>model_configs/models/</code>. Runtime presets and UI cards layer overrides on top.
         </div>
         <div id="mdef-gguf-info" class="fld-hint" style="margin-bottom:8px;font-family:'IBM Plex Mono',monospace;font-size:9px"></div>
-        <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;align-items:center">
           <button class="btn" onclick="seedModelDefaultsFromGguf()" title="Fill form fields from GGUF header metadata">Seed from GGUF</button>
           <button class="btn" onclick="loadModelDefaults(cfgState.currentModel)" title="Reload saved defaults">Reload</button>
+          <button class="cross-tab-link" type="button" onclick="openModelProfilesModal(cfgState.currentModel || document.getElementById('cfg-model-sel').value)" style="margin-left:auto">Open Model Profiles &rarr;</button>
         </div>
         <div class="fld-label">Capabilities &amp; Templates</div>
         <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px;font-size:11px">
@@ -2657,11 +2701,11 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           <div id="cfg-eval-result" style="margin-top:10px;display:none"></div>
         </div>
       </div>
-    </div>
+    </details>
 
     <!-- Desktop UI / Zero-VRAM App Window -->
-    <div class="cfg-card" id="ui-vram-cfg-card">
-      <div class="cfg-card-title">Desktop UI &amp; GPU Headroom</div>
+    <details class="cfg-card cfg-acc" id="ui-vram-cfg-card">
+      <summary class="cfg-card-title">Desktop UI &amp; GPU Headroom<span class="cfg-acc-badge" id="cfg-badge-uivram"></span></summary>
       <div class="tgl-row">
         <span class="tgl-text">Zero-VRAM App Window on startup (CPU-rendered)</span>
         <label class="cfl-sw">
@@ -2675,11 +2719,11 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <button type="button" class="btn-sm" id="ui-open-app-btn" onclick="openLowVramAppWindow()">Open Zero-VRAM Window Now</button>
         <span id="ui-open-app-status" class="fld-hint" style="margin:0"></span>
       </div>
-    </div>
+    </details>
 
     <!-- Energie / Keep-Awake (2026-08-24) -->
-    <div class="cfg-card">
-      <div class="cfg-card-title">Energy</div>
+    <details class="cfg-card cfg-acc">
+      <summary class="cfg-card-title">Energy<span class="cfg-acc-badge" id="cfg-badge-energy"></span></summary>
       <div class="tgl-row">
         <span class="tgl-text">Keep PC awake during runs</span>
         <label class="cfl-sw">
@@ -2688,15 +2732,15 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         </label>
       </div>
       <div class="fld-hint">Prevents system sleep while a run is active (sleep mid-run would break the stream). Display may turn off. Applies to all /stream runs.</div>
-    </div>
+    </details>
 
   <!-- TELEGRAM GATEWAY (2026-10-05): the master veto for the optional
        Telegram bridge (hivemind_gateway/). false => a running gateway
        shuts itself down within one poll loop and nothing polls Telegram.
        true does NOT start the process by itself - the gateway process is
        still started on the PC (shell today, supervisor planned). -->
-  <div class="cfg-card">
-    <div class="cfg-card-title">Telegram Gateway</div>
+  <details class="cfg-card cfg-acc">
+    <summary class="cfg-card-title">Telegram Gateway<span class="cfg-acc-badge" id="cfg-badge-tg"></span></summary>
     <div class="tgl-row">
       <span class="tgl-text">Enabled</span>
       <label class="cfl-sw">
@@ -2784,7 +2828,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       <button class="ka-btn" id="tg-sup-stop" style="margin-left:4px">Stop</button>
     </div>
     <div class="fld-hint">Start spawns the local gateway process detached (token from the Windows Credential Manager; the master switch is overridden by this button on purpose). Status refreshes every 5 s from the gateway heartbeat. Stop kills that process.</div>
-  </div>
+  </details>
   <!-- Advanced / Engine Settings (collapsed by default) -->
   <details id="adv-engine-settings-card" class="cfg-card">
     <summary class="cfg-card-title" style="cursor:pointer;list-style:none;user-select:none">
@@ -2842,7 +2886,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
   <!-- FIX: soul panel is only visible when active (display:none by default via .panel) -->
   <div class="panel" id="p-soul">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-      <div class="sec" style="margin:0">Soul System</div>
+      <div class="sec" style="margin:0">Soul &amp; Stats</div>
       <button onclick="loadSoulStatus()" style="background:none;border:none;color:var(--tx2);cursor:pointer;font-size:16px">&#8635;</button>
     </div>
 
@@ -2852,36 +2896,41 @@ document.getElementById('prefetch-lead-val').textContent=v;">
       <div class="soul-stat-row"><span class="soul-stat-label">Version</span><span class="soul-stat-val" id="soul-ver">&#8212;</span></div>
       <div class="soul-stat-row"><span class="soul-stat-label">Runs (learning)</span><span class="soul-stat-val" id="soul-runs">&#8212;</span></div>
       <div class="soul-stat-row"><span class="soul-stat-label">Evolutions</span><span class="soul-stat-val" id="soul-evos">&#8212;</span></div>
-      <!-- FIX: fehlende <div> oeffnung war hier im Original -->
       <div class="soul-stat-row"><span class="soul-stat-label">Last Reason</span><span class="soul-stat-val" id="soul-reason" style="font-size:9px;max-width:160px;text-align:right;word-break:break-word">&#8212;</span></div>
     </div>
 
-    <!-- Tabs: View / Edit / History / Skills / Notes / Tokens -->
+    <!-- Tabs: Soul / Edit / History / Skills / Notes / Tokens -->
     <div style="display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap" id="soul-sub-tabs">
-      <button onclick="setSoulTab('view',this)" class="ghost on" style="flex:1;font-size:10px">View</button>
+      <button onclick="setSoulTab('view',this)" class="ghost on" style="flex:1;font-size:10px">Soul</button>
       <button onclick="setSoulTab('edit',this)" class="ghost" style="flex:1;font-size:10px;color:var(--purple)" id="soul-edit-btn">Edit</button>
       <button onclick="setSoulTab('history',this)" class="ghost" style="flex:1;font-size:10px">History</button>
       <button onclick="setSoulTab('skills',this)" class="ghost" style="flex:1;font-size:10px;color:#20b0a0">Skills</button>
       <button onclick="setSoulTab('insights',this)" class="ghost" style="flex:1;font-size:10px;color:#e09030">Notes</button>
       <button onclick="setSoulTab('tokens',this)" class="ghost" style="flex:1;font-size:10px;color:#60a0e0">Tokens</button>
     </div>
-    <!-- Force Evolution Button -->
-    <button onclick="triggerSoulEvolution(false)" class="ghost"
-      style="width:100%;margin-bottom:4px;font-size:10px;color:var(--amber);border-color:rgba(224,144,48,.35)"
-      id="soul-evolve-btn" title="Normal evolution (needs enough runs)">
-      &#9670; Trigger Evolution
-    </button>
-    <button onclick="triggerSoulEvolution(true)" class="ghost"
-      style="width:100%;margin-bottom:8px;font-size:10px;color:#c06060;border-color:rgba(192,96,96,.35)"
-      id="soul-force-btn" title="Force evolution even if counters are not reached">
-      &#9888; Evolution FORCE
-    </button>
-    <div id="soul-evolve-status" style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2);margin-bottom:6px;min-height:12px"></div>
 
     <!-- View -->
     <div id="soul-tab-view">
       <div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2);margin-bottom:4px">Active Soul:</div>
       <div id="soul-text-display" class="soul-text-box">Loading...</div>
+      <div class="soul-evo-box">
+        <div class="soul-evo-hdr">Evolution</div>
+        <button onclick="triggerSoulEvolution(false)" class="ghost"
+          style="width:100%;font-size:10px;color:var(--amber);border-color:rgba(224,144,48,.35)"
+          id="soul-evolve-btn" title="Normal evolution (needs enough runs)">
+          &#9670; Trigger Evolution
+        </button>
+        <label class="soul-force-guard">
+          <input type="checkbox" id="soul-force-guard" onchange="var b=document.getElementById('soul-force-btn');if(b)b.disabled=!this.checked">
+          Allow force override
+        </label>
+        <button onclick="triggerSoulEvolution(true)" class="ghost" disabled
+          style="width:100%;font-size:10px;color:#c06060;border-color:rgba(192,96,96,.35)"
+          id="soul-force-btn" title="Force evolution even if counters are not reached">
+          &#9888; Evolution Force
+        </button>
+        <div id="soul-evolve-status" style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--tx2);margin-top:6px;min-height:12px"></div>
+      </div>
     </div>
 
     <!-- Edit (learned only) -->
@@ -2904,6 +2953,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
 
     <!-- Skills -->
     <div id="soul-tab-skills" class="soul-tab-content" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+        <span style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:#20b0a0">Skills</span>
+        <button type="button" class="cross-tab-link" onclick="openAgentsSkills()">Open in Agents &rarr;</button>
+      </div>
       <!-- second list: own id, else getElementById always finds the first one -->
       <div id="skills-list-soul" style="display:flex;flex-direction:column;gap:4px;padding:4px 0"></div>
     </div>
@@ -3009,7 +3062,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
     <!-- VRAM Budget -->
     <div class="sec" style="margin-top:4px">VRAM budget</div>
     <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
-      <input type="number" id="vram-budget-inp" value="7.0" min="2" max="96" step="0.5"
+      <input type="number" id="vram-budget-inp" value="7.0" min="1" max="256" step="0.5"
         style="width:68px;background:var(--bg2);border:1px solid var(--b);border-radius:5px;
         padding:5px 8px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--txh);outline:none">
       <span style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2)">GB effective</span>
@@ -3024,7 +3077,10 @@ document.getElementById('prefetch-lead-val').textContent=v;">
 
     <!-- MoE CPU Experts Override (Config-Tab) -->
     <div id="config-moe-experts" style="display:none;margin-top:8px">
-      <div class="sec" style="margin-top:4px">MoE CPU experts (per model)</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px">
+        <div class="sec" style="margin:0">MoE CPU experts (per model)</div>
+        <button class="cross-tab-link" type="button" onclick="openModelProfilesModal(document.getElementById('config-moe-model-select').value)">Open Model Profiles &rarr;</button>
+      </div>
       <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
         <span style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--tx2);white-space:nowrap">Expert offload:</span>
         <select id="config-moe-pin-select" onchange="onMoePinChange(this.value)"
@@ -3071,13 +3127,6 @@ document.getElementById('prefetch-lead-val').textContent=v;">
     </div>
 
   </div><!-- /vram-panel -->
-    <div class="vram-panel">
-      <div class="vram-header" style="cursor:default">
-        <span class="vram-title">&#129513; Skills</span>
-        <button onclick="loadSkillsUI('skills-list-models')" style="background:none;border:none;color:#7a8fa8;cursor:pointer;font-size:13px;padding:0 2px" title="Refresh">&#8635;</button>
-      </div>
-      <div id="skills-list-models" style="display:flex;flex-direction:column;gap:4px"></div>
-    </div>
   </div><!-- /p-models -->
   <div class="panel" id="p-chats">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
@@ -3376,16 +3425,25 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             <label id="qs-mode-card-code_duo" class="qs-choice-card" onclick="qsPickMode('code_duo')">
               <input id="qs-mode-code_duo" type="radio" name="qs-mode-radio" value="code_duo">
               <div>
-                <div class="qs-choice-t">&#128295; Code</div>
+                <div class="qs-choice-t">&#128295; Agentic Coding</div>
                 <div class="qs-choice-d">Autonomous coding agent (with optional Planner and Critic) in your project folder.</div>
               </div>
             </label>
           </div>
           <div id="qs-mode-desc" class="fld-hint"></div>
         </div>
+        <details id="qs-models-dir-details" class="qs-details" style="margin-bottom:12px">
+          <summary id="qs-models-dir-summary">Models Folder (GGUF directory) - change or scan GGUFs</summary>
+          <div class="qs-details-body">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="qs-models-dir" class="fld-input" type="text" style="flex:1;min-width:220px" placeholder="Default: models/ inside HiveMind (or paste your GGUF folder path)" onkeydown="if(event.key==='Enter'){event.preventDefault();qsRescanModels();}">
+              <button type="button" id="qs-scan-gguf-btn" class="btn" onclick="qsRescanModels()">&#8635; Scan GGUFs</button>
+            </div>
+            <div class="fld-hint">Already have <code>.gguf</code> models on disk? Paste their folder above and click <b>Scan GGUFs</b>.</div>
+          </div>
+        </details>
         <div id="qs-no-models-hint" class="qs-warn-box" style="display:none">
-          No models found yet. Run <code>setup_models.bat</code> (Linux: <code>./setup_models.sh</code>) in the HiveMind folder. It suggests models for your PC and downloads them.
-          <button type="button" class="qs-chip" onclick="qsRescanModels()">Search again</button>
+          No models found yet. Paste an existing GGUF folder above and click <b>Scan GGUFs</b>, or run <code>setup_models.bat</code> (Linux: <code>./setup_models.sh</code>) in the HiveMind folder to download recommended models.
         </div>
         <div id="qs-model-problem" class="model-problem-box" style="display:none"></div>
         <div class="fld">
@@ -3399,9 +3457,14 @@ document.getElementById('prefetch-lead-val').textContent=v;">
               <button type="button" class="qs-chip" data-vram="12" onclick="qsPickVram(12)">12 GB</button>
               <button type="button" class="qs-chip" data-vram="16" onclick="qsPickVram(16)">16 GB</button>
               <button type="button" class="qs-chip" data-vram="24" onclick="qsPickVram(24)">24 GB</button>
+              <button type="button" class="qs-chip" data-vram="32" onclick="qsPickVram(32)">32 GB</button>
             </div>
           </div>
           <div id="qs-vram-hint" class="fld-hint">Max GPU memory HiveMind may use. Typically set ~0.5 GB below your GPU's total VRAM so the OS and desktop stay smooth.</div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+          <span class="fld-hint" style="margin:0">Pick models manually or let HiveMind select the best fit for your VRAM budget:</span>
+          <button type="button" id="qs-autopick-btn" class="qs-chip" onclick="qsAutoPickModels(false)">&#10024; Auto-pick for my GPU</button>
         </div>
         <div class="qs-two-col">
           <div class="fld">
@@ -3413,7 +3476,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             <select id="qs-coder-model" class="fld-input" onchange="_qsCheckModels()"></select>
           </div>
         </div>
-        <div class="fld" style="margin-bottom:10px">
+        <div class="fld" style="margin-bottom:0">
           <div class="fld-label">After a Run (Agent &amp; Direct)</div>
           <div class="qs-choice-grid">
             <label id="qs-after-run-card-evict" class="qs-choice-card selected" onclick="qsPickAfterRun('evict')">
@@ -3433,25 +3496,6 @@ document.getElementById('prefetch-lead-val').textContent=v;">
           </div>
           <div class="fld-hint" style="margin-top:6px">Applies to both Direct chat and Code/agent runs, and is saved in the Quick Start preset.</div>
         </div>
-        <div class="fld" style="margin-bottom:0">
-          <div class="fld-label">UI Browser Window</div>
-          <div class="qs-choice-grid">
-            <label id="qs-browser-card-normal" class="qs-choice-card selected" onclick="qsPickBrowserMode('normal')">
-              <input id="qs-browser-normal" type="radio" name="qs-browser-mode" value="normal" checked>
-              <div>
-                <div class="qs-choice-t">Normal Browser (Default)</div>
-                <div class="qs-choice-d">Opens HiveMind in your standard browser tab.</div>
-              </div>
-            </label>
-            <label id="qs-browser-card-lowvram" class="qs-choice-card" onclick="qsPickBrowserMode('low_vram')">
-              <input id="qs-browser-lowvram" type="radio" name="qs-browser-mode" value="low_vram">
-              <div>
-                <div class="qs-choice-t">Zero-VRAM App Window</div>
-                <div class="qs-choice-d">CPU-rendered Edge/Chrome window (<code>--disable-gpu</code>) that frees ~300-500 MB VRAM on 8 GB GPUs.</div>
-              </div>
-            </label>
-          </div>
-        </div>
       </div>
 
       <div class="qs-step-pane" data-qs-step="2" style="display:none">
@@ -3459,7 +3503,12 @@ document.getElementById('prefetch-lead-val').textContent=v;">
         <div class="fld">
           <div class="fld-label">Project Folder (Workspace)</div>
           <input id="qs-workspace" class="fld-input" type="text" placeholder="Leave blank for isolated default workspace (or paste a project folder path)">
-          <div class="fld-hint">Used by Code and (when enabled below) by Chat. HiveMind uses the workspace path to manage separate projects: switch it in the sidebar whenever you start a new chat for another repository.</div>
+          <div id="qs-ws-chips" class="qs-chip-row" style="display:none;margin-top:6px"></div>
+          <div class="fld-hint">Used by Code and (when enabled below) by Chat. HiveMind uses the workspace path to manage separate projects: switch it below the chat input whenever you work on another repository.</div>
+          <label class="qs-check-row" style="margin-top:8px">
+            <input id="qs-ws-force" type="checkbox">
+            <span><b>&#128205; Pin folder for all runs (Force UI Workspace):</b> always uses the selected folder across all chats (off = saved chats keep their own folder).</span>
+          </label>
         </div>
         <div class="fld">
           <div class="fld-label">Direct Chat Workspace Access</div>
@@ -3469,10 +3518,21 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             <option value="unlocked">Full PC (Unlocked)</option>
           </select>
           <div class="fld-hint">Pick Active Project Folder if you want Chat-only runs to read and work inside your project folder directly.</div>
+          <div style="margin-top:6px">
+            <button type="button" class="qs-chip" onclick="qsEnableChatProjectAccess()">Allow Chat to read Project Folder (sets Research tools)</button>
+          </div>
         </div>
-        <label class="qs-check-row" style="margin-bottom:10px">
+        <label class="qs-check-row" style="margin-bottom:8px">
           <input id="qs-approval" type="checkbox">
           <span><b>Ask before acting:</b> the agent waits for your OK before it changes a file or runs a command. Without it, it works on its own inside the project folder.</span>
+        </label>
+        <label class="qs-check-row" style="margin-bottom:8px">
+          <input id="qs-plan-approval" type="checkbox">
+          <span><b>Stop after the plan:</b> review and approve or adjust the plan before Code starts changing files.</span>
+        </label>
+        <label class="qs-check-row" style="margin-bottom:10px">
+          <input id="qs-chunking" type="checkbox">
+          <span><b>Break big tasks into subtasks (Chunking):</b> plans and executes multi-step coding work one subtask at a time with inline progress.</span>
         </label>
         <details id="qs-git-details" class="qs-details">
           <summary>Git &amp; GitHub Setup (Optional)</summary>
@@ -3483,7 +3543,7 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             </label>
             <label class="qs-check-row" style="margin-bottom:8px">
               <input id="qs-git-checkpoints" type="checkbox" onchange="_qsUpdateGitHint()">
-              <span><b>Git checkpoints:</b> save a hidden file snapshot before each agent run so Undo can restore your files (never added to git history or pushed).</span>
+              <span><b>Git checkpoints:</b> save a hidden file snapshot before each agent run so the Git panel can restore your files (never added to git history or pushed).</span>
             </label>
             <div id="qs-git-hint" class="qs-warn-box" style="display:none;margin-bottom:8px">Add a Git Name and Email below so the model's git tools and checkpoints can work (or configure later in <b>Configs &rarr; Git Integration</b>).</div>
             <div class="cfg-grid" style="margin-bottom:6px">
@@ -3539,44 +3599,81 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             </select>
           </div>
         </div>
+        <label class="qs-check-row" style="margin-bottom:10px">
+          <input id="qs-browser-internet" type="checkbox">
+          <span><b>Browser tool may open internet pages:</b> lets the built-in browser tool visit online docs and websites (off = localhost only).</span>
+        </label>
         <div class="fld" style="margin-bottom:10px">
           <div class="fld-label">Voice &amp; Audio (Local, Optional)</div>
           <div class="qs-check-stack">
             <label class="qs-check-row">
               <input id="qs-stt-enabled" type="checkbox">
-              <span><b>Speech-to-Text (STT / Dictation):</b> enables the microphone button in the composer (one-time model download in <b>Configs &rarr; Voice</b>).</span>
+              <span><b>Speech-to-Text (STT):</b> dictate messages via the composer mic (download in <b>Configs &rarr; Voice</b>).</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-tts-enabled" type="checkbox">
-              <span><b>Text-to-Speech (TTS / Read Aloud):</b> enables local voice output for answers and questions.</span>
+              <span><b>Text-to-Speech (TTS):</b> local voice output for answers and questions.</span>
+            </label>
+            <label class="qs-check-row">
+              <input id="qs-duplex-enabled" type="checkbox" onchange="_qsSyncDuplexWrap()">
+              <span><b>Duplex (Live two-way voice):</b> talk and interrupt freely in Chat mode with a local realtime engine.</span>
             </label>
           </div>
+          <div id="qs-duplex-wrap" style="display:none;margin-top:6px">
+            <select id="qs-duplex-model" class="fld-input"></select>
+          </div>
+          <div id="qs-duplex-hint" class="fld-hint" style="margin-top:5px">Configure local voice engines anytime in <b>Configs &rarr; Voice</b>.</div>
         </div>
         <div class="fld" style="margin-bottom:10px">
           <div class="fld-label">Learning &amp; Skills (Code runs)</div>
           <div class="qs-check-stack">
             <label class="qs-check-row">
               <input id="qs-learn-notes" type="checkbox">
-              <span><b>Keep project notes:</b> after a Code run the model updates a short list of what cost time or would trip the next run; later runs read it. One extra model call per run.</span>
+              <span><b>Keep project notes:</b> saves short lessons after Code runs so later runs avoid the same traps (+1 call/run).</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-skill-writing" type="checkbox">
-              <span><b>Write skills from repeated notes:</b> a lesson that came up in three runs becomes a skill of the project, switched off until you turn it on.</span>
+              <span><b>Write skills from repeated notes:</b> turns recurring lessons into opt-in project skills.</span>
             </label>
             <label class="qs-check-row">
               <input id="qs-skills-model-select" type="checkbox">
-              <span><b>Model picks skills:</b> like Claude, the model sees all switched-on skills and reads the one it needs. About 130 tokens per skill.</span>
+              <span><b>Model picks skills:</b> lets the model choose from enabled skills on demand (~130 tok/skill).</span>
             </label>
           </div>
-          <div class="fld-label" style="margin-top:6px">Model for notes &amp; skills</div>
-          <select id="qs-skills-model" class="fld-input" data-setting="skills_model"></select>
-          <div class="fld-label" style="margin-top:6px">Thinking for notes &amp; skills</div>
-          <select id="qs-skills-thinking" class="fld-input" data-setting="skills_thinking">
-            <option value="off">Off (fast, best for JSON)</option>
-            <option value="low">Low (1024 tok)</option>
-            <option value="medium">Medium (4096 tok)</option>
-            <option value="high">High (8192 tok)</option>
-          </select>
+          <div class="qs-two-col" style="margin-top:6px">
+            <div class="fld" style="margin-bottom:0">
+              <div class="fld-label">Model for notes &amp; skills</div>
+              <select id="qs-skills-model" class="fld-input" data-setting="skills_model"></select>
+            </div>
+            <div class="fld" style="margin-bottom:0">
+              <div class="fld-label">Thinking for notes &amp; skills</div>
+              <select id="qs-skills-thinking" class="fld-input" data-setting="skills_thinking">
+                <option value="off">Off (fast, best for JSON)</option>
+                <option value="low">Low (1024 tok)</option>
+                <option value="medium">Medium (4096 tok)</option>
+                <option value="high">High (8192 tok)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="fld" style="margin-bottom:10px">
+          <div class="fld-label">UI Browser Window</div>
+          <div class="qs-choice-grid">
+            <label id="qs-browser-card-normal" class="qs-choice-card selected" onclick="qsPickBrowserMode('normal')">
+              <input id="qs-browser-normal" type="radio" name="qs-browser-mode" value="normal" checked>
+              <div>
+                <div class="qs-choice-t">Normal Browser (Default)</div>
+                <div class="qs-choice-d">Opens HiveMind in your standard browser tab.</div>
+              </div>
+            </label>
+            <label id="qs-browser-card-lowvram" class="qs-choice-card" onclick="qsPickBrowserMode('low_vram')">
+              <input id="qs-browser-lowvram" type="radio" name="qs-browser-mode" value="low_vram">
+              <div>
+                <div class="qs-choice-t">Zero-VRAM App Window</div>
+                <div class="qs-choice-d">CPU-rendered Edge/Chrome window (<code>--disable-gpu</code>) saving ~300-500 MB VRAM.</div>
+              </div>
+            </label>
+          </div>
         </div>
         <div class="fld" style="margin-bottom:10px">
           <div class="fld-label">Thinking Blocks</div>
@@ -3603,14 +3700,16 @@ document.getElementById('prefetch-lead-val').textContent=v;">
             </label>
           </div>
         </div>
-        <div class="qs-tips-box">
-          <div class="qs-tips-hdr">Everyday Controls</div>
-          <div class="qs-tip-item"><b>&#9889; Switch modes anytime:</b> Change between Auto, Chat, and Code in the right panel (under Agents).</div>
-          <div class="qs-tip-item"><b>&#129504; Reasoning effort:</b> Adjust how deeply the model thinks right next to the send button.</div>
-          <div class="qs-tip-item"><b>&#9208; Pause &amp; steer mid-run:</b> Pause an active run or send a follow-up note to redirect it without starting over.</div>
-          <div class="qs-tip-item"><b>&#129513; Skills:</b> click <b>skills</b> in the top bar to see, import or write skills and switch them on.</div>
-          <div class="qs-tip-item"><b>&#128269; Find any setting fast:</b> Click <b>Search</b> in the top bar (or press <b>Ctrl+K</b>). Reopen this guide anytime via <b>?</b>.</div>
-        </div>
+        <details class="qs-details">
+          <summary>Everyday Controls &amp; Shortcuts</summary>
+          <div class="qs-details-body">
+            <div class="qs-tip-item" style="margin-top:0"><b>&#9889; Mode &amp; Workspace bar:</b> Switch Mode, Workspace folder, and Thinking effort directly below the chat input.</div>
+            <div class="qs-tip-item"><b>&#128260; Go back in a chat:</b> Rewind from any message button (with optional file restore).</div>
+            <div class="qs-tip-item"><b>&#9208; Pause &amp; steer mid-run:</b> Pause an active run or send a follow-up note to redirect it without starting over.</div>
+            <div class="qs-tip-item"><b>&#129513; Skills:</b> click <b>skills</b> in the top bar to see, import or write skills and switch them on.</div>
+            <div class="qs-tip-item"><b>&#128269; Find any setting fast:</b> Click <b>Search</b> in the top bar (or press <b>Ctrl+K</b>). Reopen this guide anytime via <b>?</b>.</div>
+          </div>
+        </details>
       </div>
     </div>
     <div class="qs-ftr">
@@ -3622,28 +3721,28 @@ document.getElementById('prefetch-lead-val').textContent=v;">
   </div>
 </div>
 
-        <script src="/static/feature_search_core.js?v=20261221-01"></script>
-        <script src="/static/js/core_state.js?v=20261214-09"></script>
+        <script src="/static/feature_search_core.js?v=20261231-02"></script>
+        <script src="/static/js/core_state.js?v=20261231-01"></script>
         <script src="/static/js/markdown.js?v=20261214-03"></script>
         <script src="/static/js/scroll.js?v=20261220-01"></script>
-        <script src="/static/js/reasoning.js?v=20261126-01"></script>
-        <script src="/static/js/voice.js?v=20261227-02"></script>
-        <script src="/static/js/settings_io.js?v=20261227-02"></script>
+        <script src="/static/js/reasoning.js?v=20261230-02"></script>
+        <script src="/static/js/voice.js?v=20261231-01"></script>
+        <script src="/static/js/settings_io.js?v=20261231-03"></script>
         <script src="/static/js/agent_cards_presets.js?v=20261221-20"></script>
         <script src="/static/js/planner_ui.js?v=20261227-02"></script>
-        <script src="/static/js/code_panel.js?v=20261227-02"></script>
-        <script src="/static/js/chats_history.js?v=20261227-02"></script>
-        <script src="/static/js/panels_learning.js?v=20261222-01"></script>
+        <script src="/static/js/code_panel.js?v=20261231-01"></script>
+        <script src="/static/js/chats_history.js?v=20261231-02"></script>
+        <script src="/static/js/panels_learning.js?v=20261230-05"></script>
         <script src="/static/js/panels_token_stats.js?v=20261221-01"></script>
         <script src="/static/js/panels_automations.js?v=20261221-03"></script>
         <script src="/static/js/panels_special_agents.js?v=20261221-03"></script>
-        <script src="/static/js/panels_vram_models.js?v=20261211-01"></script>
-        <script src="/static/js/panels_feature_search.js?v=20261221-02"></script>
+        <script src="/static/js/panels_vram_models.js?v=20261230-01"></script>
+        <script src="/static/js/panels_feature_search.js?v=20261231-03"></script>
         <script src="/static/js/advanced_and_profiles.js?v=20261227-01"></script>
-        <script src="/static/js/quickstart.js?v=20261221-05"></script>
-        <script src="/static/js/stream_transport.js?v=20261227-02"></script>
-        <script src="/static/js/talk.js?v=20261227-02"></script>
-        <script src="/static/js/stream_handlers.js?v=20261227-02"></script>
-        <script src="/static/app.js?v=20261220-01"></script>
+        <script src="/static/js/quickstart.js?v=20261231-05"></script>
+        <script src="/static/js/stream_transport.js?v=20261231-02"></script>
+        <script src="/static/js/talk.js?v=20261230-08"></script>
+        <script src="/static/js/stream_handlers.js?v=20261231-03"></script>
+        <script src="/static/app.js?v=20261230-01"></script>
 </body>
 </html>

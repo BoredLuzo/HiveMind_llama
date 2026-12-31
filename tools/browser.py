@@ -25,6 +25,7 @@ _page = None
 _raf_is_paused = False
 _console_msgs: list[str] = []
 _pageerrors: list[str] = []
+_nav_blocked: str = ""
 
 _idle_lock = threading.Lock()
 _idle_timer: threading.Timer | None = None
@@ -558,11 +559,12 @@ def _is_thread_affinity_error(e: BaseException) -> bool:
 
 
 def _reset_state() -> None:
-    global _playwright, _browser, _page, _raf_is_paused, _browser_gen
+    global _playwright, _browser, _page, _raf_is_paused, _browser_gen, _nav_blocked
     _playwright = None
     _browser = None
     _page = None
     _raf_is_paused = False
+    _nav_blocked = ""
     with _idle_lock:
         _browser_gen += 1
 
@@ -615,7 +617,9 @@ def _apply_route_guard(route) -> None:
         logger.warning("[browser] route guard failed closed: %s", _guard_err)
         blocked = "route guard error"
     if blocked and page:   # "aborted": the page that is open stays, and says why nothing happened
-        _pageerrors.append(f"opening {req.url[:200]} was blocked: {blocked}")
+        global _nav_blocked
+        _nav_blocked = f"opening {req.url[:200]} was blocked: {blocked}"
+        _pageerrors.append(_nav_blocked)
         route.abort("aborted")
     elif blocked:
         route.abort()
@@ -626,15 +630,20 @@ def _apply_route_guard(route) -> None:
 def _guard_every_hop(session, main_frame: str, event: dict) -> None:
     """The route guard sees only the first address of a redirect. The browser
     asks here before each request it sends, for frames, workers and scripts too."""
+    global _nav_blocked
     url = str(event["request"]["url"])
+    is_main = event.get("resourceType") == "Document" and event.get("frameId") == main_frame
     try:
-        blocked = _guard_browser_url(url, page=event.get("resourceType") == "Document" and event.get("frameId") == main_frame)
+        blocked = _guard_browser_url(url, page=is_main)
     except _pw_exc() as _guard_err:
         logger.warning("[browser] hop guard failed closed: %s", _guard_err)
         blocked = "guard error"
     try:
         if blocked:
-            _pageerrors.append(f"opening {url[:200]} was blocked: {blocked}")
+            msg = f"opening {url[:200]} was blocked: {blocked}"
+            _pageerrors.append(msg)
+            if is_main:
+                _nav_blocked = msg
             session.send("Fetch.failRequest", {"requestId": event["requestId"], "errorReason": "Aborted"})
         else:
             session.send("Fetch.continueRequest", {"requestId": event["requestId"]})
@@ -647,7 +656,7 @@ def _unreachable_hosts() -> str:
     guard before it opens a WebSocket. A name that only DNS leads to the private
     network is not known here."""
     closed = [f"{host}:{port}" for port in sorted(_internal_loopback_ports())
-              for host in ("localhost", "*.localhost", "127.*.*.*", "[::1]")]
+              for host in ("localhost", "*.localhost", "localhost.", "*.localhost.", "127.*.*.*", "[::1]")]
     closed += ["10.*.*.*", "192.168.*.*", "169.254.*.*", "0.0.0.0", "[::]", "[fc*", "[fd*", "[fe80:*", "[::ffff:*",
                *(f"172.{n}.*.*" for n in range(16, 32)), *(f"100.{n}.*.*" for n in range(64, 128))]
     return "--host-resolver-rules=" + ", ".join(f"MAP {host} ~NOTFOUND" for host in closed)
@@ -663,7 +672,7 @@ def _close_unexpected_popup(popup) -> None:
 
 
 def _ensure_page():
-    global _playwright, _browser, _page, _console_msgs, _pageerrors
+    global _playwright, _browser, _page, _console_msgs, _pageerrors, _nav_blocked
     if _page is not None:
         _alive = True
         try:
@@ -723,6 +732,7 @@ def _ensure_page():
         _page.add_init_script(_RAF_PAUSE_INIT_SCRIPT)
         _console_msgs = []
         _pageerrors = []
+        _nav_blocked = ""
         _page.on("console", lambda m: _console_msgs.append(f"[{m.type}] {m.text}"))
         _page.on("pageerror", lambda e: _pageerrors.append(str(e)))
 
@@ -730,7 +740,14 @@ def _ensure_page():
         _ctx.route("**/*", _apply_route_guard)
         _ctx.on("page", _close_unexpected_popup)
         _hops = _browser.new_browser_cdp_session()
-        _tree = _ctx.new_cdp_session(_page).send("Page.getFrameTree")
+        _page_cdp = _ctx.new_cdp_session(_page)
+        try:
+            _tree = _page_cdp.send("Page.getFrameTree")
+        finally:
+            try:
+                _page_cdp.detach()
+            except _pw_exc():
+                pass
         _main_frame = _tree["frameTree"]["frame"]["id"]
         _hops.on("Fetch.requestPaused", lambda event: _guard_every_hop(_hops, _main_frame, event))
         _hops.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
@@ -843,7 +860,15 @@ def _dispatch_action(
                 return _esc or f"[browser error] {_gerr}"
         _console_msgs.clear()
         _pageerrors.clear()
-        resp = page.goto(url, timeout=40000, wait_until="domcontentloaded")
+        global _nav_blocked
+        _nav_blocked = ""
+        try:
+            resp = page.goto(url, timeout=40000, wait_until="domcontentloaded")
+        except _pw_exc():
+            if _nav_blocked:
+                _esc = _check_blocked_repeat(_orig_url, _nav_blocked)
+                return _esc or f"[browser error] {_nav_blocked}"
+            raise
         status = resp.status if resp else "?"
         _head = f"[browser] navigated to {_orig_url} (status {status})"
         if _served_via:

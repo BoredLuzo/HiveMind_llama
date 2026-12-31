@@ -816,9 +816,8 @@ async def get_workspace_tree(
 
     header = (
         TREE_HEADER_PREFIX + "\n"
-        "You already know the complete project structure. "
-        "Do NOT use list_dir or find_files anymore — "
-        "read the relevant files directly with read_file.\n\n"
+        "You already have the top-level project structure (may be truncated for very large repos). "
+        "Read relevant files directly with read_file; use list_dir or find_files only for subdirectories not shown.\n\n"
     )
     return header + tree
 
@@ -913,7 +912,9 @@ def resolve_path_import(imp: str, source_file: str, index: dict[str, str]) -> Op
     if imp.startswith("."):
         names, folders = [imp], [folder]
     else:
-        parts = [p for p in re.split(r"::|/", imp) if p not in ("crate", "self", "super")]
+        parts = [p for p in re.split(r"::|/", imp) if p and p not in ("crate", "self", "super")]
+        if not parts:
+            return None
         names = ["/".join(parts)]
         if "::" in imp:
             names.append("/".join(parts[:-1]))  # the last one may be a name in the file
@@ -921,7 +922,10 @@ def resolve_path_import(imp: str, source_file: str, index: dict[str, str]) -> Op
             names += ["/".join(parts[n:]) for n in (1, 2, 3)]  # the address of a Go module
         folders = [folder]
         while folders[-1]:
-            folders.append(posixpath.dirname(folders[-1]))
+            parent = posixpath.dirname(folders[-1])
+            if parent == folders[-1]:
+                break
+            folders.append(parent)
     for name in filter(None, names):
         for base in folders:
             path = posixpath.normpath(posixpath.join(base, name))

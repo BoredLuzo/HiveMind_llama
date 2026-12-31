@@ -74,7 +74,19 @@
     insights: ['insights', 'notes', 'learn'],
     verlauf: ['history', 'chats'],
     denkblock: ['thinking blocks'],
-    geladen: ['keep loaded', 'pin direct', 'preload']
+    geladen: ['keep loaded', 'pin direct', 'preload'],
+    rewind: ['go back', 'rewind', 'restore'],
+    zurueck: ['rewind', 'go back'],
+    'zurück': ['rewind', 'go back'],
+    duplex: ['duplex', 'voice', 'talk', 'realtime'],
+    ordner: ['workspace', 'folder'],
+    projektordner: ['workspace', 'folder'],
+    rescan: ['rescan', 'gguf', 'models'],
+    gguf: ['gguf', 'models', 'profiles', 'rescan'],
+    profiles: ['model profiles', 'presets'],
+    effort: ['thinking effort', 'reasoning'],
+    chunking: ['chunk', 'subtask', 'plan'],
+    stats: ['soul', 'tokens', 'statistics']
   };
 
   function expandTerms(q, aliases) {

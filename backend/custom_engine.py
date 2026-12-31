@@ -134,6 +134,7 @@ def models_from_user_files() -> dict[str, str]:
 
 def user_file_problems() -> list[str]:
     """What keeps an engine file in ``model_configs/user`` from working, one line each."""
+    from backend import llama_models as _lm
     from backend.model_ready import model_problem
     from model_configs import models_registry
     out: list[str] = []
@@ -153,7 +154,7 @@ def user_file_problems() -> list[str]:
         gguf = str(data.get("gguf") or "").strip()
         if gguf and not Path(gguf).is_file():
             out.append(f"{path.name}: the model file does not exist: {gguf}")
-        elif gguf or data.get("server_bin"):
+        elif gguf or (data.get("server_bin") and _lm.resolve_model_path(model, quiet=True) is not None):
             problem = model_problem(model)
             if problem:
                 out.append(f"{path.name}: {problem.reason} {problem.fix}")
@@ -485,7 +486,9 @@ async def start_custom_engine_process(
                     if slot.process is spawned_proc:
                         slot._loading = False
         if wait_aborted:
-            if spawned_proc is not None and spawned_proc.poll() is None and slot.process is not spawned_proc:
+            if slot.process is spawned_proc:
+                await _kill_slot_async(slot)
+            elif spawned_proc is not None and spawned_proc.poll() is None:
                 try:
                     spawned_proc.terminate()
                 except OSError:

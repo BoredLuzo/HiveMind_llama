@@ -240,8 +240,23 @@ def build_tool_schemas(
         except (ImportError, AttributeError, TypeError):
             _src = list(_INLINE_CODING_TOOLS)
         want = set(allowed_tools)
-        return [t for t in _src
-                if t.get("function", {}).get("name") in want]
+        out = []
+        for t in _src:
+            fn = t.get("function", {})
+            tname = fn.get("name")
+            if tname not in want:
+                continue
+            if tname == "read_file" and ("edit_file" not in want or "get_signatures" not in want):
+                fn = dict(fn)
+                desc = str(fn.get("description") or "")
+                if "edit_file" not in want:
+                    desc = desc.replace(" (ALWAYS call read_file before edit_file)", "")
+                if "get_signatures" not in want:
+                    desc = desc.replace(" after get_signatures", "")
+                fn["description"] = desc
+                t = {**t, "function": fn}
+            out.append(t)
+        return out
     except Exception:
         return [
             {"type": "function", "function": {
@@ -259,9 +274,10 @@ def _tool_schemas() -> list[dict]:
 
 
 async def _call_model_with_meta(
-    port: int, model: str, messages: list[dict], cfg: dict | None = None
+    port: int, model: str, messages: list[dict], cfg: dict | None = None,
+    *, include_tools: bool = True,
 ) -> tuple[dict, str]:
-    """Non-stream chat call with tools. Returns (assistant message dict, finish_reason)."""
+    """Non-stream chat call with optional tools. Returns (assistant message dict, finish_reason)."""
     from core.llm_transport import post_chat_json
 
     payload = {
@@ -270,11 +286,12 @@ async def _call_model_with_meta(
         "stream": False,
         "temperature": 0.6,
         "max_tokens": int(_s("subagent_lite_max_tokens", 700, cfg)),
-        "tools": _tool_schemas(),
         "cache_prompt": False,
         "repeat_penalty": 1.0,
         "repetition_penalty": 1.0,
     }
+    if include_tools:
+        payload["tools"] = _tool_schemas()
     res = await post_chat_json(
         port,
         payload,
@@ -286,13 +303,24 @@ async def _call_model_with_meta(
 
 
 async def _call_model(
-    port: int, model: str, messages: list[dict], cfg: dict | None = None
+    port: int, model: str, messages: list[dict], cfg: dict | None = None,
+    *, include_tools: bool = True,
 ) -> dict:
-    """Non-stream chat call with tools. Returns the raw assistant message dict."""
+    """Non-stream chat call with optional tools. Returns the raw assistant message dict."""
     if cfg is not None:
-        msg, finish_reason = await _call_model_with_meta(port, model, messages, cfg=cfg)
+        if include_tools:
+            msg, finish_reason = await _call_model_with_meta(port, model, messages, cfg=cfg)
+        else:
+            msg, finish_reason = await _call_model_with_meta(
+                port, model, messages, cfg=cfg, include_tools=False
+            )
     else:
-        msg, finish_reason = await _call_model_with_meta(port, model, messages)
+        if include_tools:
+            msg, finish_reason = await _call_model_with_meta(port, model, messages)
+        else:
+            msg, finish_reason = await _call_model_with_meta(
+                port, model, messages, include_tools=False
+            )
     _LAST_SUB_FINISH_REASON.set(finish_reason)
     return msg
 
@@ -327,7 +355,17 @@ async def _run_sub_loop(task: str, workspace_lock: str | None,
             for _round in range(max_tools + 1):
                 sanitize_invalid_tool_call_history(messages)
                 _LAST_SUB_FINISH_REASON.set("")
-                msg = await _call_model(port, model, messages)
+                if _round == max_tools:
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "[FINAL ROUND] Tool budget exhausted. "
+                            "Do not call any tools; reply now with your concise summary based on what you already read."
+                        ),
+                    })
+                    msg = await _call_model(port, model, messages, include_tools=False)
+                else:
+                    msg = await _call_model(port, model, messages)
                 finish_reason = _LAST_SUB_FINISH_REASON.get("")
                 tcs = msg.get("tool_calls") or []
                 content = (msg.get("content") or "").strip()

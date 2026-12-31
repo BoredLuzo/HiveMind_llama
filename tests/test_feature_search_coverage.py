@@ -34,7 +34,7 @@ if shutil.which("node"):
 const fs = require('fs');
 const m = { exports: {} };
 (new Function('module', 'exports', fs.readFileSync(process.argv[1], 'utf8')))(m, m.exports);
-const q = ['tts', 'stt', 'routing', 'ctx', 'auto', 'voice'];
+const q = ['tts', 'stt', 'routing', 'ctx', 'auto', 'voice', 'rewind', 'duplex', 'rescan', 'gguf'];
 const out = {};
 q.forEach(k => { out[k] = m.exports.expandTerms(k); });
 console.log(JSON.stringify(out));
@@ -53,6 +53,11 @@ console.log(JSON.stringify(out));
           {"mode", "routing"} <= set(data.get("auto", [])), f"({data.get('auto')})")
     check("legacy alias still works", "context" in data.get("ctx", []))
     check("voice query stays itself", data.get("voice", [])[0] == "voice")
+    check("1.9 aliases expand rewind, duplex, rescan, gguf",
+          "go back" in data.get("rewind", [])
+          and "realtime" in data.get("duplex", [])
+          and "models" in data.get("rescan", [])
+          and "profiles" in data.get("gguf", []))
     check("every expansion term is lowercase and single-line",
           all(t == t.lower() and "\n" not in t
               for terms in data.values() for t in terms))
@@ -72,7 +77,16 @@ for needle in ("Voice output (TTS)", "TTS voice", "Read aloud: direct answers (T
                "AUTOMATIONS panel", "Image Processing (Direct / Describe first)",
                "Skills (import, write, toggle)", "skills_model_select", "skills_model", "skills_thinking",
                "history_reinject_pct_direct", "lsp_idle_timeout_s",
-               "ui_thinking_blocks", "pin_direct_after_response", "duo_planner_max_tokens"):
+               "ui_thinking_blocks", "pin_direct_after_response", "duo_planner_max_tokens",
+               "Composer — Mode (Auto / Chat / Agentic Coding / Critic Duo / Pipeline)",
+               "Direct Chat workspace access (No Lock / UI Workspace / Temp)",
+               "Go back in a chat (Rewind messages & restore files)",
+               "Model Profiles & GGUF Metadata",
+               "Rescan GGUFs on disk",
+               "Models folder (GGUF directory / models_dir)",
+               "Build & download bash timeout",
+               "Rewind file snapshots (chat_rewind_snapshots)",
+               "SOUL & STATS panel"):
     check(f"index entry {needle!r}", needle in APP)
 
 for el_id in ("tts-enabled-toggle", "stt-enabled-toggle", "routing-decider-sel",

@@ -6,10 +6,35 @@
 // flashes it. Static DOM index (built on first open) + agent cards.
 (function() {
   var _fsOverlay = null, _fsIndex = null, _fsList = null, _fsInput = null, _fsSel = -1;
+  var _fsSchemaRequested = false;
 
   var PANEL_LABELS = { agents: 'AGENTS', presets: 'PRESETS', configs: 'CONFIGS',
-                       memory: 'MEMORY', soul: 'SOUL', models: 'MODELS',
+                       memory: 'MEMORY', soul: 'SOUL & STATS', models: 'MODELS',
                        chats: 'CHATS', automations: 'AUTOMATIONS' };
+
+  function _cleanLabelText(el) {
+    if (!el) return '';
+    var c = el.cloneNode(true);
+    c.querySelectorAll('.cfg-acc-badge, .cfl-badge, .reasoning-override-slot').forEach(function(b) { b.remove(); });
+    return (c.textContent || '').replace(/\s*(BETA|BOOT|EXP|AMBER)\s*$/, '').replace(/\s+/g, ' ').trim();
+  }
+
+  function _openAdvSetting(query) {
+    _switchPanel('configs');
+    var card = document.getElementById('adv-engine-settings-card');
+    if (card) card.open = true;
+    var inp = document.getElementById('adv-settings-search');
+    if (inp) inp.value = query || '';
+    if (typeof loadAdvancedSettingsSchema === 'function') {
+      Promise.resolve(loadAdvancedSettingsSchema()).then(function() {
+        if (inp) inp.value = query || '';
+        if (typeof renderAdvancedSettingsList === 'function') renderAdvancedSettingsList();
+        setTimeout(function() { _flash(inp || card); }, 80);
+      });
+    } else {
+      setTimeout(function() { _flash(inp || card); }, 100);
+    }
+  }
 
   function _selText(el) {
     var row = el.closest('.tgl-row, .cfl-row, label, .agent-card, .set-row, div');
@@ -92,14 +117,24 @@
     if (_pfGate) _push('agents', 'VRAM Pre-Flight Gate', _pfGate, 'Llama backend', null,
       'vram preflight gate refuse loads estimate ctx cascade backend');
     // KEY-SEARCH (2026-10-31, audit): these keys have no DOM field; search
-    // must still find them by their setting names.
-    _push('agents', 'Llama ubatch / batch size', null, 'Llama backend', null,
-      'ubatch batch prefill chunk duo_ubatch 256 512 1024');
-    _push('agents', 'Llama cache / checkpoints', null, 'Llama backend', null,
+    // must still find them by their setting names and open Advanced / Engine Settings.
+    _push('configs', 'Llama ubatch / batch size', null, 'Llama backend',
+      function() { _openAdvSetting('ubatch'); },
+      'ubatch batch prefill chunk llama_ubatch_size duo_ubatch 256 512 1024');
+    _push('configs', 'Llama cache / checkpoints', null, 'Llama backend',
+      function() { _openAdvSetting('llama_cache'); },
       'cache reuse ram mib ctx checkpoints llama_cache_reuse llama_cache_ram_mib llama_ctx_checkpoints');
-    _push('agents', 'Run timeout (duo)', null, 'Duo timeout', null,
+    _push('configs', 'Run timeout (duo)', null, 'Duo timeout',
+      function() { _openAdvSetting('duo_run_timeout'); },
       'duo_run_timeout_seconds duo_run_timeout_critical_seconds critical timeout wall budget 420 900');
-    _push('agents', 'Compression tail cap', null, 'Compression', null,
+    _push('configs', 'Build & download bash timeout', null, 'Tools & Optionals',
+      function() { _openAdvSetting('duo_run_bash_build_timeout_s'); },
+      'duo_run_bash_build_timeout_s run_bash bash timeout build download git clone fetch curl wget pip npm cargo 600');
+    _push('configs', 'Rewind file snapshots (chat_rewind_snapshots)', null, 'Chats',
+      function() { _openAdvSetting('chat_rewind_snapshots'); },
+      'chat_rewind_snapshots rewind go back file snapshots backup restore zurueckspulen zurückspulen');
+    _push('configs', 'Compression tail cap', null, 'Compression',
+      function() { _openAdvSetting('duo_compress_tail_tool_max_chars'); },
       'duo_compress_tail_tool_max_chars tail tool output 8000 compression');
     _push('agents', 'Tools & Optionals', document.getElementById('tools-optionals-card'), 'Tools & Optionals', null,
       'tools optionals direct coder toolset websearch git');
@@ -111,8 +146,6 @@
       'duo_websearch_enabled duo_websearch_timeout_seconds searxng_host websearch check host');
     _push('agents', 'Browser: internet pages', document.getElementById('browser-internet-toggle'), 'Tools & Optionals', null,
       'browser_internet_enabled browser tool internet web pages online');
-    _push('agents', 'Go back in a chat', document.getElementById('chat-rewind-toggle'), 'Tools & Optionals', null,
-      'chat_rewind_enabled rewind undo go back restore files checkpoint zurück');
     _push('agents', 'Git Tools', document.getElementById('git-tools-toggle'), 'Tools & Optionals', null,
       'git_tools_enabled git_status git_commit git_branch git_push git_repo credentials');
     _push('agents', 'Research subagent', document.getElementById('subagent-lite-toggle'), 'Tools & Optionals', null,
@@ -124,7 +157,8 @@
     _push('configs', 'Quick Start & First-Run Setup', document.getElementById('h-quickstart-btn'), 'Onboarding',
       function() { if (typeof openQuickStartModal === 'function') openQuickStartModal(false); },
       'ui_quickstart_done quickstart quick start setup onboarding wizard guide first run');
-    _push('configs', 'MCP client timeout', null, 'MCP', null,
+    _push('configs', 'MCP client timeout', null, 'MCP',
+      function() { _openAdvSetting('mcp_client_timeout_s'); },
       'mcp_client_timeout_s timeout seconds server call');
     _push('configs', 'Git default branch and commit prefix', document.getElementById('git-default-branch-inp'), 'Git', null,
       'git_default_branch git_commit_prefix branch main prefix commit message');
@@ -143,8 +177,101 @@
     _push('configs', 'Windows notifications', document.getElementById('h-quickstart-btn'), 'Quick Start',
       function() { if (typeof openQuickStartModal === 'function') openQuickStartModal(false); },
       'desktop_notifications notifications notify toast windows message');
-    _push('agents', 'Direct Chat workspace access', document.getElementById('direct-ws-wrap'), 'Tools & Optionals', null,
-      'direct_workspace_mode workspace access temp isolated unlocked direct folder');
+    _push('chat', 'Direct Chat workspace access (No Lock / UI Workspace / Temp)', document.getElementById('composer-ws-btn'), 'Composer',
+      function() {
+        setTimeout(function() {
+          var pop = document.getElementById('composer-ws-pop');
+          if (pop && pop.hidden && typeof toggleComposerWsMenu === 'function') toggleComposerWsMenu();
+          var wrap = document.getElementById('direct-ws-wrap') || document.getElementById('direct-ws-mode-sel');
+          if (wrap) _flash(wrap);
+        }, 0);
+      },
+      'direct_workspace_mode workspace access temp isolated no lock ui workspace unlocked direct folder chat access');
+    _push('chat', 'Composer — Mode (Auto / Chat / Agentic Coding / Critic Duo / Pipeline)', document.getElementById('composer-mode-btn'), 'Composer',
+      function() {
+        setTimeout(function() {
+          var menu = document.getElementById('composer-mode-menu');
+          if (menu && menu.hidden && typeof toggleComposerModeMenu === 'function') toggleComposerModeMenu();
+          var btn = document.getElementById('composer-mode-btn');
+          if (btn) btn.focus();
+        }, 0);
+      },
+      'mode modus switch chat auto agentic coding solo coder critic duo code_duo pipeline composer dropdown');
+    _push('chat', 'Workspace — Isolated Temp & Known Folders', document.getElementById('composer-ws-btn'), 'Composer',
+      function() {
+        setTimeout(function() {
+          var pop = document.getElementById('composer-ws-pop');
+          if (pop && pop.hidden && typeof toggleComposerWsMenu === 'function') toggleComposerWsMenu();
+          var list = document.getElementById('composer-ws-list') || document.getElementById('composer-ws-btn');
+          if (list) _flash(list);
+        }, 0);
+      },
+      'isolated temp temporary workspace sandbox known folders projects remove add folder');
+    _push('agents', 'Workspace / Project folder', document.getElementById('composer-ws-btn'), 'Composer',
+      function() {
+        setTimeout(function() {
+          var pop = document.getElementById('composer-ws-pop');
+          if (pop && pop.hidden && typeof toggleComposerWsMenu === 'function') toggleComposerWsMenu();
+          var inp = document.getElementById('workspace-input');
+          if (inp) inp.focus();
+        }, 0);
+      },
+      'workspace project folder repo path directory ordner projektordner');
+    _push('agents', 'Force UI Workspace (Pin folder)', document.getElementById('composer-ws-btn'), 'Composer',
+      function() {
+        setTimeout(function() {
+          var pop = document.getElementById('composer-ws-pop');
+          if (pop && pop.hidden && typeof toggleComposerWsMenu === 'function') toggleComposerWsMenu();
+          var chk = document.getElementById('ws-force-toggle');
+          if (chk) chk.focus();
+        }, 0);
+      },
+      'workspace_force_ui force ui workspace pin folder lock');
+    _push('chats', 'Go back in a chat (Rewind messages & restore files)', null, 'Chats',
+      function() {
+        var btns = document.querySelectorAll('#chat .msg-rewind-btn');
+        if (btns && btns.length) {
+          _flash(btns[btns.length - 1]);
+          return;
+        }
+        _switchPanel('chats');
+      },
+      'rewind go back in a chat restore files cut history undo message zurueckspulen zurückspulen');
+    _push('models', 'Model Profiles & GGUF Metadata', document.getElementById('open-model-profiles-btn'), 'Models',
+      function() {
+        _switchPanel('models');
+        if (typeof openModelProfilesModal === 'function') openModelProfilesModal();
+      },
+      'model profiles overrides gguf metadata capabilities num_ctx kv_cache_type flash_attn gpu_layers moe_cpu_experts sampling extra_args shipped user gguf_auto');
+    _push('models', 'Rescan GGUFs on disk', document.getElementById('mp-rescan-btn'), 'Models',
+      function() {
+        if (typeof openModelProfilesModal === 'function') {
+          Promise.resolve(openModelProfilesModal()).then(function() {
+            setTimeout(function() { _flash(document.getElementById('mp-rescan-btn')); }, 80);
+          });
+        } else {
+          _switchPanel('models');
+        }
+      },
+      'rescan ggufs refresh models scan disk custom engine folder');
+    _push('models', 'Models folder (GGUF directory / models_dir)', document.getElementById('h-quickstart-btn'), 'Quick Start',
+      function() {
+        if (typeof openQuickStartModal === 'function') {
+          openQuickStartModal(false);
+          if (typeof qsSetStep === 'function') qsSetStep(1);
+          setTimeout(function() { _flash(document.getElementById('qs-models-dir')); }, 100);
+        }
+      },
+      'models_dir models folder gguf directory path scan existing ggufs');
+    _push('soul', 'Soul — Evolution & Safety guard', document.getElementById('soul-force-guard'), 'Soul tab',
+      function() {
+        _switchPanel('soul');
+        var btn = Array.from(document.querySelectorAll('#soul-sub-tabs button'))
+          .find(function(b) { return b.textContent.trim() === 'Soul'; });
+        if (btn && typeof setSoulTab === 'function') setSoulTab('view', btn);
+        setTimeout(function() { _flash(document.getElementById('soul-force-guard') || document.getElementById('soul-evolve-btn')); }, 120);
+      },
+      'soul evolution force override safety guard trigger evolve');
     _push('chats', 'Chat name / rename chat', document.getElementById('chat-title-input'), 'Chats', null,
       'chat title name rename label');
     _push('soul', 'Skills (import, write, toggle)', null, 'Skills',
@@ -210,8 +337,7 @@
       var card = el.closest('.cfg-card');
       if (!card) return '';
       var t = card.querySelector('.cfg-card-title');
-      if (!t) return '';
-      return (t.textContent || '').replace(/\s*(BETA|BOOT|EXP|AMBER)\s*$/, '').trim();
+      return _cleanLabelText(t);
     }
     document.querySelectorAll('.panel').forEach(function(panel) {
       var pid = (panel.id || '').replace(/^p-/, '');
@@ -225,11 +351,12 @@
       });
       panel.querySelectorAll('.cfg-card').forEach(function(card) {
         var titleEl = card.querySelector('.cfg-card-title');
-        var title = titleEl ? titleEl.textContent.replace(/\s*(BETA|BOOT|EXP)\s*$/, '').trim() : '';
+        var title = _cleanLabelText(titleEl);
         if (title.length >= 3) _push(pid, title, titleEl, 'Card');
-        card.querySelectorAll('.tgl-row .tgl-text').forEach(function(tx) {
-          var txt = (tx.textContent || '').trim();
-          if (txt.length >= 3) _push(pid, title ? title + ' — ' + txt : txt, tx, 'Toggle');
+        card.querySelectorAll('.tgl-row .tgl-text, .cfl-label, .fld-label').forEach(function(tx) {
+          if (tx.closest('.skill-head') || _dead(tx)) return;
+          var txt = _cleanLabelText(tx);
+          if (txt.length >= 3) _push(pid, title ? title + ' — ' + txt : txt, tx, 'Setting');
         });
       });
       panel.querySelectorAll('.tgl-row .tgl-text, .cfl-label').forEach(function(tx) {
@@ -412,8 +539,8 @@
      ['presets', 'PRESETS panel', 'presets prompts save load'],
      ['configs', 'CONFIGS panel', 'configs settings toggles options rollup voice tts stt mcp telegram'],
      ['memory', 'MEMORY panel', 'memory long-term notes'],
-     ['soul', 'SOUL panel', 'soul personality evolution'],
-     ['models', 'MODELS panel', 'models vram tokens tok llama download install ctx moe'],
+     ['soul', 'SOUL & STATS panel', 'soul panel soul personality evolution stats tokens token statistics notes skills'],
+     ['models', 'MODELS panel', 'models vram tokens tok llama download install ctx moe profiles rescan gguf'],
      ['chats', 'CHATS panel', 'chats history search sizes tokens'],
      ['automations', 'AUTOMATIONS panel', 'automations cron schedule recurring timer zeitplan mcp telegram skills']].forEach(function(d) {
       var btn = null;
@@ -430,6 +557,14 @@
     _push(null, 'Open chats list', null, 'Action',
          function() { var b = Array.from(document.querySelectorAll('button'))
            .find(function(x) { return x.textContent.trim() === 'Chats'; }); if (b) b.click(); });
+    if (typeof _advSettingsSchema !== 'undefined' && _advSettingsSchema && Array.isArray(_advSettingsSchema.entries)) {
+      _advSettingsSchema.entries.forEach(function(entry) {
+        if (!entry || !entry.key) return;
+        _push('configs', 'Engine key: ' + entry.key, null, 'Engine key',
+              function() { _openAdvSetting(entry.key); },
+              entry.key + ' ' + (entry.group || '') + ' ' + (entry.description || ''));
+      });
+    }
     return idx;
   }
 
@@ -463,6 +598,20 @@
     _fsInput.value = '';
     _render('');
     setTimeout(function() { _fsInput.focus(); }, 30);
+    if (!_fsSchemaRequested && (typeof _advSettingsSchema === 'undefined' || !_advSettingsSchema || !Array.isArray(_advSettingsSchema.entries))) {
+      _fsSchemaRequested = true;
+      fetch('/settings/schema').then(function(r) {
+        return r.ok ? r.json() : null;
+      }).then(function(d) {
+        if (d && d.ok && Array.isArray(d.entries)) {
+          if (typeof _advSettingsSchema !== 'undefined') _advSettingsSchema = d;
+          _fsIndex = _buildIndex();
+          if (_fsOverlay && _fsOverlay.style.display !== 'none') {
+            _render(_fsInput ? _fsInput.value : '');
+          }
+        }
+      }).catch(function() { _fsSchemaRequested = false; });
+    }
   }
 
   function _close() { if (_fsOverlay) _fsOverlay.style.display = 'none'; }

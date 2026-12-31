@@ -148,13 +148,45 @@ def configure(
     engines: str | None = None,
     language: str | None = None,
 ):
-    global _SEARXNG_HOST, _SEARXNG_ENABLED, _SEARXNG_ENGINES, _SEARXNG_LANGUAGE
+    global _SEARXNG_HOST, _SEARXNG_ENABLED, _SEARXNG_ENGINES, _SEARXNG_LANGUAGE, _SEARXNG_PROBE_CACHE
     if host     is not None: _SEARXNG_HOST     = host.rstrip("/")
     if enabled  is not None: _SEARXNG_ENABLED  = enabled
     # Allow explicit "" to clear pinned engine/language overrides back to instance defaults.
     if engines  is not None: _SEARXNG_ENGINES  = str(engines).strip()
     if language is not None: _SEARXNG_LANGUAGE = str(language).strip()
     _SEARCH_CACHE.clear()
+    _SEARXNG_PROBE_CACHE = None
+
+
+_SEARXNG_PROBE_CACHE: tuple[str, float, bool] | None = None
+
+
+async def searxng_reachable(ttl_s: float = 10.0) -> bool:
+    """Fast cached loopback probe for SearXNG. Returns False when Docker/SearXNG is off."""
+    global _SEARXNG_PROBE_CACHE
+    if not _SEARXNG_ENABLED or not _HAS_HTTPX or not _SEARXNG_HOST:
+        return False
+    now = time.time()
+    if (_SEARXNG_PROBE_CACHE is not None
+            and _SEARXNG_PROBE_CACHE[0] == _SEARXNG_HOST
+            and (now - _SEARXNG_PROBE_CACHE[1]) < ttl_s):
+        return _SEARXNG_PROBE_CACHE[2]
+    ok = False
+    try:
+        client = await _get_client_async()
+        tmo = _httpx.Timeout(connect=1.0, read=1.5, write=1.0, pool=1.0)
+        r = await client.get(f"{_SEARXNG_HOST}/healthz", timeout=tmo)
+        if r.status_code in (404, 405):
+            r = await client.get(
+                f"{_SEARXNG_HOST}/search",
+                params={"q": "test", "format": "json"},
+                timeout=tmo,
+            )
+        ok = r.status_code < 400
+    except (_httpx.HTTPError, RuntimeError, OSError, ValueError, TypeError):
+        ok = False
+    _SEARXNG_PROBE_CACHE = (_SEARXNG_HOST, now, ok)
+    return ok
 
 
 _RESCUE_ENGINES = "yahoo,duckduckgo web"
@@ -625,18 +657,15 @@ async def web_search(query: str, max_results: int = _MAX_RESULTS_DEFAULT) -> str
 
     # A query that names Wikipedia is an encyclopedia lookup: the MediaWiki API
     # answers it without any search engine, which is exactly the case that used
-    # to return shop/homepage links (see _wiki_direct above).
+    # to return shop/homepage links (see _wiki_direct above). Wait until after
+    # SearXNG responds so a total upstream outage still reports FAILED.
     _has_non_wiki_site = bool(
         _SITE_OP_RE.search(query or "") and not _WIKI_SITE_ANY.search(query or "")
     )
-    if (not _has_non_wiki_site
-            and (_WIKI_SITE_ANY.search(query or "")
-                 or re.search(r"\bwikipedia\b", query or "", re.I))):
-        _wd = await _wiki_direct(query, max_results)
-        if _wd:
-            logger.info("web_search: answered %r from wikipedia direct", query[:80])
-            _SEARCH_CACHE[_cache_key] = (time.time(), _wd)
-            return _wd
+    _wants_wiki_direct = (
+        not _has_non_wiki_site
+        and bool(_WIKI_SITE_ANY.search(query or "") or re.search(r"\bwikipedia\b", query or "", re.I))
+    )
 
     data, err_msg = await _fetch_searxng_json(query, max_results)
     if err_msg is not None or data is None:
@@ -644,6 +673,12 @@ async def web_search(query: str, max_results: int = _MAX_RESULTS_DEFAULT) -> str
 
     raw_results = data.get("results", []) or []
     unresponsive = data.get("unresponsive_engines", []) or []
+    if _wants_wiki_direct and not (not raw_results and unresponsive):
+        _wd = await _wiki_direct(query, max_results)
+        if _wd:
+            logger.info("web_search: answered %r from wikipedia direct", query[:80])
+            _SEARCH_CACHE[_cache_key] = (time.time(), _wd)
+            return _wd
     results, has_site = _process_searxng_results(query, raw_results)
 
     # Rescue pass: if default instance engines failed (CAPTCHA / 429) or only returned
@@ -656,24 +691,30 @@ async def web_search(query: str, max_results: int = _MAX_RESULTS_DEFAULT) -> str
         if rescue_data:
             raw_rescue = rescue_data.get("results", []) or []
             rescue_unresponsive = rescue_data.get("unresponsive_engines", []) or []
+            if _wants_wiki_direct and (raw_rescue or not rescue_unresponsive):
+                _wd = await _wiki_direct(query, max_results)
+                if _wd:
+                    logger.info("web_search: answered %r from wikipedia direct (after rescue check)", query[:80])
+                    _SEARCH_CACHE[_cache_key] = (time.time(), _wd)
+                    return _wd
             results, has_site = _process_searxng_results(query, raw_rescue)
 
     if not results:
+        all_unresponsive = list(unresponsive) + [e for e in rescue_unresponsive if e not in unresponsive]
         # Never substitute Wikipedia articles when the caller explicitly requested another domain,
-        # or when the rescue request already failed due to network/timeout errors.
-        if not has_site and not rescue_err:
+        # when the rescue request failed, or when SearXNG returned zero results because all engines failed.
+        if not has_site and not rescue_err and not (not raw_results and not raw_rescue and all_unresponsive):
             _wd = await _wiki_direct(query, max_results)
             if _wd:
                 _SEARCH_CACHE[_cache_key] = (time.time(), _wd)
                 return _wd
-        all_unresponsive = list(unresponsive) + [e for e in rescue_unresponsive if e not in unresponsive]
         if rescue_err or (not raw_results and not raw_rescue and all_unresponsive):
             failed = ", ".join(": ".join(map(str, e)) if isinstance(e, (list, tuple)) else str(e) for e in all_unresponsive[:6])
             return (
                 f"[web_search: the search FAILED for '{query}' - search engines did not answer: "
                 f"{failed or 'none reachable'}]\n"
-                "This does not mean that nothing exists. Do NOT retry right away: continue without web data, or "
-                "web_fetch a URL you know, and tell the user that the web search is blocked."
+                "This does not mean that nothing exists. Do NOT retry right away: continue without web data, "
+                "and tell the user that the web search is blocked."
             )
         return (
             f"[web_search: No results for '{query}']\n"
@@ -995,7 +1036,7 @@ WEB_SEARCH_TOOL_DEF = {
             "recent changelogs, error messages you don't know, framework-specific syntax, "
             "anything that might have changed after your training cutoff. "
             "Returns title + URL + snippet for top results. "
-            "ALWAYS follow up with web_fetch on the most relevant URL for full content."
+            "Follow up with web_fetch on the most relevant URL when the snippet is not enough for full details."
         ),
         "parameters": {
             "type": "object",
@@ -1110,10 +1151,16 @@ async def _safe_web_search(query: str, max_results: int, *, phase: str, profile:
     from core import state as _st
     if not _st._WEBSEARCH_AVAILABLE:
         return "[web_search: websearch module unavailable]"
+    _ws_mod = _st._websearch
+    if not getattr(_ws_mod, "_SEARXNG_ENABLED", False) or not await _ws_mod.searxng_reachable():
+        return (
+            f"[web_search: SearXNG not reachable ({getattr(_ws_mod, '_SEARXNG_HOST', '')}) — "
+            "start Docker/SearXNG for web access.]"
+        )
     _timeout_s = _get_websearch_timeout_seconds(profile=profile)
     try:
         _res = await asyncio.wait_for(
-            _st._websearch.web_search(query, max_results=max_results),
+            _ws_mod.web_search(query, max_results=max_results),
             timeout=_timeout_s,
         )
         # TAINT-PIPELINE (2026-11-03): text from the pipeline search enters the
@@ -1136,9 +1183,15 @@ async def _safe_web_fetch(url: str, *, phase: str, profile: str | None = None) -
     from core import state as _st
     if not _st._WEBSEARCH_AVAILABLE:
         return "[web_fetch: websearch module unavailable]"
+    _ws_mod = _st._websearch
+    if not getattr(_ws_mod, "_SEARXNG_ENABLED", False) or not await _ws_mod.searxng_reachable():
+        return (
+            f"[web_fetch: blocked — SearXNG ({getattr(_ws_mod, '_SEARXNG_HOST', '')}) is not running. "
+            "Start Docker/SearXNG to allow web access.]"
+        )
     _timeout_s = max(8.0, _get_websearch_timeout_seconds(profile=profile) + 5.0)
     try:
-        return await asyncio.wait_for(_st._websearch.web_fetch(url), timeout=_timeout_s)
+        return await asyncio.wait_for(_ws_mod.web_fetch(url), timeout=_timeout_s)
     except asyncio.TimeoutError:
         return f"[web_fetch: timeout after {_timeout_s:.0f}s ({phase})]"
     except Exception as e:

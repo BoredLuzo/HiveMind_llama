@@ -113,7 +113,8 @@ class TurnPick:
     dropped: list
 
 
-def pick_turns(history: list, budget_tokens: int, *, anchor: bool = True) -> TurnPick:
+def pick_turns(history: list, budget_tokens: int, *, anchor: bool = True,
+               anchor_max_tokens: int | None = None) -> TurnPick:
     """Direct mode: chat turns under the budget, first prompt kept as anchor.
 
     *history* is the normalized seed (alternating user/assistant, oldest
@@ -130,19 +131,20 @@ def pick_turns(history: list, budget_tokens: int, *, anchor: bool = True) -> Tur
     start = 0
     used = 0
     if anchor:
+        _a_cap = budget_tokens if anchor_max_tokens is None else max(64, min(budget_tokens, int(anchor_max_tokens)))
         first = next((i for i, m in enumerate(msgs) if m["role"] == "user"), None)
         if first is not None:
             a = msgs[first]
             cost = _tok(a["content"])
-            if cost > budget_tokens:
-                a = {**a, "content": cut_middle(a["content"], budget_tokens)}
+            if cost > _a_cap:
+                a = {**a, "content": cut_middle(a["content"], _a_cap)}
                 cost = _tok(a["content"])
             head = [a]
             used = cost
             start = first + 1
             reply = msgs[start] if start < len(msgs) and msgs[start]["role"] == "assistant" else None
             if reply is not None:
-                room = budget_tokens - used
+                room = _a_cap - used
                 if room > 64:
                     start += 1
                     r_cost = _tok(reply["content"])
@@ -170,6 +172,21 @@ def pick_turns(history: list, budget_tokens: int, *, anchor: bool = True) -> Tur
     while kept and kept[0]["role"] != "user":
         kept.pop(0)
     dropped = rest[: len(rest) - len(kept)]
+    if rest and not kept and room > 64:
+        u_idx = next((i for i in range(len(rest) - 1, -1, -1) if rest[i]["role"] == "user"), None)
+        if u_idx is not None:
+            u_msg = rest[u_idx]
+            a_msg = rest[u_idx + 1] if (u_idx + 1 < len(rest) and rest[u_idx + 1]["role"] == "assistant") else None
+            u_cap = max(32, room // 2) if a_msg is not None else room
+            if _tok(u_msg["content"]) > u_cap:
+                u_msg = {**u_msg, "content": cut_middle(u_msg["content"], u_cap)}
+            kept = [u_msg]
+            if a_msg is not None:
+                rem = max(16, room - _tok(u_msg["content"]))
+                if _tok(a_msg["content"]) > rem:
+                    a_msg = {**a_msg, "content": cut_middle(a_msg["content"], rem)}
+                kept.append(a_msg)
+            dropped = rest[:u_idx] + rest[u_idx + len(kept):]
     return TurnPick(head, kept, dropped)
 
 
